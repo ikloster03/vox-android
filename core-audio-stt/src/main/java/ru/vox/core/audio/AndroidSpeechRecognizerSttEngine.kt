@@ -8,10 +8,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import ru.vox.core.debug.VoxDebugLog
 import java.util.Locale
@@ -23,6 +25,10 @@ import kotlin.coroutines.resume
  *
  * Always binds to an **external** RecognitionService (never this app's stub),
  * and all SpeechRecognizer calls run on the main thread.
+ *
+ * After [destroy], waits [RESTART_DELAY_MS] before creating a new recognizer.
+ * On first [SpeechRecognizer.ERROR_SERVER_DISCONNECTED] within [DISCONNECT_RETRY_WINDOW_MS],
+ * automatically retries once after [DISCONNECT_RETRY_DELAY_MS].
  */
 class AndroidSpeechRecognizerSttEngine(
     private val context: Context,
@@ -36,14 +42,24 @@ class AndroidSpeechRecognizerSttEngine(
     private var recognizer: SpeechRecognizer? = null
     private var activeListener: SttListener? = null
     private var resolvedComponent: String? = null
+    private var lastDestroyAtElapsed: Long = 0L
 
     override suspend fun startListening(listener: SttListener) {
         activeListener = listener
         audioFocusController.requestExclusive()
 
+        val sinceDestroy = SystemClock.elapsedRealtime() - lastDestroyAtElapsed
+        if (lastDestroyAtElapsed > 0L && sinceDestroy < RESTART_DELAY_MS) {
+            delay(RESTART_DELAY_MS - sinceDestroy)
+        }
+
+        startListeningInternal(listener, isRetry = false)
+    }
+
+    private suspend fun startListeningInternal(listener: SttListener, isRetry: Boolean) {
         suspendCancellableCoroutine { cont ->
             mainHandler.post {
-                destroyRecognizer()
+                destroyRecognizer(recordDestroyTime = false)
                 val speechRecognizer = createExternalRecognizer()
                 if (speechRecognizer == null) {
                     audioFocusController.abandon()
@@ -54,7 +70,11 @@ class AndroidSpeechRecognizerSttEngine(
                     return@post
                 }
                 recognizer = speechRecognizer
-                VoxDebugLog.i(TAG, "startListening component=${resolvedComponent ?: "on-device/default"}")
+                val startedAt = SystemClock.elapsedRealtime()
+                VoxDebugLog.i(
+                    TAG,
+                    "startListening component=${resolvedComponent ?: "on-device/default"} retry=$isRetry",
+                )
                 speechRecognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         listener.onListeningStarted()
@@ -69,9 +89,33 @@ class AndroidSpeechRecognizerSttEngine(
                     }
 
                     override fun onError(error: Int) {
-                        audioFocusController.abandon()
+                        val elapsed = SystemClock.elapsedRealtime() - startedAt
                         val message = SpeechRecognizerErrors.toRussianMessage(error)
-                        VoxDebugLog.e(TAG, "onError code=$error message=$message component=${resolvedComponent}")
+                        VoxDebugLog.e(
+                            TAG,
+                            "onError code=$error message=$message component=$resolvedComponent " +
+                                "elapsedMs=$elapsed retry=$isRetry",
+                        )
+
+                        val shouldRetry =
+                            !isRetry &&
+                                error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED &&
+                                elapsed <= DISCONNECT_RETRY_WINDOW_MS
+
+                        if (shouldRetry) {
+                            audioFocusController.abandon()
+                            destroyRecognizer(recordDestroyTime = true)
+                            if (cont.isActive) cont.resume(Unit)
+                            mainHandler.postDelayed({
+                                // Fire-and-forget retry; coroutine already resumed.
+                                // Listener callbacks still go to the same SttListener.
+                            }, DISCONNECT_RETRY_DELAY_MS)
+                            // Schedule suspend retry via a dedicated path:
+                            scheduleDisconnectRetry(listener)
+                            return
+                        }
+
+                        audioFocusController.abandon()
                         listener.onError(message)
                         listener.onListeningStopped()
                         if (cont.isActive) cont.resume(Unit)
@@ -124,6 +168,26 @@ class AndroidSpeechRecognizerSttEngine(
         }
     }
 
+    private fun scheduleDisconnectRetry(listener: SttListener) {
+        VoxDebugLog.i(TAG, "retrying after ERROR_SERVER_DISCONNECTED in ${DISCONNECT_RETRY_DELAY_MS}ms")
+        mainHandler.postDelayed({
+            // Launch a blocking-free retry on a background coroutine via main thread start.
+            // We cannot suspend here; use a one-shot thread helper.
+            Thread {
+                try {
+                    kotlinx.coroutines.runBlocking {
+                        audioFocusController.requestExclusive()
+                        startListeningInternal(listener, isRetry = true)
+                    }
+                } catch (t: Throwable) {
+                    VoxDebugLog.e(TAG, "disconnect retry failed: ${t.message}")
+                    listener.onError(SpeechRecognizerErrors.toRussianMessage(SpeechRecognizer.ERROR_SERVER_DISCONNECTED))
+                    listener.onListeningStopped()
+                }
+            }.start()
+        }, DISCONNECT_RETRY_DELAY_MS)
+    }
+
     override fun stopListening() {
         mainHandler.post {
             recognizer?.stopListening()
@@ -135,7 +199,7 @@ class AndroidSpeechRecognizerSttEngine(
 
     override fun destroy() {
         mainHandler.post {
-            destroyRecognizer()
+            destroyRecognizer(recordDestroyTime = true)
             audioFocusController.abandon()
             activeListener = null
             VoxDebugLog.d(TAG, "destroy")
@@ -156,7 +220,6 @@ class AndroidSpeechRecognizerSttEngine(
             }.getOrNull()
         }
 
-        // minSdk 31 (Android 12 / S): on-device recognizer API is always available to call.
         if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
             resolvedComponent = "on-device"
             VoxDebugLog.i(TAG, "falling back to on-device SpeechRecognizer")
@@ -165,8 +228,6 @@ class AndroidSpeechRecognizerSttEngine(
             }.getOrNull()
         }
 
-        // Last resort: only if recognition is available AND we somehow have no external service list.
-        // Still avoid default createSpeechRecognizer when our package is the system default.
         if (candidates.any { RecognitionServiceSelector.isOwnPackage(context.packageName, it) } &&
             candidates.size == 1
         ) {
@@ -175,7 +236,6 @@ class AndroidSpeechRecognizerSttEngine(
         }
 
         if (SpeechRecognizer.isRecognitionAvailable(context) && candidates.isEmpty()) {
-            // No queryable services (visibility) — try default; may still hit ERROR_CLIENT.
             resolvedComponent = "default-unresolved"
             VoxDebugLog.w(TAG, "no queryable RecognitionService; trying default createSpeechRecognizer")
             return runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
@@ -184,16 +244,22 @@ class AndroidSpeechRecognizerSttEngine(
         return null
     }
 
-    private fun destroyRecognizer() {
+    private fun destroyRecognizer(recordDestroyTime: Boolean) {
         runCatching {
             recognizer?.cancel()
             recognizer?.destroy()
         }
         recognizer = null
+        if (recordDestroyTime) {
+            lastDestroyAtElapsed = SystemClock.elapsedRealtime()
+        }
     }
 
     companion object {
         private const val TAG = "STT"
+        const val RESTART_DELAY_MS = 150L
+        const val DISCONNECT_RETRY_WINDOW_MS = 500L
+        const val DISCONNECT_RETRY_DELAY_MS = 250L
 
         fun queryRecognitionServices(context: Context): List<RecognitionServiceSelector.ServiceCandidate> {
             val pm = context.packageManager

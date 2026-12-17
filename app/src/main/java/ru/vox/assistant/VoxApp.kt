@@ -1,6 +1,7 @@
 package ru.vox.assistant
 
 import android.app.Application
+import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.SecureSettingsStore
 import ru.vox.assistant.data.models.ConnectivityNetworkGuard
 import ru.vox.assistant.data.models.FileModelStorage
@@ -22,6 +23,8 @@ class VoxApp : Application() {
         private set
     lateinit var modelDownloadManager: ModelDownloadManager
         private set
+    lateinit var chatMemoryStore: ChatMemoryStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -30,6 +33,7 @@ class VoxApp : Application() {
         modelPreferences = ModelPreferences(this)
         modelStorage = FileModelStorage(this)
         networkGuard = ConnectivityNetworkGuard(this)
+        chatMemoryStore = ChatMemoryStore(this)
         modelDownloadManager = ModelDownloadManager(
             storage = modelStorage,
             preferences = modelPreferences,

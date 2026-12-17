@@ -2,11 +2,12 @@ package ru.vox.core.agent
 
 /**
  * Divides tools into safe vs sensitive and requires an explicit spoken
- * confirmation ("да" / "отмена") before executing sensitive tools.
+ * confirmation before executing sensitive tools (messages, payments, destructive actions).
+ * Phone calls are SAFE and must NOT go through this gate.
  */
 class ConfirmationGuard(
-    private val confirmPhrases: Set<String> = DEFAULT_CONFIRM,
-    private val cancelPhrases: Set<String> = DEFAULT_CANCEL,
+    private val confirmPhrases: Set<String> = VoiceConfirmationMatcher.CONFIRM_PHRASES,
+    private val cancelPhrases: Set<String> = VoiceConfirmationMatcher.CANCEL_PHRASES,
 ) {
     enum class Decision {
         ALLOW,
@@ -35,17 +36,26 @@ class ConfirmationGuard(
     }
 
     fun onUserUtterance(utterance: String): Decision {
-        val normalized = utterance.trim().lowercase()
         if (pending == null) return Decision.ALLOW
-        return when {
-            confirmPhrases.any { normalized == it || normalized.startsWith("$it ") } -> {
-                Decision.ALLOW
-            }
-            cancelPhrases.any { normalized == it || normalized.startsWith("$it ") } -> {
+        return when (VoiceConfirmationMatcher.match(utterance)) {
+            VoiceConfirmationMatcher.Result.CONFIRM -> Decision.ALLOW
+            VoiceConfirmationMatcher.Result.CANCEL -> {
                 pending = null
                 Decision.DENY
             }
-            else -> Decision.AWAIT_CONFIRMATION
+            VoiceConfirmationMatcher.Result.UNKNOWN -> {
+                // Fallback to exact phrase sets for custom injections in tests.
+                val normalized = VoiceConfirmationMatcher.normalize(utterance)
+                when {
+                    confirmPhrases.any { normalized == it || normalized.startsWith("$it ") } ->
+                        Decision.ALLOW
+                    cancelPhrases.any { normalized == it || normalized.startsWith("$it ") } -> {
+                        pending = null
+                        Decision.DENY
+                    }
+                    else -> Decision.AWAIT_CONFIRMATION
+                }
+            }
         }
     }
 
@@ -60,7 +70,7 @@ class ConfirmationGuard(
     }
 
     companion object {
-        val DEFAULT_CONFIRM = setOf("да", "подтверждаю", "подтвердить", "yes", "ok", "хорошо")
-        val DEFAULT_CANCEL = setOf("отмена", "отменить", "нет", "cancel", "стоп")
+        val DEFAULT_CONFIRM = VoiceConfirmationMatcher.CONFIRM_PHRASES
+        val DEFAULT_CANCEL = VoiceConfirmationMatcher.CANCEL_PHRASES
     }
 }

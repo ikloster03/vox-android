@@ -6,12 +6,16 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import ru.vox.core.debug.VoxDebugLog
 
 /**
  * TalkBack-safe accessibility service.
  * Uses a 300ms debounce and semantic actions (CLICK / SET_TEXT / SCROLL)
  * instead of coordinate taps so it never fights TalkBack focus/gestures.
+ *
+ * Snapshots ignore the Vox overlay package so [lastDistilledJson] keeps the
+ * app behind the assistant sheet.
  */
 class VoxAccessibilityService : AccessibilityService() {
 
@@ -32,6 +36,11 @@ class VoxAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        val eventPackage = event.packageName?.toString()
+        if (isOwnPackage(eventPackage)) {
+            // Ignore overlay / own-UI events so we don't overwrite the underlying app snapshot.
+            return
+        }
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
@@ -51,11 +60,18 @@ class VoxAccessibilityService : AccessibilityService() {
     private fun scheduleDistill() {
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
         val runnable = Runnable {
-            val root = rootInActiveWindow
-            lastDistilledJson = distiller.distill(root)
-            val nodeCount = Regex(""""id"\s*:""").findAll(lastDistilledJson).count()
-            VoxDebugLog.d(TAG, "snapshot nodes≈$nodeCount bytes=${lastDistilledJson.length}")
-            root?.recycle()
+            val root = preferredRoot()
+            if (root == null) {
+                VoxDebugLog.d(TAG, "snapshot skipped (own overlay or no root); keeping previous")
+                return@Runnable
+            }
+            try {
+                lastDistilledJson = distiller.distill(root)
+                val nodeCount = Regex(""""id"\s*:""").findAll(lastDistilledJson).count()
+                VoxDebugLog.d(TAG, "snapshot nodes≈$nodeCount bytes=${lastDistilledJson.length}")
+            } finally {
+                root.recycle()
+            }
         }
         debounceRunnable = runnable
         mainHandler.postDelayed(runnable, DEBOUNCE_MS)
@@ -92,16 +108,56 @@ class VoxAccessibilityService : AccessibilityService() {
     }
 
     fun currentScreenJson(): String {
-        val root = rootInActiveWindow
+        val root = preferredRoot()
+        if (root == null) {
+            return lastDistilledJson
+        }
         return try {
             distiller.distill(root).also { lastDistilledJson = it }
         } finally {
-            root?.recycle()
+            root.recycle()
         }
     }
 
+    /**
+     * Prefer a non-Vox window root so the overlay never becomes the "current screen".
+     */
+    private fun preferredRoot(): AccessibilityNodeInfo? {
+        val windowList = windows
+        if (!windowList.isNullOrEmpty()) {
+            val ranked = windowList.sortedByDescending { windowTypePriority(it.type) }
+            for (window in ranked) {
+                val root = window.root ?: continue
+                val pkg = root.packageName?.toString()
+                if (isOwnPackage(pkg)) {
+                    root.recycle()
+                    continue
+                }
+                return root
+            }
+        }
+        val active = rootInActiveWindow ?: return null
+        if (isOwnPackage(active.packageName?.toString())) {
+            active.recycle()
+            return null
+        }
+        return active
+    }
+
+    private fun windowTypePriority(type: Int): Int = when (type) {
+        AccessibilityWindowInfo.TYPE_APPLICATION -> 3
+        AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> 2
+        AccessibilityWindowInfo.TYPE_SYSTEM -> 1
+        else -> 0
+    }
+
+    private fun isOwnPackage(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        return packageName == this.packageName || packageName == OWN_PACKAGE
+    }
+
     private fun findNodeByDistilledId(nodeId: Int): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
+        val root = preferredRoot() ?: return null
         val snapshots = distiller.distillNodes(root)
         val target = snapshots.firstOrNull { it.id == nodeId }
         if (target == null) {
@@ -113,7 +169,6 @@ class VoxAccessibilityService : AccessibilityService() {
             root.recycle()
             return null
         }
-        // Caller recycles the matched node; recycle root only if it is not the match.
         if (match !== root) {
             root.recycle()
         }
@@ -152,6 +207,7 @@ class VoxAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "A11y"
         const val DEBOUNCE_MS = 300L
+        const val OWN_PACKAGE = "ru.vox.assistant"
 
         @Volatile
         var instance: VoxAccessibilityService? = null

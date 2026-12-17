@@ -44,6 +44,7 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.device.AppLauncher
+import ru.vox.assistant.device.ContactCaller
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -82,6 +83,7 @@ fun CommandTestScreen() {
         val config = app.settingsStore.loadConfig()
         val llm = LlmFactory.create(context, config)
         val telegram = TelegramAdapter(context)
+        val memory = app.chatMemoryStore
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
                 val result = AppLauncher.open(context, pkg)
@@ -122,8 +124,24 @@ fun CommandTestScreen() {
                     ?: "[]"
                 ToolResult.Ok(json)
             },
+            callContact = { nameOrNumber ->
+                val result = ContactCaller.call(context, nameOrNumber)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            rememberFact = { text ->
+                val fact = memory.addFact(text)
+                ToolResult.Ok("Запомнил: ${fact.text}")
+            },
+            forgetFact = { query ->
+                if (memory.forgetFact(query)) ToolResult.Ok("Забыл факт: $query")
+                else ToolResult.Err("Факт не найден: $query")
+            },
         )
-        return AgentOrchestrator(llm = llm, registry = registry)
+        return AgentOrchestrator(
+            llm = llm,
+            registry = registry,
+            memoryFactsProvider = { memory.memoryFactsForPrompt() },
+        )
     }
 
     fun buildDiagnosticText(): String {

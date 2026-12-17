@@ -3,14 +3,17 @@ package ru.vox.assistant.ui.assistant
 import android.content.Context
 import android.content.Intent
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.device.AppLauncher
+import ru.vox.assistant.device.ContactCaller
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.debug.VoxDebugLog
+import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.VoxAccessibilityService
@@ -28,6 +31,9 @@ object AssistRuntime {
         fun createLlm(context: Context): LlmProvider
         fun createOrchestrator(context: Context): AgentOrchestrator
         fun currentScreenJson(): String?
+        fun chatMemory(): ChatMemoryStore
+        fun seedHistory(): MutableList<ChatMessage>
+        fun recordTurn(role: String, text: String, toolSummary: String? = null)
     }
 
     const val OVERLAY_ACTIVITY_CLASS = "ru.vox.assistant.ui.assistant.AssistantOverlayActivity"
@@ -59,10 +65,21 @@ class DefaultAssistRuntimeHost(
         return LlmFactory.create(context.applicationContext, config)
     }
 
+    override fun chatMemory(): ChatMemoryStore = app.chatMemoryStore
+
+    override fun seedHistory(): MutableList<ChatMessage> =
+        chatMemory().recentMessagesForLlm(ChatMemoryStore.DEFAULT_CONTEXT_WINDOW).toMutableList()
+
+    override fun recordTurn(role: String, text: String, toolSummary: String?) {
+        if (text.isBlank()) return
+        chatMemory().appendTurn(role = role, text = text, toolSummary = toolSummary)
+    }
+
     override fun createOrchestrator(context: Context): AgentOrchestrator {
         val appContext = context.applicationContext
         val llm = createLlm(appContext)
         val telegram = TelegramAdapter(appContext)
+        val memory = chatMemory()
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
                 val result = AppLauncher.open(appContext, pkg)
@@ -105,8 +122,24 @@ class DefaultAssistRuntimeHost(
                 VoxDebugLog.d("A11y", "read_screen nodes≈$nodeCount bytes=${json.length}")
                 ToolResult.Ok(json)
             },
+            callContact = { nameOrNumber ->
+                val result = ContactCaller.call(appContext, nameOrNumber)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            rememberFact = { text ->
+                val fact = memory.addFact(text)
+                ToolResult.Ok("Запомнил: ${fact.text}")
+            },
+            forgetFact = { query ->
+                if (memory.forgetFact(query)) ToolResult.Ok("Забыл факт: $query")
+                else ToolResult.Err("Факт не найден: $query")
+            },
         )
-        return AgentOrchestrator(llm = llm, registry = registry)
+        return AgentOrchestrator(
+            llm = llm,
+            registry = registry,
+            memoryFactsProvider = { memory.memoryFactsForPrompt() },
+        )
     }
 
     override fun currentScreenJson(): String? =

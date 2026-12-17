@@ -19,6 +19,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import ru.vox.assistant.ui.chat.ChatScreen
 import ru.vox.assistant.ui.models.ModelsScreen
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.setup.SetupScreen
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class VoxDest(val route: String, val labelRes: Int) {
+    Chat("chat", R.string.nav_chat),
     Setup("setup", R.string.nav_setup),
     Llm("llm", R.string.nav_llm),
     Models("models", R.string.nav_models),
@@ -59,7 +61,7 @@ private fun VoxRoot(startInTest: Boolean) {
                         selected = current == dest.route,
                         onClick = {
                             navController.navigate(dest.route) {
-                                popUpTo(VoxDest.Setup.route) { saveState = true }
+                                popUpTo(VoxDest.Chat.route) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true
                             }
@@ -76,9 +78,10 @@ private fun VoxRoot(startInTest: Boolean) {
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = if (startInTest) VoxDest.Test.route else VoxDest.Setup.route,
+            startDestination = if (startInTest) VoxDest.Test.route else VoxDest.Chat.route,
             modifier = Modifier.padding(padding),
         ) {
+            composable(VoxDest.Chat.route) { ChatScreen() }
             composable(VoxDest.Setup.route) { SetupScreen() }
             composable(VoxDest.Llm.route) { LlmSettingsScreen() }
             composable(VoxDest.Models.route) { ModelsScreen() }
