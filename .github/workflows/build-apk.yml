@@ -3,14 +3,8 @@ name: Build APK
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
-    inputs:
-      release:
-        description: "Publish a GitHub Release with the APK"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -18,8 +12,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout
@@ -72,24 +64,3 @@ jobs:
         with:
           name: vox-release-apk
           path: app/build/outputs/apk/release/*.apk
-
-      - name: Prepare release assets
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release) }}
-        run: |
-          mkdir -p release-assets
-          cp app/build/outputs/apk/debug/*.apk release-assets/ || true
-          if ls app/build/outputs/apk/release/*.apk >/dev/null 2>&1; then
-            cp app/build/outputs/apk/release/*.apk release-assets/
-          fi
-          ls -la release-assets
-
-      - name: Publish GitHub Release
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release) }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('manual-{0}', github.run_number) }}"
-          name: "${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Manual build #{0}', github.run_number) }}"
-          generate_release_notes: true
-          files: release-assets/*
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

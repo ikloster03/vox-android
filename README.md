@@ -25,11 +25,30 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 Нужны JDK 17 и Android SDK 35 (путь в `local.properties` → `sdk.dir=...`).
 
-## APK из GitHub Actions / Releases
+## GitHub Actions
 
-1. Откройте вкладку **Actions** → workflow **Build APK**.
-2. Скачайте артефакт `vox-debug-apk` с нужного прогона (каждый `push` / PR / ручной запуск).
-3. Для релиза: создайте тег `v*` (например `v0.1.0`) или запустите **workflow_dispatch** с `release=true` — APK попадёт в **GitHub Release**.
+| Workflow | Когда | Что делает |
+|----------|--------|------------|
+| **CI Checks** (`.github/workflows/ci.yml`) | `push` на `main`, PR, ручной запуск | Валидация Gradle Wrapper, unit-тесты, Android Lint (+ отчёты) |
+| **Build APK** (`.github/workflows/build-apk.yml`) | `push` на `main`, PR, ручной запуск | `testDebugUnitTest` + `assembleDebug` (и release APK при наличии signing secrets), артефакты |
+| **Release APK** (`.github/workflows/release.yml`) | тег `v*` или ручной запуск | Тесты, APK, changelog, GitHub Release с SHA-256 |
+
+### Скачать debug APK из CI
+
+1. **Actions** → **Build APK** → нужный прогон → артефакт `vox-debug-apk`.
+
+### Опубликовать релиз
+
+Через тег:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Или вручную: **Actions** → **Release APK** → **Run workflow** (укажите тег, например `v0.1.0`, при необходимости отметьте pre-release).
+
+История изменений ведётся в [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog).
 
 ## Установка рядом с TalkBack
 
