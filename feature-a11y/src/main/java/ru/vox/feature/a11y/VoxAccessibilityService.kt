@@ -1,0 +1,155 @@
+package ru.vox.feature.a11y
+
+import android.accessibilityservice.AccessibilityService
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+
+/**
+ * TalkBack-safe accessibility service.
+ * Uses a 300ms debounce and semantic actions (CLICK / SET_TEXT / SCROLL)
+ * instead of coordinate taps so it never fights TalkBack focus/gestures.
+ */
+class VoxAccessibilityService : AccessibilityService() {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val distiller = ScreenDistiller()
+    private var debounceRunnable: Runnable? = null
+
+    @Volatile
+    var lastDistilledJson: String = "[]"
+        private set
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        TalkBackBridge.announce(this, "Сервис доступности Vox подключён")
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            -> scheduleDistill()
+        }
+    }
+
+    override fun onInterrupt() {
+        debounceRunnable?.let { mainHandler.removeCallbacks(it) }
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    private fun scheduleDistill() {
+        debounceRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            val root = rootInActiveWindow
+            lastDistilledJson = distiller.distill(root)
+            root?.recycle()
+        }
+        debounceRunnable = runnable
+        mainHandler.postDelayed(runnable, DEBOUNCE_MS)
+    }
+
+    fun performSemanticClick(nodeId: Int): Boolean {
+        val node = findNodeByDistilledId(nodeId) ?: return false
+        return try {
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } finally {
+            node.recycle()
+        }
+    }
+
+    fun performSetText(nodeId: Int, text: String): Boolean {
+        val node = findNodeByDistilledId(nodeId) ?: return false
+        return try {
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } finally {
+            node.recycle()
+        }
+    }
+
+    fun performScrollForward(nodeId: Int): Boolean {
+        val node = findNodeByDistilledId(nodeId) ?: return false
+        return try {
+            node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        } finally {
+            node.recycle()
+        }
+    }
+
+    fun currentScreenJson(): String {
+        val root = rootInActiveWindow
+        return try {
+            distiller.distill(root).also { lastDistilledJson = it }
+        } finally {
+            root?.recycle()
+        }
+    }
+
+    private fun findNodeByDistilledId(nodeId: Int): AccessibilityNodeInfo? {
+        val root = rootInActiveWindow ?: return null
+        val snapshots = distiller.distillNodes(root)
+        val target = snapshots.firstOrNull { it.id == nodeId }
+        if (target == null) {
+            root.recycle()
+            return null
+        }
+        val match = findMatching(root, target)
+        if (match == null) {
+            root.recycle()
+            return null
+        }
+        // Caller recycles the matched node; recycle root only if it is not the match.
+        if (match !== root) {
+            root.recycle()
+        }
+        return match
+    }
+
+    private fun findMatching(
+        node: AccessibilityNodeInfo,
+        target: ScreenDistiller.DistilledNode,
+    ): AccessibilityNodeInfo? {
+        val snap = ScreenDistiller.NodeSnapshot.from(node)
+        val cls = snap.className?.substringAfterLast('.')
+        val viewId = snap.viewIdResourceName?.substringAfterLast('/')
+        val matches =
+            snap.text == target.text &&
+                snap.contentDescription == target.desc &&
+                cls == target.cls &&
+                viewId == target.viewId &&
+                snap.isClickable == target.clickable &&
+                snap.isEditable == target.editable
+
+        if (matches) return node
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findMatching(child, target)
+            if (found != null) {
+                if (found !== child) child.recycle()
+                return found
+            }
+            child.recycle()
+        }
+        return null
+    }
+
+    companion object {
+        const val DEBOUNCE_MS = 300L
+
+        @Volatile
+        var instance: VoxAccessibilityService? = null
+            private set
+    }
+}

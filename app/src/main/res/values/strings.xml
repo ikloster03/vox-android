@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vox</string>
+    <string name="nav_setup">Настройка</string>
+    <string name="nav_llm">LLM</string>
+    <string name="nav_test">Тест</string>
+    <string name="setup_title">Статус настройки</string>
+    <string name="setup_assistant">Цифровой ассистент по умолчанию</string>
+    <string name="setup_a11y">Служба спецвозможностей</string>
+    <string name="setup_mic">Разрешение микрофона</string>
+    <string name="setup_hyperos">Автозапуск / батарея (HyperOS / MIUI)</string>
+    <string name="setup_open_settings">Открыть настройки</string>
+    <string name="setup_hint_talkback">Работайте вместе с TalkBack: включите службу Vox, не отключая TalkBack.</string>
+    <string name="llm_title">Провайдер LLM</string>
+    <string name="llm_provider">Активный провайдер</string>
+    <string name="llm_base_url">Base URL</string>
+    <string name="llm_model">Модель</string>
+    <string name="llm_api_key">API-ключ</string>
+    <string name="llm_extra_headers">Доп. заголовки (Header: Value на строку)</string>
+    <string name="llm_offline_fallback">Офлайн-fallback на локальную модель</string>
+    <string name="llm_save">Сохранить</string>
+    <string name="llm_saved">Настройки сохранены</string>
+    <string name="test_title">Тест команды</string>
+    <string name="test_input_hint">Текст команды</string>
+    <string name="test_run_text">Выполнить текст</string>
+    <string name="test_run_voice">Голосовая команда</string>
+    <string name="test_output">Результат / tool calls</string>
+    <string name="status_ok">Готово</string>
+    <string name="status_missing">Требуется настройка</string>
+    <string name="provider_local">Локальная модель</string>
+    <string name="provider_deepseek">DeepSeek</string>
+    <string name="provider_custom">Custom OpenAI-compatible</string>
+</resources>

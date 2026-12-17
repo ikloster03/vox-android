@@ -1,0 +1,217 @@
+name: Release APK
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.0"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_TAG="$INPUT_TAG"
+          else
+            RAW_TAG="$REF_NAME"
+          fi
+          RAW_TAG="${RAW_TAG#refs/tags/}"
+          RAW_TAG="$(echo "$RAW_TAG" | tr -d '[:space:]')"
+          if [ -z "$RAW_TAG" ]; then
+            echo "Release tag is empty" >&2
+            exit 1
+          fi
+          case "$RAW_TAG" in
+            v*) RELEASE_TAG="$RAW_TAG" ;;
+            *) RELEASE_TAG="v${RAW_TAG}" ;;
+          esac
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Using release tag: $RELEASE_TAG"
+
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            if ! git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+              echo "Tag ${RELEASE_TAG} does not exist yet; softprops/action-gh-release will create it on HEAD."
+            fi
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests and debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+
+      - name: Assemble release (if signing secrets present)
+        id: release
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${SIGNING_KEYSTORE_BASE64:-}" ] && [ -n "${SIGNING_KEYSTORE_PASSWORD:-}" ] && [ -n "${SIGNING_KEY_ALIAS:-}" ] && [ -n "${SIGNING_KEY_PASSWORD:-}" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > keystore.jks
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/keystore.jks" \
+              -Pandroid.injected.signing.store.password="$SIGNING_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$SIGNING_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$SIGNING_KEY_PASSWORD" \
+              --stacktrace
+            echo "has_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Signing secrets not configured; skipping release APK"
+            echo "has_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/*.apk "release-assets/vox-${RELEASE_TAG}-debug.apk"
+          if [ "${{ steps.release.outputs.has_release }}" = "true" ] && ls app/build/outputs/apk/release/*.apk >/dev/null 2>&1; then
+            cp app/build/outputs/apk/release/*.apk "release-assets/vox-${RELEASE_TAG}-release.apk"
+          fi
+          (
+            cd release-assets
+            sha256sum *.apk | tee SHA256SUMS.txt
+          )
+          ls -la release-assets
+
+      - name: Generate release notes
+        env:
+          RELEASE_TAG: ${{ env.RELEASE_TAG }}
+        run: |
+          set -euo pipefail
+          PREV_TAG=""
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            PREV_TAG="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
+          else
+            PREV_TAG="$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)"
+            if [ "$PREV_TAG" = "$RELEASE_TAG" ]; then
+              PREV_TAG="$(git describe --tags --abbrev=0 "${PREV_TAG}^" 2>/dev/null || true)"
+            fi
+          fi
+          if [ -n "$PREV_TAG" ] && [[ "$PREV_TAG" != v* ]]; then
+            PREV_TAG="$(git tag -l 'v*' --sort=-v:refname | awk -v cur="$RELEASE_TAG" '$0 != cur {print; exit}')"
+          fi
+
+          export PREV_TAG
+          export VERSION_NO_V="${RELEASE_TAG#v}"
+
+          {
+            echo "## Vox ${RELEASE_TAG}"
+            echo
+
+            if [ -f CHANGELOG.md ]; then
+              SECTION="$(
+                RELEASE_TAG="$RELEASE_TAG" VERSION_NO_V="$VERSION_NO_V" python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          tag = os.environ["RELEASE_TAG"]
+          bare = os.environ["VERSION_NO_V"]
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          patterns = [
+              rf"^##\s*\[{re.escape(tag)}\].*$",
+              rf"^##\s*\[{re.escape(bare)}\].*$",
+              rf"^##\s*{re.escape(tag)}\b.*$",
+              rf"^##\s*{re.escape(bare)}\b.*$",
+          ]
+          lines = text.splitlines()
+          start = None
+          for i, line in enumerate(lines):
+              if any(re.match(pat, line) for pat in patterns):
+                  start = i
+                  break
+          if start is None:
+              raise SystemExit(0)
+          end = len(lines)
+          for j in range(start + 1, len(lines)):
+              if re.match(r"^##\s+", lines[j]):
+                  end = j
+                  break
+          print("\n".join(lines[start:end]).rstrip())
+          PY
+              )" || true
+              if [ -n "${SECTION:-}" ]; then
+                echo "$SECTION"
+                echo
+              fi
+            fi
+
+            echo "### Commits"
+            echo
+            if [ -n "$PREV_TAG" ]; then
+              git log --no-merges --pretty=format:"- %s (%h)" "${PREV_TAG}..HEAD"
+              echo
+              echo
+              echo "**Full Changelog:** https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${RELEASE_TAG}"
+            else
+              git log --no-merges --pretty=format:"- %s (%h)" HEAD
+              echo
+              echo
+              echo "_First release — no previous tag._"
+            fi
+            echo
+            echo "### SHA-256"
+            echo
+            echo '```'
+            cat release-assets/SHA256SUMS.txt
+            echo '```'
+          } > release-notes.md
+
+          echo "----- release-notes.md -----"
+          cat release-notes.md
+
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vox-release-${{ steps.meta.outputs.tag }}
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "${{ steps.meta.outputs.tag }}"
+          name: "Vox ${{ steps.meta.outputs.tag }}"
+          body_path: release-notes.md
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          files: release-assets/*
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
