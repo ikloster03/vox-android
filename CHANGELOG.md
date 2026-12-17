@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### Changed
+- CI: удалён workflow **Build APK**; проверка `assembleDebug` перенесена в **CI Checks** без загрузки APK-артефактов. Публикация APK только через **Release APK** (GitHub Releases).
+
 ### Fixed
 - APK `versionName` / `versionCode` теперь берутся из Gradle/CI (`voxVersionName` / `voxVersionCode`) при релизе по тегу, а не остаются `0.1.0` / `1`.
 - `open_app` на Android 11+: `<queries>` для launcher-приложений + поиск по ярлыку/алиасам (в т.ч. «телеграмм» → Telegram).
