@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.util.Locale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.core.audio.SttListener
@@ -72,6 +73,7 @@ enum class AssistUiPhase {
 @Composable
 fun AssistantOverlayScreen(
     onDismiss: () -> Unit,
+    onBindStopMedia: ((() -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -90,6 +92,17 @@ fun AssistantOverlayScreen(
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     val stt = remember(host) { host?.createStt(context) }
     val orchestrator = remember(host) { host?.createOrchestrator(context) }
+    var agentJob by remember { mutableStateOf<Job?>(null) }
+    val stopMediaRef = remember { arrayOf<(() -> Unit)?>(null) }
+
+    fun stopMedia() {
+        runCatching { stt?.stopListening() }
+        runCatching { tts?.stop() }
+        agentJob?.cancel()
+        agentJob = null
+        busy = false
+    }
+    stopMediaRef[0] = { stopMedia() }
 
     DisposableEffect(Unit) {
         var engine: TextToSpeech? = null
@@ -99,11 +112,15 @@ fun AssistantOverlayScreen(
             }
         }
         tts = engine
+        onBindStopMedia?.invoke { stopMediaRef[0]?.invoke() }
         onDispose {
+            runCatching { stt?.stopListening() }
+            runCatching { engine?.stop() }
+            agentJob?.cancel()
             stt?.destroy()
-            engine?.stop()
             engine?.shutdown()
             tts = null
+            onBindStopMedia?.invoke { }
         }
     }
 
@@ -134,7 +151,9 @@ fun AssistantOverlayScreen(
         if (runtime == null || agent == null) {
             phase = AssistUiPhase.Response
             responseText = "Среда ассистента не инициализирована."
-            statusLine = responseText
+            statusLine = OverlaySessionController.responseStatusHeader(
+                context.getString(R.string.status_ok),
+            )
             speak(responseText)
             return
         }
@@ -150,7 +169,9 @@ fun AssistantOverlayScreen(
             busy = false
             phase = AssistUiPhase.Response
             responseText = "Ошибка: ${it.message}"
-            statusLine = responseText
+            statusLine = OverlaySessionController.responseStatusHeader(
+                context.getString(R.string.status_ok),
+            )
             speak(responseText)
             return
         }
@@ -158,14 +179,18 @@ fun AssistantOverlayScreen(
         if (result.awaitingConfirmation) {
             phase = AssistUiPhase.Confirmation
             confirmationSummary = result.confirmationSummary ?: result.assistantText
-            statusLine = confirmationSummary.orEmpty()
-            speak(statusLine)
+            statusLine = OverlaySessionController.confirmationStatusHeader(
+                context.getString(R.string.assist_confirm_title),
+            )
+            speak(confirmationSummary.orEmpty())
         } else {
             phase = AssistUiPhase.Response
             responseText = result.error
                 ?: result.assistantText
                 ?: result.toolOutputs.joinToString("\n").ifBlank { "Готово." }
-            statusLine = responseText
+            statusLine = OverlaySessionController.responseStatusHeader(
+                context.getString(R.string.status_ok),
+            )
             speak(responseText)
         }
     }
@@ -175,7 +200,9 @@ fun AssistantOverlayScreen(
         if (engine == null) {
             phase = AssistUiPhase.Response
             responseText = "Распознавание речи недоступно."
-            statusLine = responseText
+            statusLine = OverlaySessionController.responseStatusHeader(
+                context.getString(R.string.status_ok),
+            )
             return
         }
         if (!hasMicPermission()) {
@@ -183,9 +210,17 @@ fun AssistantOverlayScreen(
             statusLine = context.getString(R.string.assist_mic_permission_title)
             return
         }
-        phase = AssistUiPhase.Listening
-        partial = ""
-        statusLine = context.getString(R.string.assist_listening)
+        stopMedia()
+        val listening = OverlaySessionController.resetToListening(
+            context.getString(R.string.assist_listening),
+        )
+        phase = listening.phase
+        partial = listening.partial
+        userPhrase = listening.userPhrase
+        responseText = listening.responseText
+        confirmationSummary = listening.confirmationSummary
+        statusLine = listening.statusLine
+        busy = listening.busy
         scope.launch {
             engine.startListening(object : SttListener {
                 override fun onPartialResult(text: String) {
@@ -195,13 +230,15 @@ fun AssistantOverlayScreen(
 
                 override fun onFinalResult(text: String) {
                     partial = text
-                    scope.launch { runAgent(text.trim()) }
+                    agentJob = scope.launch { runAgent(text.trim()) }
                 }
 
                 override fun onError(message: String) {
                     phase = AssistUiPhase.Response
                     responseText = message
-                    statusLine = message
+                    statusLine = OverlaySessionController.responseStatusHeader(
+                        context.getString(R.string.status_ok),
+                    )
                     busy = false
                 }
             })
@@ -250,7 +287,7 @@ fun AssistantOverlayScreen(
                         AssistUiPhase.Executing -> stringResource(R.string.assist_executing)
                         AssistUiPhase.NeedMicPermission -> stringResource(R.string.assist_mic_permission_title)
                         AssistUiPhase.Confirmation -> stringResource(R.string.assist_confirm_title)
-                        AssistUiPhase.Response -> stringResource(R.string.assist_response)
+                        AssistUiPhase.Response -> stringResource(R.string.status_ok)
                     }
                 },
                 style = MaterialTheme.typography.titleLarge,
@@ -324,7 +361,7 @@ fun AssistantOverlayScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                scope.launch { runAgent("да") }
+                                agentJob = scope.launch { runAgent("да") }
                             },
                             enabled = !busy,
                             modifier = Modifier.semantics { contentDescription = "Подтвердить действие" },
@@ -333,7 +370,7 @@ fun AssistantOverlayScreen(
                         }
                         OutlinedButton(
                             onClick = {
-                                scope.launch { runAgent("отмена") }
+                                agentJob = scope.launch { runAgent("отмена") }
                             },
                             enabled = !busy,
                             modifier = Modifier.semantics { contentDescription = "Отменить действие" },
@@ -346,7 +383,7 @@ fun AssistantOverlayScreen(
                 AssistUiPhase.Response -> {
                     Text(
                         text = stringResource(R.string.assist_response),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MicPulse,
                         modifier = Modifier.semantics { heading() },
                     )
@@ -362,7 +399,7 @@ fun AssistantOverlayScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                tts?.stop()
+                                stopMedia()
                                 startListening()
                             },
                             modifier = Modifier.semantics { contentDescription = "Слушать снова" },
@@ -405,8 +442,8 @@ fun AssistantOverlayScreen(
                     onClick = {
                         val text = typedCommand.trim()
                         if (text.isEmpty() || busy) return@Button
-                        stt?.stopListening()
-                        scope.launch { runAgent(text) }
+                        stopMedia()
+                        agentJob = scope.launch { runAgent(text) }
                     },
                     enabled = !busy && typedCommand.isNotBlank(),
                     modifier = Modifier

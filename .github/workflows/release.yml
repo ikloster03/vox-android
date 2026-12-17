@@ -117,46 +117,66 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Unit tests and debug APK
+      - name: Unit tests
         run: |
           set -euo pipefail
-          ./gradlew testDebugUnitTest assembleDebug \
+          ./gradlew testDebugUnitTest \
             -PvoxVersionName="$TAG_VERSION" \
             -PvoxVersionCode="$VERSION_CODE" \
             --stacktrace
 
-      - name: Assemble release (if signing secrets present)
+      - name: Assemble signed release or debug fallback
         id: release
         env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
-          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          VOX_KEYSTORE_BASE64: ${{ secrets.VOX_KEYSTORE_BASE64 }}
+          VOX_KEYSTORE_PASSWORD: ${{ secrets.VOX_KEYSTORE_PASSWORD }}
+          VOX_KEY_ALIAS: ${{ secrets.VOX_KEY_ALIAS }}
+          VOX_KEY_PASSWORD: ${{ secrets.VOX_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -n "${SIGNING_KEYSTORE_BASE64:-}" ] && [ -n "${SIGNING_KEYSTORE_PASSWORD:-}" ] && [ -n "${SIGNING_KEY_ALIAS:-}" ] && [ -n "${SIGNING_KEY_PASSWORD:-}" ]; then
-            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > keystore.jks
-            ./gradlew assembleRelease \
+          KEYSTORE_FILE="$RUNNER_TEMP/vox-release.jks"
+          echo "keystore_file=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+
+          if [ -n "${VOX_KEYSTORE_BASE64:-}" ] && [ -n "${VOX_KEYSTORE_PASSWORD:-}" ] && [ -n "${VOX_KEY_ALIAS:-}" ] && [ -n "${VOX_KEY_PASSWORD:-}" ]; then
+            echo "$VOX_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            ./gradlew assembleRelease --no-daemon \
               -PvoxVersionName="$TAG_VERSION" \
               -PvoxVersionCode="$VERSION_CODE" \
-              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/keystore.jks" \
-              -Pandroid.injected.signing.store.password="$SIGNING_KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$SIGNING_KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$SIGNING_KEY_PASSWORD" \
+              -PvoxKeystorePath="$KEYSTORE_FILE" \
+              -PvoxKeystorePassword="$VOX_KEYSTORE_PASSWORD" \
+              -PvoxKeyAlias="$VOX_KEY_ALIAS" \
+              -PvoxKeyPassword="$VOX_KEY_PASSWORD" \
               --stacktrace
             echo "has_release=true" >> "$GITHUB_OUTPUT"
+            echo "signing_mode=release" >> "$GITHUB_OUTPUT"
           else
-            echo "Signing secrets not configured; skipping release APK"
+            echo "::warning::VOX_KEYSTORE_* secrets not configured; falling back to assembleDebug (signature changes each runner). Add VOX_KEYSTORE_BASE64, VOX_KEYSTORE_PASSWORD, VOX_KEY_ALIAS, VOX_KEY_PASSWORD for persistent release signing."
+            ./gradlew assembleDebug --no-daemon \
+              -PvoxVersionName="$TAG_VERSION" \
+              -PvoxVersionCode="$VERSION_CODE" \
+              --stacktrace
             echo "has_release=false" >> "$GITHUB_OUTPUT"
+            echo "signing_mode=debug" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cleanup release keystore
+        if: always()
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${{ steps.release.outputs.keystore_file }}"
+          if [ -n "${KEYSTORE_FILE:-}" ] && [ -f "$KEYSTORE_FILE" ]; then
+            rm -f "$KEYSTORE_FILE"
+            echo "Removed temporary keystore"
           fi
 
       - name: Prepare release assets
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/*.apk "release-assets/vox-${RELEASE_TAG}-debug.apk"
           if [ "${{ steps.release.outputs.has_release }}" = "true" ] && ls app/build/outputs/apk/release/*.apk >/dev/null 2>&1; then
-            cp app/build/outputs/apk/release/*.apk "release-assets/vox-${RELEASE_TAG}-release.apk"
+            cp app/build/outputs/apk/release/*.apk "release-assets/vox-v${TAG_VERSION}.apk"
+          else
+            cp app/build/outputs/apk/debug/*.apk "release-assets/vox-v${TAG_VERSION}-debug.apk"
           fi
           (
             cd release-assets
@@ -168,6 +188,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ env.RELEASE_TAG }}
           PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
+          SIGNING_MODE: ${{ steps.release.outputs.signing_mode }}
         run: |
           set -euo pipefail
           export VERSION_NO_V="${RELEASE_TAG#v}"
@@ -175,6 +196,11 @@ jobs:
           {
             echo "## Vox ${RELEASE_TAG}"
             echo
+
+            if [ "${SIGNING_MODE:-}" != "release" ]; then
+              echo "> **Signing note:** release keystore secrets (`VOX_KEYSTORE_*`) were not configured for this run, so the published APK is a **debug-signed** build. Installs may require uninstalling the previous APK when the runner keystore changes. Add the four secrets documented in README for persistent signing."
+              echo
+            fi
 
             if [ -f CHANGELOG.md ]; then
               SECTION="$(

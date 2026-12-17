@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -63,8 +64,17 @@ class VoxVoiceInteractionSession(
             context.packageName,
             AssistFallbackActivity.OVERLAY_ACTIVITY_CLASS,
         ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
             putExtra(AssistFallbackActivity.EXTRA_FROM_ASSIST, true)
+            // Unique id so singleTask overlay always receives onNewIntent + remounts.
+            putExtra(
+                AssistFallbackActivity.EXTRA_INVOCATION_ID,
+                SystemClock.elapsedRealtimeNanos(),
+            )
         }
         val launched = runCatching {
             startAssistantActivity(intent)

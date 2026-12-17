@@ -9,8 +9,12 @@
 
 ### Changed
 - CI: удалён workflow **Build APK**; проверка `assembleDebug` перенесена в **CI Checks** без загрузки APK-артефактов. Публикация APK только через **Release APK** (GitHub Releases).
+- Release APK: постоянная подпись через `signingConfigs.release` и Secrets `VOX_KEYSTORE_*` (fallback на debug, если секретов нет).
 
 ### Fixed
+- Повторный long-press Digital Assistant сбрасывает overlay (`onNewIntent` + `EXTRA_INVOCATION_ID`) и заново запускает прослушивание; STT/TTS останавливаются при dismiss / `onStop` / `onDestroy`.
+- В overlay статус «Готово» и блок «Ответ» больше не дублируют один и тот же текст.
+- `open_app` сообщает человекочитаемый ярлык («Открыто: Контакты»), а не только package name.
 - APK `versionName` / `versionCode` теперь берутся из Gradle/CI (`voxVersionName` / `voxVersionCode`) при релизе по тегу, а не остаются `0.1.0` / `1`.
 - `open_app` на Android 11+: `<queries>` для launcher-приложений + поиск по ярлыку/алиасам (в т.ч. «телеграмм» → Telegram).
 - STT `ERROR_CLIENT (5)` когда Vox — цифровой ассистент по умолчанию: SpeechRecognizer биндится к внешнему `RecognitionService`, не к stub `VoxRecognitionService`.

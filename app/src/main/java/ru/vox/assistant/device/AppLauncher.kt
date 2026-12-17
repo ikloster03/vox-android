@@ -23,46 +23,67 @@ object AppLauncher {
         val trimmed = query.trim().trim('"')
         if (trimmed.isBlank()) {
             VoxDebugLog.w(TAG, "open_app empty query")
-            return LaunchResult(false, "Пустое имя приложения")
+            return LaunchResult(false, OpenAppMessages.emptyQuery())
         }
 
         val pm = context.packageManager
         // Fast path: exact package
         pm.getLaunchIntentForPackage(trimmed)?.let { intent ->
-            return launch(context, intent, trimmed, "exact-package")
+            val label = applicationLabel(pm, trimmed)
+            val display = OpenAppMessages.displayName(label, trimmed)
+            return launch(context, intent, trimmed, display, "exact-package")
         }
 
         val apps = listLauncherApps(pm)
         val matched = AppNameMatcher.resolve(trimmed, apps)
         if (matched == null) {
             VoxDebugLog.w(TAG, "open_app query='$trimmed' — not found among ${apps.size} launcher apps")
-            return LaunchResult(false, "Приложение не найдено: $trimmed")
+            return LaunchResult(false, OpenAppMessages.notFound(trimmed))
         }
 
         val intent = pm.getLaunchIntentForPackage(matched.packageName)
         if (intent == null) {
             VoxDebugLog.w(TAG, "open_app matched ${matched.packageName} but no launch intent")
-            return LaunchResult(false, "Приложение не найдено: $trimmed")
+            return LaunchResult(false, OpenAppMessages.notFound(trimmed))
         }
-        return launch(context, intent, matched.packageName, "matched label='${matched.label}'")
+        val display = OpenAppMessages.displayName(matched.label, matched.packageName)
+        return launch(
+            context,
+            intent,
+            matched.packageName,
+            display,
+            "matched label='${matched.label}'",
+        )
     }
 
     private fun launch(
         context: Context,
         intent: Intent,
         packageName: String,
+        displayName: String,
         how: String,
     ): LaunchResult {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.startActivity(intent)
-            VoxDebugLog.i(TAG, "open_app → $packageName ($how)")
-            LaunchResult(true, "Открыто: $packageName", packageName)
+            VoxDebugLog.i(TAG, "open_app → $packageName ($how) display='$displayName'")
+            LaunchResult(true, OpenAppMessages.opened(displayName), packageName)
         } catch (t: Throwable) {
             VoxDebugLog.e(TAG, "open_app failed for $packageName: ${t.message}")
-            LaunchResult(false, "Не удалось открыть: $packageName")
+            LaunchResult(false, OpenAppMessages.failed(displayName))
         }
     }
+
+    private fun applicationLabel(pm: PackageManager, packageName: String): String? =
+        runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(packageName, PackageManager.ApplicationInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getApplicationInfo(packageName, 0)
+            }
+            pm.getApplicationLabel(info)?.toString()
+        }.getOrNull()
 
     fun listLauncherApps(pm: PackageManager): List<AppNameMatcher.LauncherApp> {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

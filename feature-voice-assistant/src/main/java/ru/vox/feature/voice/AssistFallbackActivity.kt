@@ -3,6 +3,7 @@ package ru.vox.feature.voice
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -14,6 +15,9 @@ import ru.vox.core.audio.AudioFocusController
  *
  * Hosts a translucent theme and immediately delegates to the dedicated
  * assistant overlay activity in :app so the main settings UI is not shown.
+ *
+ * [launchMode] is `singleTask`; [onNewIntent] re-launches the overlay with a
+ * fresh invocation id when the system delivers assist again.
  */
 class AssistFallbackActivity : Activity() {
 
@@ -23,19 +27,41 @@ class AssistFallbackActivity : Activity() {
         super.onCreate(savedInstanceState)
         audioFocusController = AudioFocusController(this).also { it.requestExclusive() }
         performHapticClick()
+        launchOverlay(intent)
+    }
 
-        val launch = Intent().setClassName(packageName, OVERLAY_ACTIVITY_CLASS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(EXTRA_FROM_ASSIST, true)
-            action = intent?.action
-        }
-        runCatching { startActivity(launch) }
-        finish()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        performHapticClick()
+        audioFocusController?.requestExclusive()
+        launchOverlay(intent)
+    }
+
+    override fun onStop() {
+        audioFocusController?.abandon()
+        super.onStop()
     }
 
     override fun onDestroy() {
         audioFocusController?.abandon()
+        audioFocusController = null
         super.onDestroy()
+    }
+
+    private fun launchOverlay(source: Intent?) {
+        val launch = Intent().setClassName(packageName, OVERLAY_ACTIVITY_CLASS).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+            putExtra(EXTRA_FROM_ASSIST, true)
+            putExtra(EXTRA_INVOCATION_ID, SystemClock.elapsedRealtimeNanos())
+            action = source?.action
+        }
+        runCatching { startActivity(launch) }
+        finish()
     }
 
     private fun performHapticClick() {
@@ -49,7 +75,12 @@ class AssistFallbackActivity : Activity() {
     }
 
     companion object {
-        const val EXTRA_FROM_ASSIST = "ru.vox.feature.voice.FROM_ASSIST"
+        /** Must match [ru.vox.assistant.ui.assistant.AssistantOverlayActivity.EXTRA_FROM_ASSIST]. */
+        const val EXTRA_FROM_ASSIST = "ru.vox.assistant.FROM_ASSIST"
+
+        /** Must match [ru.vox.assistant.ui.assistant.AssistantOverlayActivity.EXTRA_INVOCATION_ID]. */
+        const val EXTRA_INVOCATION_ID = "ru.vox.assistant.INVOCATION_ID"
+
         const val OVERLAY_ACTIVITY_CLASS =
             "ru.vox.assistant.ui.assistant.AssistantOverlayActivity"
     }

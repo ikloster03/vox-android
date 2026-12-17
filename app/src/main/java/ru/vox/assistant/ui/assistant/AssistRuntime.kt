@@ -34,7 +34,16 @@ object AssistRuntime {
 
     fun overlayIntent(context: Context): Intent =
         Intent().setClassName(context.packageName, OVERLAY_ACTIVITY_CLASS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+            putExtra(AssistantOverlayActivity.EXTRA_FROM_ASSIST, true)
+            putExtra(
+                AssistantOverlayActivity.EXTRA_INVOCATION_ID,
+                android.os.SystemClock.elapsedRealtimeNanos(),
+            )
         }
 }
 
