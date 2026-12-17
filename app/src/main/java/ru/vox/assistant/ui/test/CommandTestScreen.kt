@@ -172,6 +172,23 @@ fun CommandTestScreen() {
 
         Button(
             onClick = {
+                val intent = android.content.Intent(
+                    context,
+                    ru.vox.assistant.ui.assistant.AssistantOverlayActivity::class.java,
+                ).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Открыть экран ассистента для проверки" },
+        ) {
+            Text(stringResource(R.string.test_open_assistant_overlay))
+        }
+
+        Button(
+            onClick = {
                 if (busy) return@Button
                 busy = true
                 output = "Слушаю…"

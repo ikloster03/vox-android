@@ -27,5 +27,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.assistant.AssistantOverlayActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.Vox.AssistantOverlay"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

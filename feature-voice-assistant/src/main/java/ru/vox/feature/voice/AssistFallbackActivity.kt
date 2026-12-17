@@ -9,8 +9,11 @@ import android.os.VibratorManager
 import ru.vox.core.audio.AudioFocusController
 
 /**
- * Fallback entry for [Intent.ACTION_ASSIST] when the full
- * VoiceInteractionService path is unavailable.
+ * Fallback entry for [Intent.ACTION_ASSIST] / [Intent.ACTION_VOICE_COMMAND]
+ * when the full VoiceInteractionService path is unavailable.
+ *
+ * Hosts a translucent theme and immediately delegates to the dedicated
+ * assistant overlay activity in :app so the main settings UI is not shown.
  */
 class AssistFallbackActivity : Activity() {
 
@@ -21,14 +24,12 @@ class AssistFallbackActivity : Activity() {
         audioFocusController = AudioFocusController(this).also { it.requestExclusive() }
         performHapticClick()
 
-        // Forward into the main app test/command surface when present.
-        val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+        val launch = Intent().setClassName(packageName, OVERLAY_ACTIVITY_CLASS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(EXTRA_FROM_ASSIST, true)
+            action = intent?.action
         }
-        if (launch != null) {
-            startActivity(launch)
-        }
+        runCatching { startActivity(launch) }
         finish()
     }
 
@@ -49,5 +50,7 @@ class AssistFallbackActivity : Activity() {
 
     companion object {
         const val EXTRA_FROM_ASSIST = "ru.vox.feature.voice.FROM_ASSIST"
+        const val OVERLAY_ACTIVITY_CLASS =
+            "ru.vox.assistant.ui.assistant.AssistantOverlayActivity"
     }
 }
