@@ -1,5 +1,7 @@
 package ru.vox.core.llm
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -58,9 +60,11 @@ data class ChatMessage(
     val name: String? = null,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class ToolCall(
     val id: String,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val type: String = "function",
     val function: ToolFunctionCall,
 )
@@ -71,11 +75,23 @@ data class ToolFunctionCall(
     val arguments: String,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class ToolDefinition(
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS)
     val type: String = "function",
     val function: ToolFunctionSpec,
 )
+
+/** Result of a lightweight LLM endpoint / model connectivity probe. */
+sealed class LlmConnectionCheckResult {
+    data class Success(val latencyMs: Long) : LlmConnectionCheckResult()
+
+    data class Failure(
+        val message: String,
+        val httpStatus: Int? = null,
+    ) : LlmConnectionCheckResult()
+}
 
 @Serializable
 data class ToolFunctionSpec(
@@ -112,6 +128,7 @@ internal data class ChatCompletionRequest(
     val tools: List<ToolDefinition>? = null,
     @SerialName("tool_choice") val toolChoice: JsonElement? = null,
     val temperature: Double? = null,
+    @SerialName("max_tokens") val maxTokens: Int? = null,
 )
 
 @Serializable

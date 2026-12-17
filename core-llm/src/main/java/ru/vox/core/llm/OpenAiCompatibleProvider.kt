@@ -24,11 +24,7 @@ class OpenAiCompatibleProvider(
 
     override val id: String = providerId
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = false
-        explicitNulls = false
-    }
+    private val json = requestJson()
 
     private val normalized = LlmConfig.normalize(config)
 
@@ -40,6 +36,35 @@ class OpenAiCompatibleProvider(
                 tools = request.tools.takeIf { it.isNotEmpty() },
                 toolChoice = request.toolChoice?.let { JsonPrimitive(it) },
                 temperature = normalized.temperature,
+            )
+            val payload = json.encodeToString(body)
+            executeChatCompletions(payload)
+        } catch (ioe: IOException) {
+            LlmResult.Failure(
+                message = ioe.message ?: "Network error",
+                cause = ioe,
+                isNetworkError = true,
+            )
+        } catch (t: Throwable) {
+            LlmResult.Failure(
+                message = t.message ?: "LLM request failed",
+                cause = t,
+                isNetworkError = false,
+            )
+        }
+    }
+
+    /**
+     * Lightweight probe: POST `/chat/completions` with `max_tokens = 1` and a single
+     * `"ping"` user message (no tools). Verifies Base URL, API key, and model name.
+     */
+    suspend fun testConnection(): LlmConnectionCheckResult = withContext(Dispatchers.IO) {
+        val startedAt = System.nanoTime()
+        try {
+            val body = ChatCompletionRequest(
+                model = normalized.model,
+                messages = listOf(ChatMessage(role = "user", content = "ping")),
+                maxTokens = 1,
             )
             val payload = json.encodeToString(body)
             val builder = Request.Builder()
@@ -57,41 +82,71 @@ class OpenAiCompatibleProvider(
 
             httpClient.newCall(builder.build()).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
+                val latencyMs = (System.nanoTime() - startedAt) / 1_000_000L
                 if (!response.isSuccessful) {
-                    return@withContext LlmResult.Failure(
-                        message = "HTTP ${response.code}: ${raw.take(500)}",
-                        isNetworkError = response.code in 500..599 || response.code == 408 || response.code == 429,
+                    return@withContext LlmConnectionCheckResult.Failure(
+                        message = humanizeHttpError(response.code, raw),
+                        httpStatus = response.code,
                     )
                 }
-                val parsed = json.decodeFromString<ChatCompletionResponse>(raw)
-                val choice = parsed.choices.firstOrNull()
-                    ?: return@withContext LlmResult.Failure("Empty choices in response")
-                val merged = ToolCallParser.mergeNativeAndFallback(choice.message)
-                LlmResult.Success(
-                    LlmResponse(
-                        message = merged,
-                        finishReason = choice.finishReason,
-                        rawContent = choice.message.content,
-                    ),
-                )
+                LlmConnectionCheckResult.Success(latencyMs = latencyMs)
             }
         } catch (ioe: IOException) {
-            LlmResult.Failure(
-                message = ioe.message ?: "Network error",
-                cause = ioe,
-                isNetworkError = true,
+            LlmConnectionCheckResult.Failure(
+                message = "Сетевая ошибка: ${ioe.message ?: "таймаут или нет соединения"}",
             )
         } catch (t: Throwable) {
-            LlmResult.Failure(
-                message = t.message ?: "LLM request failed",
-                cause = t,
-                isNetworkError = false,
+            LlmConnectionCheckResult.Failure(
+                message = t.message ?: "Проверка соединения не удалась",
+            )
+        }
+    }
+
+    private fun executeChatCompletions(payload: String): LlmResult {
+        val builder = Request.Builder()
+            .url("${normalized.baseUrl}/chat/completions")
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+
+        if (normalized.apiKey.isNotEmpty()) {
+            builder.header("Authorization", "Bearer ${normalized.apiKey}")
+        }
+        normalized.extraHeaders.forEach { (key, value) ->
+            builder.header(key, value)
+        }
+
+        return httpClient.newCall(builder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                return LlmResult.Failure(
+                    message = "HTTP ${response.code}: ${raw.take(500)}",
+                    isNetworkError = response.code in 500..599 || response.code == 408 || response.code == 429,
+                )
+            }
+            val parsed = json.decodeFromString<ChatCompletionResponse>(raw)
+            val choice = parsed.choices.firstOrNull()
+                ?: return LlmResult.Failure("Empty choices in response")
+            val merged = ToolCallParser.mergeNativeAndFallback(choice.message)
+            LlmResult.Success(
+                LlmResponse(
+                    message = merged,
+                    finishReason = choice.finishReason,
+                    rawContent = choice.message.content,
+                ),
             )
         }
     }
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        /** Shared request encoder: defaults (e.g. tools[].type) must be present; nulls omitted. */
+        internal fun requestJson(): Json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            explicitNulls = false
+        }
 
         fun defaultClient(timeoutMs: Long): OkHttpClient =
             OkHttpClient.Builder()
@@ -111,5 +166,24 @@ class OpenAiCompatibleProvider(
                 ),
                 providerId = "deepseek",
             )
+
+        internal fun humanizeHttpError(code: Int, raw: String): String {
+            val snippet = raw.replace('\n', ' ').trim().take(200)
+            val hint = when (code) {
+                401, 403 -> "неверный API-ключ или нет доступа"
+                404 -> "неверный Base URL или модель не найдена"
+                422 -> "неверные параметры запроса (модель или тело)"
+                in 500..599 -> "ошибка сервера провайдера"
+                else -> null
+            }
+            return buildString {
+                append("HTTP $code")
+                if (hint != null) append(": $hint")
+                if (snippet.isNotEmpty()) {
+                    if (hint != null) append(" / ") else append(": ")
+                    append(snippet)
+                }
+            }
+        }
     }
 }

@@ -3,17 +3,23 @@ package ru.vox.assistant.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -21,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
@@ -31,11 +38,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.SecureSettingsStore
 import ru.vox.core.llm.LlmConfig
+import ru.vox.core.llm.LlmConnectionCheckResult
 import ru.vox.core.llm.LlmProviderKind
+import ru.vox.core.llm.OpenAiCompatibleProvider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,6 +53,7 @@ fun LlmSettingsScreen() {
     val context = LocalContext.current
     val store = remember { (context.applicationContext as VoxApp).settingsStore }
     val initial = remember { store.loadConfig() }
+    val scope = rememberCoroutineScope()
 
     var kind by remember { mutableStateOf(initial.kind) }
     var baseUrl by remember { mutableStateOf(initial.baseUrl) }
@@ -52,6 +63,18 @@ fun LlmSettingsScreen() {
     var offlineFallback by remember { mutableStateOf(initial.offlineFallbackEnabled) }
     var expanded by remember { mutableStateOf(false) }
     var savedMessage by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var checkStatus by remember { mutableStateOf<String?>(null) }
+    var checkOk by remember { mutableStateOf<Boolean?>(null) }
+
+    fun currentConfig(): LlmConfig = LlmConfig(
+        kind = kind,
+        baseUrl = baseUrl,
+        model = model,
+        apiKey = apiKey,
+        extraHeaders = SecureSettingsStore.parseHeaders(headersText),
+        offlineFallbackEnabled = offlineFallback,
+    )
 
     Column(
         modifier = Modifier
@@ -139,7 +162,7 @@ fun LlmSettingsScreen() {
             minLines = 3,
         )
 
-        androidx.compose.foundation.layout.Row(
+        Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth(),
@@ -167,15 +190,7 @@ fun LlmSettingsScreen() {
 
         Button(
             onClick = {
-                val config = LlmConfig(
-                    kind = kind,
-                    baseUrl = baseUrl,
-                    model = model,
-                    apiKey = apiKey,
-                    extraHeaders = SecureSettingsStore.parseHeaders(headersText),
-                    offlineFallbackEnabled = offlineFallback,
-                )
-                store.saveConfig(config)
+                store.saveConfig(currentConfig())
                 savedMessage = context.getString(R.string.llm_saved)
             },
             modifier = Modifier
@@ -187,6 +202,83 @@ fun LlmSettingsScreen() {
 
         savedMessage?.let {
             Text(it, color = MaterialTheme.colorScheme.primary)
+        }
+
+        OutlinedButton(
+            onClick = {
+                if (checking) return@OutlinedButton
+                checking = true
+                checkStatus = null
+                checkOk = null
+                val configSnapshot = currentConfig()
+                scope.launch {
+                    val result = OpenAiCompatibleProvider(config = configSnapshot).testConnection()
+                    checking = false
+                    when (result) {
+                        is LlmConnectionCheckResult.Success -> {
+                            checkOk = true
+                            checkStatus = context.getString(
+                                R.string.llm_check_success,
+                                result.latencyMs,
+                            )
+                        }
+                        is LlmConnectionCheckResult.Failure -> {
+                            checkOk = false
+                            checkStatus = context.getString(
+                                R.string.llm_check_failure,
+                                result.message,
+                            )
+                        }
+                    }
+                }
+            },
+            enabled = !checking,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Проверить соединение с LLM" },
+        ) {
+            if (checking) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Text(stringResource(R.string.llm_check_in_progress))
+                }
+            } else {
+                Text(stringResource(R.string.llm_check_connection))
+            }
+        }
+
+        checkStatus?.let { status ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = "Результат проверки соединения: $status"
+                    },
+                colors = CardDefaults.cardColors(
+                    containerColor = if (checkOk == true) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                ),
+            ) {
+                Text(
+                    text = status,
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (checkOk == true) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                )
+            }
         }
     }
 }
