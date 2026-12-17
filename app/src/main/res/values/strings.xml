@@ -7,6 +7,8 @@
     <string name="setup_title">Статус настройки</string>
     <string name="setup_assistant">Цифровой ассистент по умолчанию</string>
     <string name="setup_a11y">Служба спецвозможностей</string>
+    <string name="setup_a11y_restricted_hint">На Android 13+ / HyperOS для вручную установленного APK сначала откройте «О приложении» → (⋮ или внизу) → «Разрешить настройки с ограниченным доступом», затем включите службу Vox в спецвозможностях.</string>
+    <string name="setup_open_app_details">Открыть «О приложении»</string>
     <string name="setup_mic">Разрешение микрофона</string>
     <string name="setup_hyperos">Автозапуск / батарея (HyperOS / MIUI)</string>
     <string name="setup_open_settings">Открыть настройки</string>
@@ -20,6 +22,10 @@
     <string name="llm_offline_fallback">Офлайн-fallback на локальную модель</string>
     <string name="llm_save">Сохранить</string>
     <string name="llm_saved">Настройки сохранены</string>
+    <string name="llm_check_connection">Проверить соединение</string>
+    <string name="llm_check_in_progress">Проверка…</string>
+    <string name="llm_check_success">Соединение успешно (%1$d мс)</string>
+    <string name="llm_check_failure">Ошибка: %1$s</string>
     <string name="test_title">Тест команды</string>
     <string name="test_input_hint">Текст команды</string>
     <string name="test_run_text">Выполнить текст</string>

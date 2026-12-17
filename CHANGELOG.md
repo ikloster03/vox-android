@@ -7,7 +7,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- HTTP 422 `tools[0]: missing field 'type'`: JSON-сериализатор теперь всегда эмитит `"type":"function"` для tools (`encodeDefaults = true` + `@EncodeDefault`).
+- Цифровой помощник не сбрасывается в «Нет» на Android 12–15 / HyperOS: добавлены обязательный `recognitionService` и `VoxRecognitionService`.
+
 ### Added
+- Кнопка «Проверить соединение» на экране LLM (ping `/chat/completions`, latency / HTTP-ошибки).
+- Подсказка Restricted Settings и кнопка «Открыть „О приложении“» в секции спецвозможностей на Setup.
 - Стартовый multi-module Kotlin + Jetpack Compose проект голосового ассистента доступности (minSdk 31, targetSdk 35, arm64-v8a).
 - Модули `:app`, `:core-llm`, `:core-agent`, `:core-audio-stt`, `:feature-voice-assistant`, `:feature-a11y`.
 - OpenAI-compatible LLM-клиент (DeepSeek / custom), локальный stub и `FallbackLlmRouter`.

@@ -108,6 +108,22 @@ fun SetupScreen() {
                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             },
         )
+        Text(
+            text = stringResource(R.string.setup_a11y_restricted_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics {
+                contentDescription = "Подсказка про ограниченные настройки спецвозможностей на Android 13 и HyperOS"
+            },
+        )
+        TextButton(
+            onClick = { openAppDetails(context) },
+            modifier = Modifier.semantics {
+                contentDescription = "Открыть экран «О приложении» для разрешения настроек с ограниченным доступом"
+            },
+        ) {
+            Text(stringResource(R.string.setup_open_app_details))
+        }
         StatusRow(
             title = stringResource(R.string.setup_mic),
             ok = micGranted,
