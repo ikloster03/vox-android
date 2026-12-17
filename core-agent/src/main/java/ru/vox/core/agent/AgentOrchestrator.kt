@@ -1,5 +1,6 @@
 package ru.vox.core.agent
 
+import java.time.ZonedDateTime
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
@@ -8,13 +9,17 @@ import ru.vox.core.llm.LlmResult
 import ru.vox.core.llm.ToolCall
 
 /**
- * Minimal agent loop: LLM → tool calls → confirmation → execution.
+ * ReAct agent loop: LLM → tool calls → tool results → LLM … → natural language answer.
+ * Never surfaces raw tool JSON (e.g. read_screen) as the user-facing response.
  */
 class AgentOrchestrator(
     private val llm: LlmProvider,
     private val registry: ToolRegistry = BuiltinTools.defaultRegistry(),
     private val confirmationGuard: ConfirmationGuard = ConfirmationGuard(),
-    private val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    private val systemPromptBase: String = DEFAULT_SYSTEM_PROMPT,
+    private val memoryFactsProvider: () -> List<String> = { emptyList() },
+    private val clock: () -> ZonedDateTime = { CurrentTimeFormatter.now() },
+    private val maxReactSteps: Int = DEFAULT_MAX_REACT_STEPS,
 ) {
     data class TurnResult(
         val assistantText: String?,
@@ -22,6 +27,7 @@ class AgentOrchestrator(
         val awaitingConfirmation: Boolean = false,
         val confirmationSummary: String? = null,
         val error: String? = null,
+        val toolSummary: String? = null,
     )
 
     suspend fun handleUserText(
@@ -47,52 +53,91 @@ class AgentOrchestrator(
                             is ToolResult.NeedsConfirmation -> result.summary
                         },
                         toolOutputs = listOf(result.toLog()),
+                        toolSummary = "${action.toolName}: ${result.toLog()}",
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> TurnResult(
                     assistantText = "Отменено.",
                 )
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> TurnResult(
-                    assistantText = "Скажите «да» для подтверждения или «отмена».",
+                    assistantText = "Скажите «подтверждаю» для подтверждения или «отмена».",
                     awaitingConfirmation = true,
                     confirmationSummary = pending.summary,
                 )
             }
         }
 
-        if (history.none { it.role == "system" }) {
-            history.add(0, ChatMessage(role = "system", content = systemPrompt))
-        }
+        ensureSystemPrompt(history)
         history.add(ChatMessage(role = "user", content = userText))
         VoxDebugLog.i(TAG, "handleUserText len=${userText.length} llm=${llm.id}")
 
-        val llmResult = llm.complete(
-            LlmRequest(
-                messages = history.toList(),
-                tools = BuiltinTools.toLlmDefinitions(registry),
-            ),
-        )
+        return runReactLoop(screenJson, history)
+    }
 
-        return when (llmResult) {
-            is LlmResult.Failure -> {
-                VoxDebugLog.e(TAG, "llm failure: ${llmResult.message}")
-                TurnResult(
-                    assistantText = null,
-                    error = llmResult.message,
-                )
-            }
-            is LlmResult.Success -> {
-                val message = llmResult.response.message
-                history.add(message)
-                val toolCalls = message.toolCalls.orEmpty()
-                if (toolCalls.isEmpty()) {
-                    TurnResult(assistantText = message.content)
-                } else {
-                    VoxDebugLog.i(TAG, "toolCalls=${toolCalls.map { it.function.name }}")
-                    executeToolCalls(toolCalls, screenJson, history)
+    private suspend fun runReactLoop(
+        screenJson: String?,
+        history: MutableList<ChatMessage>,
+    ): TurnResult {
+        val allOutputs = mutableListOf<String>()
+        var steps = 0
+
+        while (steps < maxReactSteps) {
+            steps += 1
+            refreshSystemPrompt(history)
+
+            val llmResult = llm.complete(
+                LlmRequest(
+                    messages = history.toList(),
+                    tools = BuiltinTools.toLlmDefinitions(registry),
+                ),
+            )
+
+            when (llmResult) {
+                is LlmResult.Failure -> {
+                    VoxDebugLog.e(TAG, "llm failure: ${llmResult.message}")
+                    return TurnResult(
+                        assistantText = null,
+                        toolOutputs = allOutputs,
+                        error = llmResult.message,
+                        toolSummary = summarizeTools(allOutputs),
+                    )
+                }
+                is LlmResult.Success -> {
+                    val message = llmResult.response.message
+                    history.add(message)
+                    val toolCalls = message.toolCalls.orEmpty()
+                    if (toolCalls.isEmpty()) {
+                        val text = message.content?.takeIf { it.isNotBlank() }
+                            ?: fallbackFromTools(allOutputs)
+                        return TurnResult(
+                            assistantText = text,
+                            toolOutputs = allOutputs,
+                            toolSummary = summarizeTools(allOutputs),
+                        )
+                    }
+
+                    VoxDebugLog.i(TAG, "react step=$steps toolCalls=${toolCalls.map { it.function.name }}")
+                    val step = executeToolCalls(toolCalls, screenJson, history)
+                    allOutputs += step.toolOutputs
+                    if (step.awaitingConfirmation) {
+                        return step.copy(
+                            toolOutputs = allOutputs,
+                            toolSummary = summarizeTools(allOutputs),
+                        )
+                    }
+                    // Continue loop so the LLM can turn tool results into a natural answer.
+                    // Do NOT return raw tool JSON to the user here.
                 }
             }
         }
+
+        VoxDebugLog.w(TAG, "react max steps reached ($maxReactSteps)")
+        return TurnResult(
+            assistantText = fallbackFromTools(allOutputs)
+                ?: "Достигнут лимит шагов. Попробуйте ещё раз.",
+            toolOutputs = allOutputs,
+            toolSummary = summarizeTools(allOutputs),
+        )
     }
 
     private suspend fun executeToolCalls(
@@ -101,12 +146,20 @@ class AgentOrchestrator(
         history: MutableList<ChatMessage>,
     ): TurnResult {
         val outputs = mutableListOf<String>()
-        var assistantText: String? = null
 
         for (call in toolCalls) {
             val tool = registry.get(call.function.name)
             if (tool == null) {
-                outputs += "Unknown tool: ${call.function.name}"
+                val msg = "Unknown tool: ${call.function.name}"
+                outputs += msg
+                history.add(
+                    ChatMessage(
+                        role = "tool",
+                        toolCallId = call.id,
+                        name = call.function.name,
+                        content = msg,
+                    ),
+                )
                 continue
             }
 
@@ -114,15 +167,23 @@ class AgentOrchestrator(
             when (confirmationGuard.beforeExecute(tool, call.function.arguments, summary)) {
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
                     return TurnResult(
-                        assistantText = "Подтвердите действие: $summary. Скажите «да» или «отмена».",
+                        assistantText = "Подтвердите действие: $summary. Скажите «подтверждаю» или «отмена».",
                         toolOutputs = outputs,
                         awaitingConfirmation = true,
                         confirmationSummary = summary,
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> {
-                    outputs += "Denied: $summary"
-                    continue
+                    val denied = "Denied: $summary"
+                    outputs += denied
+                    history.add(
+                        ChatMessage(
+                            role = "tool",
+                            toolCallId = call.id,
+                            name = tool.name,
+                            content = denied,
+                        ),
+                    )
                 }
                 ConfirmationGuard.Decision.ALLOW -> {
                     val result = tool.execute(
@@ -130,7 +191,7 @@ class AgentOrchestrator(
                         ToolContext(screenJson = screenJson),
                     )
                     val logged = result.toLog()
-                    VoxDebugLog.i(TAG, "tool ${tool.name} → $logged")
+                    VoxDebugLog.i(TAG, "tool ${tool.name} → ${logged.take(200)}")
                     outputs += logged
                     history.add(
                         ChatMessage(
@@ -140,19 +201,65 @@ class AgentOrchestrator(
                             content = logged,
                         ),
                     )
-                    assistantText = when (result) {
-                        is ToolResult.Ok -> result.output
-                        is ToolResult.Err -> result.message
-                        is ToolResult.NeedsConfirmation -> result.summary
-                    }
                 }
             }
         }
 
         return TurnResult(
-            assistantText = assistantText,
+            assistantText = null,
             toolOutputs = outputs,
         )
+    }
+
+    private fun ensureSystemPrompt(history: MutableList<ChatMessage>) {
+        val prompt = buildSystemPrompt()
+        val idx = history.indexOfFirst { it.role == "system" }
+        if (idx < 0) {
+            history.add(0, ChatMessage(role = "system", content = prompt))
+        } else {
+            history[idx] = ChatMessage(role = "system", content = prompt)
+        }
+    }
+
+    private fun refreshSystemPrompt(history: MutableList<ChatMessage>) {
+        ensureSystemPrompt(history)
+    }
+
+    fun buildSystemPrompt(now: ZonedDateTime = clock()): String {
+        val timeLine = CurrentTimeFormatter.formatForPrompt(now)
+        val facts = memoryFactsProvider()
+        val memoryBlock = if (facts.isEmpty()) {
+            "Сохранённых фактов о пользователе пока нет."
+        } else {
+            facts.joinToString("\n") { "- $it" }
+        }
+        return buildString {
+            append(systemPromptBase)
+            append("\n\n")
+            append(timeLine)
+            append("\n\nПамять о пользователе:\n")
+            append(memoryBlock)
+        }
+    }
+
+    private fun fallbackFromTools(outputs: List<String>): String? {
+        if (outputs.isEmpty()) return null
+        // Prefer short human-readable tool outputs; avoid dumping large JSON trees.
+        val readable = outputs.filterNot { looksLikeRawJsonDump(it) }
+        if (readable.isNotEmpty()) return readable.joinToString("\n")
+        return "Готово."
+    }
+
+    private fun looksLikeRawJsonDump(text: String): Boolean {
+        val trimmed = text.trim()
+        return (trimmed.startsWith("[") || trimmed.startsWith("{")) &&
+            trimmed.length > 120 &&
+            trimmed.contains("\"cls\"")
+    }
+
+    private fun summarizeTools(outputs: List<String>): String? {
+        if (outputs.isEmpty()) return null
+        return outputs.joinToString("; ") { it.take(80) }.take(240)
     }
 
     private fun ToolResult.toLog(): String = when (this) {
@@ -163,11 +270,17 @@ class AgentOrchestrator(
 
     companion object {
         private const val TAG = "Agent"
+        const val DEFAULT_MAX_REACT_STEPS = 4
 
         const val DEFAULT_SYSTEM_PROMPT =
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
-                "Работай вместе с TalkBack. Отвечай кратко по-русски. " +
+                "Работай вместе с TalkBack. Отвечай кратко по-русски естественным языком. " +
                 "Используй инструменты для действий на устройстве. " +
-                "Чувствительные действия (сообщения, звонки, платежи) требуют подтверждения."
+                "Звонки (call_contact) выполняй сразу без подтверждения. " +
+                "Подтверждение нужно ТОЛЬКО для genuinely destructive/financial действий: " +
+                "удаление данных, банковские/платёжные операции, отправка денег, отправка сообщений. " +
+                "Для вопросов о времени используй get_current_time или данные о текущем времени из этого промпта. " +
+                "Никогда не зачитывай сырой JSON экрана пользователю — перескажи смысл. " +
+                "Если пользователь просит запомнить факт — используй remember_fact."
     }
 }

@@ -36,6 +36,10 @@ object BuiltinTools {
     const val SEND_TELEGRAM_MESSAGE = "send_telegram_message"
     const val UI_ACTION = "ui_action"
     const val READ_SCREEN = "read_screen"
+    const val CALL_CONTACT = "call_contact"
+    const val GET_CURRENT_TIME = "get_current_time"
+    const val REMEMBER_FACT = "remember_fact"
+    const val FORGET_FACT = "forget_fact"
 
     fun defaultRegistry(
         openApp: suspend (String) -> ToolResult = { pkg ->
@@ -49,6 +53,18 @@ object BuiltinTools {
         },
         readScreen: suspend (ToolContext) -> ToolResult = { ctx ->
             ToolResult.Ok(ctx.screenJson ?: "[]")
+        },
+        callContact: suspend (String) -> ToolResult = { nameOrNumber ->
+            ToolResult.Ok("Звонок: $nameOrNumber")
+        },
+        getCurrentTime: suspend () -> ToolResult = {
+            ToolResult.Ok(CurrentTimeFormatter.formatForTool())
+        },
+        rememberFact: suspend (String) -> ToolResult = { text ->
+            ToolResult.Ok("Запомнил: $text")
+        },
+        forgetFact: suspend (String) -> ToolResult = { query ->
+            ToolResult.Ok("Забыл: $query")
         },
     ): ToolRegistry {
         val tools = listOf(
@@ -126,13 +142,100 @@ object BuiltinTools {
             ),
             AgentTool(
                 name = READ_SCREEN,
-                description = "Прочитать сжатое описание текущего экрана",
+                description = "Прочитать сжатое описание текущего экрана (приложение за оверлеем Vox)",
                 sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")
                     putJsonObject("properties") { }
                 },
                 execute = { _, ctx -> readScreen(ctx) },
+            ),
+            AgentTool(
+                name = CALL_CONTACT,
+                description = "Позвонить контакту по имени или номеру телефона сразу, без подтверждения",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("name_or_number") {
+                            put("type", "string")
+                            put("description", "Имя контакта (например «мама») или номер телефона")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("name_or_number")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val nameOrNumber = Args.string(args, "name_or_number")
+                        ?: Args.string(args, "name")
+                        ?: Args.string(args, "number")
+                        ?: return@AgentTool ToolResult.Err("Нужен name_or_number")
+                    callContact(nameOrNumber)
+                },
+            ),
+            AgentTool(
+                name = GET_CURRENT_TIME,
+                description = "Узнать текущие локальные дату и время",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { }
+                },
+                execute = { _, _ -> getCurrentTime() },
+            ),
+            AgentTool(
+                name = REMEMBER_FACT,
+                description = "Сохранить долгосрочный факт о пользователе (например «моя жена Надя»)",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("text") {
+                            put("type", "string")
+                            put("description", "Факт для запоминания")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("text")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val text = Args.string(args, "text") ?: return@AgentTool ToolResult.Err("Нужен text")
+                    rememberFact(text)
+                },
+            ),
+            AgentTool(
+                name = FORGET_FACT,
+                description = "Удалить сохранённый факт о пользователе по id или тексту",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("query") {
+                            put("type", "string")
+                            put("description", "Id или фрагмент текста факта")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("query")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val query = Args.string(args, "query")
+                        ?: Args.string(args, "text")
+                        ?: return@AgentTool ToolResult.Err("Нужен query")
+                    forgetFact(query)
+                },
             ),
         )
         return ToolRegistry(tools)

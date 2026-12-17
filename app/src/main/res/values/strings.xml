@@ -1,10 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Vox</string>
+    <string name="nav_chat">Чат</string>
     <string name="nav_setup">Настройка</string>
     <string name="nav_llm">LLM</string>
     <string name="nav_models">Модели</string>
     <string name="nav_test">Тест</string>
+    <string name="chat_title">Чат</string>
+    <string name="chat_empty">Пока нет сообщений. Напишите или скажите команду — история сохранится и здесь, и из цифрового ассистента.</string>
+    <string name="chat_input_hint">Сообщение</string>
+    <string name="chat_send">Отправить</string>
+    <string name="chat_voice">Голос</string>
+    <string name="chat_clear">Очистить чат</string>
+    <string name="chat_memory_title">Память</string>
+    <string name="chat_memory_show">Память</string>
+    <string name="chat_memory_hide">Скрыть память</string>
+    <string name="chat_memory_empty">Сохранённых фактов пока нет</string>
+    <string name="chat_memory_add_hint">Новый факт</string>
+    <string name="chat_memory_add">Добавить</string>
+    <string name="chat_memory_delete">Удалить</string>
+    <string name="setup_contacts">Контакты</string>
+    <string name="setup_phone">Телефон</string>
+    <string name="assist_confirm_listen">Слушаю подтверждение…</string>
+    <string name="assist_confirm_again">Скажите «подтверждаю» или «отмена»</string>
     <string name="setup_title">Статус настройки</string>
     <string name="setup_assistant">Цифровой ассистент по умолчанию</string>
     <string name="setup_a11y">Служба спецвозможностей</string>

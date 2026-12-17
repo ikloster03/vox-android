@@ -48,17 +48,27 @@ fun SetupScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var micGranted by remember { mutableStateOf(hasMicPermission(context)) }
+    var contactsGranted by remember { mutableStateOf(hasContactsPermission(context)) }
+    var phoneGranted by remember { mutableStateOf(hasCallPermission(context)) }
     var a11yEnabled by remember { mutableStateOf(isAccessibilityEnabled(context)) }
     var assistantHint by remember { mutableStateOf(readAssistantComponent(context)) }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> micGranted = granted }
+    val contactsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> contactsGranted = granted }
+    val phoneLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> phoneGranted = granted }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 micGranted = hasMicPermission(context)
+                contactsGranted = hasContactsPermission(context)
+                phoneGranted = hasCallPermission(context)
                 a11yEnabled = isAccessibilityEnabled(context)
                 assistantHint = readAssistantComponent(context)
             }
@@ -139,6 +149,40 @@ fun SetupScreen() {
             },
         )
         StatusRow(
+            title = stringResource(R.string.setup_contacts),
+            ok = contactsGranted,
+            detail = if (contactsGranted) {
+                stringResource(R.string.status_ok)
+            } else {
+                stringResource(R.string.status_missing)
+            },
+            actionLabel = if (contactsGranted) stringResource(R.string.setup_open_settings) else "Запросить",
+            onAction = {
+                if (contactsGranted) {
+                    openAppDetails(context)
+                } else {
+                    contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                }
+            },
+        )
+        StatusRow(
+            title = stringResource(R.string.setup_phone),
+            ok = phoneGranted,
+            detail = if (phoneGranted) {
+                stringResource(R.string.status_ok)
+            } else {
+                stringResource(R.string.status_missing)
+            },
+            actionLabel = if (phoneGranted) stringResource(R.string.setup_open_settings) else "Запросить",
+            onAction = {
+                if (phoneGranted) {
+                    openAppDetails(context)
+                } else {
+                    phoneLauncher.launch(Manifest.permission.CALL_PHONE)
+                }
+            },
+        )
+        StatusRow(
             title = stringResource(R.string.setup_hyperos),
             ok = false,
             detail = "Разрешите автозапуск и отключите ограничение батареи для Vox",
@@ -193,6 +237,14 @@ private fun StatusRow(
 
 private fun hasMicPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun hasContactsPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun hasCallPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
         PackageManager.PERMISSION_GRANTED
 
 private fun isAccessibilityEnabled(context: Context): Boolean {

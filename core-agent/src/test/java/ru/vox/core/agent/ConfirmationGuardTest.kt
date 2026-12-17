@@ -53,10 +53,35 @@ class ConfirmationGuardTest {
     }
 
     @Test
+    fun confirmsWithPodtverzhdayu() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, "{}", "send")
+        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.onUserUtterance("подтверждаю"))
+        assertTrue(guard.consumePending() != null)
+    }
+
+    @Test
     fun cancelsWithOtmena() {
         val guard = ConfirmationGuard()
         guard.beforeExecute(sensitiveTool, "{}", "send")
         assertEquals(ConfirmationGuard.Decision.DENY, guard.onUserUtterance("отмена"))
+        assertNull(guard.pending)
+    }
+
+    @Test
+    fun callContactToolIsSafe() {
+        val callTool = AgentTool(
+            name = BuiltinTools.CALL_CONTACT,
+            description = "call",
+            sensitivity = ToolSensitivity.SAFE,
+            parameters = buildJsonObject { },
+            execute = { _, _ -> ToolResult.Ok("ok") },
+        )
+        val guard = ConfirmationGuard()
+        assertEquals(
+            ConfirmationGuard.Decision.ALLOW,
+            guard.beforeExecute(callTool, """{"name_or_number":"мама"}""", "call"),
+        )
         assertNull(guard.pending)
     }
 
