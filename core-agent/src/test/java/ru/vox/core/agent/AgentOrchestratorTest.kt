@@ -2,11 +2,18 @@ package ru.vox.core.agent
 
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
@@ -256,6 +263,164 @@ class AgentOrchestratorTest {
         val result = AgentOrchestrator(llm, registry).handleUserText("сколько времени?")
         assertEquals("Сейчас около двух.", result.assistantText)
         assertTrue(result.toolOutputs.any { it.contains("Сейчас") || it.contains("Часовой") })
+    }
+
+    @Test
+    fun retriesCallContactWhenLlmHallucinatesWithoutTool() = runBlocking {
+        var called: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            callContact = { name ->
+                called = name
+                ToolResult.Ok("Звоню: $name")
+            },
+        )
+        val llm = ScriptedLlm(
+            // step 1: hallucinated text, tools=[]
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню маме.")),
+            ),
+            // corrective retry: real tool call
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "c1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.CALL_CONTACT,
+                                    arguments = """{"name_or_number":"мама"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню маме.")),
+            ),
+        )
+        val history = mutableListOf(
+            ChatMessage(role = "user", content = "Позвони маме"),
+            ChatMessage(
+                role = "assistant",
+                content = "Звоню маме.\n[tools_used: call_contact]",
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("Позвони маме", history = history)
+        assertEquals("мама", called)
+        assertEquals("Звоню маме.", result.assistantText)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
+        assertTrue(history.any { it.content == CallActionHeuristics.CALL_TOOL_REMINDER })
+    }
+
+    @Test
+    fun supportsMoreThanFourReactSteps() = runBlocking {
+        val clicks = AtomicInteger(0)
+        val registry = BuiltinTools.defaultRegistry(
+            openApp = { ToolResult.Ok("opened") },
+            readScreen = { ToolResult.Ok("""[{"id":1,"text":"x"}]""") },
+            uiAction = {
+                clicks.incrementAndGet()
+                ToolResult.Ok("click")
+            },
+        )
+        fun tool(name: String, id: String, args: String = "{}") = LlmResult.Success(
+            LlmResponse(
+                message = ChatMessage(
+                    role = "assistant",
+                    toolCalls = listOf(
+                        ToolCall(id = id, function = ToolFunctionCall(name = name, arguments = args)),
+                    ),
+                ),
+            ),
+        )
+        val llm = ScriptedLlm(
+            tool(BuiltinTools.OPEN_APP, "1", """{"package":"org.telegram.messenger"}"""),
+            tool(BuiltinTools.READ_SCREEN, "2"),
+            tool(BuiltinTools.UI_ACTION, "3", """{"action":"click","node":1}"""),
+            tool(BuiltinTools.READ_SCREEN, "4"),
+            tool(BuiltinTools.UI_ACTION, "5", """{"action":"click","node":2}"""),
+            tool(BuiltinTools.READ_SCREEN, "6"),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Звонок в Telegram начат.")),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("позвони маме через telegram")
+        assertEquals("Звонок в Telegram начат.", result.assistantText)
+        assertEquals(2, clicks.get())
+        assertTrue(result.toolsUsed.size >= 5)
+        assertEquals(AgentOrchestrator.DEFAULT_MAX_REACT_STEPS, 10)
+    }
+
+    @Test
+    fun propagatesCancellationExceptionInsteadOfSwallowing() = runBlocking {
+        val llm = object : LlmProvider {
+            override val id: String = "cancel"
+            override suspend fun complete(request: LlmRequest): LlmResult {
+                throw CancellationException("StandaloneCoroutine was cancelled")
+            }
+        }
+        try {
+            AgentOrchestrator(llm).handleUserText("тест")
+            fail("expected CancellationException")
+        } catch (e: CancellationException) {
+            assertTrue(e.message!!.contains("cancelled"))
+        }
+    }
+
+    @Test
+    fun reactLoopSurvivesCancellationOfExternalUiScope() = runBlocking {
+        var called: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            callContact = { name ->
+                called = name
+                ToolResult.Ok("Звоню: $name")
+            },
+        )
+        val llm = object : LlmProvider {
+            override val id: String = "slow"
+            private var index = 0
+            override suspend fun complete(request: LlmRequest): LlmResult {
+                index += 1
+                if (index == 1) {
+                    delay(80)
+                    return LlmResult.Success(
+                        LlmResponse(
+                            message = ChatMessage(
+                                role = "assistant",
+                                toolCalls = listOf(
+                                    ToolCall(
+                                        id = "1",
+                                        function = ToolFunctionCall(
+                                            name = BuiltinTools.CALL_CONTACT,
+                                            arguments = """{"name_or_number":"мама"}""",
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                }
+                return LlmResult.Success(
+                    LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню маме.")),
+                )
+            }
+        }
+        val orchestrator = AgentOrchestrator(llm, registry)
+        supervisorScope {
+            // Application-style job: not a child of the UI job we cancel.
+            val agentJob = async {
+                orchestrator.handleUserText("позвони маме")
+            }
+            val uiJob = async {
+                delay(20)
+            }
+            uiJob.cancelAndJoin()
+            val result = agentJob.await()
+            assertEquals("мама", called)
+            assertEquals("Звоню маме.", result.assistantText)
+        }
     }
 
     private class ScriptedLlm(

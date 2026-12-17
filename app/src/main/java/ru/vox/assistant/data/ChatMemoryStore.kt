@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import ru.vox.core.agent.CallActionHeuristics
 import ru.vox.core.llm.ChatMessage
 
 /**
@@ -50,6 +51,7 @@ class ChatMemoryStore(
         role: String,
         text: String,
         toolSummary: String? = null,
+        toolsUsed: List<String> = emptyList(),
         timestamp: Long = System.currentTimeMillis(),
     ): ChatTurn {
         val turn = ChatTurn(
@@ -57,6 +59,7 @@ class ChatMemoryStore(
             role = role,
             text = text,
             toolSummary = toolSummary,
+            toolsUsed = toolsUsed,
             timestamp = timestamp,
         )
         lock.withLock {
@@ -116,12 +119,16 @@ class ChatMemoryStore(
         }
     }
 
-    /** Last [limit] turns as LLM [ChatMessage]s (user/assistant only). */
+    /** Last [limit] turns as LLM [ChatMessage]s (user/assistant only), with tool annotations. */
     fun recentMessagesForLlm(limit: Int = DEFAULT_CONTEXT_WINDOW): List<ChatMessage> {
         val turns = lock.withLock { _messages.value.takeLast(limit) }
         return turns.mapNotNull { turn ->
             when (turn.role) {
-                ROLE_USER, ROLE_ASSISTANT -> ChatMessage(role = turn.role, content = turn.text)
+                ROLE_USER -> ChatMessage(role = turn.role, content = turn.text)
+                ROLE_ASSISTANT -> ChatMessage(
+                    role = turn.role,
+                    content = annotateAssistantForLlm(turn),
+                )
                 else -> null
             }
         }
@@ -167,6 +174,21 @@ class ChatMemoryStore(
         const val DEFAULT_CONTEXT_WINDOW = 20
         const val ROLE_USER = "user"
         const val ROLE_ASSISTANT = "assistant"
+
+        /**
+         * Annotate assistant turns so the LLM does not treat past action narrations
+         * as templates to copy without calling tools again.
+         */
+        fun annotateAssistantForLlm(turn: ChatTurn): String {
+            val base = turn.text
+            return when {
+                turn.toolsUsed.isNotEmpty() ->
+                    "$base\n[tools_used: ${turn.toolsUsed.joinToString(", ")}]"
+                CallActionHeuristics.looksLikeActionNarration(base) ->
+                    "$base\n[past_action_completed — при повторе команды вызови инструмент заново]"
+                else -> base
+            }
+        }
     }
 }
 
@@ -176,6 +198,7 @@ data class ChatTurn(
     val role: String,
     val text: String,
     val toolSummary: String? = null,
+    val toolsUsed: List<String> = emptyList(),
     val timestamp: Long,
 )
 

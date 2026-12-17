@@ -93,6 +93,8 @@ class AssistantOverlayActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // open_app / dialer push this activity to background. Only stop STT if it is
+        // actively listening — never cancel the application-scoped ReAct job or TTS.
         VoxDebugLog.i(TAG, "onStop")
         stopActiveMedia()
         super.onStop()

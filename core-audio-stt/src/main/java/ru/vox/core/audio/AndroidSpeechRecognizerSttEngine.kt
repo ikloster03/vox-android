@@ -43,9 +43,15 @@ class AndroidSpeechRecognizerSttEngine(
     private var activeListener: SttListener? = null
     private var resolvedComponent: String? = null
     private var lastDestroyAtElapsed: Long = 0L
+    @Volatile
+    private var listening: Boolean = false
+
+    override val isListening: Boolean
+        get() = listening
 
     override suspend fun startListening(listener: SttListener) {
         activeListener = listener
+        listening = true
         audioFocusController.requestExclusive()
 
         val sinceDestroy = SystemClock.elapsedRealtime() - lastDestroyAtElapsed
@@ -62,6 +68,7 @@ class AndroidSpeechRecognizerSttEngine(
                 destroyRecognizer(recordDestroyTime = false)
                 val speechRecognizer = createExternalRecognizer()
                 if (speechRecognizer == null) {
+                    listening = false
                     audioFocusController.abandon()
                     val msg = "Распознавание речи недоступно на этом устройстве (нет внешнего RecognitionService)"
                     VoxDebugLog.e(TAG, msg)
@@ -115,6 +122,7 @@ class AndroidSpeechRecognizerSttEngine(
                             return
                         }
 
+                        listening = false
                         audioFocusController.abandon()
                         listener.onError(message)
                         listener.onListeningStopped()
@@ -122,6 +130,7 @@ class AndroidSpeechRecognizerSttEngine(
                     }
 
                     override fun onResults(results: Bundle?) {
+                        listening = false
                         audioFocusController.abandon()
                         val text = results
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -189,8 +198,14 @@ class AndroidSpeechRecognizerSttEngine(
     }
 
     override fun stopListening() {
+        if (!listening && recognizer == null) {
+            VoxDebugLog.d(TAG, "stopListening skipped (not listening)")
+            return
+        }
         mainHandler.post {
-            recognizer?.stopListening()
+            if (!listening && recognizer == null) return@post
+            listening = false
+            runCatching { recognizer?.stopListening() }
             audioFocusController.abandon()
             activeListener?.onListeningStopped()
             VoxDebugLog.d(TAG, "stopListening")
@@ -199,6 +214,7 @@ class AndroidSpeechRecognizerSttEngine(
 
     override fun destroy() {
         mainHandler.post {
+            listening = false
             destroyRecognizer(recordDestroyTime = true)
             audioFocusController.abandon()
             activeListener = null
