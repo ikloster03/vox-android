@@ -1,6 +1,7 @@
 package ru.vox.feature.voice
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.Bundle
@@ -14,6 +15,8 @@ import ru.vox.core.audio.AudioFocusController
 /**
  * Voice interaction session shown on assistant invocation.
  * Uses FLAG_NOT_TOUCH_MODAL | FLAG_NOT_FOCUSABLE so TalkBack gestures keep working.
+ * Delegates the visible UI to the dedicated assistant overlay activity, then hides
+ * itself to avoid a double-overlay conflict.
  */
 class VoxVoiceInteractionSession(
     context: Context,
@@ -35,7 +38,7 @@ class VoxVoiceInteractionSession(
         audioFocusController.requestExclusive()
         performHapticClick()
         playStartCue()
-        // UI hosting / STT kickoff is wired from :app via AssistBridge when present.
+        launchAssistantOverlay()
     }
 
     override fun onHide() {
@@ -48,6 +51,25 @@ class VoxVoiceInteractionSession(
         runCatching { toneGenerator?.release() }
         toneGenerator = null
         super.onDestroy()
+    }
+
+    private fun launchAssistantOverlay() {
+        val intent = Intent().setClassName(
+            context.packageName,
+            AssistFallbackActivity.OVERLAY_ACTIVITY_CLASS,
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(AssistFallbackActivity.EXTRA_FROM_ASSIST, true)
+        }
+        val launched = runCatching {
+            startAssistantActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!launched) {
+            runCatching { context.startActivity(intent) }
+        }
+        // Avoid stacking the system voice session UI on top of the Compose overlay.
+        hide()
     }
 
     private fun performHapticClick() {

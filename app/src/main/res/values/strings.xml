@@ -3,6 +3,7 @@
     <string name="app_name">Vox</string>
     <string name="nav_setup">Настройка</string>
     <string name="nav_llm">LLM</string>
+    <string name="nav_models">Модели</string>
     <string name="nav_test">Тест</string>
     <string name="setup_title">Статус настройки</string>
     <string name="setup_assistant">Цифровой ассистент по умолчанию</string>
@@ -36,4 +37,44 @@
     <string name="provider_local">Локальная модель</string>
     <string name="provider_deepseek">DeepSeek</string>
     <string name="provider_custom">Custom OpenAI-compatible</string>
+
+    <string name="models_title">Модели</string>
+    <string name="models_note">Файлы сохраняются локально для on-device движков (sherpa-onnx / llama.cpp). Пока нативные бинарники инференса не встроены в APK, активны облачный LLM и системный Android SpeechRecognizer как рабочий fallback.</string>
+    <string name="models_wifi_only">Скачивать только по Wi-Fi</string>
+    <string name="models_wifi_blocked">Сейчас мобильный интернет. Включите Wi-Fi или отключите «Скачивать только по Wi-Fi».</string>
+    <string name="models_storage_summary">Свободно: %1$s · Модели Vox: %2$s</string>
+    <string name="models_group_stt">Распознавание речи (STT)</string>
+    <string name="models_group_llm">Локальные LLM</string>
+    <string name="models_size_label">Размер: %1$s</string>
+    <string name="models_size_builtin">встроена</string>
+    <string name="models_status_not_downloaded">Не загружена</string>
+    <string name="models_status_downloading">Загрузка %1$d%%</string>
+    <string name="models_status_downloaded">Загружена</string>
+    <string name="models_status_error">Ошибка</string>
+    <string name="models_action_download">Скачать</string>
+    <string name="models_action_cancel">Отмена</string>
+    <string name="models_action_delete">Удалить</string>
+    <string name="models_action_select">Выбрать</string>
+    <string name="models_action_selected">Выбрана</string>
+    <string name="models_custom_url_show">Свой URL</string>
+    <string name="models_custom_url_hide">Скрыть URL</string>
+    <string name="models_custom_url_label">URL для загрузки</string>
+
+    <string name="test_open_assistant_overlay">Открыть экран ассистента</string>
+
+    <string name="assist_listening">Слушаю…</string>
+    <string name="assist_thinking">Думаю…</string>
+    <string name="assist_executing">Выполняю…</string>
+    <string name="assist_response">Ответ</string>
+    <string name="assist_confirm_title">Подтверждение</string>
+    <string name="assist_confirm">Подтвердить</string>
+    <string name="assist_cancel">Отмена</string>
+    <string name="assist_listen_again">Слушать снова</string>
+    <string name="assist_close">Закрыть</string>
+    <string name="assist_type_toggle">Ввести текстом</string>
+    <string name="assist_type_hint">Текстовая команда</string>
+    <string name="assist_send_text">Отправить</string>
+    <string name="assist_mic_permission_title">Нужен доступ к микрофону</string>
+    <string name="assist_mic_permission_body">Чтобы ассистент слушал голосовые команды, разрешите запись аудио. Можно также ввести команду текстом.</string>
+    <string name="assist_mic_permission_button">Разрешить микрофон</string>
 </resources>

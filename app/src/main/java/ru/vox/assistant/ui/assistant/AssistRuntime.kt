@@ -1,0 +1,107 @@
+package ru.vox.assistant.ui.assistant
+
+import android.content.Context
+import android.content.Intent
+import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.LlmFactory
+import ru.vox.core.agent.AgentOrchestrator
+import ru.vox.core.agent.BuiltinTools
+import ru.vox.core.agent.ToolResult
+import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
+import ru.vox.core.audio.SttEngine
+import ru.vox.core.llm.LlmProvider
+import ru.vox.feature.a11y.TelegramAdapter
+import ru.vox.feature.a11y.VoxAccessibilityService
+
+/**
+ * Runtime bridge so the assistant overlay (and voice-interaction entry points)
+ * can build STT / LLM / agent without hard-wiring UI to every module graph edge.
+ */
+object AssistRuntime {
+    @Volatile
+    var host: Host? = null
+
+    interface Host {
+        fun createStt(context: Context): SttEngine
+        fun createLlm(context: Context): LlmProvider
+        fun createOrchestrator(context: Context): AgentOrchestrator
+        fun currentScreenJson(): String?
+    }
+
+    const val OVERLAY_ACTIVITY_CLASS = "ru.vox.assistant.ui.assistant.AssistantOverlayActivity"
+
+    fun overlayIntent(context: Context): Intent =
+        Intent().setClassName(context.packageName, OVERLAY_ACTIVITY_CLASS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+}
+
+class DefaultAssistRuntimeHost(
+    private val app: VoxApp,
+) : AssistRuntime.Host {
+
+    override fun createStt(context: Context): SttEngine =
+        AndroidSpeechRecognizerSttEngine(context.applicationContext)
+
+    override fun createLlm(context: Context): LlmProvider {
+        val config = app.settingsStore.loadConfig()
+        return LlmFactory.create(context.applicationContext, config)
+    }
+
+    override fun createOrchestrator(context: Context): AgentOrchestrator {
+        val appContext = context.applicationContext
+        val llm = createLlm(appContext)
+        val telegram = TelegramAdapter(appContext)
+        val registry = BuiltinTools.defaultRegistry(
+            openApp = { pkg ->
+                val launch = appContext.packageManager.getLaunchIntentForPackage(pkg)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    appContext.startActivity(launch)
+                    ToolResult.Ok("Открыто: $pkg")
+                } else {
+                    ToolResult.Err("Приложение не найдено: $pkg")
+                }
+            },
+            sendTelegram = { chat, text ->
+                val result = telegram.sendMessage(chat, text)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            uiAction = { args ->
+                val service = VoxAccessibilityService.instance
+                    ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
+                val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
+                val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
+                val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
+                when (action) {
+                    "click" -> {
+                        val id = node ?: return@defaultRegistry ToolResult.Err("node required")
+                        if (service.performSemanticClick(id)) ToolResult.Ok("click $id")
+                        else ToolResult.Err("click failed")
+                    }
+                    "set_text" -> {
+                        val id = node ?: return@defaultRegistry ToolResult.Err("node required")
+                        if (service.performSetText(id, text.orEmpty())) ToolResult.Ok("set_text $id")
+                        else ToolResult.Err("set_text failed")
+                    }
+                    "scroll" -> {
+                        val id = node ?: return@defaultRegistry ToolResult.Err("node required")
+                        if (service.performScrollForward(id)) ToolResult.Ok("scroll $id")
+                        else ToolResult.Err("scroll failed")
+                    }
+                    else -> ToolResult.Err("Unknown action: $action")
+                }
+            },
+            readScreen = { ctx ->
+                val json = VoxAccessibilityService.instance?.currentScreenJson()
+                    ?: ctx.screenJson
+                    ?: "[]"
+                ToolResult.Ok(json)
+            },
+        )
+        return AgentOrchestrator(llm = llm, registry = registry)
+    }
+
+    override fun currentScreenJson(): String? =
+        VoxAccessibilityService.instance?.currentScreenJson()
+}

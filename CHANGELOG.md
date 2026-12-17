@@ -12,6 +12,9 @@
 - Цифровой помощник не сбрасывается в «Нет» на Android 12–15 / HyperOS: добавлены обязательный `recognitionService` и `VoxRecognitionService`.
 
 ### Added
+- Вкладка «Модели»: каталог STT/LLM, загрузка через OkHttp с прогрессом, Wi‑Fi guard, выбор активной модели и локальное хранение в `filesDir/models/`.
+- Отдельный translucent overlay ассистента (`AssistantOverlayActivity` / `Theme.Vox.AssistantOverlay`) для Digital Assistant / ACTION_ASSIST вместо главного экрана настроек.
+- Кнопка «Открыть экран ассистента» на вкладке «Тест».
 - Кнопка «Проверить соединение» на экране LLM (ping `/chat/completions`, latency / HTTP-ошибки).
 - Подсказка Restricted Settings и кнопка «Открыть „О приложении“» в секции спецвозможностей на Setup.
 - Стартовый multi-module Kotlin + Jetpack Compose проект голосового ассистента доступности (minSdk 31, targetSdk 35, arm64-v8a).

@@ -19,20 +19,19 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import ru.vox.assistant.ui.models.ModelsScreen
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.setup.SetupScreen
 import ru.vox.assistant.ui.test.CommandTestScreen
 import ru.vox.assistant.ui.theme.VoxTheme
-import ru.vox.feature.voice.AssistFallbackActivity
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val fromAssist = intent?.getBooleanExtra(AssistFallbackActivity.EXTRA_FROM_ASSIST, false) == true
         setContent {
             VoxTheme {
-                VoxRoot(startInTest = fromAssist)
+                VoxRoot(startInTest = false)
             }
         }
     }
@@ -41,6 +40,7 @@ class MainActivity : ComponentActivity() {
 private enum class VoxDest(val route: String, val labelRes: Int) {
     Setup("setup", R.string.nav_setup),
     Llm("llm", R.string.nav_llm),
+    Models("models", R.string.nav_models),
     Test("test", R.string.nav_test),
 }
 
@@ -81,6 +81,7 @@ private fun VoxRoot(startInTest: Boolean) {
         ) {
             composable(VoxDest.Setup.route) { SetupScreen() }
             composable(VoxDest.Llm.route) { LlmSettingsScreen() }
+            composable(VoxDest.Models.route) { ModelsScreen() }
             composable(VoxDest.Test.route) { CommandTestScreen() }
         }
     }
