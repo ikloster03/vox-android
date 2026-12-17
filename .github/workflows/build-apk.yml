@@ -38,20 +38,26 @@ jobs:
         run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
 
       - name: Assemble release (if signing secrets present)
-        if: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' && secrets.SIGNING_KEYSTORE_PASSWORD != '' && secrets.SIGNING_KEY_ALIAS != '' && secrets.SIGNING_KEY_PASSWORD != '' }}
+        id: release
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > keystore.jks
-          ./gradlew assembleRelease \
-            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/keystore.jks" \
-            -Pandroid.injected.signing.store.password="$SIGNING_KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$SIGNING_KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$SIGNING_KEY_PASSWORD" \
-            --stacktrace
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && [ -n "$SIGNING_KEYSTORE_PASSWORD" ] && [ -n "$SIGNING_KEY_ALIAS" ] && [ -n "$SIGNING_KEY_PASSWORD" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > keystore.jks
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/keystore.jks" \
+              -Pandroid.injected.signing.store.password="$SIGNING_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$SIGNING_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$SIGNING_KEY_PASSWORD" \
+              --stacktrace
+            echo "has_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Signing secrets not configured; skipping release APK"
+            echo "has_release=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -61,7 +67,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload release APK
-        if: ${{ hashFiles('app/build/outputs/apk/release/*.apk') != '' }}
+        if: steps.release.outputs.has_release == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: vox-release-apk
