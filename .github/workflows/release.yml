@@ -5,13 +5,17 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag, e.g. v0.1.0"
+      bump:
+        description: "Тип релиза (SemVer bump)"
+        type: choice
         required: true
-        type: string
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
       prerelease:
-        description: "Mark as pre-release"
-        required: false
+        description: "Отметить как pre-release"
         type: boolean
         default: false
 
@@ -35,31 +39,61 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
-          INPUT_TAG: ${{ inputs.tag }}
+          BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
+          git fetch --tags --force
+
+          PREV_TAG=""
+
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            RAW_TAG="$INPUT_TAG"
+            PREV_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)"
+            if [ -z "$PREV_TAG" ]; then
+              BASE_VERSION="0.0.0"
+            else
+              BASE_VERSION="${PREV_TAG#v}"
+              BASE_VERSION="${BASE_VERSION%%-*}"
+            fi
+            IFS=. read -r MAJOR MINOR PATCH <<< "$BASE_VERSION"
+            MAJOR="${MAJOR:-0}"
+            MINOR="${MINOR:-0}"
+            PATCH="${PATCH:-0}"
+            case "$BUMP" in
+              major) NEW_VERSION="$((MAJOR + 1)).0.0" ;;
+              minor) NEW_VERSION="${MAJOR}.$((MINOR + 1)).0" ;;
+              patch) NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))" ;;
+              *)
+                echo "Unknown bump: $BUMP" >&2
+                exit 1
+                ;;
+            esac
+            RELEASE_TAG="v${NEW_VERSION}"
           else
             RAW_TAG="$REF_NAME"
+            RAW_TAG="${RAW_TAG#refs/tags/}"
+            RAW_TAG="$(echo "$RAW_TAG" | tr -d '[:space:]')"
+            if [ -z "$RAW_TAG" ]; then
+              echo "Release tag is empty" >&2
+              exit 1
+            fi
+            case "$RAW_TAG" in
+              v*) RELEASE_TAG="$RAW_TAG" ;;
+              *) RELEASE_TAG="v${RAW_TAG}" ;;
+            esac
+            PREV_TAG="$(
+              git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname \
+                | awk -v cur="$RELEASE_TAG" '$0 != cur { print; exit }'
+            )"
           fi
-          RAW_TAG="${RAW_TAG#refs/tags/}"
-          RAW_TAG="$(echo "$RAW_TAG" | tr -d '[:space:]')"
-          if [ -z "$RAW_TAG" ]; then
-            echo "Release tag is empty" >&2
-            exit 1
-          fi
-          case "$RAW_TAG" in
-            v*) RELEASE_TAG="$RAW_TAG" ;;
-            *) RELEASE_TAG="v${RAW_TAG}" ;;
-          esac
+
           echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-          echo "Using release tag: $RELEASE_TAG"
+          echo "prev_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+          echo "Using release tag: $RELEASE_TAG (prev: ${PREV_TAG:-none})"
 
           if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
             if ! git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-              echo "Tag ${RELEASE_TAG} does not exist yet; softprops/action-gh-release will create it on HEAD."
+              echo "Tag ${RELEASE_TAG} does not exist yet; softprops/action-gh-release will create it on github.sha."
             fi
           fi
 
@@ -115,22 +149,9 @@ jobs:
       - name: Generate release notes
         env:
           RELEASE_TAG: ${{ env.RELEASE_TAG }}
+          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
         run: |
           set -euo pipefail
-          PREV_TAG=""
-          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
-            PREV_TAG="$(git describe --tags --abbrev=0 "${RELEASE_TAG}^" 2>/dev/null || true)"
-          else
-            PREV_TAG="$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)"
-            if [ "$PREV_TAG" = "$RELEASE_TAG" ]; then
-              PREV_TAG="$(git describe --tags --abbrev=0 "${PREV_TAG}^" 2>/dev/null || true)"
-            fi
-          fi
-          if [ -n "$PREV_TAG" ] && [[ "$PREV_TAG" != v* ]]; then
-            PREV_TAG="$(git tag -l 'v*' --sort=-v:refname | awk -v cur="$RELEASE_TAG" '$0 != cur {print; exit}')"
-          fi
-
-          export PREV_TAG
           export VERSION_NO_V="${RELEASE_TAG#v}"
 
           {
@@ -208,6 +229,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "${{ steps.meta.outputs.tag }}"
+          target_commitish: ${{ github.sha }}
           name: "Vox ${{ steps.meta.outputs.tag }}"
           body_path: release-notes.md
           prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
