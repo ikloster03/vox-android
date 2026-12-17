@@ -24,6 +24,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-debug"))
     implementation(project(":core-audio-stt"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)

@@ -7,6 +7,7 @@ Vox — Kotlin + Jetpack Compose стартер голосового ассис�
 | Модуль | Назначение |
 |--------|------------|
 | `:app` | Compose UI (русский): статус настройки, LLM-провайдер, тест команд |
+| `:core-debug` | Кольцевой `VoxDebugLog`, редактирование секретов, экспорт диагностики |
 | `:core-llm` | `LlmProvider`, OpenAI-compatible клиент, локальный stub, `FallbackLlmRouter` |
 | `:core-agent` | Оркестратор, реестр инструментов, `ConfirmationGuard` («да» / «отмена») |
 | `:core-audio-stt` | `SttEngine`, exclusive AudioFocus, Sherpa-ONNX scaffold, fallback `SpeechRecognizer` |

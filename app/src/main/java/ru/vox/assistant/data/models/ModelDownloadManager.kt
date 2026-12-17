@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import ru.vox.core.debug.VoxDebugLog
 
 sealed class ModelDownloadState {
     data object NotDownloaded : ModelDownloadState()
@@ -101,6 +102,7 @@ class ModelDownloadManager(
             model.id,
             ModelDownloadState.Downloading(bytesDownloaded = 0L, totalBytes = null, percent = null),
         )
+        VoxDebugLog.i(TAG, "download start id=${model.id}")
 
         return withContext(ioDispatcher) {
             val part = storage.partFile(model.id, source.fileName)
@@ -165,6 +167,7 @@ class ModelDownloadManager(
                         throw IOException("Не удалось сохранить файл модели")
                     }
                     setState(model.id, ModelDownloadState.Downloaded)
+                    VoxDebugLog.i(TAG, "download done id=${model.id} bytes=${target.length()}")
                     DownloadStartResult.Started
                 }
             } catch (t: Throwable) {
@@ -173,6 +176,7 @@ class ModelDownloadManager(
                     call.isCanceled() || t.message == CANCELLED_MESSAGE -> "Загрузка отменена"
                     else -> t.message ?: "Ошибка загрузки"
                 }
+                VoxDebugLog.e(TAG, "download fail id=${model.id}: $message")
                 setState(model.id, ModelDownloadState.Error(message))
                 if (call.isCanceled() || t.message == CANCELLED_MESSAGE) {
                     DownloadStartResult.Failed(message)
@@ -224,6 +228,7 @@ class ModelDownloadManager(
     }
 
     companion object {
+        private const val TAG = "Models"
         private const val DEFAULT_BUFFER = 64 * 1024
         private const val CANCELLED_MESSAGE = "cancelled"
     }

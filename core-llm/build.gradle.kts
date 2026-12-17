@@ -29,6 +29,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-debug"))
     api(libs.okhttp)
     api(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)

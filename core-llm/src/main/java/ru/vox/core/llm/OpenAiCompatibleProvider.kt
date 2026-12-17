@@ -9,6 +9,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import ru.vox.core.debug.VoxDebugLog
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -103,8 +104,13 @@ class OpenAiCompatibleProvider(
     }
 
     private fun executeChatCompletions(payload: String): LlmResult {
+        val url = "${normalized.baseUrl}/chat/completions"
+        VoxDebugLog.i(
+            TAG,
+            "request provider=$providerId model=${normalized.model} url=$url",
+        )
         val builder = Request.Builder()
-            .url("${normalized.baseUrl}/chat/completions")
+            .url(url)
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
@@ -112,13 +118,21 @@ class OpenAiCompatibleProvider(
         if (normalized.apiKey.isNotEmpty()) {
             builder.header("Authorization", "Bearer ${normalized.apiKey}")
         }
+        // Header values (incl. API keys) are never written to VoxDebugLog.
         normalized.extraHeaders.forEach { (key, value) ->
             builder.header(key, value)
         }
 
+        val startedAt = System.nanoTime()
         return httpClient.newCall(builder.build()).execute().use { response ->
             val raw = response.body?.string().orEmpty()
+            val latencyMs = (System.nanoTime() - startedAt) / 1_000_000L
             if (!response.isSuccessful) {
+                val snippet = raw.replace('\n', ' ').trim().take(200)
+                VoxDebugLog.e(
+                    TAG,
+                    "HTTP ${response.code} latency=${latencyMs}ms body=$snippet",
+                )
                 return LlmResult.Failure(
                     message = "HTTP ${response.code}: ${raw.take(500)}",
                     isNetworkError = response.code in 500..599 || response.code == 408 || response.code == 429,
@@ -126,8 +140,15 @@ class OpenAiCompatibleProvider(
             }
             val parsed = json.decodeFromString<ChatCompletionResponse>(raw)
             val choice = parsed.choices.firstOrNull()
-                ?: return LlmResult.Failure("Empty choices in response")
+                ?: return LlmResult.Failure("Empty choices in response").also {
+                    VoxDebugLog.e(TAG, "empty choices latency=${latencyMs}ms")
+                }
             val merged = ToolCallParser.mergeNativeAndFallback(choice.message)
+            val toolNames = merged.toolCalls.orEmpty().map { it.function.name }
+            VoxDebugLog.i(
+                TAG,
+                "HTTP ${response.code} latency=${latencyMs}ms tools=$toolNames",
+            )
             LlmResult.Success(
                 LlmResponse(
                     message = merged,
@@ -139,6 +160,7 @@ class OpenAiCompatibleProvider(
     }
 
     companion object {
+        private const val TAG = "LLM"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         /** Shared request encoder: defaults (e.g. tools[].type) must be present; nulls omitted. */
