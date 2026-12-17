@@ -46,7 +46,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-Или вручную: **Actions** → **Release APK** → **Run workflow** (укажите тег, например `v0.1.0`, при необходимости отметьте pre-release).
+Или вручную: **Actions** → **Release APK** → **Run workflow** — выберите SemVer bump (`patch` / `minor` / `major`; по умолчанию `patch`), при необходимости отметьте pre-release. Workflow сам найдёт последний стабильный тег `vX.Y.Z`, посчитает следующий (если тегов ещё нет — от `0.0.0`) и создаст GitHub Release с новым тегом на текущем коммите.
 
 История изменений ведётся в [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog).
 
