@@ -33,8 +33,25 @@ fun resolveVoxVersionCode(versionName: String): Int {
     return (fromProp ?: fromEnv ?: versionCodeFromSemVer(versionName)).coerceAtLeast(1)
 }
 
+fun resolveSigningValue(gradleProp: String, envVar: String): String? {
+    val fromProp = providers.gradleProperty(gradleProp).orNull?.trim()?.takeIf { it.isNotEmpty() }
+    val fromEnv = providers.environmentVariable(envVar).orNull?.trim()?.takeIf { it.isNotEmpty() }
+    return fromProp ?: fromEnv
+}
+
 val voxVersionName = resolveVoxVersionName()
 val voxVersionCode = resolveVoxVersionCode(voxVersionName)
+
+val voxKeystorePath = resolveSigningValue("voxKeystorePath", "VOX_KEYSTORE_PATH")
+val voxKeystorePassword = resolveSigningValue("voxKeystorePassword", "VOX_KEYSTORE_PASSWORD")
+val voxKeyAlias = resolveSigningValue("voxKeyAlias", "VOX_KEY_ALIAS")
+val voxKeyPassword = resolveSigningValue("voxKeyPassword", "VOX_KEY_PASSWORD")
+val voxReleaseSigningReady =
+    !voxKeystorePath.isNullOrBlank() &&
+        !voxKeystorePassword.isNullOrBlank() &&
+        !voxKeyAlias.isNullOrBlank() &&
+        !voxKeyPassword.isNullOrBlank() &&
+        file(voxKeystorePath!!).isFile
 
 android {
     namespace = "ru.vox.assistant"
@@ -54,13 +71,40 @@ android {
         buildConfigField("int", "VOX_VERSION_CODE", "$voxVersionCode")
     }
 
+    signingConfigs {
+        if (voxReleaseSigningReady) {
+            create("release") {
+                storeFile = file(voxKeystorePath!!)
+                storePassword = voxKeystorePassword
+                keyAlias = voxKeyAlias
+                keyPassword = voxKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // Keep minify off so kotlinx.serialization / Compose are not stripped by R8.
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // Persistent release keystore when secrets/props are present; otherwise debug
+            // signing so local/PR assembleRelease never fails or yields an unsigned APK.
+            signingConfig = if (voxReleaseSigningReady) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
+        }
+        debug {
+            // Optional: -PvoxSignDebugWithRelease=true to exercise the release keystore on debug.
+            val signDebugWithRelease =
+                providers.gradleProperty("voxSignDebugWithRelease").orNull?.toBoolean() == true
+            if (voxReleaseSigningReady && signDebugWithRelease) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

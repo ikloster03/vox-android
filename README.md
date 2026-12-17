@@ -35,6 +35,26 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 APK публикуется только через **Release APK** (GitHub Releases). CI проверяет, что проект собирается, но не загружает APK-артефакты.
 
+### Подпись release APK (GitHub Secrets)
+
+Чтобы обновления ставились поверх предыдущего релиза без «удалите старое приложение», нужен **постоянный** keystore. Добавьте в репозиторий четыре Secrets (**Settings → Secrets and variables → Actions**):
+
+| Secret | Назначение |
+|--------|------------|
+| `VOX_KEYSTORE_BASE64` | Keystore (`.jks` / `.keystore`), закодированный в base64 |
+| `VOX_KEYSTORE_PASSWORD` | Пароль хранилища |
+| `VOX_KEY_ALIAS` | Alias ключа |
+| `VOX_KEY_PASSWORD` | Пароль ключа |
+
+Одноразовая генерация и кодирование (локально; **не коммитьте** `.jks`):
+
+```bash
+keytool -genkeypair -v -keystore vox-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias vox \
+  && base64 -w0 vox-release.jks | pbcopy   # или: base64 -w0 vox-release.jks > vox-release.jks.b64
+```
+
+Локально release можно собрать так же через Gradle properties / env (`voxKeystorePath` / `VOX_KEYSTORE_PATH`, …). Без секретов workflow публикует debug-signed APK с предупреждением в логе и в теле релиза.
+
 ### Опубликовать релиз
 
 Через тег:
