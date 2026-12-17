@@ -30,13 +30,10 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 | Workflow | Когда | Что делает |
 |----------|--------|------------|
-| **CI Checks** (`.github/workflows/ci.yml`) | `push` на `main`, PR, ручной запуск | Валидация Gradle Wrapper, unit-тесты, Android Lint (+ отчёты) |
-| **Build APK** (`.github/workflows/build-apk.yml`) | `push` на `main`, PR, ручной запуск | `testDebugUnitTest` + `assembleDebug` (и release APK при наличии signing secrets), артефакты |
+| **CI Checks** (`.github/workflows/ci.yml`) | `push` на `main`, PR, ручной запуск | Валидация Gradle Wrapper, unit-тесты, Android Lint (+ отчёты), проверка сборки `assembleDebug` (без загрузки APK) |
 | **Release APK** (`.github/workflows/release.yml`) | тег `v*` или ручной запуск | Тесты, APK, changelog, GitHub Release с SHA-256 |
 
-### Скачать debug APK из CI
-
-1. **Actions** → **Build APK** → нужный прогон → артефакт `vox-debug-apk`.
+APK публикуется только через **Release APK** (GitHub Releases). CI проверяет, что проект собирается, но не загружает APK-артефакты.
 
 ### Опубликовать релиз
 
