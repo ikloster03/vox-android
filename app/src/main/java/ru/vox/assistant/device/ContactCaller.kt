@@ -91,8 +91,12 @@ object ContactCaller {
         }
         val uri = Uri.parse("tel:${Uri.encode(phone)}")
         val label = displayName?.takeIf { it.isNotBlank() } ?: phone
+        // NEW_TASK is required when starting from the overlay / application context so the
+        // dialer can come to the foreground above the assistant sheet on Android 16 / HyperOS.
+        val dialerFlags =
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         return if (hasCallPermission(context)) {
-            val intent = Intent(Intent.ACTION_CALL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent = Intent(Intent.ACTION_CALL, uri).addFlags(dialerFlags)
             runCatching {
                 context.startActivity(intent)
                 Result(true, "Звоню: $label ($phone).")
@@ -101,7 +105,7 @@ object ContactCaller {
                 Result(false, "Не удалось начать звонок: ${it.message}")
             }
         } else {
-            val intent = Intent(Intent.ACTION_DIAL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent = Intent(Intent.ACTION_DIAL, uri).addFlags(dialerFlags)
             runCatching {
                 context.startActivity(intent)
                 Result(

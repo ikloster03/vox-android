@@ -52,28 +52,43 @@ fun ChatScreen() {
     val scope = rememberCoroutineScope()
     val app = context.applicationContext as VoxApp
     val host = remember { AssistRuntime.host }
+    val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
     val memory = remember { app.chatMemoryStore }
 
     val turns by memory.messages.collectAsState()
     val facts by memory.facts.collectAsState()
+    val agentState by agentSession.state.collectAsState()
 
     var input by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
     var memoryExpanded by remember { mutableStateOf(false) }
     var newFact by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     val stt = remember(host) { host?.createStt(context) }
-    val orchestrator = remember(host) { host?.createOrchestrator(context) }
+    val busy = agentState.busy
 
     DisposableEffect(Unit) {
-        onDispose { stt?.destroy() }
+        onDispose {
+            if (stt?.isListening == true) {
+                stt.stopListening()
+            }
+            stt?.destroy()
+        }
     }
 
     LaunchedEffect(turns.size) {
         if (turns.isNotEmpty()) {
             listState.animateScrollToItem(turns.lastIndex)
+        }
+    }
+
+    LaunchedEffect(agentState.busy, agentState.awaitingConfirmation, agentState.statusLine) {
+        status = when {
+            agentState.busy -> agentState.statusLine.ifBlank { "Думаю…" }
+            agentState.awaitingConfirmation ->
+                "Нужно подтверждение — скажите «подтверждаю» или «отмена»"
+            else -> ""
         }
     }
 
@@ -87,47 +102,14 @@ fun ChatScreen() {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
-    suspend fun sendText(text: String) {
+    fun sendText(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || busy) return
-        val runtime = host
-        val agent = orchestrator
-        if (runtime == null || agent == null) {
+        if (AssistRuntime.host == null) {
             status = "Среда ассистента не инициализирована."
             return
         }
-        busy = true
-        status = "Думаю…"
-        // Seed before recording so handleUserText does not see a duplicated user turn.
-        val history = runtime.seedHistory()
-        runtime.recordTurn(role = ChatMemoryStore.ROLE_USER, text = trimmed)
-        val result = runCatching {
-            agent.handleUserText(trimmed, screenJson = runtime.currentScreenJson(), history = history)
-        }.getOrElse {
-            val err = "Ошибка: ${it.message}"
-            runtime.recordTurn(role = ChatMemoryStore.ROLE_ASSISTANT, text = err)
-            status = err
-            busy = false
-            return
-        }
-        val reply = result.error
-            ?: result.assistantText
-            ?: if (result.awaitingConfirmation) {
-                result.confirmationSummary ?: "Нужно подтверждение"
-            } else {
-                "Готово."
-            }
-        runtime.recordTurn(
-            role = ChatMemoryStore.ROLE_ASSISTANT,
-            text = reply,
-            toolSummary = result.toolSummary,
-        )
-        status = if (result.awaitingConfirmation) {
-            "Нужно подтверждение — скажите «подтверждаю» или «отмена»"
-        } else {
-            ""
-        }
-        busy = false
+        agentSession.submit(trimmed)
     }
 
     fun startVoice() {
@@ -148,7 +130,7 @@ fun ChatScreen() {
 
                 override fun onFinalResult(text: String) {
                     input = text
-                    scope.launch { sendText(text) }
+                    sendText(text)
                 }
 
                 override fun onError(message: String) {
@@ -257,7 +239,7 @@ fun ChatScreen() {
                 onClick = {
                     val text = input
                     input = ""
-                    scope.launch { sendText(text) }
+                    sendText(text)
                 },
                 enabled = !busy && input.isNotBlank(),
                 modifier = Modifier.semantics { contentDescription = "Отправить сообщение" },

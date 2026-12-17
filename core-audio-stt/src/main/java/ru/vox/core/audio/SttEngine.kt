@@ -6,6 +6,10 @@ package ru.vox.core.audio
 interface SttEngine {
     val id: String
 
+    /** True while the recognizer is actively listening (between start and final/error/stop). */
+    val isListening: Boolean
+        get() = false
+
     suspend fun startListening(listener: SttListener)
 
     fun stopListening()

@@ -2,11 +2,13 @@ package ru.vox.assistant.ui.assistant
 
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.delay
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
+import ru.vox.assistant.device.ScreenSnapshotWaiter
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -26,6 +28,9 @@ object AssistRuntime {
     @Volatile
     var host: Host? = null
 
+    @Volatile
+    var agentSession: AgentSessionController? = null
+
     interface Host {
         fun createStt(context: Context): SttEngine
         fun createLlm(context: Context): LlmProvider
@@ -33,7 +38,12 @@ object AssistRuntime {
         fun currentScreenJson(): String?
         fun chatMemory(): ChatMemoryStore
         fun seedHistory(): MutableList<ChatMessage>
-        fun recordTurn(role: String, text: String, toolSummary: String? = null)
+        fun recordTurn(
+            role: String,
+            text: String,
+            toolSummary: String? = null,
+            toolsUsed: List<String> = emptyList(),
+        )
     }
 
     const val OVERLAY_ACTIVITY_CLASS = "ru.vox.assistant.ui.assistant.AssistantOverlayActivity"
@@ -70,9 +80,19 @@ class DefaultAssistRuntimeHost(
     override fun seedHistory(): MutableList<ChatMessage> =
         chatMemory().recentMessagesForLlm(ChatMemoryStore.DEFAULT_CONTEXT_WINDOW).toMutableList()
 
-    override fun recordTurn(role: String, text: String, toolSummary: String?) {
+    override fun recordTurn(
+        role: String,
+        text: String,
+        toolSummary: String?,
+        toolsUsed: List<String>,
+    ) {
         if (text.isBlank()) return
-        chatMemory().appendTurn(role = role, text = text, toolSummary = toolSummary)
+        chatMemory().appendTurn(
+            role = role,
+            text = text,
+            toolSummary = toolSummary,
+            toolsUsed = toolsUsed,
+        )
     }
 
     override fun createOrchestrator(context: Context): AgentOrchestrator {
@@ -83,7 +103,13 @@ class DefaultAssistRuntimeHost(
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
                 val result = AppLauncher.open(appContext, pkg)
-                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+                if (result.ok) {
+                    // Give the target activity a moment before the next ReAct step.
+                    delay(300)
+                    ToolResult.Ok(result.message)
+                } else {
+                    ToolResult.Err(result.message)
+                }
             },
             sendTelegram = { chat, text ->
                 val result = telegram.sendMessage(chat, text)
@@ -115,10 +141,14 @@ class DefaultAssistRuntimeHost(
                 }
             },
             readScreen = { ctx ->
-                val json = VoxAccessibilityService.instance?.currentScreenJson()
-                    ?: ctx.screenJson
-                    ?: "[]"
-                val nodeCount = Regex(""""id"\s*:""").findAll(json).count()
+                val json = ScreenSnapshotWaiter.awaitNonEmpty(
+                    read = {
+                        VoxAccessibilityService.instance?.currentScreenJson()
+                            ?: ctx.screenJson
+                            ?: "[]"
+                    },
+                )
+                val nodeCount = ScreenSnapshotWaiter.nodeCount(json)
                 VoxDebugLog.d("A11y", "read_screen nodes≈$nodeCount bytes=${json.length}")
                 ToolResult.Ok(json)
             },

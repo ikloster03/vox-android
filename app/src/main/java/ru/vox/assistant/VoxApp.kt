@@ -1,6 +1,9 @@
 package ru.vox.assistant
 
 import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.SecureSettingsStore
 import ru.vox.assistant.data.models.ConnectivityNetworkGuard
@@ -9,6 +12,7 @@ import ru.vox.assistant.data.models.ModelDownloadManager
 import ru.vox.assistant.data.models.ModelPreferences
 import ru.vox.assistant.data.models.ModelStorage
 import ru.vox.assistant.data.models.NetworkGuard
+import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 
@@ -25,10 +29,15 @@ class VoxApp : Application() {
         private set
     lateinit var chatMemoryStore: ChatMemoryStore
         private set
+    lateinit var applicationScope: CoroutineScope
+        private set
+    lateinit var agentSession: AgentSessionController
+        private set
 
     override fun onCreate() {
         super.onCreate()
         instance = this
+        applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         settingsStore = SecureSettingsStore(this)
         modelPreferences = ModelPreferences(this)
         modelStorage = FileModelStorage(this)
@@ -40,7 +49,15 @@ class VoxApp : Application() {
             networkGuard = networkGuard,
         )
         modelDownloadManager.refreshStates()
-        AssistRuntime.host = DefaultAssistRuntimeHost(this)
+        val host = DefaultAssistRuntimeHost(this)
+        AssistRuntime.host = host
+        agentSession = AgentSessionController(
+            appScope = applicationScope,
+            appContext = this,
+            host = host,
+        )
+        agentSession.ensureTts()
+        AssistRuntime.agentSession = agentSession
     }
 
     companion object {

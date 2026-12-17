@@ -2,9 +2,6 @@ package ru.vox.assistant.ui.assistant
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Bundle
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -41,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,8 +57,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import java.util.Locale
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
@@ -89,6 +85,12 @@ fun AssistantOverlayScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val host = remember { AssistRuntime.host }
+    val agentSession = remember { AssistRuntime.agentSession }
+
+    val agentState by (
+        agentSession?.state
+            ?: kotlinx.coroutines.flow.MutableStateFlow(AgentSessionController.State())
+        ).collectAsState()
 
     var phase by remember { mutableStateOf(AssistUiPhase.Listening) }
     var partial by remember { mutableStateOf("") }
@@ -98,113 +100,71 @@ fun AssistantOverlayScreen(
     var statusLine by remember { mutableStateOf("") }
     var textMode by remember { mutableStateOf(false) }
     var typedCommand by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
     var awaitingVoiceConfirmation by remember { mutableStateOf(false) }
 
-    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     val stt = remember(host) { host?.createStt(context) }
-    val orchestrator = remember(host) { host?.createOrchestrator(context) }
-    var agentJob by remember { mutableStateOf<Job?>(null) }
     val stopMediaRef = remember { arrayOf<(() -> Unit)?>(null) }
     val bodyScroll = rememberScrollState()
-
-    // Mutable refs so nested listeners can call latest implementations.
-    val runAgentRef = remember { arrayOf<suspend (String) -> Unit>({}) }
     val startListeningRef = remember { arrayOf<(Boolean) -> Unit>({}) }
-    val speakConfirmRef = remember { arrayOf<(String) -> Unit>({}) }
 
-    fun stopMedia() {
-        runCatching { stt?.stopListening() }
-        runCatching { tts?.stop() }
-        agentJob?.cancel()
-        agentJob = null
-        busy = false
-    }
-    stopMediaRef[0] = { stopMedia() }
-
-    fun speak(text: String, utteranceId: String = "vox-assist") {
-        if (text.isBlank()) return
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
-    }
-
-    fun speakConfirmationPrompt(summary: String) {
-        val prompt = buildString {
-            append("Подтвердите действие: ")
-            append(summary.ifBlank { "чувствительная операция" })
-            append(". Скажите «подтверждаю» или «отмена».")
+    fun stopListeningIfNeeded() {
+        if (stt?.isListening == true) {
+            runCatching { stt.stopListening() }
         }
-        confirmationSummary = summary.ifBlank { confirmationSummary }
-        statusLine = OverlaySessionController.confirmationStatusHeader(
-            context.getString(R.string.assist_confirm_title),
-        )
-        phase = AssistUiPhase.Confirmation
-        awaitingVoiceConfirmation = true
-        speak(prompt, utteranceId = "vox-confirm")
     }
-    speakConfirmRef[0] = { speakConfirmationPrompt(it) }
 
-    suspend fun runAgent(text: String) {
-        val runtime = host
-        val agent = orchestrator
-        if (runtime == null || agent == null) {
-            phase = AssistUiPhase.Response
-            responseText = "Среда ассистента не инициализирована."
-            statusLine = OverlaySessionController.responseStatusHeader(
-                context.getString(R.string.status_ok),
-            )
-            speak(responseText)
-            return
-        }
-        busy = true
-        userPhrase = text
-        phase = AssistUiPhase.Thinking
-        statusLine = context.getString(R.string.assist_thinking)
+    /**
+     * Called from Activity onStop / onDestroy / finish.
+     * Must NOT cancel the application-scoped agent job — open_app backgrounds the overlay.
+     */
+    fun stopOverlayMedia() {
+        stopListeningIfNeeded()
+    }
+    stopMediaRef[0] = { stopOverlayMedia() }
+
+    fun submitToAgent(text: String) {
+        stopListeningIfNeeded()
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        userPhrase = trimmed
         phase = AssistUiPhase.Executing
         statusLine = context.getString(R.string.assist_executing)
+        agentSession?.submit(trimmed)
+    }
 
-        val history = runtime.seedHistory()
-        val isConfirmToken =
-            VoiceConfirmationMatcher.match(text) != VoiceConfirmationMatcher.Result.UNKNOWN
-        if (!isConfirmToken) {
-            runtime.recordTurn(role = "user", text = text)
+    // Mirror application-scoped agent state into overlay UI.
+    LaunchedEffect(agentState.completedSeq, agentState.busy, agentState.awaitingConfirmation) {
+        if (agentState.busy) {
+            phase = AssistUiPhase.Executing
+            userPhrase = agentState.userPhrase.ifBlank { userPhrase }
+            statusLine = agentState.statusLine.ifBlank {
+                context.getString(R.string.assist_executing)
+            }
+            return@LaunchedEffect
         }
-
-        val result = runCatching {
-            agent.handleUserText(text, screenJson = runtime.currentScreenJson(), history = history)
-        }.getOrElse {
-            busy = false
-            phase = AssistUiPhase.Response
-            responseText = "Ошибка: ${it.message}"
-            statusLine = OverlaySessionController.responseStatusHeader(
-                context.getString(R.string.status_ok),
+        if (agentState.awaitingConfirmation) {
+            awaitingVoiceConfirmation = true
+            confirmationSummary = agentState.confirmationSummary
+            phase = AssistUiPhase.Confirmation
+            statusLine = OverlaySessionController.confirmationStatusHeader(
+                context.getString(R.string.assist_confirm_title),
             )
-            runtime.recordTurn(role = "assistant", text = responseText)
-            speak(responseText)
-            return
+            // Give app-level TTS a moment to start, then listen for confirm/cancel.
+            delay(900)
+            if (awaitingVoiceConfirmation) {
+                startListeningRef[0](true)
+            }
+            return@LaunchedEffect
         }
-        busy = false
-        if (result.awaitingConfirmation) {
-            val summary = result.confirmationSummary ?: result.assistantText.orEmpty()
-            confirmationSummary = summary
-            speakConfirmationPrompt(summary)
-        } else {
+        if (agentState.completedSeq > 0L && agentState.responseText.isNotBlank()) {
             awaitingVoiceConfirmation = false
             phase = AssistUiPhase.Response
-            responseText = result.error
-                ?: result.assistantText
-                ?: "Готово."
+            responseText = agentState.responseText
             statusLine = OverlaySessionController.responseStatusHeader(
                 context.getString(R.string.status_ok),
             )
-            runtime.recordTurn(
-                role = "assistant",
-                text = responseText,
-                toolSummary = result.toolSummary,
-            )
-            speak(responseText)
         }
     }
-    runAgentRef[0] = { runAgent(it) }
 
     fun startListening(forConfirmation: Boolean = false) {
         val engine = stt
@@ -223,7 +183,7 @@ fun AssistantOverlayScreen(
             statusLine = context.getString(R.string.assist_mic_permission_title)
             return
         }
-        runCatching { stt?.stopListening() }
+        stopListeningIfNeeded()
         awaitingVoiceConfirmation = forConfirmation
         if (!forConfirmation) {
             val listening = OverlaySessionController.resetToListening(
@@ -235,7 +195,6 @@ fun AssistantOverlayScreen(
             responseText = listening.responseText
             confirmationSummary = listening.confirmationSummary
             statusLine = listening.statusLine
-            busy = listening.busy
         } else {
             phase = AssistUiPhase.Confirmation
             statusLine = context.getString(R.string.assist_confirm_listen)
@@ -262,19 +221,20 @@ fun AssistantOverlayScreen(
                         when (VoiceConfirmationMatcher.match(trimmed)) {
                             VoiceConfirmationMatcher.Result.CONFIRM -> {
                                 awaitingVoiceConfirmation = false
-                                agentJob = scope.launch { runAgentRef[0]("подтверждаю") }
+                                submitToAgent("подтверждаю")
                             }
                             VoiceConfirmationMatcher.Result.CANCEL -> {
                                 awaitingVoiceConfirmation = false
-                                agentJob = scope.launch { runAgentRef[0]("отмена") }
+                                submitToAgent("отмена")
                             }
                             VoiceConfirmationMatcher.Result.UNKNOWN -> {
                                 statusLine = context.getString(R.string.assist_confirm_again)
-                                speakConfirmRef[0](confirmationSummary.orEmpty())
+                                // Re-prompt via app TTS by re-submitting is wrong; just re-listen.
+                                startListeningRef[0](true)
                             }
                         }
                     } else {
-                        agentJob = scope.launch { runAgentRef[0](trimmed) }
+                        submitToAgent(trimmed)
                     }
                 }
 
@@ -288,7 +248,6 @@ fun AssistantOverlayScreen(
                     statusLine = OverlaySessionController.responseStatusHeader(
                         context.getString(R.string.status_ok),
                     )
-                    busy = false
                 }
             })
         }
@@ -296,31 +255,10 @@ fun AssistantOverlayScreen(
     startListeningRef[0] = { startListening(it) }
 
     DisposableEffect(Unit) {
-        var engine: TextToSpeech? = null
-        engine = TextToSpeech(context) { code ->
-            if (code == TextToSpeech.SUCCESS) {
-                engine?.language = Locale("ru", "RU")
-                engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId == "vox-confirm") {
-                            scope.launch { startListeningRef[0](true) }
-                        }
-                    }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) = Unit
-                })
-            }
-        }
-        tts = engine
         onBindStopMedia?.invoke { stopMediaRef[0]?.invoke() }
         onDispose {
-            runCatching { stt?.stopListening() }
-            runCatching { engine?.stop() }
-            agentJob?.cancel()
+            stopListeningIfNeeded()
             stt?.destroy()
-            engine?.shutdown()
-            tts = null
             onBindStopMedia?.invoke { }
         }
     }
@@ -350,6 +288,8 @@ fun AssistantOverlayScreen(
             statusLine = context.getString(R.string.assist_mic_permission_title)
         }
     }
+
+    val busy = agentState.busy
 
     Box(
         modifier = Modifier
@@ -531,7 +471,7 @@ fun AssistantOverlayScreen(
                             Button(
                                 onClick = {
                                     awaitingVoiceConfirmation = false
-                                    agentJob = scope.launch { runAgent("подтверждаю") }
+                                    submitToAgent("подтверждаю")
                                 },
                                 enabled = !busy,
                                 modifier = Modifier.semantics { contentDescription = "Подтвердить действие" },
@@ -541,7 +481,7 @@ fun AssistantOverlayScreen(
                             OutlinedButton(
                                 onClick = {
                                     awaitingVoiceConfirmation = false
-                                    agentJob = scope.launch { runAgent("отмена") }
+                                    submitToAgent("отмена")
                                 },
                                 enabled = !busy,
                                 modifier = Modifier.semantics { contentDescription = "Отменить действие" },
@@ -554,7 +494,7 @@ fun AssistantOverlayScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    stopMedia()
+                                    stopListeningIfNeeded()
                                     startListening()
                                 },
                                 modifier = Modifier.semantics { contentDescription = "Слушать снова" },
@@ -590,8 +530,8 @@ fun AssistantOverlayScreen(
                         onClick = {
                             val text = typedCommand.trim()
                             if (text.isEmpty() || busy) return@Button
-                            stopMedia()
-                            agentJob = scope.launch { runAgent(text) }
+                            typedCommand = ""
+                            submitToAgent(text)
                         },
                         enabled = !busy && typedCommand.isNotBlank(),
                         modifier = Modifier

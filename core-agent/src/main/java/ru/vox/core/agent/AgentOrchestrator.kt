@@ -1,6 +1,7 @@
 package ru.vox.core.agent
 
 import java.time.ZonedDateTime
+import kotlin.coroutines.cancellation.CancellationException
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
@@ -28,6 +29,7 @@ class AgentOrchestrator(
         val confirmationSummary: String? = null,
         val error: String? = null,
         val toolSummary: String? = null,
+        val toolsUsed: List<String> = emptyList(),
     )
 
     suspend fun handleUserText(
@@ -54,6 +56,7 @@ class AgentOrchestrator(
                         },
                         toolOutputs = listOf(result.toLog()),
                         toolSummary = "${action.toolName}: ${result.toLog()}",
+                        toolsUsed = listOf(action.toolName),
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> TurnResult(
@@ -71,26 +74,33 @@ class AgentOrchestrator(
         history.add(ChatMessage(role = "user", content = userText))
         VoxDebugLog.i(TAG, "handleUserText len=${userText.length} llm=${llm.id}")
 
-        return runReactLoop(screenJson, history)
+        return runReactLoop(userText, screenJson, history)
     }
 
     private suspend fun runReactLoop(
+        userText: String,
         screenJson: String?,
         history: MutableList<ChatMessage>,
     ): TurnResult {
         val allOutputs = mutableListOf<String>()
+        val toolsUsed = mutableListOf<String>()
         var steps = 0
+        var callHallucinationRetried = false
 
         while (steps < maxReactSteps) {
             steps += 1
             refreshSystemPrompt(history)
 
-            val llmResult = llm.complete(
-                LlmRequest(
-                    messages = history.toList(),
-                    tools = BuiltinTools.toLlmDefinitions(registry),
-                ),
-            )
+            val llmResult = try {
+                llm.complete(
+                    LlmRequest(
+                        messages = history.toList(),
+                        tools = BuiltinTools.toLlmDefinitions(registry),
+                    ),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            }
 
             when (llmResult) {
                 is LlmResult.Failure -> {
@@ -100,6 +110,7 @@ class AgentOrchestrator(
                         toolOutputs = allOutputs,
                         error = llmResult.message,
                         toolSummary = summarizeTools(allOutputs),
+                        toolsUsed = toolsUsed.toList(),
                     )
                 }
                 is LlmResult.Success -> {
@@ -109,20 +120,46 @@ class AgentOrchestrator(
                     if (toolCalls.isEmpty()) {
                         val text = message.content?.takeIf { it.isNotBlank() }
                             ?: fallbackFromTools(allOutputs)
+                        if (
+                            !callHallucinationRetried &&
+                            allOutputs.isEmpty() &&
+                            CallActionHeuristics.looksLikeDirectCallRequest(userText) &&
+                            text != null &&
+                            CallActionHeuristics.claimsCallAction(text)
+                        ) {
+                            callHallucinationRetried = true
+                            VoxDebugLog.w(
+                                TAG,
+                                "call hallucination detected (tools=[]); retrying with reminder",
+                            )
+                            // Drop the bare narration so the corrective turn is clean.
+                            history.removeAt(history.lastIndex)
+                            history.add(
+                                ChatMessage(
+                                    role = "system",
+                                    content = CallActionHeuristics.CALL_TOOL_REMINDER,
+                                ),
+                            )
+                            continue
+                        }
                         return TurnResult(
                             assistantText = text,
                             toolOutputs = allOutputs,
                             toolSummary = summarizeTools(allOutputs),
+                            toolsUsed = toolsUsed.toList(),
                         )
                     }
 
-                    VoxDebugLog.i(TAG, "react step=$steps toolCalls=${toolCalls.map { it.function.name }}")
+                    val names = toolCalls.map { it.function.name }
+                    VoxDebugLog.i(TAG, "react step=$steps toolCalls=$names")
                     val step = executeToolCalls(toolCalls, screenJson, history)
                     allOutputs += step.toolOutputs
+                    toolsUsed += step.toolsUsed
                     if (step.awaitingConfirmation) {
                         return step.copy(
                             toolOutputs = allOutputs,
                             toolSummary = summarizeTools(allOutputs),
+                            toolsUsed = toolsUsed.toList(),
                         )
                     }
                     // Continue loop so the LLM can turn tool results into a natural answer.
@@ -137,6 +174,7 @@ class AgentOrchestrator(
                 ?: "Достигнут лимит шагов. Попробуйте ещё раз.",
             toolOutputs = allOutputs,
             toolSummary = summarizeTools(allOutputs),
+            toolsUsed = toolsUsed.toList(),
         )
     }
 
@@ -146,6 +184,7 @@ class AgentOrchestrator(
         history: MutableList<ChatMessage>,
     ): TurnResult {
         val outputs = mutableListOf<String>()
+        val used = mutableListOf<String>()
 
         for (call in toolCalls) {
             val tool = registry.get(call.function.name)
@@ -171,11 +210,13 @@ class AgentOrchestrator(
                         toolOutputs = outputs,
                         awaitingConfirmation = true,
                         confirmationSummary = summary,
+                        toolsUsed = used.toList(),
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> {
                     val denied = "Denied: $summary"
                     outputs += denied
+                    used += tool.name
                     history.add(
                         ChatMessage(
                             role = "tool",
@@ -186,13 +227,18 @@ class AgentOrchestrator(
                     )
                 }
                 ConfirmationGuard.Decision.ALLOW -> {
-                    val result = tool.execute(
-                        call.function.arguments,
-                        ToolContext(screenJson = screenJson),
-                    )
+                    val result = try {
+                        tool.execute(
+                            call.function.arguments,
+                            ToolContext(screenJson = screenJson),
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    }
                     val logged = result.toLog()
                     VoxDebugLog.i(TAG, "tool ${tool.name} → ${logged.take(200)}")
                     outputs += logged
+                    used += tool.name
                     history.add(
                         ChatMessage(
                             role = "tool",
@@ -208,6 +254,7 @@ class AgentOrchestrator(
         return TurnResult(
             assistantText = null,
             toolOutputs = outputs,
+            toolsUsed = used.toList(),
         )
     }
 
@@ -270,12 +317,19 @@ class AgentOrchestrator(
 
     companion object {
         private const val TAG = "Agent"
-        const val DEFAULT_MAX_REACT_STEPS = 4
+        const val DEFAULT_MAX_REACT_STEPS = 10
 
         const val DEFAULT_SYSTEM_PROMPT =
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
                 "Работай вместе с TalkBack. Отвечай кратко по-русски естественным языком. " +
                 "Используй инструменты для действий на устройстве. " +
+                "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», «Открыто…», «Сделано…», " +
+                "если в ТЕКУЩЕМ ходе ты не вызвал соответствующий инструмент " +
+                "(call_contact, open_app и т. д.). Без tool call действие не выполняется. " +
+                "Сообщения в истории чата — уже завершённые прошлые действия. " +
+                "Если пользователь повторяет команду (например снова «позвони маме»), " +
+                "обязательно заново вызови нужный инструмент в этом ходе; " +
+                "не копируй прошлый текстовый ответ и не симулируй успех. " +
                 "Звонки (call_contact) выполняй сразу без подтверждения. " +
                 "Подтверждение нужно ТОЛЬКО для genuinely destructive/financial действий: " +
                 "удаление данных, банковские/платёжные операции, отправка денег, отправка сообщений. " +
