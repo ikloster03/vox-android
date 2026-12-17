@@ -1,0 +1,73 @@
+package ru.vox.core.agent
+
+import kotlinx.serialization.json.buildJsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ConfirmationGuardTest {
+
+    private val safeTool = AgentTool(
+        name = "read_screen",
+        description = "read",
+        sensitivity = ToolSensitivity.SAFE,
+        parameters = buildJsonObject { },
+        execute = { _, _ -> ToolResult.Ok("ok") },
+    )
+
+    private val sensitiveTool = AgentTool(
+        name = "send_telegram_message",
+        description = "send",
+        sensitivity = ToolSensitivity.SENSITIVE,
+        parameters = buildJsonObject { },
+        execute = { _, _ -> ToolResult.Ok("sent") },
+    )
+
+    @Test
+    fun allowsSafeToolsImmediately() {
+        val guard = ConfirmationGuard()
+        val decision = guard.beforeExecute(safeTool, "{}", "read_screen")
+        assertEquals(ConfirmationGuard.Decision.ALLOW, decision)
+        assertNull(guard.pending)
+    }
+
+    @Test
+    fun requiresConfirmationForSensitiveTools() {
+        val guard = ConfirmationGuard()
+        val decision = guard.beforeExecute(
+            sensitiveTool,
+            """{"chat":"Мама","text":"Привет"}""",
+            "send",
+        )
+        assertEquals(ConfirmationGuard.Decision.AWAIT_CONFIRMATION, decision)
+        assertEquals("send_telegram_message", guard.pending?.toolName)
+    }
+
+    @Test
+    fun confirmsWithDa() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, "{}", "send")
+        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.onUserUtterance("да"))
+        assertTrue(guard.consumePending() != null)
+    }
+
+    @Test
+    fun cancelsWithOtmena() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, "{}", "send")
+        assertEquals(ConfirmationGuard.Decision.DENY, guard.onUserUtterance("отмена"))
+        assertNull(guard.pending)
+    }
+
+    @Test
+    fun keepsWaitingOnUnrelatedUtterance() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, "{}", "send")
+        assertEquals(
+            ConfirmationGuard.Decision.AWAIT_CONFIRMATION,
+            guard.onUserUtterance("что ты сказал?"),
+        )
+        assertTrue(guard.pending != null)
+    }
+}
