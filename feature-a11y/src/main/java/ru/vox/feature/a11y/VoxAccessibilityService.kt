@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import ru.vox.core.debug.VoxDebugLog
 
 /**
  * TalkBack-safe accessibility service.
@@ -25,6 +26,7 @@ class VoxAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        VoxDebugLog.i(TAG, "onServiceConnected")
         TalkBackBridge.announce(this, "Сервис доступности Vox подключён")
     }
 
@@ -51,6 +53,8 @@ class VoxAccessibilityService : AccessibilityService() {
         val runnable = Runnable {
             val root = rootInActiveWindow
             lastDistilledJson = distiller.distill(root)
+            val nodeCount = Regex(""""id"\s*:""").findAll(lastDistilledJson).count()
+            VoxDebugLog.d(TAG, "snapshot nodes≈$nodeCount bytes=${lastDistilledJson.length}")
             root?.recycle()
         }
         debounceRunnable = runnable
@@ -146,6 +150,7 @@ class VoxAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "A11y"
         const val DEBOUNCE_MS = 300L
 
         @Volatile

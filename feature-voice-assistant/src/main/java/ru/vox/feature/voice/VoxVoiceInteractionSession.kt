@@ -11,6 +11,7 @@ import android.os.VibratorManager
 import android.service.voice.VoiceInteractionSession
 import android.view.WindowManager
 import ru.vox.core.audio.AudioFocusController
+import ru.vox.core.debug.VoxDebugLog
 
 /**
  * Voice interaction session shown on assistant invocation.
@@ -27,6 +28,7 @@ class VoxVoiceInteractionSession(
 
     override fun onCreate() {
         super.onCreate()
+        VoxDebugLog.i(TAG, "onCreate")
         window.window?.addFlags(
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -35,6 +37,7 @@ class VoxVoiceInteractionSession(
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        VoxDebugLog.i(TAG, "onShow flags=$showFlags")
         audioFocusController.requestExclusive()
         performHapticClick()
         playStartCue()
@@ -42,11 +45,13 @@ class VoxVoiceInteractionSession(
     }
 
     override fun onHide() {
+        VoxDebugLog.i(TAG, "onHide")
         audioFocusController.abandon()
         super.onHide()
     }
 
     override fun onDestroy() {
+        VoxDebugLog.i(TAG, "onDestroy")
         audioFocusController.abandon()
         runCatching { toneGenerator?.release() }
         toneGenerator = null
@@ -89,5 +94,9 @@ class VoxVoiceInteractionSession(
                 ?: ToneGenerator(AudioManager.STREAM_MUSIC, 60).also { toneGenerator = it }
             generator.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
         }
+    }
+
+    companion object {
+        private const val TAG = "VoiceSession"
     }
 }

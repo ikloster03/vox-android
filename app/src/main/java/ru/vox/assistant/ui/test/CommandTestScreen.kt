@@ -1,5 +1,14 @@
 package ru.vox.assistant.ui.test
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import android.provider.Settings.Secure
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,22 +30,27 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
+import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.LlmFactory
+import ru.vox.assistant.device.AppLauncher
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttListener
+import ru.vox.core.debug.DiagnosticReport
+import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.VoxAccessibilityService
 
@@ -48,6 +63,9 @@ fun CommandTestScreen() {
     var input by remember { mutableStateOf("") }
     var output by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var logPreview by remember { mutableStateOf(VoxDebugLog.formatLines()) }
+    var logStatus by remember { mutableStateOf("") }
+    var logsExpanded by remember { mutableStateOf(true) }
 
     val stt = remember {
         AndroidSpeechRecognizerSttEngine(context.applicationContext)
@@ -56,20 +74,18 @@ fun CommandTestScreen() {
         onDispose { stt.destroy() }
     }
 
+    fun refreshLogPreview() {
+        logPreview = VoxDebugLog.formatLines()
+    }
+
     fun buildOrchestrator(): AgentOrchestrator {
         val config = app.settingsStore.loadConfig()
         val llm = LlmFactory.create(context, config)
         val telegram = TelegramAdapter(context)
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
-                val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-                if (launch != null) {
-                    launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(launch)
-                    ToolResult.Ok("Открыто: $pkg")
-                } else {
-                    ToolResult.Err("Приложение не найдено: $pkg")
-                }
+                val result = AppLauncher.open(context, pkg)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             sendTelegram = { chat, text ->
                 val result = telegram.sendMessage(chat, text)
@@ -78,7 +94,6 @@ fun CommandTestScreen() {
             uiAction = { args ->
                 val service = VoxAccessibilityService.instance
                     ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
-                // Very small parser: {"action":"click","node":1} or set_text/scroll
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
                 val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
@@ -109,6 +124,25 @@ fun CommandTestScreen() {
             },
         )
         return AgentOrchestrator(llm = llm, registry = registry)
+    }
+
+    fun buildDiagnosticText(): String {
+        val config = app.settingsStore.loadConfig()
+        return DiagnosticReport.format(
+            DiagnosticReport.Header(
+                versionName = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE,
+                androidRelease = Build.VERSION.RELEASE.orEmpty(),
+                sdkInt = Build.VERSION.SDK_INT,
+                manufacturer = Build.MANUFACTURER.orEmpty(),
+                model = Build.MODEL.orEmpty(),
+                digitalAssistant = readAssistantComponent(context),
+                accessibilityEnabled = isAccessibilityEnabled(context),
+                micPermissionGranted = hasMicPermission(context),
+                sttProvider = stt.id,
+                llmProvider = "${config.kind}/${config.model}",
+            ),
+        )
     }
 
     Column(
@@ -159,6 +193,7 @@ fun CommandTestScreen() {
                             append(screen ?: VoxAccessibilityService.instance?.lastDistilledJson ?: "[]")
                         }
                     }.getOrElse { "Ошибка: ${it.message}" }
+                    refreshLogPreview()
                     busy = false
                 }
             },
@@ -172,11 +207,11 @@ fun CommandTestScreen() {
 
         Button(
             onClick = {
-                val intent = android.content.Intent(
+                val intent = Intent(
                     context,
                     ru.vox.assistant.ui.assistant.AssistantOverlayActivity::class.java,
                 ).apply {
-                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
             },
@@ -196,6 +231,7 @@ fun CommandTestScreen() {
                     stt.startListening(object : SttListener {
                         override fun onPartialResult(text: String) {
                             output = "Частично: $text"
+                            refreshLogPreview()
                         }
 
                         override fun onFinalResult(text: String) {
@@ -214,12 +250,14 @@ fun CommandTestScreen() {
                                         result.error?.let { appendLine("error: $it") }
                                     }
                                 }.getOrElse { "Ошибка: ${it.message}" }
+                                refreshLogPreview()
                                 busy = false
                             }
                         }
 
                         override fun onError(message: String) {
                             output = message
+                            refreshLogPreview()
                             busy = false
                         }
                     })
@@ -248,5 +286,134 @@ fun CommandTestScreen() {
                 .heightIn(min = 160.dp)
                 .semantics { contentDescription = "Результат выполнения команды: ${output.ifBlank { "пусто" }}" },
         )
+
+        Text(
+            text = stringResource(R.string.test_debug_logs_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.semantics {
+                heading()
+                contentDescription = "Раздел логов отладки"
+            },
+        )
+
+        Button(
+            onClick = {
+                val report = buildDiagnosticText()
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Vox logs", report))
+                val count = VoxDebugLog.size()
+                logStatus = context.getString(R.string.test_debug_logs_copied, count)
+                refreshLogPreview()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Скопировать диагностические логи в буфер обмена" },
+        ) {
+            Text(stringResource(R.string.test_debug_logs_copy))
+        }
+
+        Button(
+            onClick = {
+                val report = buildDiagnosticText()
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Vox diagnostics")
+                    putExtra(Intent.EXTRA_TEXT, report)
+                }
+                context.startActivity(Intent.createChooser(share, context.getString(R.string.test_debug_logs_share)))
+                refreshLogPreview()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Поделиться диагностическими логами" },
+        ) {
+            Text(stringResource(R.string.test_debug_logs_share))
+        }
+
+        OutlinedButton(
+            onClick = {
+                VoxDebugLog.clear()
+                logStatus = context.getString(R.string.test_debug_logs_cleared)
+                refreshLogPreview()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Очистить буфер логов отладки" },
+        ) {
+            Text(stringResource(R.string.test_debug_logs_clear))
+        }
+
+        OutlinedButton(
+            onClick = {
+                logsExpanded = !logsExpanded
+                if (logsExpanded) refreshLogPreview()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    contentDescription = if (logsExpanded) {
+                        "Свернуть превью логов"
+                    } else {
+                        "Развернуть превью логов"
+                    }
+                },
+        ) {
+            Text(
+                if (logsExpanded) {
+                    stringResource(R.string.test_debug_logs_collapse)
+                } else {
+                    stringResource(R.string.test_debug_logs_expand)
+                },
+            )
+        }
+
+        if (logStatus.isNotBlank()) {
+            Text(
+                text = logStatus,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.semantics { contentDescription = logStatus },
+            )
+        }
+
+        if (logsExpanded) {
+            val previewText = remember(logPreview) {
+                val lines = logPreview.lines()
+                if (lines.size <= 80) logPreview
+                else lines.takeLast(80).joinToString("\n")
+            }
+            Text(
+                text = previewText.ifBlank { stringResource(R.string.test_debug_logs_empty) },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp)
+                    .semantics {
+                        contentDescription = "Превью логов отладки, записей: ${VoxDebugLog.size()}"
+                    },
+            )
+        }
     }
+}
+
+private fun hasMicPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun isAccessibilityEnabled(context: Context): Boolean {
+    if (VoxAccessibilityService.instance != null) return true
+    val enabled = Secure.getString(context.contentResolver, Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+    return enabled.contains(context.packageName, ignoreCase = true) &&
+        enabled.contains("VoxAccessibilityService", ignoreCase = true)
+}
+
+private fun readAssistantComponent(context: Context): String {
+    val keys = listOf("voice_interaction_service", "assistant", "voice_assistant")
+    for (key in keys) {
+        val value = runCatching { Secure.getString(context.contentResolver, key) }.getOrNull()
+        if (!value.isNullOrBlank()) return value
+    }
+    return ""
 }

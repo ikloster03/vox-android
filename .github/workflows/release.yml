@@ -86,10 +86,21 @@ jobs:
             )"
           fi
 
+          TAG_VERSION="${RELEASE_TAG#v}"
+          TAG_VERSION="${TAG_VERSION%%-*}"
+          IFS=. read -r V_MAJOR V_MINOR V_PATCH <<< "$TAG_VERSION"
+          V_MAJOR="${V_MAJOR:-0}"
+          V_MINOR="${V_MINOR:-0}"
+          V_PATCH="${V_PATCH:-0}"
+          VERSION_CODE=$(( V_MAJOR * 10000 + V_MINOR * 100 + V_PATCH ))
+          if [ "$VERSION_CODE" -lt 1 ]; then VERSION_CODE=1; fi
+
           echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "TAG_VERSION=$TAG_VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "prev_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
-          echo "Using release tag: $RELEASE_TAG (prev: ${PREV_TAG:-none})"
+          echo "Using release tag: $RELEASE_TAG (prev: ${PREV_TAG:-none}, versionName=$TAG_VERSION, versionCode=$VERSION_CODE)"
 
           if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
             if ! git ls-remote --exit-code --tags origin "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
@@ -107,7 +118,12 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Unit tests and debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+        run: |
+          set -euo pipefail
+          ./gradlew testDebugUnitTest assembleDebug \
+            -PvoxVersionName="$TAG_VERSION" \
+            -PvoxVersionCode="$VERSION_CODE" \
+            --stacktrace
 
       - name: Assemble release (if signing secrets present)
         id: release
@@ -121,6 +137,8 @@ jobs:
           if [ -n "${SIGNING_KEYSTORE_BASE64:-}" ] && [ -n "${SIGNING_KEYSTORE_PASSWORD:-}" ] && [ -n "${SIGNING_KEY_ALIAS:-}" ] && [ -n "${SIGNING_KEY_PASSWORD:-}" ]; then
             echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > keystore.jks
             ./gradlew assembleRelease \
+              -PvoxVersionName="$TAG_VERSION" \
+              -PvoxVersionCode="$VERSION_CODE" \
               -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/keystore.jks" \
               -Pandroid.injected.signing.store.password="$SIGNING_KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$SIGNING_KEY_ALIAS" \

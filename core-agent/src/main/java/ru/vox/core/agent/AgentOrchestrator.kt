@@ -1,5 +1,6 @@
 package ru.vox.core.agent
 
+import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
 import ru.vox.core.llm.LlmRequest
@@ -63,6 +64,7 @@ class AgentOrchestrator(
             history.add(0, ChatMessage(role = "system", content = systemPrompt))
         }
         history.add(ChatMessage(role = "user", content = userText))
+        VoxDebugLog.i(TAG, "handleUserText len=${userText.length} llm=${llm.id}")
 
         val llmResult = llm.complete(
             LlmRequest(
@@ -72,10 +74,13 @@ class AgentOrchestrator(
         )
 
         return when (llmResult) {
-            is LlmResult.Failure -> TurnResult(
-                assistantText = null,
-                error = llmResult.message,
-            )
+            is LlmResult.Failure -> {
+                VoxDebugLog.e(TAG, "llm failure: ${llmResult.message}")
+                TurnResult(
+                    assistantText = null,
+                    error = llmResult.message,
+                )
+            }
             is LlmResult.Success -> {
                 val message = llmResult.response.message
                 history.add(message)
@@ -83,6 +88,7 @@ class AgentOrchestrator(
                 if (toolCalls.isEmpty()) {
                     TurnResult(assistantText = message.content)
                 } else {
+                    VoxDebugLog.i(TAG, "toolCalls=${toolCalls.map { it.function.name }}")
                     executeToolCalls(toolCalls, screenJson, history)
                 }
             }
@@ -123,13 +129,15 @@ class AgentOrchestrator(
                         call.function.arguments,
                         ToolContext(screenJson = screenJson),
                     )
-                    outputs += result.toLog()
+                    val logged = result.toLog()
+                    VoxDebugLog.i(TAG, "tool ${tool.name} → $logged")
+                    outputs += logged
                     history.add(
                         ChatMessage(
                             role = "tool",
                             toolCallId = call.id,
                             name = tool.name,
-                            content = result.toLog(),
+                            content = logged,
                         ),
                     )
                     assistantText = when (result) {
@@ -154,6 +162,8 @@ class AgentOrchestrator(
     }
 
     companion object {
+        private const val TAG = "Agent"
+
         const val DEFAULT_SYSTEM_PROMPT =
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
                 "Работай вместе с TalkBack. Отвечай кратко по-русски. " +

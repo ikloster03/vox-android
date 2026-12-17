@@ -4,11 +4,13 @@ import android.content.Context
 import android.content.Intent
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.LlmFactory
+import ru.vox.assistant.device.AppLauncher
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttEngine
+import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.LlmProvider
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.VoxAccessibilityService
@@ -54,14 +56,8 @@ class DefaultAssistRuntimeHost(
         val telegram = TelegramAdapter(appContext)
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
-                val launch = appContext.packageManager.getLaunchIntentForPackage(pkg)
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    appContext.startActivity(launch)
-                    ToolResult.Ok("Открыто: $pkg")
-                } else {
-                    ToolResult.Err("Приложение не найдено: $pkg")
-                }
+                val result = AppLauncher.open(appContext, pkg)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             sendTelegram = { chat, text ->
                 val result = telegram.sendMessage(chat, text)
@@ -96,6 +92,8 @@ class DefaultAssistRuntimeHost(
                 val json = VoxAccessibilityService.instance?.currentScreenJson()
                     ?: ctx.screenJson
                     ?: "[]"
+                val nodeCount = Regex(""""id"\s*:""").findAll(json).count()
+                VoxDebugLog.d("A11y", "read_screen nodes≈$nodeCount bytes=${json.length}")
                 ToolResult.Ok(json)
             },
         )

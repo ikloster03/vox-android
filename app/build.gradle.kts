@@ -5,6 +5,37 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+fun resolveVoxVersionName(): String {
+    val fromProp = providers.gradleProperty("voxVersionName").orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    val fromEnv = providers.environmentVariable("VOX_VERSION_NAME").orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    return (fromProp ?: fromEnv ?: "0.1.0").removePrefix("v").removePrefix("V")
+}
+
+fun versionCodeFromSemVer(versionName: String): Int {
+    val match = Regex("""^(\d+)\.(\d+)\.(\d+)""").find(versionName.trim())
+        ?: return 1
+    val (major, minor, patch) = match.destructured
+    val code = major.toInt() * 10_000 + minor.toInt() * 100 + patch.toInt()
+    return code.coerceAtLeast(1)
+}
+
+fun resolveVoxVersionCode(versionName: String): Int {
+    val fromProp = providers.gradleProperty("voxVersionCode").orNull
+        ?.trim()
+        ?.toIntOrNull()
+    val fromEnv = providers.environmentVariable("VOX_VERSION_CODE").orNull
+        ?.trim()
+        ?.toIntOrNull()
+    return (fromProp ?: fromEnv ?: versionCodeFromSemVer(versionName)).coerceAtLeast(1)
+}
+
+val voxVersionName = resolveVoxVersionName()
+val voxVersionCode = resolveVoxVersionCode(voxVersionName)
+
 android {
     namespace = "ru.vox.assistant"
     compileSdk = 35
@@ -13,12 +44,14 @@ android {
         applicationId = "ru.vox.assistant"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = voxVersionCode
+        versionName = voxVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+        buildConfigField("String", "VOX_VERSION_NAME", "\"$voxVersionName\"")
+        buildConfigField("int", "VOX_VERSION_CODE", "$voxVersionCode")
     }
 
     buildTypes {
@@ -57,6 +90,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-debug"))
     implementation(project(":core-llm"))
     implementation(project(":core-agent"))
     implementation(project(":core-audio-stt"))
