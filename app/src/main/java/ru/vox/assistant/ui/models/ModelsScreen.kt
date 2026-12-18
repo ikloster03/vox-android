@@ -13,6 +13,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -49,7 +53,10 @@ import ru.vox.assistant.data.models.ModelGroup
 import ru.vox.assistant.data.models.ModelSizeFormatter
 import ru.vox.assistant.data.models.ModelSource
 import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
+import ru.vox.core.audio.RecognitionServiceSelector
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelsScreen() {
     val context = LocalContext.current
@@ -66,6 +73,11 @@ fun ModelsScreen() {
     var usedBytes by remember { mutableStateOf(storage.usedByVoxModelsBytes()) }
     var banner by remember { mutableStateOf<String?>(null) }
     var customUrlExpanded by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var preferredRecognition by remember { mutableStateOf(prefs.preferredRecognitionService) }
+    var recognitionMenuExpanded by remember { mutableStateOf(false) }
+    var recognitionCandidates by remember {
+        mutableStateOf<List<RecognitionServiceSelector.ServiceCandidate>>(emptyList())
+    }
     var customUrls by remember {
         mutableStateOf(
             ModelCatalog.entries
@@ -82,6 +94,10 @@ fun ModelsScreen() {
         manager.refreshStates()
         freeBytes = storage.freeBytes()
         usedBytes = storage.usedByVoxModelsBytes()
+        recognitionCandidates = RecognitionServiceSelector.rank(
+            ownPackage = context.packageName,
+            candidates = AndroidSpeechRecognizerSttEngine.queryRecognitionServices(context),
+        )
     }
 
     fun refreshStorage() {
@@ -183,6 +199,89 @@ fun ModelsScreen() {
                     contentDescription = message
                 },
             )
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.models_recognition_service_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics {
+                        heading()
+                        contentDescription = "Системный RecognitionService"
+                    },
+                )
+                Text(
+                    text = stringResource(R.string.models_recognition_service_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val autoLabel = stringResource(R.string.models_recognition_service_auto)
+                val selectedLabel = if (preferredRecognition.isBlank()) {
+                    autoLabel
+                } else {
+                    recognitionCandidates
+                        .firstOrNull {
+                            it.componentFlattened.equals(preferredRecognition, ignoreCase = true) ||
+                                it.packageName.equals(preferredRecognition, ignoreCase = true)
+                        }
+                        ?.let { "${RecognitionServiceSelector.friendlyLabel(it)} (${it.packageName})" }
+                        ?: preferredRecognition
+                }
+                ExposedDropdownMenuBox(
+                    expanded = recognitionMenuExpanded,
+                    onExpandedChange = { recognitionMenuExpanded = it },
+                ) {
+                    OutlinedTextField(
+                        value = selectedLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(R.string.models_recognition_service_title)) },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = recognitionMenuExpanded)
+                        },
+                        modifier = Modifier
+                            .menuAnchor()
+                            .fillMaxWidth()
+                            .semantics {
+                                contentDescription = "Выбор RecognitionService: $selectedLabel"
+                            },
+                    )
+                    ExposedDropdownMenu(
+                        expanded = recognitionMenuExpanded,
+                        onDismissRequest = { recognitionMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(autoLabel) },
+                            onClick = {
+                                preferredRecognition = ""
+                                prefs.preferredRecognitionService = ""
+                                recognitionMenuExpanded = false
+                            },
+                        )
+                        recognitionCandidates.forEach { candidate ->
+                            val label =
+                                "${RecognitionServiceSelector.friendlyLabel(candidate)} " +
+                                    "(${candidate.packageName})"
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    preferredRecognition = candidate.componentFlattened
+                                    prefs.preferredRecognitionService = candidate.componentFlattened
+                                    recognitionMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         ModelGroupSection(

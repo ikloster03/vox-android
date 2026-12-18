@@ -237,6 +237,7 @@ class ModelDownloadManagerTest {
         override var wifiOnly: Boolean = true
         override var activeSttModelId: String = ModelCatalog.SYSTEM_STT_ID
         override var activeLlmModelId: String? = null
+        override var preferredRecognitionService: String = ""
         private val urls = mutableMapOf<String, String>()
 
         override fun customUrl(modelId: String): String? = urls[modelId]

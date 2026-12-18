@@ -25,6 +25,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Explicit STT packages: HyperOS / Android 11+ package visibility. -->
+        <package android:name="com.google.android.tts" />
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.google.android.as" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>

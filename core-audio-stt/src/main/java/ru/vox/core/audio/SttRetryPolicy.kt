@@ -4,11 +4,12 @@ import android.speech.SpeechRecognizer
 
 /**
  * Policy for recovering from transient SpeechRecognizer start failures
- * (BUSY / SERVER_DISCONNECTED / CLIENT) via hard reset + retry.
+ * (BUSY / SERVER_DISCONNECTED / CLIENT) via hard reset + retry, and for rotating
+ * to the next [android.speech.RecognitionService] after weak-match / language errors.
  */
 object SttRetryPolicy {
 
-    /** Max automatic retries after the initial failed startListening. */
+    /** Max automatic retries after the initial failed startListening (same service). */
     const val MAX_RETRIES = 2
 
     /** Delay before 1st retry (ms). */
@@ -16,6 +17,9 @@ object SttRetryPolicy {
 
     /** Delay before 2nd retry (ms). */
     const val RETRY_DELAY_MS_2 = 600L
+
+    /** Delay before switching to the next RecognitionService (ms). */
+    const val SERVICE_ROTATION_DELAY_MS = 200L
 
     /**
      * Errors that often leave the recognizer stuck or half-destroyed on HyperOS /
@@ -25,6 +29,17 @@ object SttRetryPolicy {
         errorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
             errorCode == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
             errorCode == SpeechRecognizer.ERROR_CLIENT
+
+    /**
+     * Errors that frequently indicate a bad / incomplete RecognitionService for the
+     * requested language (notably AiAi on HyperOS for ru-RU) rather than user silence.
+     * Prefer rotating to the next ranked external service.
+     */
+    fun isServiceRotationError(errorCode: Int): Boolean =
+        errorCode == SpeechRecognizer.ERROR_NO_MATCH ||
+            errorCode == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+            errorCode == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+            errorCode == SpeechRecognizer.ERROR_SERVER
 
     /**
      * @param attempt zero-based retry attempt that is about to run
@@ -40,4 +55,11 @@ object SttRetryPolicy {
      */
     fun shouldRetry(errorCode: Int, retryCount: Int): Boolean =
         isRecoverableStartError(errorCode) && retryCount < MAX_RETRIES
+
+    /**
+     * @param remainingAlternatives how many other RecognitionService candidates are left
+     *        after excluding the one that just failed.
+     */
+    fun shouldRotateService(errorCode: Int, remainingAlternatives: Int): Boolean =
+        isServiceRotationError(errorCode) && remainingAlternatives > 0
 }

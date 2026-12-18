@@ -7,6 +7,11 @@ interface ModelPrefs {
     var wifiOnly: Boolean
     var activeSttModelId: String
     var activeLlmModelId: String?
+    /**
+     * Flattened RecognitionService component (`package/class`) or package name.
+     * Empty string = automatic ranking (Google Speech Services before AiAi).
+     */
+    var preferredRecognitionService: String
     fun customUrl(modelId: String): String?
     fun setCustomUrl(modelId: String, url: String?)
     fun resolveUrl(model: CatalogModel): String?
@@ -42,6 +47,12 @@ class ModelPreferences(
             prefs.edit().putString(KEY_ACTIVE_LLM, value).apply()
         }
 
+    override var preferredRecognitionService: String
+        get() = prefs.getString(KEY_PREFERRED_RECOGNITION, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_PREFERRED_RECOGNITION, value.trim()).apply()
+        }
+
     override fun customUrl(modelId: String): String? =
         prefs.getString(customUrlKey(modelId), null)
 
@@ -65,6 +76,7 @@ class ModelPreferences(
         private const val KEY_WIFI_ONLY = "wifi_only"
         private const val KEY_ACTIVE_STT = "active_stt_model"
         private const val KEY_ACTIVE_LLM = "active_llm_model"
+        private const val KEY_PREFERRED_RECOGNITION = "preferred_recognition_service"
 
         private fun customUrlKey(modelId: String) = "custom_url_$modelId"
     }

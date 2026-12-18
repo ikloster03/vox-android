@@ -78,7 +78,12 @@ class DefaultAssistRuntimeHost(
                 "unexpected active STT '$effectiveId' — still using AndroidSpeechRecognizer",
             )
         }
-        return AndroidSpeechRecognizerSttEngine(context.applicationContext)
+        val preferred = app.modelPreferences.preferredRecognitionService
+            .takeIf { it.isNotBlank() }
+        return AndroidSpeechRecognizerSttEngine(
+            context = context.applicationContext,
+            preferredRecognitionService = preferred,
+        )
     }
 
     override fun createLlm(context: Context): LlmProvider {
