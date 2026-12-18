@@ -47,6 +47,7 @@ import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
 import ru.vox.assistant.device.NotesCreator
 import ru.vox.assistant.device.TelegramCaller
+import ru.vox.assistant.device.WeatherProvider
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -142,6 +143,9 @@ fun CommandTestScreen() {
                     memoryFacts = memory.memoryFactsForPrompt(),
                 )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            getWeather = { city ->
+                WeatherProvider(context).getWeather(city)
             },
             rememberFact = { text ->
                 val fact = memory.addFact(text)

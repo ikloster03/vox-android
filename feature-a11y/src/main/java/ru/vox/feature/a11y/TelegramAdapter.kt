@@ -169,16 +169,16 @@ class TelegramAdapter(
         excludeNodeId: Int? = null,
     ): Boolean {
         val lowered = queries.map { it.lowercase() }
-        val node = liveNodes(service).firstOrNull { candidate ->
-            if (excludeNodeId != null && candidate.id == excludeNodeId) return@firstOrNull false
-            if (excludeEditable && candidate.editable) return@firstOrNull false
-            if (!candidate.clickable && candidate.cls?.contains("Text", ignoreCase = true) != true) {
-                // Prefer clickable rows; allow plain text labels that are parents of chat rows.
-            }
+        val matches = liveNodes(service).filter { candidate ->
+            if (excludeNodeId != null && candidate.id == excludeNodeId) return@filter false
+            if (excludeEditable && candidate.editable) return@filter false
             val hay = listOfNotNull(candidate.text, candidate.desc).joinToString(" ").lowercase()
-            if (hay.isBlank()) return@firstOrNull false
-            lowered.any { q -> hay == q || hay.contains(q) }
-        } ?: return false
+            if (hay.isBlank()) return@filter false
+            lowered.any { q -> hay == q || hay.contains(q) || hay.startsWith("$q,") || hay.startsWith("$q ") }
+        }
+        if (matches.isEmpty()) return false
+        // Prefer clickable rows; text/ViewGroup hits still go through click fallbacks (parent / gesture).
+        val node = matches.firstOrNull { it.clickable } ?: matches.first()
         return service.performSemanticClick(node.id)
     }
 

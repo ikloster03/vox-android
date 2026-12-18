@@ -58,6 +58,20 @@ object AppNameMatcher {
         "xiaomi notes" to listOf("com.miui.notes", "com.miui.notes.pad"),
         "google keep" to listOf("com.google.android.keep"),
         "keep" to listOf("com.google.android.keep"),
+        "weather" to listOf(
+            "com.miui.weather2",
+            "com.android.providers.weather",
+            "com.google.android.apps.weather",
+            "ru.yandex.weatherplugin",
+        ),
+        "погода" to listOf(
+            "com.miui.weather2",
+            "com.android.providers.weather",
+            "com.google.android.apps.weather",
+            "ru.yandex.weatherplugin",
+        ),
+        "яндекс погода" to listOf("ru.yandex.weatherplugin"),
+        "yandex weather" to listOf("ru.yandex.weatherplugin"),
     )
 
     fun normalize(query: String): String =

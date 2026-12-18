@@ -124,6 +124,10 @@ object CallActionHeuristics {
         "сообщение отправлено",
         "написал",
         "написала",
+        "требует подтверждения",
+        "отправить маме",
+        "отправить в telegram",
+        "отправить в телеграм",
     )
 
     private val actionNarrationMarkers = listOf(
@@ -351,6 +355,7 @@ object CallActionHeuristics {
 
     const val SEND_TELEGRAM_TOOL_REMINDER =
         "Ты не вызвал инструмент send_telegram_message. " +
+            "Не спрашивай подтверждение текстом — у инструмента уже есть экран подтверждения. " +
             "Обязательно вызови send_telegram_message сейчас."
 
     const val FAKE_TOOLS_USED_REMINDER =

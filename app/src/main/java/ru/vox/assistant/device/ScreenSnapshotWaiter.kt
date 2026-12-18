@@ -7,7 +7,7 @@ import kotlinx.coroutines.delay
  * Needed after [open_app]: the new activity often needs ~1–2s to publish nodes.
  */
 object ScreenSnapshotWaiter {
-    const val DEFAULT_TIMEOUT_MS = 2_500L
+    const val DEFAULT_TIMEOUT_MS = 4_000L
     const val DEFAULT_POLL_MS = 300L
 
     fun nodeCount(json: String): Int =
