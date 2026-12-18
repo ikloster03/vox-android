@@ -37,7 +37,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun persistsToolsUsedAndAnnotatesLlmHistory() {
+    fun persistsToolsUsedButDoesNotInjectTagsIntoLlmHistory() {
         val dir = tmp.newFolder("tools")
         val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
         val memory = File(dir, ChatMemoryStore.MEMORY_FILE_NAME)
@@ -51,17 +51,17 @@ class ChatMemoryStoreTest {
         )
         val window = first.recentMessagesForLlm()
         assertEquals(2, window.size)
-        assertTrue(window[1].content!!.contains("[tools_used: call_contact]"))
+        assertEquals("Звоню маме.", window[1].content)
+        assertFalse(window[1].content!!.contains("[tools_used:"))
+        assertFalse(window[1].content!!.contains("past_action_completed"))
 
         val again = ChatMemoryStore(history, memory)
         assertEquals(listOf("call_contact"), again.messages.value.last().toolsUsed)
-        assertTrue(
-            again.recentMessagesForLlm().last().content!!.contains("[tools_used: call_contact]"),
-        )
+        assertEquals("Звоню маме.", again.recentMessagesForLlm().last().content)
     }
 
     @Test
-    fun readsLegacyHistoryWithoutToolsUsed() {
+    fun stripsLegacyToolsUsedTagsFromHistoryAndLlmWindow() {
         val dir = tmp.newFolder("legacy")
         val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
         val memory = File(dir, ChatMemoryStore.MEMORY_FILE_NAME)
@@ -78,8 +78,14 @@ class ChatMemoryStoreTest {
                 {
                   "id": "2",
                   "role": "assistant",
-                  "text": "Звоню маме.",
+                  "text": "Звоню маме.\n[tools_used: call_contact]",
                   "timestamp": 2
+                },
+                {
+                  "id": "3",
+                  "role": "assistant",
+                  "text": "Открываю Телеграм.\n[past_action_completed — при повторе команды вызови инструмент заново]",
+                  "timestamp": 3
                 }
               ]
             }
@@ -87,11 +93,25 @@ class ChatMemoryStoreTest {
         )
         memory.writeText("""{"facts":[]}""")
         val store = ChatMemoryStore(history, memory)
-        assertEquals(2, store.messages.value.size)
-        assertTrue(store.messages.value[1].toolsUsed.isEmpty())
-        val annotated = store.recentMessagesForLlm().last().content!!
-        assertTrue(annotated.contains("past_action_completed"))
-        assertTrue(annotated.startsWith("Звоню маме."))
+        assertEquals(3, store.messages.value.size)
+        assertEquals("Звоню маме.", store.messages.value[1].text)
+        assertEquals("Открываю Телеграм.", store.messages.value[2].text)
+
+        val llm = store.recentMessagesForLlm()
+        assertTrue(llm.none { it.content!!.contains("[tools_used:") })
+        assertTrue(llm.none { it.content!!.contains("past_action_completed") })
+        assertEquals("Звоню маме.", llm[1].content)
+    }
+
+    @Test
+    fun appendTurnStripsHallucinatedMetaTags() {
+        val s = store()
+        s.appendTurn(
+            "assistant",
+            "Заметки открыты. [tools_used: open_app]",
+        )
+        assertEquals("Заметки открыты.", s.messages.value.last().text)
+        assertEquals("Заметки открыты.", s.recentMessagesForLlm().last().content)
     }
 
     @Test
@@ -136,7 +156,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun annotateAssistantForLlmHelper() {
+    fun contentForLlmNeverAnnotatesTools() {
         val withTools = ChatTurn(
             id = "1",
             role = "assistant",
@@ -144,19 +164,15 @@ class ChatMemoryStoreTest {
             toolsUsed = listOf("call_contact"),
             timestamp = 1,
         )
-        assertTrue(
-            ChatMemoryStore.annotateAssistantForLlm(withTools)
-                .contains("[tools_used: call_contact]"),
-        )
+        assertEquals("Звоню маме.", ChatMemoryStore.contentForLlm(withTools))
+        assertFalse(ChatMemoryStore.contentForLlm(withTools).contains("[tools_used:"))
+
         val legacy = ChatTurn(
             id = "2",
             role = "assistant",
-            text = "Открываю Телеграм.",
+            text = "Открываю Телеграм.\n[past_action_completed — x]",
             timestamp = 2,
         )
-        assertTrue(
-            ChatMemoryStore.annotateAssistantForLlm(legacy)
-                .contains("past_action_completed"),
-        )
+        assertEquals("Открываю Телеграм.", ChatMemoryStore.contentForLlm(legacy))
     }
 }

@@ -23,7 +23,9 @@ object ModelCatalog {
         CatalogModel(
             id = GIGA_AM_ID,
             title = "GigaAM v3 CTC (int8, русский)",
-            description = "Локальная модель распознавания русской речи для sherpa-onnx (~225 МБ).",
+            description = "Файл модели для будущего sherpa-onnx (~225 МБ). " +
+                "Можно скачать заранее, но нативный движок инференса ещё не встроен в APK — " +
+                "голос пока всегда идёт через Android SpeechRecognizer.",
             group = ModelGroup.STT,
             source = ModelSource.Downloadable(
                 defaultUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16/resolve/main/model.int8.onnx",
@@ -35,7 +37,9 @@ object ModelCatalog {
         CatalogModel(
             id = WHISPER_SMALL_ID,
             title = "Whisper Small (int8, RU+EN)",
-            description = "Опциональная локальная Whisper Small (квантизация Q8) для sherpa-onnx / whisper.cpp (~240 МБ).",
+            description = "Файл Whisper Small (Q8, ~240 МБ) для будущего sherpa-onnx / whisper.cpp. " +
+                "Скачивание сохраняет веса локально, но активация недоступна: " +
+                "нативный движок ещё в разработке — голос работает через Android SpeechRecognizer.",
             group = ModelGroup.STT,
             source = ModelSource.Downloadable(
                 defaultUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q8_0.bin",
@@ -47,7 +51,8 @@ object ModelCatalog {
         CatalogModel(
             id = QWEN_1_5B_ID,
             title = "Qwen2.5-1.5B-Instruct (Q4_K_M)",
-            description = "Компактная локальная LLM в формате GGUF для llama.cpp (~1.1 ГБ).",
+            description = "Файл GGUF (~1.1 ГБ) для будущего llama.cpp. " +
+                "Можно скачать заранее; локальный LLM-инференс пока не встроен — отвечает облачный DeepSeek/API.",
             group = ModelGroup.LLM,
             source = ModelSource.Downloadable(
                 defaultUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
@@ -59,7 +64,8 @@ object ModelCatalog {
         CatalogModel(
             id = QWEN_3B_ID,
             title = "Qwen2.5-3B-Instruct (Q4_K_M)",
-            description = "Более способная локальная LLM в формате GGUF для llama.cpp (~2.1 ГБ).",
+            description = "Файл GGUF (~2.1 ГБ) для будущего llama.cpp. " +
+                "Можно скачать заранее; локальный LLM-инференс пока не встроен — отвечает облачный DeepSeek/API.",
             group = ModelGroup.LLM,
             source = ModelSource.Downloadable(
                 defaultUrl = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",

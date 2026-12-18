@@ -1,8 +1,8 @@
 package ru.vox.core.agent
 
 /**
- * Heuristics for detecting phone-call / Telegram-call voice commands and hallucinated
- * "I'm calling…" replies that were not backed by the matching tool call.
+ * Heuristics for detecting device-action voice commands and hallucinated
+ * "I'm doing it…" replies that were not backed by a real tool call.
  */
 object CallActionHeuristics {
 
@@ -55,16 +55,92 @@ object CallActionHeuristics {
         "звонок начат",
     )
 
+    private val openAppRequestMarkers = listOf(
+        "открой",
+        "открыть",
+        "запусти",
+        "запустить",
+        "открой приложение",
+    )
+
+    private val noteRequestMarkers = listOf(
+        "запиши в заметк",
+        "запиши в заметку",
+        "запиши заметк",
+        "создай заметк",
+        "создать заметк",
+        "сохрани в заметк",
+        "сохрани заметк",
+        "добавь в заметк",
+        "в заметки",
+        "в заметку",
+        "заметку с текстом",
+        "заметка:",
+    )
+
+    private val messageRequestMarkers = listOf(
+        "напиши",
+        "написать",
+        "отправь",
+        "отправить",
+        "сообщение",
+        "sms",
+        "смс",
+    )
+
+    private val openAppClaimMarkers = listOf(
+        "открыто",
+        "открыты",
+        "открыл",
+        "открыла",
+        "открываю",
+        "запущено",
+        "запустил",
+        "запустила",
+    )
+
+    private val noteClaimMarkers = listOf(
+        "в заметке теперь",
+        "заметка создана",
+        "заметку создал",
+        "заметку создала",
+        "создал заметк",
+        "создала заметк",
+        "записал",
+        "записала",
+        "записал в заметк",
+        "сохранил в заметк",
+        "сохранила в заметк",
+        "заметки открыты",
+        "заметки открыты.",
+        "открыл заметк",
+        "открыла заметк",
+    )
+
+    private val messageClaimMarkers = listOf(
+        "отправил",
+        "отправила",
+        "отправлено",
+        "сообщение отправлено",
+        "написал",
+        "написала",
+    )
+
     private val actionNarrationMarkers = listOf(
         "звоню",
         "открываю",
         "открыто",
+        "открыты",
         "сделано",
         "набираю",
         "отправил",
         "отправила",
         "запомнил",
         "забыл",
+        "записал",
+        "записала",
+        "в заметке теперь",
+        "заметки открыты",
     )
 
     /** Ordinary phone call request (not via a messenger). */
@@ -90,17 +166,54 @@ object CallActionHeuristics {
         if (lower.isEmpty()) return false
         if (looksLikeTelegramCallRequest(lower)) return false
         if (telegramMarkers.none { lower.contains(it) }) return false
-        val messageMarkers = listOf(
-            "напиши",
-            "написать",
-            "отправь",
-            "отправить",
-            "сообщение",
-            "sms",
-            "смс",
-        )
-        return messageMarkers.any { lower.contains(it) }
+        return messageRequestMarkers.any { lower.contains(it) }
     }
+
+    fun looksLikeOpenAppRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        return openAppRequestMarkers.any { lower.contains(it) }
+    }
+
+    fun looksLikeNoteRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        if (noteRequestMarkers.any { lower.contains(it) }) return true
+        // «запиши …» / «сохрани …» with «заметк»
+        if ((lower.contains("запиши") || lower.contains("сохрани") || lower.contains("создай")) &&
+            lower.contains("заметк")
+        ) {
+            return true
+        }
+        return false
+    }
+
+    fun looksLikeUiActionRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        val markers = listOf(
+            "нажми",
+            "нажать",
+            "кликни",
+            "прокрути",
+            "введи",
+            "ввести текст",
+            "тапни",
+        )
+        return markers.any { lower.contains(it) }
+    }
+
+    /**
+     * Any user request that requires a real device tool call
+     * (open_app / create_note / call_* / send_telegram_message / ui_action).
+     */
+    fun looksLikeDeviceActionRequest(userText: String): Boolean =
+        looksLikeDirectCallRequest(userText) ||
+            looksLikeTelegramCallRequest(userText) ||
+            looksLikeTelegramMessageRequest(userText) ||
+            looksLikeOpenAppRequest(userText) ||
+            looksLikeNoteRequest(userText) ||
+            looksLikeUiActionRequest(userText)
 
     /** Assistant claims it is placing a call right now. */
     fun claimsCallAction(assistantText: String): Boolean {
@@ -109,28 +222,113 @@ object CallActionHeuristics {
         return callClaimMarkers.any { lower.contains(it) }
     }
 
+    fun claimsOpenAppAction(assistantText: String): Boolean {
+        val lower = assistantText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        return openAppClaimMarkers.any { lower.contains(it) }
+    }
+
+    fun claimsNoteAction(assistantText: String): Boolean {
+        val lower = assistantText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        return noteClaimMarkers.any { lower.contains(it) }
+    }
+
+    fun claimsMessageAction(assistantText: String): Boolean {
+        val lower = assistantText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        return messageClaimMarkers.any { lower.contains(it) }
+    }
+
+    /**
+     * Assistant narrates a completed device action (or embeds a fake `[tools_used: …]` tag)
+     * without a real tool call.
+     */
+    fun claimsDeviceAction(assistantText: String): Boolean {
+        if (AssistantMetaTags.containsMetaTags(assistantText)) return true
+        return claimsCallAction(assistantText) ||
+            claimsOpenAppAction(assistantText) ||
+            claimsNoteAction(assistantText) ||
+            claimsMessageAction(assistantText)
+    }
+
     /** Assistant claims done/sent/calling while tools reported incomplete work. */
     fun claimsPrematureCompletion(assistantText: String): Boolean {
         val lower = assistantText.lowercase().trim()
         if (lower.isEmpty()) return false
-        return prematureDoneMarkers.any { lower.contains(it) }
+        return prematureDoneMarkers.any { lower.contains(it) } ||
+            claimsNoteAction(lower) ||
+            claimsOpenAppAction(lower)
     }
 
     /** Tool output says the action is not finished yet (UI follow-up required). */
     fun toolOutputNeedsFollowup(toolOutput: String): Boolean {
         val lower = toolOutput.lowercase()
         return lower.contains("продолжи шаги") ||
+            lower.contains("продолжи через") ||
             lower.contains("продолжаю через экран") ||
             lower.contains("ещё не начат") ||
             lower.contains("не удалось отправить автоматически") ||
-            lower.contains("отправка не подтверждена")
+            lower.contains("отправка не подтверждена") ||
+            lower.contains("пока заметка реально не сохранена") ||
+            lower.contains("не говори «готово»") ||
+            lower.contains("не говори \"готово\"")
     }
 
-    /** Past assistant replies that narrate device actions (for history annotation). */
+    /** Past assistant replies that narrate device actions (legacy helper). */
     fun looksLikeActionNarration(assistantText: String): Boolean {
         val lower = assistantText.lowercase().trim()
         if (lower.isEmpty()) return false
+        if (AssistantMetaTags.containsMetaTags(assistantText)) return true
         return actionNarrationMarkers.any { lower.contains(it) }
+    }
+
+    /**
+     * Pick a corrective system reminder when the model returned `tools=[]`
+     * but claimed a device action for [userText].
+     */
+    fun deviceActionToolReminder(userText: String, assistantText: String): String? {
+        val hasMeta = AssistantMetaTags.containsMetaTags(assistantText)
+        return when {
+            looksLikeTelegramCallRequest(userText) &&
+                (claimsCallAction(assistantText) || hasMeta || claimsDeviceAction(assistantText)) ->
+                TELEGRAM_CALL_TOOL_REMINDER
+            looksLikeDirectCallRequest(userText) &&
+                (claimsCallAction(assistantText) || hasMeta) ->
+                CALL_TOOL_REMINDER
+            looksLikeNoteRequest(userText) &&
+                (claimsNoteAction(assistantText) || hasMeta || claimsDeviceAction(assistantText)) ->
+                CREATE_NOTE_TOOL_REMINDER
+            looksLikeTelegramMessageRequest(userText) &&
+                (claimsMessageAction(assistantText) || hasMeta) ->
+                SEND_TELEGRAM_TOOL_REMINDER
+            looksLikeOpenAppRequest(userText) &&
+                (claimsOpenAppAction(assistantText) || hasMeta) ->
+                OPEN_APP_TOOL_REMINDER
+            hasMeta ->
+                FAKE_TOOLS_USED_REMINDER + " " + preferredToolHint(userText)
+            looksLikeDeviceActionRequest(userText) && claimsDeviceAction(assistantText) ->
+                GENERIC_ACTION_TOOL_REMINDER + " " + preferredToolHint(userText)
+            else -> null
+        }
+    }
+
+    private fun preferredToolHint(userText: String): String = when {
+        looksLikeTelegramCallRequest(userText) ->
+            "Обязательно вызови call_telegram."
+        looksLikeDirectCallRequest(userText) ->
+            "Обязательно вызови call_contact."
+        looksLikeNoteRequest(userText) ->
+            "Обязательно вызови create_note (или open_app для «Заметки» + read_screen / ui_action)."
+        looksLikeTelegramMessageRequest(userText) ->
+            "Обязательно вызови send_telegram_message."
+        looksLikeOpenAppRequest(userText) ->
+            "Обязательно вызови open_app."
+        looksLikeUiActionRequest(userText) ->
+            "Обязательно вызови read_screen и/или ui_action."
+        else ->
+            "Обязательно вызови нужный инструмент (open_app, create_note, call_contact, " +
+                "call_telegram, send_telegram_message, read_screen, ui_action)."
     }
 
     const val CALL_TOOL_REMINDER =
@@ -142,8 +340,30 @@ object CallActionHeuristics {
             "Обязательно вызови call_telegram сейчас. " +
             "НИКОГДА не вызывай send_telegram_message для звонков."
 
+    const val OPEN_APP_TOOL_REMINDER =
+        "Ты не вызвал инструмент open_app. Текст вроде «Открыто» / «Заметки открыты» " +
+            "НЕ открывает приложение. Обязательно вызови open_app сейчас."
+
+    const val CREATE_NOTE_TOOL_REMINDER =
+        "Ты не вызвал инструмент create_note. Фразы вроде «В заметке теперь» / " +
+            "«Заметки открыты» и тег [tools_used: …] НЕ создают заметку. " +
+            "Обязательно вызови create_note сейчас (title + body)."
+
+    const val SEND_TELEGRAM_TOOL_REMINDER =
+        "Ты не вызвал инструмент send_telegram_message. " +
+            "Обязательно вызови send_telegram_message сейчас."
+
+    const val FAKE_TOOLS_USED_REMINDER =
+        "ЗАПРЕЩЕНО писать [tools_used: …] или [past_action_completed …] в тексте ответа. " +
+            "Эти теги не выполняют действий. tools=[] означает, что ничего на устройстве не сделано."
+
+    const val GENERIC_ACTION_TOOL_REMINDER =
+        "Ты описал действие на устройстве текстом без реального tool call (tools=[]). " +
+            "Это галлюцинация: действие НЕ выполнено."
+
     const val INCOMPLETE_ACTION_REMINDER =
         "Инструмент сообщил, что действие ещё НЕ завершено. " +
-            "Не говори «Готово», «Звоню», «Отправлено». Продолжи через read_screen / ui_action " +
+            "Не говори «Готово», «Звоню», «Отправлено», «Заметки открыты». " +
+            "Продолжи через read_screen / ui_action " +
             "или честно скажи пользователю, что не получилось."
 }

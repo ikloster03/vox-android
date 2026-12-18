@@ -208,13 +208,29 @@ class ModelDownloadManager(
         return deleted
     }
 
-    fun select(model: CatalogModel) {
+    /**
+     * @return false when the model cannot be activated (e.g. on-device STT without runtime).
+     */
+    fun select(model: CatalogModel): Boolean {
         when (model.group) {
-            ModelGroup.STT -> preferences.activeSttModelId = model.id
+            ModelGroup.STT -> {
+                if (!SttEngineResolver.isSelectableAsActiveStt(model.id)) {
+                    VoxDebugLog.w(
+                        TAG,
+                        "refuse select STT '${model.id}' — native runtime not ready; " +
+                            "keeping ${ModelCatalog.SYSTEM_STT_ID}",
+                    )
+                    preferences.activeSttModelId = ModelCatalog.SYSTEM_STT_ID
+                    return false
+                }
+                preferences.activeSttModelId = model.id
+                return true
+            }
             ModelGroup.LLM -> {
                 require(model.source is ModelSource.Downloadable)
                 require(storage.isDownloaded(model.id, model.source.fileName))
                 preferences.activeLlmModelId = model.id
+                return true
             }
         }
     }

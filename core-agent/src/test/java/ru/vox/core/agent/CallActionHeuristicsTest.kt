@@ -1,6 +1,8 @@
 package ru.vox.core.agent
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,6 +34,50 @@ class CallActionHeuristicsTest {
     }
 
     @Test
+    fun detectsOpenAppAndNoteHallucinations() {
+        assertTrue(CallActionHeuristics.looksLikeOpenAppRequest("открой заметки"))
+        assertTrue(CallActionHeuristics.claimsOpenAppAction("Заметки открыты."))
+        assertTrue(CallActionHeuristics.claimsDeviceAction("Заметки открыты. [tools_used: open_app]"))
+
+        assertTrue(CallActionHeuristics.looksLikeNoteRequest("запиши в заметки привет всем"))
+        assertTrue(CallActionHeuristics.looksLikeNoteRequest("создай заметку с текстом привет"))
+        assertTrue(
+            CallActionHeuristics.claimsNoteAction(
+                "В заметке теперь: «Привет всем».",
+            ),
+        )
+        assertTrue(
+            CallActionHeuristics.claimsDeviceAction(
+                "В заметке теперь: «Привет». [tools_used: read_screen, ui_action, read_screen]",
+            ),
+        )
+    }
+
+    @Test
+    fun deviceActionToolReminderForNotesAndOpenApp() {
+        assertEquals(
+            CallActionHeuristics.OPEN_APP_TOOL_REMINDER,
+            CallActionHeuristics.deviceActionToolReminder(
+                "открой заметки",
+                "Заметки открыты. [tools_used: open_app]",
+            ),
+        )
+        assertEquals(
+            CallActionHeuristics.CREATE_NOTE_TOOL_REMINDER,
+            CallActionHeuristics.deviceActionToolReminder(
+                "запиши в заметки привет",
+                "В заметке теперь: «привет».",
+            ),
+        )
+        assertNotNull(
+            CallActionHeuristics.deviceActionToolReminder(
+                "открой телеграм",
+                "[tools_used: open_app]",
+            ),
+        )
+    }
+
+    @Test
     fun detectsPrematureCompletionAndFollowupToolOutput() {
         assertTrue(CallActionHeuristics.claimsPrematureCompletion("Готово: Сообщение отправлено"))
         assertTrue(CallActionHeuristics.claimsPrematureCompletion("Звоню жене."))
@@ -43,6 +89,12 @@ class CallActionHeuristicsTest {
         assertTrue(
             CallActionHeuristics.toolOutputNeedsFollowup(
                 "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+            ),
+        )
+        assertTrue(
+            CallActionHeuristics.toolOutputNeedsFollowup(
+                "Открыто приложение заметок. Продолжи через read_screen / ui_action. " +
+                    "Не говори «Готово», пока заметка реально не сохранена.",
             ),
         )
         assertFalse(CallActionHeuristics.toolOutputNeedsFollowup("Звоню в Telegram: Жена."))

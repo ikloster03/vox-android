@@ -66,11 +66,22 @@ class AgentOrchestrator(
             }
         }
 
+        sanitizeHistoryMetaTags(history)
         ensureSystemPrompt(history)
         history.add(ChatMessage(role = "user", content = userText))
         VoxDebugLog.i(TAG, "handleUserText len=${userText.length} llm=${llm.id}")
 
         return runReactLoop(userText, screenJson, history)
+    }
+
+    /** Drop legacy / hallucinated meta tags from any role content before LLM sees them. */
+    private fun sanitizeHistoryMetaTags(history: MutableList<ChatMessage>) {
+        for (i in history.indices) {
+            val msg = history[i]
+            val content = msg.content ?: continue
+            if (!AssistantMetaTags.containsMetaTags(content)) continue
+            history[i] = msg.copy(content = AssistantMetaTags.strip(content))
+        }
     }
 
     private suspend fun runReactLoop(
@@ -81,8 +92,7 @@ class AgentOrchestrator(
         val allOutputs = mutableListOf<String>()
         val toolsUsed = mutableListOf<String>()
         var steps = 0
-        var callHallucinationRetried = false
-        var telegramCallHallucinationRetried = false
+        var actionHallucinationRetried = false
         var incompleteActionRetried = false
 
         while (steps < maxReactSteps) {
@@ -113,52 +123,48 @@ class AgentOrchestrator(
                 }
                 is LlmResult.Success -> {
                     val message = llmResult.response.message
-                    history.add(message)
-                    val toolCalls = message.toolCalls.orEmpty()
+                    val sanitizedMessage = message.copy(
+                        content = message.content?.let { AssistantMetaTags.strip(it) },
+                    )
+                    history.add(sanitizedMessage)
+                    val toolCalls = sanitizedMessage.toolCalls.orEmpty()
                     if (toolCalls.isEmpty()) {
-                        val text = message.content?.takeIf { it.isNotBlank() }
+                        val hadMetaTags = message.content
+                            ?.let { AssistantMetaTags.containsMetaTags(it) } == true
+                        val rawText = sanitizedMessage.content?.takeIf { it.isNotBlank() }
                             ?: fallbackFromTools(allOutputs)
+                        val text = rawText?.let { AssistantMetaTags.strip(it) }?.takeIf { it.isNotBlank() }
+                            ?: rawText
+                        // Never accept fake [tools_used:…] or action narration without tools.
                         if (
-                            !callHallucinationRetried &&
+                            !actionHallucinationRetried &&
                             allOutputs.isEmpty() &&
-                            CallActionHeuristics.looksLikeDirectCallRequest(userText) &&
-                            text != null &&
-                            CallActionHeuristics.claimsCallAction(text)
+                            (text != null || hadMetaTags)
                         ) {
-                            callHallucinationRetried = true
-                            VoxDebugLog.w(
-                                TAG,
-                                "call hallucination detected (tools=[]); retrying with reminder",
-                            )
-                            // Drop the bare narration so the corrective turn is clean.
-                            history.removeAt(history.lastIndex)
-                            history.add(
-                                ChatMessage(
-                                    role = "system",
-                                    content = CallActionHeuristics.CALL_TOOL_REMINDER,
-                                ),
-                            )
-                            continue
-                        }
-                        if (
-                            !telegramCallHallucinationRetried &&
-                            toolsUsed.none { it == BuiltinTools.CALL_TELEGRAM } &&
-                            CallActionHeuristics.looksLikeTelegramCallRequest(userText) &&
-                            text != null
-                        ) {
-                            telegramCallHallucinationRetried = true
-                            VoxDebugLog.w(
-                                TAG,
-                                "telegram call without call_telegram; retrying with reminder",
-                            )
-                            history.removeAt(history.lastIndex)
-                            history.add(
-                                ChatMessage(
-                                    role = "system",
-                                    content = CallActionHeuristics.TELEGRAM_CALL_TOOL_REMINDER,
-                                ),
-                            )
-                            continue
+                            val probe = text
+                                ?: message.content.orEmpty()
+                            val reminder = when {
+                                CallActionHeuristics.looksLikeTelegramCallRequest(userText) &&
+                                    toolsUsed.none { it == BuiltinTools.CALL_TELEGRAM } ->
+                                    CallActionHeuristics.TELEGRAM_CALL_TOOL_REMINDER
+                                else ->
+                                    CallActionHeuristics.deviceActionToolReminder(userText, probe)
+                                        ?: hadMetaTags.takeIf { it }?.let {
+                                            CallActionHeuristics.FAKE_TOOLS_USED_REMINDER +
+                                                " " +
+                                                CallActionHeuristics.GENERIC_ACTION_TOOL_REMINDER
+                                        }
+                            }
+                            if (reminder != null) {
+                                actionHallucinationRetried = true
+                                VoxDebugLog.w(
+                                    TAG,
+                                    "device-action hallucination detected (tools=[]); retrying",
+                                )
+                                history.removeAt(history.lastIndex)
+                                history.add(ChatMessage(role = "system", content = reminder))
+                                continue
+                            }
                         }
                         if (
                             !incompleteActionRetried &&
@@ -181,7 +187,7 @@ class AgentOrchestrator(
                             continue
                         }
                         return TurnResult(
-                            assistantText = text,
+                            assistantText = text?.let { AssistantMetaTags.strip(it) },
                             toolOutputs = allOutputs,
                             toolSummary = summarizeTools(allOutputs),
                             toolsUsed = toolsUsed.toList(),
@@ -377,14 +383,18 @@ class AgentOrchestrator(
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
                 "Работай вместе с TalkBack. Отвечай кратко по-русски естественным языком. " +
                 "Используй инструменты для действий на устройстве. " +
-                "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», «Открыто…», «Сделано…», «Готово…», «Отправлено…», " +
+                "КРИТИЧНО: никогда не пиши теги вроде [tools_used: …] или [past_action_completed …] — " +
+                "они запрещены, не вызывают инструменты и обманывают пользователя. " +
+                "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», «Открыто…», «Заметки открыты…», " +
+                "«В заметке теперь…», «Записал…», «Создал заметку…», «Сделано…», «Готово…», «Отправлено…», " +
                 "если в ТЕКУЩЕМ ходе ты не вызвал соответствующий инструмент " +
-                "(call_contact, call_telegram, open_app и т. д.) И инструмент не подтвердил завершение. " +
-                "Без tool call действие не выполняется. " +
+                "(call_contact, call_telegram, open_app, create_note, send_telegram_message, " +
+                "read_screen, ui_action и т. д.) И инструмент не подтвердил завершение. " +
+                "Без реального tool call действие на устройстве НЕ выполняется. " +
                 "Если инструмент пишет, что действие ещё не завершено / нужно продолжить через экран — " +
                 "НЕ рапортуй успех: продолжай read_screen / ui_action или честно скажи о неудаче. " +
                 "Сообщения в истории чата — уже завершённые прошлые действия. " +
-                "Если пользователь повторяет команду (например снова «позвони маме»), " +
+                "Если пользователь повторяет команду (например снова «позвони маме» или «открой заметки»), " +
                 "обязательно заново вызови нужный инструмент в этом ходе; " +
                 "не копируй прошлый текстовый ответ и не симулируй успех. " +
                 "Обычные телефонные звонки — call_contact сразу без подтверждения. " +
@@ -392,7 +402,8 @@ class AgentOrchestrator(
                 "НИКОГДА send_telegram_message. " +
                 "send_telegram_message — ТОЛЬКО для текстовых сообщений в Telegram: " +
                 "chat = имя чата (например «Избранное»), text = текст сообщения; не путай параметры. " +
-                "Заметки: если пользователь просит что-то записать/сохранить в заметки — вызови create_note. " +
+                "Заметки: если пользователь просит открыть заметки — вызови open_app с query «Заметки». " +
+                "Если просит что-то записать/сохранить в заметки — вызови create_note. " +
                 "Весь диктуемый текст клади в body. " +
                 "title сгенерируй сам короткий по смыслу, ЕСЛИ пользователь явно не сказал " +
                 "«назови заметку…», «с заголовком…», «заголовок…». " +

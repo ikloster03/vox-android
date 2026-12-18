@@ -212,6 +212,8 @@ fun AssistantOverlayScreen(
             return
         }
         stopListeningIfNeeded()
+        // Fresh session after errors / «Слушать снова»: hard-reset so BUSY cannot stick.
+        (engine as? AndroidSpeechRecognizerSttEngine)?.hardReset("listen-again")
         awaitingVoiceConfirmation = forConfirmation
         if (!forConfirmation) {
             val listening = OverlaySessionController.resetToListening(

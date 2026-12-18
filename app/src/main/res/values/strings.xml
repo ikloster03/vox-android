@@ -57,7 +57,9 @@
     <string name="provider_custom">Custom OpenAI-compatible</string>
 
     <string name="models_title">Модели</string>
-    <string name="models_note">Файлы сохраняются локально для on-device движков (sherpa-onnx / llama.cpp). Пока нативные бинарники инференса не встроены в APK, активны облачный LLM и системный Android SpeechRecognizer как рабочий fallback.</string>
+    <string name="models_note">Файлы моделей можно скачать заранее. Пока нативные движки инференса (sherpa-onnx / whisper.cpp / llama.cpp) не встроены в APK: голос всегда распознаёт Android SpeechRecognizer, а ответы даёт облачный LLM (DeepSeek/API). Выбор локального Whisper/GigaAM как активного STT недоступен.</string>
+    <string name="models_stt_runtime_pending">Движок инференса в разработке — активация недоступна. Голос работает через Android SpeechRecognizer.</string>
+    <string name="models_action_select_unavailable">Пока недоступно</string>
     <string name="models_wifi_only">Скачивать только по Wi-Fi</string>
     <string name="models_wifi_blocked">Сейчас мобильный интернет. Включите Wi-Fi или отключите «Скачивать только по Wi-Fi».</string>
     <string name="models_storage_summary">Свободно: %1$s · Модели Vox: %2$s</string>
