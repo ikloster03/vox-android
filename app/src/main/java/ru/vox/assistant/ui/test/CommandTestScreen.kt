@@ -45,6 +45,8 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
+import ru.vox.assistant.device.NotesCreator
+import ru.vox.assistant.device.TelegramCaller
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -128,6 +130,14 @@ fun CommandTestScreen() {
                 val result = ContactCaller.call(context, nameOrNumber)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
+            callTelegram = { nameOrNumber ->
+                val result = TelegramCaller.call(
+                    context,
+                    nameOrNumber,
+                    memoryFacts = memory.memoryFactsForPrompt(),
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
             rememberFact = { text ->
                 val fact = memory.addFact(text)
                 ToolResult.Ok("Запомнил: ${fact.text}")
@@ -135,6 +145,10 @@ fun CommandTestScreen() {
             forgetFact = { query ->
                 if (memory.forgetFact(query)) ToolResult.Ok("Забыл факт: $query")
                 else ToolResult.Err("Факт не найден: $query")
+            },
+            createNote = { title, body ->
+                val result = NotesCreator.create(context, title, body)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
         )
         return AgentOrchestrator(

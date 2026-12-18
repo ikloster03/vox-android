@@ -118,12 +118,17 @@ class AgentSessionController(
                 history = history,
             )
             if (result.awaitingConfirmation) {
-                val summary = result.confirmationSummary ?: result.assistantText.orEmpty()
-                val prompt = buildString {
-                    append("Подтвердите действие: ")
-                    append(summary.ifBlank { "чувствительная операция" })
-                    append(". Скажите «подтверждаю» или «отмена».")
-                }
+                // Prefer the orchestrator's human-readable summary / prompt (no JSON / tool names).
+                val summary = result.confirmationSummary
+                    ?.takeIf { it.isNotBlank() }
+                    ?: result.assistantText.orEmpty()
+                val prompt = result.assistantText
+                    ?.takeIf { it.isNotBlank() }
+                    ?: buildString {
+                        append("Подтвердите действие: ")
+                        append(summary.ifBlank { "чувствительная операция" })
+                        append(". Скажите «подтверждаю» или «отмена».")
+                    }
                 emitSpeak(prompt, UTTERANCE_CONFIRM)
                 _state.value = _state.value.copy(
                     busy = false,

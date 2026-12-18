@@ -1,0 +1,40 @@
+package ru.vox.feature.a11y
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TelegramAdapterMessagesTest {
+
+    @Test
+    fun neverExposesForbiddenFakeSuccessCopyAsVerifiedMessage() {
+        assertFalse(
+            TelegramAdapter.MSG_SEND_VERIFIED.contains(
+                TelegramAdapter.FORBIDDEN_FAKE_SUCCESS,
+                ignoreCase = false,
+            ),
+        )
+        assertFalse(
+            TelegramAdapter.MSG_OPENED_CONTINUE.contains(
+                TelegramAdapter.FORBIDDEN_FAKE_SUCCESS,
+            ),
+        )
+        assertFalse(
+            TelegramAdapter.MSG_SEND_NOT_CONFIRMED.contains(
+                TelegramAdapter.FORBIDDEN_FAKE_SUCCESS,
+            ),
+        )
+    }
+
+    @Test
+    fun incompletePathsTellModelNotToClaimSent() {
+        assertTrue(
+            TelegramAdapter.MSG_SEND_NOT_CONFIRMED.contains(
+                "Не сообщай пользователю, что сообщение отправлено",
+            ),
+        )
+        assertTrue(TelegramAdapter.MSG_OPENED_CONTINUE.contains("продолжаю через экран"))
+        assertTrue(TelegramAdapter.TELEGRAM_PACKAGES.contains(TelegramAdapter.TELEGRAM_WEB_PACKAGE))
+        assertTrue(TelegramAdapter.TELEGRAM_PACKAGES.contains(TelegramAdapter.TELEGRAM_PACKAGE))
+    }
+}

@@ -99,6 +99,7 @@
     <string name="assist_listen_again">Слушать снова</string>
     <string name="assist_close">Закрыть</string>
     <string name="assist_type_toggle">Ввести текстом</string>
+    <string name="assist_voice_toggle">Голос</string>
     <string name="assist_type_hint">Текстовая команда</string>
     <string name="assist_send_text">Отправить</string>
     <string name="assist_mic_permission_title">Нужен доступ к микрофону</string>

@@ -134,7 +134,12 @@ class AgentOrchestratorTest {
 
         val pending = orchestrator.handleUserText("напиши маме что я дома")
         assertTrue(pending.awaitingConfirmation)
-        assertTrue(pending.confirmationSummary!!.contains("send_telegram_message"))
+        assertTrue(pending.confirmationSummary!!.contains("Telegram"))
+        assertTrue(pending.confirmationSummary!!.contains("Мама"))
+        assertFalse(pending.confirmationSummary!!.contains("send_telegram_message"))
+        assertFalse(pending.confirmationSummary!!.contains("{"))
+        assertTrue(pending.assistantText!!.startsWith("Подтвердите действие:"))
+        assertFalse(pending.assistantText!!.contains("send_telegram_message"))
 
         val confirmed = orchestrator.handleUserText("подтверждаю")
         assertEquals("Готово: sent", confirmed.assistantText)
@@ -421,6 +426,140 @@ class AgentOrchestratorTest {
             assertEquals("мама", called)
             assertEquals("Звоню маме.", result.assistantText)
         }
+    }
+
+    @Test
+    fun callTelegramIsSafeAndDoesNotNeedConfirmation() = runBlocking {
+        var called: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            callTelegram = { name ->
+                called = name
+                ToolResult.Ok("Звоню в Telegram: $name.")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "tg1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.CALL_TELEGRAM,
+                                    arguments = """{"name_or_number":"жене"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню жене в Telegram.")),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry)
+            .handleUserText("позвони жене через телеграм")
+        assertEquals("жене", called)
+        assertFalse(result.awaitingConfirmation)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_TELEGRAM))
+    }
+
+    @Test
+    fun retriesTelegramCallWhenModelSkipsCallTelegram() = runBlocking {
+        var called: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            callTelegram = { name ->
+                called = name
+                ToolResult.Ok("Звоню в Telegram: $name.")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Готово: Сообщение отправлено",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "tg2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.CALL_TELEGRAM,
+                                    arguments = """{"name_or_number":"жене"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню жене в Telegram.")),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(llm, registry)
+            .handleUserText("позвони жене через телеграм", history = history)
+        assertEquals("жене", called)
+        assertEquals("Звоню жене в Telegram.", result.assistantText)
+        assertTrue(history.any { it.content == CallActionHeuristics.TELEGRAM_CALL_TOOL_REMINDER })
+    }
+
+    @Test
+    fun confirmedIncompleteTelegramSendDoesNotPrefixGotovo() = runBlocking {
+        val registry = BuiltinTools.defaultRegistry(
+            sendTelegram = { _, _ ->
+                ToolResult.Ok(
+                    "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                )
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                                    arguments = """{"chat":"Жена","text":"привет"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orchestrator = AgentOrchestrator(llm, registry)
+        val pending = orchestrator.handleUserText("напиши жене в телеграм привет")
+        assertTrue(pending.awaitingConfirmation)
+        val confirmed = orchestrator.handleUserText("подтверждаю")
+        assertFalse(confirmed.assistantText!!.startsWith("Готово:"))
+        assertTrue(confirmed.assistantText!!.contains("продолжаю через экран"))
+        assertFalse(confirmed.assistantText!!.contains("Сообщение отправлено"))
+    }
+
+    @Test
+    fun toolDescriptionsDistinguishTelegramCallAndMessage() {
+        val registry = BuiltinTools.defaultRegistry()
+        val send = registry.get(BuiltinTools.SEND_TELEGRAM_MESSAGE)!!
+        val callTg = registry.get(BuiltinTools.CALL_TELEGRAM)!!
+        val callPhone = registry.get(BuiltinTools.CALL_CONTACT)!!
+        assertTrue(send.description.contains("ТОЛЬКО для отправки ТЕКСТОВЫХ"))
+        assertTrue(send.description.contains("НИКОГДА не используй для звонков"))
+        assertTrue(callTg.description.contains("Голосовой звонок через Telegram"))
+        assertTrue(callTg.description.contains("НИКОГДА не подменяй на send_telegram_message"))
+        assertTrue(callPhone.description.contains("СОТОВОЙ СВЯЗИ"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("call_telegram"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА send_telegram_message"))
     }
 
     private class ScriptedLlm(
