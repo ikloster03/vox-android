@@ -1,0 +1,18 @@
+---
+description: OpenSpec workflow for features and large behavior changes
+globs:
+alwaysApply: true
+---
+
+# OpenSpec
+
+For new features or large behavior changes in Vox:
+
+1. Read `openspec/project.md` and matching `openspec/specs/*/spec.md`
+2. Scaffold `openspec/changes/<verb-led-id>/` with `proposal.md`, `tasks.md`, and delta specs
+3. Get approval before large implementation
+4. Implement via tasks; archive under `openspec/changes/archive/YYYY-MM-DD-<id>/` after merge
+
+Skip proposals for tiny bugfixes restoring already-specified behavior, typos, and pure tests.
+
+Full instructions: `openspec/AGENTS.md`.

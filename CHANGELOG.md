@@ -7,6 +7,12 @@
 
 ## [Unreleased]
 
+### Added
+- OpenSpec (`openspec/`) для spec-driven разработки + корневой `AGENTS.md` / `.cursor/rules/`.
+- Conventional Commits: `commitlint` + workflow **Commitlint**; release notes через `changelogen` в **Release APK**.
+- CodeGraph: `codegraph.json`, `./scripts/codegraph.sh`, `.cursor/mcp.json` (индекс `.codegraph/` в `.gitignore`).
+- Анти-флап Release E2E smoke (`./gradlew releaseE2eSmokeTest`) — обязательный gate перед публикацией APK.
+
 ### Changed
 - CI: удалён workflow **Build APK**; проверка `assembleDebug` перенесена в **CI Checks** без загрузки APK-артефактов. Публикация APK только через **Release APK** (GitHub Releases).
 - Release APK: постоянная подпись через `signingConfigs.release` и Secrets `VOX_KEYSTORE_*` (fallback на debug, если секретов нет).

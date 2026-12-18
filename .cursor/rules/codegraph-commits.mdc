@@ -1,0 +1,17 @@
+---
+description: CodeGraph-first navigation and Conventional Commits
+globs:
+alwaysApply: true
+---
+
+# CodeGraph
+
+Before crawling many Kotlin files, use CodeGraph:
+
+- `./scripts/codegraph.sh` to init/index (writes `.codegraph/`, gitignored)
+- Cursor MCP: `.cursor/mcp.json` — prefer graph explore over whole-module reads
+- Config: `codegraph.json` excludes Android build artifacts
+
+# Conventional Commits
+
+Commit and PR titles must match Conventional Commits (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`, `ci`, `build`, `style`, `revert`). Config: `commitlint.config.cjs`.

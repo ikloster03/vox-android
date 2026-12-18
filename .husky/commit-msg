@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# Optional local Conventional Commits gate (enabled after npm install / husky).
+npx --no -- commitlint --edit "$1"

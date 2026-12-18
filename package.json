@@ -1,0 +1,21 @@
+{
+  "name": "vox-android",
+  "private": true,
+  "description": "Tooling only: Conventional Commits (commitlint) + release notes (changelogen)",
+  "type": "module",
+  "scripts": {
+    "commitlint": "commitlint",
+    "commitlint:last": "commitlint --last --verbose",
+    "release-notes": "node ./scripts/generate-release-notes.mjs",
+    "prepare": "husky || true"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.8.1",
+    "@commitlint/config-conventional": "^19.8.1",
+    "changelogen": "^0.6.2",
+    "husky": "^9.1.7"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

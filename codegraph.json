@@ -1,0 +1,23 @@
+{
+  "exclude": [
+    "**/build/**",
+    "**/.gradle/**",
+    "**/.kotlin/**",
+    "**/android-sdk/**",
+    "**/jdk/**",
+    "**/captures/**",
+    "**/.cxx/**",
+    "**/.externalNativeBuild/**",
+    "**/node_modules/**",
+    "**/.codegraph/**",
+    "**/release-assets/**"
+  ],
+  "deprioritize": [
+    "scripts/",
+    "openspec/changes/archive/"
+  ],
+  "extensions": {
+    ".kt": "kotlin",
+    ".kts": "kotlin"
+  }
+}
