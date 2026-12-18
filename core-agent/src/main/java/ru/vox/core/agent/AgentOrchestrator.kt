@@ -147,6 +147,12 @@ class AgentOrchestrator(
                                 CallActionHeuristics.looksLikeTelegramCallRequest(userText) &&
                                     toolsUsed.none { it == BuiltinTools.CALL_TELEGRAM } ->
                                     CallActionHeuristics.TELEGRAM_CALL_TOOL_REMINDER
+                                CallActionHeuristics.looksLikeWeatherRequest(userText) &&
+                                    toolsUsed.none { it == BuiltinTools.GET_WEATHER } ->
+                                    CallActionHeuristics.WEATHER_TOOL_REMINDER
+                                CallActionHeuristics.looksLikeTimeRequest(userText) &&
+                                    toolsUsed.none { it == BuiltinTools.GET_CURRENT_TIME } ->
+                                    CallActionHeuristics.TIME_TOOL_REMINDER
                                 else ->
                                     CallActionHeuristics.deviceActionToolReminder(userText, probe)
                                         ?: hadMetaTags.takeIf { it }?.let {
@@ -411,9 +417,13 @@ class AgentOrchestrator(
                 "«назови заметку…», «с заголовком…», «заголовок…». " +
                 "Подтверждение нужно ТОЛЬКО для genuinely destructive/financial действий: " +
                 "удаление данных, банковские/платёжные операции, отправка денег, отправка сообщений. " +
-                "Для вопросов о времени используй get_current_time или данные о текущем времени из этого промпта. " +
+                "Для вопросов о времени («который час», «сколько времени», «какая дата») " +
+                "ОБЯЗАТЕЛЬНО вызови get_current_time в ЭТОМ ходе. " +
+                "Строка «Сейчас: …» в этом промпте — вспомогательная подсказка, но инструмент приоритетнее. " +
+                "НИКОГДА не повторяй время из истории чата — оно устарело. " +
                 "Для вопросов о погоде («какая погода», «погода в Москве») сразу вызови get_weather — " +
-                "не говори, что инструмента нет, и не открывай приложение Погода без явной просьбы. " +
+                "не говори, что инструмента нет (он ЕСТЬ), не открывай приложение Погода без явной просьбы, " +
+                "и не верь прошлым ответам «инструмента погоды нет» из истории. " +
                 "Никогда не зачитывай сырой JSON экрана, имена функций и скобки пользователю — перескажи смысл. " +
                 "Если пользователь просит запомнить факт — используй remember_fact."
     }

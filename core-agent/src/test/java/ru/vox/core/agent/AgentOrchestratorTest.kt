@@ -662,6 +662,151 @@ class AgentOrchestratorTest {
         assertTrue(callPhone.description.contains("СОТОВОЙ СВЯЗИ"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("call_telegram"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА send_telegram_message"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("get_weather"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("get_current_time"))
+    }
+
+    @Test
+    fun retriesWeatherWhenModelClaimsToolMissing() = runBlocking {
+        var city: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            getWeather = { c ->
+                city = c
+                ToolResult.Ok("В Москве ясно, +5.")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Погоду посмотреть не могу — такого инструмента у меня нет.",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "w1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.GET_WEATHER,
+                                    arguments = """{"city":"Москва"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "В Москве ясно, +5.")),
+            ),
+        )
+        val history = mutableListOf(
+            ChatMessage(role = "user", content = "какая погода"),
+            ChatMessage(
+                role = "assistant",
+                content = "Инструмента погоды у меня нет",
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("какая погода", history = history)
+        assertEquals("Москва", city)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.GET_WEATHER))
+        assertTrue(history.any { it.content == CallActionHeuristics.WEATHER_TOOL_REMINDER })
+    }
+
+    @Test
+    fun retriesTimeWhenModelReusesStaleHistoryClock() = runBlocking {
+        var hits = 0
+        val registry = BuiltinTools.defaultRegistry(
+            getCurrentTime = {
+                hits += 1
+                ToolResult.Ok("Сейчас 12:31, пятница, 18 апреля 2026. Часовой пояс: Europe/Moscow.")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 11:38.")),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "t1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.GET_CURRENT_TIME,
+                                    arguments = "{}",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:31.")),
+            ),
+        )
+        val history = mutableListOf(
+            ChatMessage(role = "user", content = "который час"),
+            ChatMessage(role = "assistant", content = "Сейчас 11:38."),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("который час", history = history)
+        assertEquals(1, hits)
+        assertEquals("Сейчас 12:31.", result.assistantText)
+        assertTrue(history.any { it.content == CallActionHeuristics.TIME_TOOL_REMINDER })
+    }
+
+    @Test
+    fun refreshesSystemPromptTimeOnEachLlmStep() = runBlocking {
+        // ensureSystemPrompt + refresh per LLM step each call clock().
+        val times = listOf(
+            ZonedDateTime.of(2026, 4, 18, 11, 38, 0, 0, ZoneId.of("Europe/Moscow")),
+            ZonedDateTime.of(2026, 4, 18, 12, 0, 0, 0, ZoneId.of("Europe/Moscow")),
+            ZonedDateTime.of(2026, 4, 18, 12, 31, 0, 0, ZoneId.of("Europe/Moscow")),
+        )
+        var clockIdx = 0
+        var step = 0
+        val captured = mutableListOf<String>()
+        val llm = object : LlmProvider {
+            override val id: String = "capture-time"
+            override suspend fun complete(request: LlmRequest): LlmResult {
+                captured += request.messages.first { it.role == "system" }.content.orEmpty()
+                return if (step++ == 0) {
+                    LlmResult.Success(
+                        LlmResponse(
+                            message = ChatMessage(
+                                role = "assistant",
+                                toolCalls = listOf(
+                                    ToolCall(
+                                        id = "t1",
+                                        function = ToolFunctionCall(
+                                            name = BuiltinTools.GET_CURRENT_TIME,
+                                            arguments = "{}",
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    )
+                } else {
+                    LlmResult.Success(
+                        LlmResponse(message = ChatMessage(role = "assistant", content = "ок")),
+                    )
+                }
+            }
+        }
+        AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(),
+            clock = { times[clockIdx++.coerceAtMost(times.lastIndex)] },
+        ).handleUserText("который час")
+        assertTrue(captured.size >= 2)
+        assertTrue(captured[0].contains("12:00"))
+        assertTrue(captured[1].contains("12:31"))
     }
 
     private class ScriptedLlm(
