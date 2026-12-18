@@ -1,0 +1,423 @@
+package ru.vox.assistant.releasee2e
+
+import android.speech.SpeechRecognizer
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import ru.vox.assistant.ui.assistant.PostTtsAutoListenPolicy
+import ru.vox.core.agent.AgentOrchestrator
+import ru.vox.core.agent.AssistantMetaTags
+import ru.vox.core.agent.BuiltinTools
+import ru.vox.core.agent.ToolResult
+import ru.vox.core.audio.RecognitionServiceSelector
+import ru.vox.core.audio.SttRetryPolicy
+import ru.vox.core.llm.ChatMessage
+import ru.vox.core.llm.LlmProvider
+import ru.vox.core.llm.LlmRequest
+import ru.vox.core.llm.LlmResponse
+import ru.vox.core.llm.LlmResult
+import ru.vox.core.llm.ToolCall
+import ru.vox.core.llm.ToolFunctionCall
+import ru.vox.feature.a11y.SemanticClickHelper
+
+/**
+ * Anti-flap **Release E2E** smoke suite — deterministic, no network, no emulators,
+ * no [Thread.sleep] races. Gate for `.github/workflows/release.yml`.
+ *
+ * Run: `./gradlew releaseE2eSmokeTest`
+ */
+class ReleaseE2eSmokeTest {
+
+    // -------------------------------------------------------------------------
+    // 1. Voice loop + auto-STT after TTS / quiet NO_MATCH
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun voiceLoop_reactThenAutoListenAfterTts_andQuietNoMatch() = runBlocking {
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:00.")),
+            ),
+        )
+        val result = AgentOrchestrator(llm, BuiltinTools.defaultRegistry()).handleUserText("который час")
+        assertEquals("Сейчас 12:00.", result.assistantText)
+        assertFalse(result.awaitingConfirmation)
+
+        // TTS onDone → auto-STT only when speakDone matches and agent is idle.
+        assertTrue(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 3L,
+                expectedSpeakSeq = 3L,
+            ),
+        )
+        assertFalse(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = true,
+                speakDoneSeq = 3L,
+                expectedSpeakSeq = 3L,
+            ),
+        )
+        assertTrue(PostTtsAutoListenPolicy.POST_TTS_PAUSE_MS in 250L..350L)
+        assertTrue(
+            PostTtsAutoListenPolicy.isBenignNoSpeechError(
+                "STT ERROR_NO_MATCH (7): речь не распознана",
+            ),
+        )
+        // Benign NO_MATCH must not look like a hard failure that re-loops with error UI.
+        assertFalse(
+            PostTtsAutoListenPolicy.isBenignNoSpeechError(
+                "STT ERROR_CLIENT (5): клиентская ошибка",
+            ),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Dangerous action confirmation (send_telegram_message)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun telegramSend_requiresConfirmation_thenHonestResult() = runBlocking {
+        val sent = AtomicReference<Pair<String, String>?>(null)
+        val registry = BuiltinTools.defaultRegistry(
+            sendTelegram = { chat, text ->
+                sent.set(chat to text)
+                ToolResult.Ok(
+                    "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                )
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall(
+                                "tg1",
+                                BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                                """{"chat":"Мама","text":"Я дома"}""",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orch = AgentOrchestrator(llm, registry)
+        val pending = orch.handleUserText("напиши маме что я дома")
+        assertTrue(pending.awaitingConfirmation)
+        assertNotNull(pending.confirmationSummary)
+        assertTrue(pending.confirmationSummary!!.contains("Мама"))
+        assertFalse(pending.confirmationSummary!!.contains("send_telegram_message"))
+        assertEquals(null, sent.get())
+
+        val confirmed = orch.handleUserText("подтверждаю")
+        assertEquals("Мама" to "Я дома", sent.get())
+        assertFalse(confirmed.awaitingConfirmation)
+        assertFalse(confirmed.assistantText!!.contains("Сообщение отправлено"))
+        assertFalse(confirmed.assistantText!!.startsWith("Готово:"))
+        assertTrue(confirmed.assistantText!!.contains("продолжаю через экран"))
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Safe tools without confirmation
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun safeTools_callContact_createNote_getWeather_getCurrentTime() = runBlocking {
+        val called = AtomicReference<String?>(null)
+        val note = AtomicReference<Pair<String?, String>?>(null)
+        val weatherCity = AtomicReference<String?>(null)
+        val timeHits = AtomicInteger(0)
+
+        val registry = BuiltinTools.defaultRegistry(
+            callContact = { name ->
+                called.set(name)
+                ToolResult.Ok("Звоню: $name")
+            },
+            createNote = { title, body ->
+                note.set(title to body)
+                ToolResult.Ok("Черновик заметки «${title ?: "Заметка"}»: $body")
+            },
+            getWeather = { city ->
+                weatherCity.set(city)
+                ToolResult.Ok("Погода в ${city ?: "Москве"}: ясно, +5°C (мок).")
+            },
+            getCurrentTime = {
+                timeHits.incrementAndGet()
+                ToolResult.Ok("2026-12-18 12:00 (Europe/Moscow)")
+            },
+        )
+
+        // call_contact
+        var llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("c1", BuiltinTools.CALL_CONTACT, """{"name_or_number":"мама"}"""),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню маме.")),
+            ),
+        )
+        var r = AgentOrchestrator(llm, registry).handleUserText("позвони маме")
+        assertEquals("мама", called.get())
+        assertFalse(r.awaitingConfirmation)
+        assertEquals("Звоню маме.", r.assistantText)
+
+        // create_note
+        llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall(
+                                "n1",
+                                BuiltinTools.CREATE_NOTE,
+                                """{"title":"Список","body":"молоко"}""",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Записал в заметки.")),
+            ),
+        )
+        r = AgentOrchestrator(llm, registry).handleUserText("запиши молоко")
+        assertEquals("Список" to "молоко", note.get())
+        assertFalse(r.awaitingConfirmation)
+
+        // get_weather (mocked — no network)
+        llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("w1", BuiltinTools.GET_WEATHER, """{"city":"Москва"}"""),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "В Москве ясно, плюс пять.",
+                    ),
+                ),
+            ),
+        )
+        r = AgentOrchestrator(llm, registry).handleUserText("погода в Москве")
+        assertEquals("Москва", weatherCity.get())
+        assertFalse(r.awaitingConfirmation)
+        assertTrue(r.assistantText!!.contains("ясно"))
+
+        // get_current_time
+        llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("t1", BuiltinTools.GET_CURRENT_TIME, "{}"),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:00.")),
+            ),
+        )
+        r = AgentOrchestrator(llm, registry).handleUserText("который час")
+        assertEquals(1, timeHits.get())
+        assertFalse(r.awaitingConfirmation)
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Anti-hallucination ([tools_used: …])
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun antiHallucination_stripsTags_andCorrectiveRetry() = runBlocking {
+        val called = AtomicBoolean(false)
+        val registry = BuiltinTools.defaultRegistry(
+            callContact = { _ ->
+                called.set(true)
+                ToolResult.Ok("Звоню: мама")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Звоню маме.\n[tools_used: call_contact]",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("c1", BuiltinTools.CALL_CONTACT, """{"name_or_number":"мама"}"""),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню маме.")),
+            ),
+        )
+        val history = mutableListOf(
+            ChatMessage(role = "user", content = "Позвони маме"),
+            ChatMessage(
+                role = "assistant",
+                content = "Звоню маме.\n[tools_used: call_contact]",
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("Позвони маме", history = history)
+        assertTrue(called.get())
+        assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
+        assertFalse(result.assistantText!!.contains("[tools_used:"))
+        assertEquals(
+            "Звоню маме.",
+            AssistantMetaTags.strip("Звоню маме.\n[tools_used: call_contact]"),
+        )
+        assertTrue(
+            history
+                .filter { it.role == "user" || it.role == "assistant" }
+                .none { it.content?.contains("[tools_used:") == true },
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. STT resilience (ranking + rotation + hard-reset retry)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun sttResilience_googleOverAiAi_rotateNoMatch_hardResetBusy() {
+        val own = "ru.vox.assistant"
+        val ranked = RecognitionServiceSelector.rank(
+            ownPackage = own,
+            candidates = listOf(
+                RecognitionServiceSelector.ServiceCandidate(own, "ru.vox.feature.voice.VoxRecognitionService"),
+                RecognitionServiceSelector.ServiceCandidate("com.google.android.as", "As"),
+                RecognitionServiceSelector.ServiceCandidate("com.google.android.tts", "Tts"),
+                RecognitionServiceSelector.ServiceCandidate(
+                    "com.google.android.googlequicksearchbox",
+                    "Search",
+                ),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "com.google.android.tts",
+                "com.google.android.googlequicksearchbox",
+                "com.google.android.as",
+            ),
+            ranked.map { it.packageName },
+        )
+        assertTrue(SttRetryPolicy.shouldRotateService(SpeechRecognizer.ERROR_NO_MATCH, 2))
+        assertFalse(SttRetryPolicy.shouldRotateService(SpeechRecognizer.ERROR_NO_MATCH, 0))
+        assertTrue(SttRetryPolicy.isRecoverableStartError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY))
+        assertTrue(SttRetryPolicy.isRecoverableStartError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED))
+        assertTrue(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, retryCount = 0))
+        assertTrue(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_SERVER_DISCONNECTED, retryCount = 1))
+        assertFalse(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, retryCount = 2))
+        assertEquals(300L, SttRetryPolicy.delayMsForRetryAttempt(0))
+        assertEquals(600L, SttRetryPolicy.delayMsForRetryAttempt(1))
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. ui_action click reliability (parent walk + gesture bounds)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun uiActionClick_parentWalkAndGestureFallbackContract() {
+        assertTrue(SemanticClickHelper.shouldContinueParentWalk(0, "android.view.ViewGroup"))
+        assertFalse(
+            SemanticClickHelper.shouldContinueParentWalk(
+                1,
+                "androidx.recyclerview.widget.RecyclerView",
+            ),
+        )
+        assertFalse(SemanticClickHelper.shouldContinueParentWalk(6, "android.view.ViewGroup"))
+        assertTrue(SemanticClickHelper.isValidTapBounds(10, 20, 110, 80))
+        assertFalse(SemanticClickHelper.isValidTapBounds(0, 0, 0, 0))
+        assertEquals(60f, SemanticClickHelper.tapCenterX(20, 100), 0.01f)
+        assertEquals(50f, SemanticClickHelper.tapCenterY(20, 80), 0.01f)
+        assertTrue(SemanticClickHelper.TAP_DURATION_MS in 40L..80L)
+
+        // End-to-end tool path: ui_action click is SAFE and executes immediately.
+        runBlocking {
+            val clicks = AtomicInteger(0)
+            val registry = BuiltinTools.defaultRegistry(
+                uiAction = { args ->
+                    clicks.incrementAndGet()
+                    ToolResult.Ok("clicked:$args")
+                },
+            )
+            val llm = ScriptedLlm(
+                LlmResult.Success(
+                    LlmResponse(
+                        message = ChatMessage(
+                            role = "assistant",
+                            toolCalls = listOf(
+                                toolCall(
+                                    "u1",
+                                    BuiltinTools.UI_ACTION,
+                                    """{"action":"click","node":3}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                LlmResult.Success(
+                    LlmResponse(message = ChatMessage(role = "assistant", content = "Нажал.")),
+                ),
+            )
+            val result = AgentOrchestrator(llm, registry).handleUserText("нажми кнопку")
+            assertEquals(1, clicks.get())
+            assertFalse(result.awaitingConfirmation)
+            assertEquals("Нажал.", result.assistantText)
+        }
+    }
+
+    // --- helpers -------------------------------------------------------------
+
+    private fun toolCall(id: String, name: String, args: String): ToolCall =
+        ToolCall(
+            id = id,
+            function = ToolFunctionCall(name = name, arguments = args),
+        )
+
+    private class ScriptedLlm(
+        private vararg val results: LlmResult,
+    ) : LlmProvider {
+        override val id: String = "release-e2e-scripted"
+        private var index = 0
+
+        override suspend fun complete(request: LlmRequest): LlmResult {
+            val result = results.getOrElse(index) { results.last() }
+            index += 1
+            return result
+        }
+    }
+}

@@ -133,6 +133,30 @@ android {
     }
 }
 
+// Anti-flap Release E2E smoke suite (deterministic; gate for release.yml).
+afterEvaluate {
+    val debugUnitTest = tasks.named<Test>("testDebugUnitTest").get()
+    tasks.register<Test>("releaseE2eSmokeTest") {
+        group = "verification"
+        description =
+            "Anti-flap Release E2E smoke tests only (ru.vox.assistant.releasee2e.*)"
+        testClassesDirs = debugUnitTest.testClassesDirs
+        classpath = debugUnitTest.classpath
+        workingDir = debugUnitTest.workingDir
+        jvmArgs = debugUnitTest.jvmArgs
+        systemProperties.putAll(debugUnitTest.systemProperties)
+        filter.includeTestsMatching("ru.vox.assistant.releasee2e.*")
+        maxParallelForks = 1
+        outputs.upToDateWhen { false }
+        dependsOn(
+            tasks.matching {
+                it.name.startsWith("compileDebugUnitTest") ||
+                    it.name.startsWith("processDebugUnitTest")
+            },
+        )
+    }
+}
+
 dependencies {
     implementation(project(":core-debug"))
     implementation(project(":core-llm"))

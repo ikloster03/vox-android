@@ -19,19 +19,32 @@ Vox — Kotlin + Jetpack Compose стартер голосового ассис�
 ## Сборка локально
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew lintDebug testDebugUnitTest assembleDebug
+./gradlew releaseE2eSmokeTest   # анти-флап Release E2E (обязательный gate релиза)
 ```
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 Нужны JDK 17 и Android SDK 35 (путь в `local.properties` → `sdk.dir=...`).
 
+### Release E2E smoke
+
+Детерминированный набор `ru.vox.assistant.releasee2e.*` (мок LLM/погоды, без сети и эмуляторов): голосовой цикл + auto-STT, подтверждение Telegram, safe tools, анти-галлюцинация `[tools_used]`, устойчивость STT, fallback клика. Перед публикацией APK его прогоняет **Release APK**. Подробности — в `AGENTS.md`.
+
+### OpenSpec / CodeGraph / Conventional Commits
+
+- Spec-driven изменения: `openspec/` (+ `AGENTS.md`, `.cursor/rules/`)
+- Граф кода: `codegraph.json`, `./scripts/codegraph.sh`, MCP `.cursor/mcp.json`
+- Коммиты: Conventional Commits (`commitlint.config.cjs`); локально `npm ci` + husky `commit-msg`
+- Release notes: `changelogen` через `scripts/generate-release-notes.mjs` в **Release APK**
+
 ## GitHub Actions
 
 | Workflow | Когда | Что делает |
 |----------|--------|------------|
 | **CI Checks** (`.github/workflows/ci.yml`) | `push` на `main`, PR, ручной запуск | Валидация Gradle Wrapper, unit-тесты, Android Lint (+ отчёты), проверка сборки `assembleDebug` (без загрузки APK) |
-| **Release APK** (`.github/workflows/release.yml`) | тег `v*` или ручной запуск | Тесты, APK, changelog, GitHub Release с SHA-256 |
+| **Commitlint** (`.github/workflows/commitlint.yml`) | PR | Conventional Commits: заголовок PR + коммиты |
+| **Release APK** (`.github/workflows/release.yml`) | тег `v*` или ручной запуск | Unit-тесты, **Release E2E smoke**, APK, changelogen notes, GitHub Release с SHA-256 |
 
 APK публикуется только через **Release APK** (GitHub Releases). CI проверяет, что проект собирается, но не загружает APK-артефакты.
 
@@ -66,7 +79,7 @@ git push origin v0.1.0
 
 Или вручную: **Actions** → **Release APK** → **Run workflow** — выберите SemVer bump (`patch` / `minor` / `major`; по умолчанию `patch`), при необходимости отметьте pre-release. Workflow сам найдёт последний стабильный тег `vX.Y.Z`, посчитает следующий (если тегов ещё нет — от `0.0.0`) и создаст GitHub Release с новым тегом на текущем коммите.
 
-История изменений ведётся в [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog).
+История изменений ведётся в [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog). Тело GitHub Release дополнительно собирается из Conventional Commits через `changelogen` (с эвристикой для legacy-сообщений).
 
 ## Установка рядом с TalkBack
 

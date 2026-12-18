@@ -125,6 +125,14 @@ jobs:
             -PvoxVersionCode="$VERSION_CODE" \
             --stacktrace
 
+      - name: Release E2E smoke tests (anti-flap gate)
+        run: |
+          set -euo pipefail
+          ./gradlew releaseE2eSmokeTest \
+            -PvoxVersionName="$TAG_VERSION" \
+            -PvoxVersionCode="$VERSION_CODE" \
+            --stacktrace
+
       - name: Assemble signed release or debug fallback
         id: release
         env:
@@ -184,81 +192,25 @@ jobs:
           )
           ls -la release-assets
 
-      - name: Generate release notes
+      - name: Set up Node.js (changelogen)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install release-notes tooling
+        run: npm ci
+
+      - name: Generate release notes (changelogen)
         env:
           RELEASE_TAG: ${{ env.RELEASE_TAG }}
           PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
           SIGNING_MODE: ${{ steps.release.outputs.signing_mode }}
+          RELEASE_NOTES_PATH: release-notes.md
+          SHA256SUMS_PATH: release-assets/SHA256SUMS.txt
         run: |
           set -euo pipefail
-          export VERSION_NO_V="${RELEASE_TAG#v}"
-
-          {
-            echo "## Vox ${RELEASE_TAG}"
-            echo
-
-            if [ "${SIGNING_MODE:-}" != "release" ]; then
-              echo "> **Signing note:** release keystore secrets (`VOX_KEYSTORE_*`) were not configured for this run, so the published APK is a **debug-signed** build. Installs may require uninstalling the previous APK when the runner keystore changes. Add the four secrets documented in README for persistent signing."
-              echo
-            fi
-
-            if [ -f CHANGELOG.md ]; then
-              SECTION="$(
-                RELEASE_TAG="$RELEASE_TAG" VERSION_NO_V="$VERSION_NO_V" python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          tag = os.environ["RELEASE_TAG"]
-          bare = os.environ["VERSION_NO_V"]
-          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
-          patterns = [
-              rf"^##\s*\[{re.escape(tag)}\].*$",
-              rf"^##\s*\[{re.escape(bare)}\].*$",
-              rf"^##\s*{re.escape(tag)}\b.*$",
-              rf"^##\s*{re.escape(bare)}\b.*$",
-          ]
-          lines = text.splitlines()
-          start = None
-          for i, line in enumerate(lines):
-              if any(re.match(pat, line) for pat in patterns):
-                  start = i
-                  break
-          if start is None:
-              raise SystemExit(0)
-          end = len(lines)
-          for j in range(start + 1, len(lines)):
-              if re.match(r"^##\s+", lines[j]):
-                  end = j
-                  break
-          print("\n".join(lines[start:end]).rstrip())
-          PY
-              )" || true
-              if [ -n "${SECTION:-}" ]; then
-                echo "$SECTION"
-                echo
-              fi
-            fi
-
-            echo "### Commits"
-            echo
-            if [ -n "$PREV_TAG" ]; then
-              git log --no-merges --pretty=format:"- %s (%h)" "${PREV_TAG}..HEAD"
-              echo
-              echo
-              echo "**Full Changelog:** https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${RELEASE_TAG}"
-            else
-              git log --no-merges --pretty=format:"- %s (%h)" HEAD
-              echo
-              echo
-              echo "_First release — no previous tag._"
-            fi
-            echo
-            echo "### SHA-256"
-            echo
-            echo '```'
-            cat release-assets/SHA256SUMS.txt
-            echo '```'
-          } > release-notes.md
-
+          node ./scripts/generate-release-notes.mjs
           echo "----- release-notes.md -----"
           cat release-notes.md
 

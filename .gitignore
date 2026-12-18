@@ -37,3 +37,15 @@ google-services.json
 android-sdk/
 jdk/
 
+# Node tooling (commitlint / changelogen) — lockfile is committed
+node_modules/
+
+# CodeGraph local index / caches (regenerate via ./scripts/codegraph.sh)
+.codegraph/
+*.codegraph.db
+*.codegraph.db-*
+
+# Generated release notes (CI artifact)
+release-notes.md
+release-assets/
+
