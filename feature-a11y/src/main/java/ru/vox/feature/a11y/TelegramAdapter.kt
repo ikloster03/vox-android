@@ -7,10 +7,10 @@ import kotlinx.coroutines.delay
 
 /**
  * High-level Telegram automation using semantic a11y actions
- * (open → locate chat → ACTION_SET_TEXT → click Send).
+ * (open → locate chat by name → ACTION_SET_TEXT message → click Send).
  *
- * Never reports "Сообщение отправлено" unless the message field was cleared after Send —
- * merely opening Telegram or dispatching a click is not enough.
+ * Search always receives the chat name from [TelegramSendPlanner.searchQuery],
+ * never the message body. Never reports fake "Сообщение отправлено".
  */
 class TelegramAdapter(
     private val context: Context,
@@ -42,80 +42,99 @@ class TelegramAdapter(
     }
 
     suspend fun sendMessage(chatQuery: String, text: String): Result {
+        val normalized = TelegramSendPlanner.normalizeChatAndText(chatQuery, text)
+        val chat = normalized.chat
+        val body = normalized.text
+        if (chat.isBlank()) {
+            return Result(false, "Нужно имя чата (chat), а не только текст сообщения.")
+        }
+        if (body.isBlank()) {
+            return Result(false, "Нужен текст сообщения (text).")
+        }
+
         val open = openTelegram()
         if (!open.ok) return open
 
         val service = serviceProvider()
-            ?: return Result(
-                false,
-                "$MSG_OPENED_CONTINUE ${MSG_A11Y_REQUIRED}",
-            )
+            ?: return Result(false, "$MSG_OPENED_CONTINUE ${MSG_A11Y_REQUIRED}")
 
         delay(SCREEN_SETTLE_MS)
-        val screen = service.currentScreenJson()
+        val chatQueries = TelegramSendPlanner.chatSearchQueries(chat)
 
-        val chatField = findEditableNodeId(service, preferHint = listOf("поиск", "search", "chat"))
-        var chatOpened = false
-        if (chatField != null) {
-            val typed = service.performSetText(chatField, chatQuery)
-            if (!typed) {
+        // 1) Try to open chat from the visible chat list (no search).
+        var chatOpened = clickChatOnScreen(service, chatQueries, excludeEditable = true)
+
+        // 2) Otherwise open search and type the CHAT name only — never the message body.
+        if (!chatOpened) {
+            ensureSearchOpen(service)
+            delay(250)
+            val searchField = findSearchFieldId(service)
+                ?: return Result(
+                    false,
+                    "$MSG_OPENED_CONTINUE Не найдено поле поиска. Чат «$chat» не открыт. " +
+                        MSG_SEND_NOT_CONFIRMED,
+                )
+            val searchText = TelegramSendPlanner.searchQuery(chat, body)
+            if (searchText != chat && !normalized.swapped) {
+                // Defensive: planner must never hand the message body to search.
                 return Result(
                     false,
-                    "$MSG_OPENED_CONTINUE Не удалось ввести «$chatQuery» в поиск Telegram.",
+                    "$MSG_OPENED_CONTINUE Внутренняя ошибка: в поиск попал не chat.",
                 )
             }
-            delay(300)
-            val chatNode = findNodeIdContaining(service, listOf(chatQuery))
-            if (chatNode != null && chatNode != chatField) {
-                service.performSemanticClick(chatNode)
-                delay(SCREEN_SETTLE_MS)
-                chatOpened = true
+            if (!service.performSetText(searchField, searchText)) {
+                return Result(
+                    false,
+                    "$MSG_OPENED_CONTINUE Не удалось ввести «$searchText» в поиск Telegram.",
+                )
             }
-        }
-
-        val messageField = findEditableNodeId(service, preferHint = listOf("сообщение", "message"))
-        if (messageField == null) {
-            return Result(
-                false,
-                buildString {
-                    append(MSG_OPENED_CONTINUE)
-                    append(' ')
-                    append(MSG_SEND_NOT_CONFIRMED)
-                    if (!chatOpened) {
-                        append(" Чат «$chatQuery» не открыт.")
-                    }
-                    append(" Экран: ")
-                    append(screen.take(180))
-                },
+            delay(450)
+            chatOpened = clickChatOnScreen(
+                service,
+                chatQueries,
+                excludeEditable = true,
+                excludeNodeId = searchField,
             )
+            if (!chatOpened) {
+                return Result(
+                    false,
+                    "$MSG_OPENED_CONTINUE Чат «$chat» не найден в результатах поиска. " +
+                        MSG_SEND_NOT_CONFIRMED,
+                )
+            }
+            delay(SCREEN_SETTLE_MS)
         }
 
-        if (!service.performSetText(messageField, text)) {
+        // 3) Message composer must be present and must not be the search field.
+        val messageField = findMessageFieldId(service)
+            ?: return Result(
+                false,
+                "$MSG_OPENED_CONTINUE Чат «$chat» не открыт как экран переписки " +
+                    "(нет поля «Сообщение»). $MSG_SEND_NOT_CONFIRMED",
+            )
+
+        val messageText = TelegramSendPlanner.messageBody(chat, body)
+        if (!service.performSetText(messageField, messageText)) {
             return Result(
                 false,
-                "$MSG_OPENED_CONTINUE Не удалось вставить текст через ACTION_SET_TEXT.",
+                "$MSG_OPENED_CONTINUE Не удалось вставить текст в поле сообщения.",
             )
         }
         delay(200)
 
         val sendNode = findNodeIdContaining(service, listOf("отправить", "send"))
             ?: findClickableNearSend(service)
-        if (sendNode == null) {
-            return Result(
+            ?: return Result(
                 false,
                 "$MSG_OPENED_CONTINUE Кнопка Отправить не найдена. $MSG_SEND_NOT_CONFIRMED",
             )
-        }
 
-        val clicked = service.performSemanticClick(sendNode)
-        if (!clicked) {
+        if (!service.performSemanticClick(sendNode)) {
             return Result(false, "$MSG_OPENED_CONTINUE Не удалось нажать Отправить.")
         }
         delay(350)
 
-        // Verify: if the message field still holds our text, the send did not complete.
-        val stillThere = messageFieldStillContains(service, text)
-        if (stillThere) {
+        if (messageFieldStillContains(service, messageText)) {
             return Result(
                 false,
                 "$MSG_OPENED_CONTINUE Нажата кнопка Отправить, но текст остался в поле ввода. " +
@@ -123,8 +142,66 @@ class TelegramAdapter(
             )
         }
 
-        TalkBackBridge.announce(service, "Текст отправлен в чат $chatQuery")
+        TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
         return Result(true, MSG_SEND_VERIFIED)
+    }
+
+    private suspend fun ensureSearchOpen(service: VoxAccessibilityService) {
+        if (findSearchFieldId(service) != null) return
+        val searchButton = findNodeIdContaining(service, listOf("поиск", "search"))
+            ?: liveNodes(service).firstOrNull { node ->
+                node.clickable && (
+                    node.viewId?.contains("search", ignoreCase = true) == true ||
+                        node.desc?.contains("search", ignoreCase = true) == true ||
+                        node.desc?.contains("поиск", ignoreCase = true) == true
+                    )
+            }?.id
+        if (searchButton != null) {
+            service.performSemanticClick(searchButton)
+            delay(350)
+        }
+    }
+
+    private fun clickChatOnScreen(
+        service: VoxAccessibilityService,
+        queries: List<String>,
+        excludeEditable: Boolean,
+        excludeNodeId: Int? = null,
+    ): Boolean {
+        val lowered = queries.map { it.lowercase() }
+        val node = liveNodes(service).firstOrNull { candidate ->
+            if (excludeNodeId != null && candidate.id == excludeNodeId) return@firstOrNull false
+            if (excludeEditable && candidate.editable) return@firstOrNull false
+            if (!candidate.clickable && candidate.cls?.contains("Text", ignoreCase = true) != true) {
+                // Prefer clickable rows; allow plain text labels that are parents of chat rows.
+            }
+            val hay = listOfNotNull(candidate.text, candidate.desc).joinToString(" ").lowercase()
+            if (hay.isBlank()) return@firstOrNull false
+            lowered.any { q -> hay == q || hay.contains(q) }
+        } ?: return false
+        return service.performSemanticClick(node.id)
+    }
+
+    private fun findSearchFieldId(service: VoxAccessibilityService): Int? {
+        val editable = liveNodes(service).filter { it.editable }
+        return editable.firstOrNull { node ->
+            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ")
+            TelegramSendPlanner.looksLikeSearchField(hay)
+        }?.id
+    }
+
+    private fun findMessageFieldId(service: VoxAccessibilityService): Int? {
+        val editable = liveNodes(service).filter { it.editable }
+        val preferred = editable.firstOrNull { node ->
+            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ")
+            TelegramSendPlanner.looksLikeMessageField(hay)
+        }
+        if (preferred != null) return preferred.id
+        // Fallback: last editable that is NOT a search field.
+        return editable.lastOrNull { node ->
+            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ")
+            !TelegramSendPlanner.looksLikeSearchField(hay)
+        }?.id
     }
 
     private fun messageFieldStillContains(service: VoxAccessibilityService, text: String): Boolean {
@@ -142,19 +219,6 @@ class TelegramAdapter(
         } finally {
             root.recycle()
         }
-    }
-
-    private fun findEditableNodeId(
-        service: VoxAccessibilityService,
-        preferHint: List<String>,
-    ): Int? {
-        val editable = liveNodes(service).filter { it.editable }
-        if (editable.isEmpty()) return null
-        val preferred = editable.firstOrNull { node ->
-            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ").lowercase()
-            preferHint.any { hint -> hay.contains(hint) }
-        }
-        return preferred?.id
     }
 
     private fun findNodeIdContaining(

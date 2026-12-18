@@ -240,11 +240,14 @@ class AgentOrchestrator(
                 continue
             }
 
-            val summary = "${tool.name}(${call.function.arguments})"
+            val summary = ToolCallFormatter.describeForUser(tool.name, call.function.arguments)
             when (confirmationGuard.beforeExecute(tool, call.function.arguments, summary)) {
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
                     return TurnResult(
-                        assistantText = "Подтвердите действие: $summary. Скажите «подтверждаю» или «отмена».",
+                        assistantText = ToolCallFormatter.confirmationPrompt(
+                            tool.name,
+                            call.function.arguments,
+                        ),
                         toolOutputs = outputs,
                         awaitingConfirmation = true,
                         confirmationSummary = summary,
@@ -387,11 +390,16 @@ class AgentOrchestrator(
                 "Обычные телефонные звонки — call_contact сразу без подтверждения. " +
                 "Звонки «через телеграм / в телеграме» — ТОЛЬКО call_telegram, " +
                 "НИКОГДА send_telegram_message. " +
-                "send_telegram_message — ТОЛЬКО для текстовых сообщений в Telegram. " +
+                "send_telegram_message — ТОЛЬКО для текстовых сообщений в Telegram: " +
+                "chat = имя чата (например «Избранное»), text = текст сообщения; не путай параметры. " +
+                "Заметки: если пользователь просит что-то записать/сохранить в заметки — вызови create_note. " +
+                "Весь диктуемый текст клади в body. " +
+                "title сгенерируй сам короткий по смыслу, ЕСЛИ пользователь явно не сказал " +
+                "«назови заметку…», «с заголовком…», «заголовок…». " +
                 "Подтверждение нужно ТОЛЬКО для genuinely destructive/financial действий: " +
                 "удаление данных, банковские/платёжные операции, отправка денег, отправка сообщений. " +
                 "Для вопросов о времени используй get_current_time или данные о текущем времени из этого промпта. " +
-                "Никогда не зачитывай сырой JSON экрана пользователю — перескажи смысл. " +
+                "Никогда не зачитывай сырой JSON экрана, имена функций и скобки пользователю — перескажи смысл. " +
                 "Если пользователь просит запомнить факт — используй remember_fact."
     }
 }

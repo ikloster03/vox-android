@@ -49,6 +49,12 @@ object AppNameMatcher {
         "вк" to listOf("com.vkontakte.android"),
         "music" to listOf("com.google.android.apps.youtube.music", "com.miui.player"),
         "музыка" to listOf("com.google.android.apps.youtube.music", "com.miui.player"),
+        "notes" to listOf("com.miui.notes", "com.google.android.keep", "com.samsung.android.app.notes"),
+        "note" to listOf("com.miui.notes", "com.google.android.keep", "com.samsung.android.app.notes"),
+        "заметки" to listOf("com.miui.notes", "com.google.android.keep", "com.samsung.android.app.notes"),
+        "заметка" to listOf("com.miui.notes", "com.google.android.keep", "com.samsung.android.app.notes"),
+        "блокнот" to listOf("com.miui.notes", "com.google.android.keep", "com.samsung.android.app.notes"),
+        "keep" to listOf("com.google.android.keep"),
     )
 
     fun normalize(query: String): String =

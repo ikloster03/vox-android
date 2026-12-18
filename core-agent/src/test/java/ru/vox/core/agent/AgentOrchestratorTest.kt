@@ -134,7 +134,12 @@ class AgentOrchestratorTest {
 
         val pending = orchestrator.handleUserText("напиши маме что я дома")
         assertTrue(pending.awaitingConfirmation)
-        assertTrue(pending.confirmationSummary!!.contains("send_telegram_message"))
+        assertTrue(pending.confirmationSummary!!.contains("Telegram"))
+        assertTrue(pending.confirmationSummary!!.contains("Мама"))
+        assertFalse(pending.confirmationSummary!!.contains("send_telegram_message"))
+        assertFalse(pending.confirmationSummary!!.contains("{"))
+        assertTrue(pending.assistantText!!.startsWith("Подтвердите действие:"))
+        assertFalse(pending.assistantText!!.contains("send_telegram_message"))
 
         val confirmed = orchestrator.handleUserText("подтверждаю")
         assertEquals("Готово: sent", confirmed.assistantText)

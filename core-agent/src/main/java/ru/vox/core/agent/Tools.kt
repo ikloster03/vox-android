@@ -41,6 +41,7 @@ object BuiltinTools {
     const val GET_CURRENT_TIME = "get_current_time"
     const val REMEMBER_FACT = "remember_fact"
     const val FORGET_FACT = "forget_fact"
+    const val CREATE_NOTE = "create_note"
 
     fun defaultRegistry(
         openApp: suspend (String) -> ToolResult = { pkg ->
@@ -70,6 +71,10 @@ object BuiltinTools {
         forgetFact: suspend (String) -> ToolResult = { query ->
             ToolResult.Ok("Забыл: $query")
         },
+        createNote: suspend (String?, String) -> ToolResult = { title, body ->
+            val heading = title?.takeIf { it.isNotBlank() } ?: "Заметка"
+            ToolResult.Ok("Черновик заметки «$heading»: $body")
+        },
     ): ToolRegistry {
         val tools = listOf(
             AgentTool(
@@ -95,6 +100,8 @@ object BuiltinTools {
                 name = SEND_TELEGRAM_MESSAGE,
                 description = "ТОЛЬКО для отправки ТЕКСТОВЫХ сообщений в Telegram. " +
                     "НИКОГДА не используй для звонков («позвони … через телеграм») — для этого call_telegram. " +
+                    "Параметр chat — ТОЛЬКО имя чата/контакта (например «Избранное»), " +
+                    "параметр text — ТОЛЬКО текст сообщения. Никогда не путай их местами. " +
                     "Если инструмент сообщает, что отправка не подтверждена / Telegram только открыт — " +
                     "НЕ говори пользователю «Готово» или «Сообщение отправлено».",
                 sensitivity = ToolSensitivity.SENSITIVE,
@@ -103,11 +110,19 @@ object BuiltinTools {
                     putJsonObject("properties") {
                         putJsonObject("chat") {
                             put("type", "string")
-                            put("description", "Имя чата или контакта")
+                            put(
+                                "description",
+                                "Имя чата или контакта для поиска (например «Избранное»). " +
+                                    "НЕ текст сообщения!",
+                            )
                         }
                         putJsonObject("text") {
                             put("type", "string")
-                            put("description", "Текст сообщения")
+                            put(
+                                "description",
+                                "Текст сообщения для поля ввода в открытом чате. " +
+                                    "НЕ имя чата!",
+                            )
                         }
                     }
                     put(
@@ -277,6 +292,41 @@ object BuiltinTools {
                         ?: Args.string(args, "text")
                         ?: return@AgentTool ToolResult.Err("Нужен query")
                     forgetFact(query)
+                },
+            ),
+            AgentTool(
+                name = CREATE_NOTE,
+                description = "Создать заметку в приложении заметок. " +
+                    "body — ВСЕГДА полный диктуемый/продиктованный текст (тело заметки). " +
+                    "title — короткий заголовок: передай явный заголовок пользователя " +
+                    "(«назови …», «с заголовком …»), иначе сам придумай короткий заголовок по смыслу body. " +
+                    "Никогда не клади весь текст в title.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("title") {
+                            put("type", "string")
+                            put("description", "Короткий заголовок заметки")
+                        }
+                        putJsonObject("body") {
+                            put("type", "string")
+                            put("description", "Полный текст заметки (тело)")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("body")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val body = Args.string(args, "body")
+                        ?: Args.string(args, "text")
+                        ?: return@AgentTool ToolResult.Err("Нужен body")
+                    val title = Args.string(args, "title")
+                    createNote(title, body)
                 },
             ),
         )

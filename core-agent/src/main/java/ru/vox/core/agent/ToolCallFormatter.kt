@@ -1,0 +1,121 @@
+package ru.vox.core.agent
+
+/**
+ * Turns tool name + JSON args into a short Russian phrase for UI and TTS.
+ * Never exposes function names, braces, quotes or raw JSON to the user.
+ */
+object ToolCallFormatter {
+
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    fun describeForUser(toolName: String, argsJson: String): String {
+        val args = parseArgs(argsJson)
+        return when (toolName) {
+            BuiltinTools.SEND_TELEGRAM_MESSAGE -> {
+                val chat = args["chat"].orEmpty().ifBlank { "чат" }
+                val text = args["text"].orEmpty()
+                if (text.isBlank()) {
+                    "Отправить сообщение в Telegram в чат $chat"
+                } else {
+                    "Отправить в Telegram в чат $chat: $text"
+                }
+            }
+            BuiltinTools.CALL_TELEGRAM -> {
+                val who = firstArg(args, "name_or_number", "name", "chat").ifBlank { "контакт" }
+                "Позвонить в Telegram: $who"
+            }
+            BuiltinTools.CALL_CONTACT -> {
+                val who = firstArg(args, "name_or_number", "name", "number").ifBlank { "контакт" }
+                "Позвонить: $who"
+            }
+            BuiltinTools.OPEN_APP -> {
+                val app = firstArg(args, "package", "app", "name").ifBlank { "приложение" }
+                "Открыть приложение $app"
+            }
+            BuiltinTools.UI_ACTION -> describeUiAction(args, argsJson)
+            BuiltinTools.READ_SCREEN -> "Прочитать экран"
+            BuiltinTools.GET_CURRENT_TIME -> "Узнать текущее время"
+            BuiltinTools.REMEMBER_FACT -> {
+                val text = args["text"].orEmpty().ifBlank { "факт" }
+                "Запомнить: $text"
+            }
+            BuiltinTools.FORGET_FACT -> {
+                val query = firstArg(args, "query", "text").ifBlank { "факт" }
+                "Забыть факт: $query"
+            }
+            BuiltinTools.CREATE_NOTE -> {
+                val title = args["title"].orEmpty()
+                val body = args["body"].orEmpty()
+                when {
+                    title.isNotBlank() && body.isNotBlank() ->
+                        "Создать заметку «$title»: $body"
+                    body.isNotBlank() -> "Создать заметку: $body"
+                    title.isNotBlank() -> "Создать заметку «$title»"
+                    else -> "Создать заметку"
+                }
+            }
+            else -> sanitizeFallback(toolName, args, argsJson)
+        }.trim().ifBlank { "Выполнить действие" }
+    }
+
+    fun confirmationPrompt(toolName: String, argsJson: String): String =
+        "Подтвердите действие: ${describeForUser(toolName, argsJson)}. " +
+            "Скажите «подтверждаю» или «отмена»."
+
+    private fun describeUiAction(args: Map<String, String>, raw: String): String {
+        val action = args["action"].orEmpty().lowercase()
+        val text = args["text"].orEmpty()
+        val node = args["node"].orEmpty()
+        return when (action) {
+            "click", "tap", "tap_node" ->
+                if (node.isNotBlank()) "Нажать элемент $node" else "Нажать на экране"
+            "set_text", "input_text", "type" ->
+                if (text.isNotBlank()) "Ввести текст: $text" else "Ввести текст на экране"
+            "scroll" -> "Прокрутить экран"
+            else -> sanitizeFallback("действие на экране", args, raw)
+        }
+    }
+
+    private fun sanitizeFallback(
+        toolName: String,
+        args: Map<String, String>,
+        raw: String,
+    ): String {
+        val values = args.values.map { scrub(it) }.filter { it.isNotBlank() }
+        val base = scrub(toolName.replace('_', ' '))
+        return if (values.isEmpty()) {
+            scrub(raw).ifBlank { base }.ifBlank { "Выполнить действие" }
+        } else {
+            "$base: ${values.joinToString(", ")}"
+        }
+    }
+
+    /** Strip JSON / code punctuation so TalkBack never reads braces aloud. */
+    fun scrub(value: String): String =
+        value
+            .replace(Regex("""[{}\[\]"']+"""), " ")
+            .replace(Regex("""\s*[()]\s*"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+    private fun firstArg(args: Map<String, String>, vararg keys: String): String {
+        for (key in keys) {
+            val value = args[key]
+            if (!value.isNullOrBlank()) return value.trim()
+        }
+        return ""
+    }
+
+    private fun parseArgs(argsJson: String): Map<String, String> {
+        val element = runCatching {
+            json.parseToJsonElement(argsJson)
+        }.getOrNull() as? kotlinx.serialization.json.JsonObject ?: return emptyMap()
+        return element.entries.mapNotNull { (key, value) ->
+            val content = when (value) {
+                is kotlinx.serialization.json.JsonPrimitive -> value.content
+                else -> scrub(value.toString())
+            }.trim()
+            if (content.isEmpty()) null else key to content
+        }.toMap()
+    }
+}

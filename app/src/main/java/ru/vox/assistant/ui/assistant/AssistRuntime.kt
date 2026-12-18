@@ -8,6 +8,7 @@ import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
+import ru.vox.assistant.device.NotesCreator
 import ru.vox.assistant.device.ScreenSnapshotWaiter
 import ru.vox.assistant.device.TelegramCaller
 import ru.vox.core.agent.AgentOrchestrator
@@ -172,6 +173,10 @@ class DefaultAssistRuntimeHost(
             forgetFact = { query ->
                 if (memory.forgetFact(query)) ToolResult.Ok("Забыл факт: $query")
                 else ToolResult.Err("Факт не найден: $query")
+            },
+            createNote = { title, body ->
+                val result = NotesCreator.create(appContext, title, body)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
         )
         return AgentOrchestrator(

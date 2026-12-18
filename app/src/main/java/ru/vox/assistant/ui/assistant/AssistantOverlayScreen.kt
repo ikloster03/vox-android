@@ -125,6 +125,13 @@ fun AssistantOverlayScreen(
         }
     }
 
+    /** Entering text input must cancel STT and any pending voice-confirm re-listen. */
+    fun stopVoiceInputForTyping() {
+        stopListeningIfNeeded()
+        awaitingVoiceConfirmation = false
+        agentSession?.stopSpeaking()
+    }
+
     /**
      * Called from Activity onStop / onDestroy / finish.
      * Must NOT cancel the application-scoped agent job — open_app backgrounds the overlay.
@@ -169,9 +176,10 @@ fun AssistantOverlayScreen(
             statusLine = OverlaySessionController.confirmationStatusHeader(
                 context.getString(R.string.assist_confirm_title),
             )
-            // Give app-level TTS a moment to start, then listen for confirm/cancel.
+            // Give app-level TTS a moment to start, then listen for confirm/cancel —
+            // but never restart STT if the user already switched to typing.
             delay(900)
-            if (awaitingVoiceConfirmation) {
+            if (awaitingVoiceConfirmation && !textMode) {
                 startListeningRef[0](true)
             }
             return@LaunchedEffect
@@ -311,7 +319,7 @@ fun AssistantOverlayScreen(
 
     LaunchedEffect(textMode) {
         if (textMode) {
-            stopListeningIfNeeded()
+            stopVoiceInputForTyping()
             // Wait a frame so the field is in the composition before requesting focus.
             delay(64)
             runCatching { textFieldFocus.requestFocus() }
@@ -512,8 +520,13 @@ fun AssistantOverlayScreen(
                             onClick = {
                                 textMode = false
                                 keyboardController?.hide()
-                                if (phase == AssistUiPhase.Listening || phase == AssistUiPhase.Response) {
-                                    startListening()
+                                when (phase) {
+                                    AssistUiPhase.Confirmation -> {
+                                        awaitingVoiceConfirmation = true
+                                        startListening(forConfirmation = true)
+                                    }
+                                    AssistUiPhase.Listening, AssistUiPhase.Response -> startListening()
+                                    else -> Unit
                                 }
                             },
                             modifier = Modifier.semantics {
@@ -534,7 +547,12 @@ fun AssistantOverlayScreen(
 
                     OutlinedTextField(
                         value = typedCommand,
-                        onValueChange = { typedCommand = it },
+                        onValueChange = {
+                            if (stt?.isListening == true || awaitingVoiceConfirmation) {
+                                stopVoiceInputForTyping()
+                            }
+                            typedCommand = it
+                        },
                         label = { Text(stringResource(R.string.assist_type_hint)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -610,7 +628,10 @@ fun AssistantOverlayScreen(
                     }
 
                     TextButton(
-                        onClick = { textMode = true },
+                        onClick = {
+                            stopVoiceInputForTyping()
+                            textMode = true
+                        },
                         modifier = Modifier.semantics {
                             contentDescription = "Ввести команду текстом"
                         },

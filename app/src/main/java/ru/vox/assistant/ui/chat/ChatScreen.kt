@@ -102,9 +102,17 @@ fun ChatScreen() {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    fun stopVoiceInputForTyping() {
+        if (stt?.isListening == true) {
+            runCatching { stt.stopListening() }
+        }
+        agentSession.stopSpeaking()
+    }
+
     fun sendText(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || busy) return
+        stopVoiceInputForTyping()
         if (AssistRuntime.host == null) {
             status = "Среда ассистента не инициализирована."
             return
@@ -121,6 +129,7 @@ fun ChatScreen() {
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
+        stopVoiceInputForTyping()
         status = "Слушаю…"
         scope.launch {
             engine.startListening(object : SttListener {
@@ -226,7 +235,12 @@ fun ChatScreen() {
         ) {
             OutlinedTextField(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = {
+                    if (stt?.isListening == true) {
+                        stopVoiceInputForTyping()
+                    }
+                    input = it
+                },
                 modifier = Modifier
                     .weight(1f)
                     .semantics { contentDescription = "Поле сообщения чата" },
