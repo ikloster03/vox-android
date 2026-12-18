@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import ru.vox.core.agent.CallActionHeuristics
+import ru.vox.core.agent.AssistantMetaTags
 import ru.vox.core.llm.ChatMessage
 
 /**
@@ -42,7 +42,7 @@ class ChatMemoryStore(
 
     init {
         lock.withLock {
-            _messages.value = loadHistory()
+            _messages.value = loadHistory().map { stripTurnForDisplay(it) }
             _facts.value = loadFacts()
         }
     }
@@ -57,7 +57,7 @@ class ChatMemoryStore(
         val turn = ChatTurn(
             id = UUID.randomUUID().toString(),
             role = role,
-            text = text,
+            text = AssistantMetaTags.strip(text),
             toolSummary = toolSummary,
             toolsUsed = toolsUsed,
             timestamp = timestamp,
@@ -119,15 +119,23 @@ class ChatMemoryStore(
         }
     }
 
-    /** Last [limit] turns as LLM [ChatMessage]s (user/assistant only), with tool annotations. */
+    /**
+     * Last [limit] turns as LLM [ChatMessage]s (user/assistant only).
+     * Does NOT inject `[tools_used:…]` / `[past_action_completed…]` into content —
+     * those tags taught DeepSeek to hallucinate fake tool use in plain text.
+     * Legacy tags are stripped if present in stored history.
+     */
     fun recentMessagesForLlm(limit: Int = DEFAULT_CONTEXT_WINDOW): List<ChatMessage> {
         val turns = lock.withLock { _messages.value.takeLast(limit) }
         return turns.mapNotNull { turn ->
             when (turn.role) {
-                ROLE_USER -> ChatMessage(role = turn.role, content = turn.text)
+                ROLE_USER -> ChatMessage(
+                    role = turn.role,
+                    content = AssistantMetaTags.strip(turn.text),
+                )
                 ROLE_ASSISTANT -> ChatMessage(
                     role = turn.role,
-                    content = annotateAssistantForLlm(turn),
+                    content = contentForLlm(turn),
                 )
                 else -> null
             }
@@ -176,18 +184,21 @@ class ChatMemoryStore(
         const val ROLE_ASSISTANT = "assistant"
 
         /**
-         * Annotate assistant turns so the LLM does not treat past action narrations
-         * as templates to copy without calling tools again.
+         * Content sent to the LLM for an assistant turn.
+         * Plain text only — never append meta tags about past tools.
          */
-        fun annotateAssistantForLlm(turn: ChatTurn): String {
-            val base = turn.text
-            return when {
-                turn.toolsUsed.isNotEmpty() ->
-                    "$base\n[tools_used: ${turn.toolsUsed.joinToString(", ")}]"
-                CallActionHeuristics.looksLikeActionNarration(base) ->
-                    "$base\n[past_action_completed — при повторе команды вызови инструмент заново]"
-                else -> base
-            }
+        fun contentForLlm(turn: ChatTurn): String = AssistantMetaTags.strip(turn.text)
+
+        /** @deprecated Use [contentForLlm]; kept for binary compatibility in tests. */
+        @Deprecated(
+            message = "Meta tags must not be injected into LLM history",
+            replaceWith = ReplaceWith("contentForLlm(turn)"),
+        )
+        fun annotateAssistantForLlm(turn: ChatTurn): String = contentForLlm(turn)
+
+        private fun stripTurnForDisplay(turn: ChatTurn): ChatTurn {
+            val cleaned = AssistantMetaTags.strip(turn.text)
+            return if (cleaned == turn.text) turn else turn.copy(text = cleaned)
         }
     }
 }

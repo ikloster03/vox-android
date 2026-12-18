@@ -48,6 +48,7 @@ import ru.vox.assistant.data.models.ModelDownloadState
 import ru.vox.assistant.data.models.ModelGroup
 import ru.vox.assistant.data.models.ModelSizeFormatter
 import ru.vox.assistant.data.models.ModelSource
+import ru.vox.assistant.data.models.SttEngineResolver
 
 @Composable
 fun ModelsScreen() {
@@ -76,6 +77,8 @@ fun ModelsScreen() {
     val states by manager.downloadStates.collectAsState()
 
     LaunchedEffect(Unit) {
+        // If user previously selected Whisper/GigaAM, snap back to working Android STT.
+        activeStt = SttEngineResolver.resolveActiveSttModelId(prefs)
         manager.refreshStates()
         freeBytes = storage.freeBytes()
         usedBytes = storage.usedByVoxModelsBytes()
@@ -222,8 +225,11 @@ fun ModelsScreen() {
                 manager.delete(it)
                 refreshStorage()
             },
-            onSelect = {
-                manager.select(it)
+            onSelect = { model ->
+                val ok = manager.select(model)
+                if (!ok) {
+                    banner = context.getString(R.string.models_stt_runtime_pending)
+                }
                 refreshStorage()
             },
         )
@@ -455,11 +461,29 @@ private fun ModelCard(
                                 Text(stringResource(R.string.models_action_delete))
                             }
                         }
-                        val canSelect = when (model.group) {
-                            ModelGroup.STT -> true
-                            ModelGroup.LLM -> true
-                        }
-                        if (canSelect) {
+                        val sttRuntimeReady = model.group != ModelGroup.STT ||
+                            SttEngineResolver.isSelectableAsActiveStt(model.id)
+                        if (model.group == ModelGroup.STT && !sttRuntimeReady) {
+                            val pendingLabel = stringResource(R.string.models_stt_runtime_pending)
+                            Text(
+                                text = pendingLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.semantics {
+                                    contentDescription = pendingLabel
+                                },
+                            )
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                modifier = Modifier.semantics {
+                                    contentDescription =
+                                        "Активация ${model.title} недоступна: движок в разработке"
+                                },
+                            ) {
+                                Text(stringResource(R.string.models_action_select_unavailable))
+                            }
+                        } else {
                             Button(
                                 onClick = onSelect,
                                 enabled = !selected,

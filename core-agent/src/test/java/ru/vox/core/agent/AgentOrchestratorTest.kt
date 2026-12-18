@@ -317,6 +317,108 @@ class AgentOrchestratorTest {
         assertEquals("Звоню маме.", result.assistantText)
         assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
         assertTrue(history.any { it.content == CallActionHeuristics.CALL_TOOL_REMINDER })
+        // Legacy tags must be stripped from user/assistant turns (system reminders may mention them).
+        assertTrue(
+            history
+                .filter { it.role == "user" || it.role == "assistant" }
+                .none { it.content?.contains("[tools_used:") == true },
+        )
+    }
+
+    @Test
+    fun retriesOpenAppWhenLlmHallucinatesToolsUsedTag() = runBlocking {
+        var opened: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            openApp = { pkg ->
+                opened = pkg
+                ToolResult.Ok("Открыто: $pkg")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Заметки открыты. [tools_used: open_app]",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "o1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.OPEN_APP,
+                                    arguments = """{"package":"com.miui.notes"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Открыл Заметки.")),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("открой заметки")
+        assertEquals("com.miui.notes", opened)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.OPEN_APP))
+        assertFalse(result.assistantText!!.contains("[tools_used:"))
+        assertEquals("Открыл Заметки.", result.assistantText)
+    }
+
+    @Test
+    fun retriesCreateNoteWhenLlmHallucinatesNoteWritten() = runBlocking {
+        var noteBody: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            createNote = { _, body ->
+                noteBody = body
+                ToolResult.Ok("Черновик заметки подготовлен")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "В заметке теперь: «Привет всем». " +
+                            "[tools_used: read_screen, ui_action, read_screen]",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "n1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.CREATE_NOTE,
+                                    arguments = """{"title":"Привет","body":"Привет всем"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Готовлю заметку.",
+                    ),
+                ),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry)
+            .handleUserText("запиши в заметки Привет всем")
+        assertEquals("Привет всем", noteBody)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.CREATE_NOTE))
+        assertFalse(result.assistantText!!.contains("[tools_used:"))
     }
 
     @Test

@@ -14,6 +14,8 @@ class AppNameMatcherTest {
         AppNameMatcher.LauncherApp("Camera", "com.android.camera"),
         AppNameMatcher.LauncherApp("Yandex", "ru.yandex.searchplugin"),
         AppNameMatcher.LauncherApp("Chrome", "com.android.chrome"),
+        AppNameMatcher.LauncherApp("Заметки", "com.miui.notes"),
+        AppNameMatcher.LauncherApp("Keep", "com.google.android.keep"),
     )
 
     @Test
@@ -45,5 +47,19 @@ class AppNameMatcherTest {
             "com.android.chrome",
             AppNameMatcher.resolve("chrom", catalog)?.packageName,
         )
+    }
+
+    @Test
+    fun notesAliasesPreferXiaomiThenKeep() {
+        assertEquals("com.miui.notes", AppNameMatcher.resolve("заметки", catalog)?.packageName)
+        assertEquals("com.miui.notes", AppNameMatcher.resolve("Notes", catalog)?.packageName)
+        assertEquals("com.miui.notes", AppNameMatcher.resolve("заметка", catalog)?.packageName)
+        assertEquals("com.google.android.keep", AppNameMatcher.resolve("keep", catalog)?.packageName)
+        assertEquals(
+            "com.google.android.keep",
+            AppNameMatcher.resolve("Google Keep", catalog)?.packageName,
+        )
+        assertTrue(AppNameMatcher.aliasPackages("заметки").contains("com.miui.notes"))
+        assertTrue(AppNameMatcher.aliasPackages("заметки").contains("com.google.android.keep"))
     }
 }

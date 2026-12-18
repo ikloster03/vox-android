@@ -139,9 +139,11 @@ class AgentSessionController(
                     completedSeq = seq.incrementAndGet(),
                 )
             } else {
-                val reply = result.error
-                    ?: result.assistantText
-                    ?: "Готово."
+                val reply = ru.vox.core.agent.AssistantMetaTags.strip(
+                    result.error
+                        ?: result.assistantText
+                        ?: "Готово.",
+                )
                 host.recordTurn(
                     role = ChatMemoryStore.ROLE_ASSISTANT,
                     text = reply,

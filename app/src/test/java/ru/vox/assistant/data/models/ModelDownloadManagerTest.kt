@@ -161,13 +161,28 @@ class ModelDownloadManagerTest {
             ),
         )
         manager.download(model)
-        manager.select(model)
-        assertEquals(model.id, preferences.activeSttModelId)
+        // On-device STT cannot be activated yet — select must refuse and keep Android STT.
+        assertFalse(manager.select(model))
+        assertEquals(ModelCatalog.SYSTEM_STT_ID, preferences.activeSttModelId)
 
         assertTrue(manager.delete(model))
         assertFalse(storage.isDownloaded(model.id, "model.bin"))
         assertEquals(ModelCatalog.SYSTEM_STT_ID, preferences.activeSttModelId)
         assertTrue(manager.stateFor(model.id) is ModelDownloadState.NotDownloaded)
+    }
+
+    @Test
+    fun select_refusesWhisperUntilNativeRuntimeReady() {
+        val whisper = ModelCatalog.find(ModelCatalog.WHISPER_SMALL_ID)!!
+        assertFalse(manager.select(whisper))
+        assertEquals(ModelCatalog.SYSTEM_STT_ID, preferences.activeSttModelId)
+    }
+
+    @Test
+    fun select_allowsSystemAndroidStt() {
+        val system = ModelCatalog.find(ModelCatalog.SYSTEM_STT_ID)!!
+        assertTrue(manager.select(system))
+        assertEquals(ModelCatalog.SYSTEM_STT_ID, preferences.activeSttModelId)
     }
 
     @Test

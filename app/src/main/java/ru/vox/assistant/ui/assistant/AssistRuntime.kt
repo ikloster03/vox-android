@@ -69,8 +69,17 @@ class DefaultAssistRuntimeHost(
     private val app: VoxApp,
 ) : AssistRuntime.Host {
 
-    override fun createStt(context: Context): SttEngine =
-        AndroidSpeechRecognizerSttEngine(context.applicationContext)
+    override fun createStt(context: Context): SttEngine {
+        val effectiveId = ru.vox.assistant.data.models.SttEngineResolver
+            .resolveActiveSttModelId(app.modelPreferences)
+        if (effectiveId != ru.vox.assistant.data.models.ModelCatalog.SYSTEM_STT_ID) {
+            VoxDebugLog.w(
+                "SttResolver",
+                "unexpected active STT '$effectiveId' — still using AndroidSpeechRecognizer",
+            )
+        }
+        return AndroidSpeechRecognizerSttEngine(context.applicationContext)
+    }
 
     override fun createLlm(context: Context): LlmProvider {
         val config = app.settingsStore.loadConfig()
