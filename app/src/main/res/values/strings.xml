@@ -64,6 +64,9 @@
     <string name="models_wifi_blocked">Сейчас мобильный интернет. Включите Wi-Fi или отключите «Скачивать только по Wi-Fi».</string>
     <string name="models_storage_summary">Свободно: %1$s · Модели Vox: %2$s</string>
     <string name="models_group_stt">Распознавание речи (STT)</string>
+    <string name="models_recognition_service_title">Системный RecognitionService</string>
+    <string name="models_recognition_service_hint">Авто: Google Speech Services → Google Search → AiAi. На HyperOS AiAi часто отдаёт ERROR_NO_MATCH для русского — выберите Speech Services вручную при необходимости.</string>
+    <string name="models_recognition_service_auto">Авто</string>
     <string name="models_group_llm">Локальные LLM</string>
     <string name="models_size_label">Размер: %1$s</string>
     <string name="models_size_builtin">встроена</string>

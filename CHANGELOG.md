@@ -10,8 +10,10 @@
 ### Changed
 - CI: удалён workflow **Build APK**; проверка `assembleDebug` перенесена в **CI Checks** без загрузки APK-артефактов. Публикация APK только через **Release APK** (GitHub Releases).
 - Release APK: постоянная подпись через `signingConfigs.release` и Secrets `VOX_KEYSTORE_*` (fallback на debug, если секретов нет).
+- STT: приоритет RecognitionService — Google Speech Services (`com.google.android.tts`) и Google Search перед AiAi (`com.google.android.as`).
 
 ### Fixed
+- STT `ERROR_NO_MATCH (7)` на Xiaomi / HyperOS / Android 16: после ошибки слабого матча ротация на следующий RecognitionService; в настройках «Модели» — ручной выбор сервиса (или «Авто»).
 - История для LLM больше не получает суффиксы `[tools_used: …]` / `[past_action_completed …]` (причина галлюцинаций DeepSeek с `tools=[]`); теги strip'аются из legacy history, ответов и TTS.
 - Hallucination-guard расширен на `open_app` / `create_note` / `send_telegram_message` / `ui_action`: при `tools=[]` и тексте вроде «Заметки открыты» — corrective retry с реальным tool call.
 - STT: перед retry после `ERROR_SERVER_DISCONNECTED (11)` / `BUSY (8)` / `CLIENT (5)` всегда `cancel()` + `destroy()` + новый `SpeechRecognizer` (до 2 попыток, 300/600 мс); «Слушать снова» делает hard reset.
@@ -32,6 +34,7 @@
 - Цифровой помощник не сбрасывается в «Нет» на Android 12–15 / HyperOS: добавлены обязательный `recognitionService` и `VoxRecognitionService`.
 
 ### Added
+- STT-диагностика: список кандидатов RecognitionService, `onReadyForSpeech` / `onBeginningOfSpeech` / `onEndOfSpeech`, сводка RMS (samples/min/max) без спама на каждый колбэк; лог audio focus.
 - Инструмент `call_telegram`: прямой Telegram VoIP через `ContactsContract.Data` MIME или честный ReAct-fallback без ложного «Готово».
 - Инструмент `create_note`: тело заметки = диктуемый текст, короткий `title` генерирует LLM (или явный заголовок пользователя).
 - Модуль `:core-debug`: кольцевой буфер `VoxDebugLog`, редактирование секретов, экспорт диагностики; кнопки «Скопировать / Поделиться / Очистить» на вкладке «Тест».

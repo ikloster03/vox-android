@@ -9,19 +9,47 @@ class RecognitionServiceSelectorTest {
 
     private val own = "ru.vox.assistant"
 
+    private fun c(pkg: String, cls: String = "$pkg.Rec") =
+        RecognitionServiceSelector.ServiceCandidate(pkg, cls)
+
     @Test
-    fun excludesOwnPackage_andPrefersGoogle() {
+    fun excludesOwnPackage_andPrefersGoogleTtsOverSearch() {
         val selected = RecognitionServiceSelector.select(
             ownPackage = own,
             candidates = listOf(
-                RecognitionServiceSelector.ServiceCandidate(own, "ru.vox.feature.voice.VoxRecognitionService"),
-                RecognitionServiceSelector.ServiceCandidate(
+                c(own, "ru.vox.feature.voice.VoxRecognitionService"),
+                c(
                     "com.google.android.googlequicksearchbox",
                     "com.google.android.voicesearch.serviceapi.GoogleRecognitionService",
                 ),
-                RecognitionServiceSelector.ServiceCandidate(
-                    "com.xiaomi.voiceassist",
-                    "com.xiaomi.voiceassist.RecognitionService",
+                c("com.xiaomi.voiceassist", "com.xiaomi.voiceassist.RecognitionService"),
+            ),
+        )
+        assertEquals("com.google.android.googlequicksearchbox", selected?.packageName)
+    }
+
+    @Test
+    fun prefersGoogleTtsOverAiAi() {
+        val selected = RecognitionServiceSelector.select(
+            ownPackage = own,
+            candidates = listOf(
+                c("com.other.stt", "a.B"),
+                c("com.google.android.as", "com.google.android.as.Speech"),
+                c("com.google.android.tts", "com.google.android.tts.Rec"),
+            ),
+        )
+        assertEquals("com.google.android.tts", selected?.packageName)
+    }
+
+    @Test
+    fun prefersSearchBoxOverAiAiWhenTtsMissing() {
+        val selected = RecognitionServiceSelector.select(
+            ownPackage = own,
+            candidates = listOf(
+                c("com.google.android.as", "com.google.android.as.Speech"),
+                c(
+                    "com.google.android.googlequicksearchbox",
+                    "com.google.android.voicesearch.serviceapi.GoogleRecognitionService",
                 ),
             ),
         )
@@ -29,14 +57,60 @@ class RecognitionServiceSelectorTest {
     }
 
     @Test
-    fun prefersGoogleAsOverOthers() {
+    fun rankOrdersTtsThenSearchThenAiAi() {
+        val ranked = RecognitionServiceSelector.rank(
+            ownPackage = own,
+            candidates = listOf(
+                c(own, "Own"),
+                c("com.google.android.as", "As"),
+                c("com.other.stt", "Other"),
+                c("com.google.android.tts", "Tts"),
+                c("com.google.android.googlequicksearchbox", "Search"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "com.google.android.tts",
+                "com.google.android.googlequicksearchbox",
+                "com.google.android.as",
+                "com.other.stt",
+            ),
+            ranked.map { it.packageName },
+        )
+    }
+
+    @Test
+    fun preferredPinWinsAndStillRanksFallback() {
+        val pin = "com.google.android.as/com.google.android.as.Speech"
+        val ranked = RecognitionServiceSelector.rank(
+            ownPackage = own,
+            candidates = listOf(
+                c("com.google.android.tts", "Tts"),
+                c("com.google.android.as", "com.google.android.as.Speech"),
+                c("com.google.android.googlequicksearchbox", "Search"),
+            ),
+            preferredComponentFlattened = pin,
+        )
+        assertEquals("com.google.android.as", ranked.first().packageName)
+        assertEquals(
+            listOf(
+                "com.google.android.as",
+                "com.google.android.tts",
+                "com.google.android.googlequicksearchbox",
+            ),
+            ranked.map { it.packageName },
+        )
+    }
+
+    @Test
+    fun preferredPackageOnlyPinWorks() {
         val selected = RecognitionServiceSelector.select(
             ownPackage = own,
             candidates = listOf(
-                RecognitionServiceSelector.ServiceCandidate("com.other.stt", "a.B"),
-                RecognitionServiceSelector.ServiceCandidate("com.google.android.as", "com.google.android.as.Speech"),
-                RecognitionServiceSelector.ServiceCandidate("com.google.android.tts", "com.google.android.tts.Rec"),
+                c("com.google.android.tts", "Tts"),
+                c("com.google.android.as", "As"),
             ),
+            preferredComponentFlattened = "com.google.android.as",
         )
         assertEquals("com.google.android.as", selected?.packageName)
     }
@@ -46,8 +120,8 @@ class RecognitionServiceSelectorTest {
         val xiaomi = RecognitionServiceSelector.select(
             ownPackage = own,
             candidates = listOf(
-                RecognitionServiceSelector.ServiceCandidate(own, "ru.vox.feature.voice.VoxRecognitionService"),
-                RecognitionServiceSelector.ServiceCandidate("com.miui.voiceassist", "x.Y"),
+                c(own, "ru.vox.feature.voice.VoxRecognitionService"),
+                c("com.miui.voiceassist", "x.Y"),
             ),
         )
         assertEquals("com.miui.voiceassist", xiaomi?.packageName)
@@ -55,8 +129,8 @@ class RecognitionServiceSelectorTest {
         val other = RecognitionServiceSelector.select(
             ownPackage = own,
             candidates = listOf(
-                RecognitionServiceSelector.ServiceCandidate(own, "ru.vox.feature.voice.VoxRecognitionService"),
-                RecognitionServiceSelector.ServiceCandidate("com.samsung.android.bixby.agent", "s.T"),
+                c(own, "ru.vox.feature.voice.VoxRecognitionService"),
+                c("com.samsung.android.bixby.agent", "s.T"),
             ),
         )
         assertEquals("com.samsung.android.bixby.agent", other?.packageName)
@@ -67,15 +141,28 @@ class RecognitionServiceSelectorTest {
         val selected = RecognitionServiceSelector.select(
             ownPackage = own,
             candidates = listOf(
-                RecognitionServiceSelector.ServiceCandidate(own, "ru.vox.feature.voice.VoxRecognitionService"),
+                c(own, "ru.vox.feature.voice.VoxRecognitionService"),
             ),
         )
         assertNull(selected)
+        assertTrue(RecognitionServiceSelector.rank(own, listOf(c(own, "X"))).isEmpty())
         assertTrue(
             RecognitionServiceSelector.isOwnPackage(
                 own,
-                RecognitionServiceSelector.ServiceCandidate(own, "X"),
+                c(own, "X"),
             ),
+        )
+    }
+
+    @Test
+    fun friendlyLabelKnownPackages() {
+        assertEquals(
+            "Google Speech Services",
+            RecognitionServiceSelector.friendlyLabelForPackage("com.google.android.tts"),
+        )
+        assertEquals(
+            "Android System Intelligence (AiAi)",
+            RecognitionServiceSelector.friendlyLabelForPackage("com.google.android.as"),
         )
     }
 }

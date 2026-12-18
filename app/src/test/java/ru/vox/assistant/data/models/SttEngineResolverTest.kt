@@ -21,6 +21,7 @@ class SttEngineResolverTest {
             override var wifiOnly: Boolean = true
             override var activeSttModelId: String = ModelCatalog.WHISPER_SMALL_ID
             override var activeLlmModelId: String? = null
+            override var preferredRecognitionService: String = ""
             override fun customUrl(modelId: String): String? = null
             override fun setCustomUrl(modelId: String, url: String?) = Unit
             override fun resolveUrl(model: CatalogModel): String? = null
@@ -37,6 +38,7 @@ class SttEngineResolverTest {
             override var wifiOnly: Boolean = true
             override var activeSttModelId: String = ModelCatalog.SYSTEM_STT_ID
             override var activeLlmModelId: String? = null
+            override var preferredRecognitionService: String = ""
             override fun customUrl(modelId: String): String? = null
             override fun setCustomUrl(modelId: String, url: String?) = Unit
             override fun resolveUrl(model: CatalogModel): String? = null

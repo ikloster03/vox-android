@@ -18,6 +18,23 @@ class SttRetryPolicyTest {
     }
 
     @Test
+    fun serviceRotationErrorsIncludeNoMatchAndLanguage() {
+        assertTrue(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_NO_MATCH))
+        assertTrue(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED))
+        assertTrue(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
+        assertTrue(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_SERVER))
+        assertFalse(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
+        assertFalse(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY))
+    }
+
+    @Test
+    fun shouldRotateOnlyWhenAlternativesRemain() {
+        assertTrue(SttRetryPolicy.shouldRotateService(SpeechRecognizer.ERROR_NO_MATCH, remainingAlternatives = 2))
+        assertFalse(SttRetryPolicy.shouldRotateService(SpeechRecognizer.ERROR_NO_MATCH, remainingAlternatives = 0))
+        assertFalse(SttRetryPolicy.shouldRotateService(SpeechRecognizer.ERROR_CLIENT, remainingAlternatives = 3))
+    }
+
+    @Test
     fun retriesUpToTwoTimesWithIncreasingDelay() {
         assertTrue(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_SERVER_DISCONNECTED, retryCount = 0))
         assertTrue(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, retryCount = 1))
@@ -26,6 +43,7 @@ class SttRetryPolicyTest {
         assertEquals(300L, SttRetryPolicy.delayMsForRetryAttempt(0))
         assertEquals(600L, SttRetryPolicy.delayMsForRetryAttempt(1))
         assertEquals(SttRetryPolicy.MAX_RETRIES, 2)
+        assertEquals(200L, SttRetryPolicy.SERVICE_ROTATION_DELAY_MS)
     }
 
     @Test
@@ -35,5 +53,11 @@ class SttRetryPolicyTest {
         assertTrue(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_SERVER_DISCONNECTED, 0))
         assertTrue(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, 1))
         assertFalse(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, 2))
+    }
+
+    @Test
+    fun noMatchTriggersServiceRotationNotSameServiceRetry() {
+        assertFalse(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_NO_MATCH, retryCount = 0))
+        assertTrue(SttRetryPolicy.shouldRotateService(SpeechRecognizer.ERROR_NO_MATCH, remainingAlternatives = 1))
     }
 }

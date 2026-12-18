@@ -71,7 +71,12 @@ fun CommandTestScreen() {
     var logsExpanded by remember { mutableStateOf(true) }
 
     val stt = remember {
-        AndroidSpeechRecognizerSttEngine(context.applicationContext)
+        val preferred = app.modelPreferences.preferredRecognitionService
+            .takeIf { it.isNotBlank() }
+        AndroidSpeechRecognizerSttEngine(
+            context = context.applicationContext,
+            preferredRecognitionService = preferred,
+        )
     }
     DisposableEffect(Unit) {
         onDispose { stt.destroy() }
