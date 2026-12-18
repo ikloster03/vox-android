@@ -86,6 +86,23 @@ class ConfirmationGuardTest {
     }
 
     @Test
+    fun callTelegramToolIsSafe() {
+        val callTool = AgentTool(
+            name = BuiltinTools.CALL_TELEGRAM,
+            description = "tg call",
+            sensitivity = ToolSensitivity.SAFE,
+            parameters = buildJsonObject { },
+            execute = { _, _ -> ToolResult.Ok("ok") },
+        )
+        val guard = ConfirmationGuard()
+        assertEquals(
+            ConfirmationGuard.Decision.ALLOW,
+            guard.beforeExecute(callTool, """{"name_or_number":"жене"}""", "tg"),
+        )
+        assertNull(guard.pending)
+    }
+
+    @Test
     fun keepsWaitingOnUnrelatedUtterance() {
         val guard = ConfirmationGuard()
         guard.beforeExecute(sensitiveTool, "{}", "send")

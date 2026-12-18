@@ -37,6 +37,7 @@ object BuiltinTools {
     const val UI_ACTION = "ui_action"
     const val READ_SCREEN = "read_screen"
     const val CALL_CONTACT = "call_contact"
+    const val CALL_TELEGRAM = "call_telegram"
     const val GET_CURRENT_TIME = "get_current_time"
     const val REMEMBER_FACT = "remember_fact"
     const val FORGET_FACT = "forget_fact"
@@ -56,6 +57,9 @@ object BuiltinTools {
         },
         callContact: suspend (String) -> ToolResult = { nameOrNumber ->
             ToolResult.Ok("Звонок: $nameOrNumber")
+        },
+        callTelegram: suspend (String) -> ToolResult = { nameOrNumber ->
+            ToolResult.Ok("Telegram-звонок: $nameOrNumber")
         },
         getCurrentTime: suspend () -> ToolResult = {
             ToolResult.Ok(CurrentTimeFormatter.formatForTool())
@@ -89,7 +93,10 @@ object BuiltinTools {
             ),
             AgentTool(
                 name = SEND_TELEGRAM_MESSAGE,
-                description = "Отправить сообщение в Telegram указанному контакту или чату",
+                description = "ТОЛЬКО для отправки ТЕКСТОВЫХ сообщений в Telegram. " +
+                    "НИКОГДА не используй для звонков («позвони … через телеграм») — для этого call_telegram. " +
+                    "Если инструмент сообщает, что отправка не подтверждена / Telegram только открыт — " +
+                    "НЕ говори пользователю «Готово» или «Сообщение отправлено».",
                 sensitivity = ToolSensitivity.SENSITIVE,
                 parameters = buildJsonObject {
                     put("type", "object")
@@ -152,7 +159,8 @@ object BuiltinTools {
             ),
             AgentTool(
                 name = CALL_CONTACT,
-                description = "Позвонить контакту по имени или номеру телефона сразу, без подтверждения",
+                description = "Позвонить контакту по СОТОВОЙ СВЯЗИ (телефонный звонок) сразу, без подтверждения. " +
+                    "НЕ используй для «позвони через телеграм / в телеграме» — для этого call_telegram.",
                 sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")
@@ -175,6 +183,40 @@ object BuiltinTools {
                         ?: Args.string(args, "number")
                         ?: return@AgentTool ToolResult.Err("Нужен name_or_number")
                     callContact(nameOrNumber)
+                },
+            ),
+            AgentTool(
+                name = CALL_TELEGRAM,
+                description = "Голосовой звонок через Telegram сразу, без подтверждения. " +
+                    "ОБЯЗАТЕЛЬНО для фраз «позвони … через телеграм / в телеграме / в Telegram». " +
+                    "НИКОГДА не подменяй на send_telegram_message. " +
+                    "Если инструмент пишет, что звонок ещё не начат и нужно продолжить через экран — " +
+                    "вызови read_screen / ui_action и НЕ рапортуй «Готово» / «Звоню».",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("name_or_number") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Имя контакта (например «жене», «мама», «Надя») или номер",
+                            )
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("name_or_number")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val nameOrNumber = Args.string(args, "name_or_number")
+                        ?: Args.string(args, "name")
+                        ?: Args.string(args, "chat")
+                        ?: return@AgentTool ToolResult.Err("Нужен name_or_number")
+                    callTelegram(nameOrNumber)
                 },
             ),
             AgentTool(

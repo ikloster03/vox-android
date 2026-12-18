@@ -45,6 +45,7 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
+import ru.vox.assistant.device.TelegramCaller
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -126,6 +127,14 @@ fun CommandTestScreen() {
             },
             callContact = { nameOrNumber ->
                 val result = ContactCaller.call(context, nameOrNumber)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            callTelegram = { nameOrNumber ->
+                val result = TelegramCaller.call(
+                    context,
+                    nameOrNumber,
+                    memoryFacts = memory.memoryFactsForPrompt(),
+                )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             rememberFact = { text ->

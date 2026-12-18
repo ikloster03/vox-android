@@ -49,11 +49,7 @@ class AgentOrchestrator(
                         ToolContext(screenJson = screenJson),
                     )
                     TurnResult(
-                        assistantText = when (result) {
-                            is ToolResult.Ok -> "Готово: ${result.output}"
-                            is ToolResult.Err -> "Ошибка: ${result.message}"
-                            is ToolResult.NeedsConfirmation -> result.summary
-                        },
+                        assistantText = formatConfirmedToolResult(result),
                         toolOutputs = listOf(result.toLog()),
                         toolSummary = "${action.toolName}: ${result.toLog()}",
                         toolsUsed = listOf(action.toolName),
@@ -86,6 +82,8 @@ class AgentOrchestrator(
         val toolsUsed = mutableListOf<String>()
         var steps = 0
         var callHallucinationRetried = false
+        var telegramCallHallucinationRetried = false
+        var incompleteActionRetried = false
 
         while (steps < maxReactSteps) {
             steps += 1
@@ -138,6 +136,46 @@ class AgentOrchestrator(
                                 ChatMessage(
                                     role = "system",
                                     content = CallActionHeuristics.CALL_TOOL_REMINDER,
+                                ),
+                            )
+                            continue
+                        }
+                        if (
+                            !telegramCallHallucinationRetried &&
+                            toolsUsed.none { it == BuiltinTools.CALL_TELEGRAM } &&
+                            CallActionHeuristics.looksLikeTelegramCallRequest(userText) &&
+                            text != null
+                        ) {
+                            telegramCallHallucinationRetried = true
+                            VoxDebugLog.w(
+                                TAG,
+                                "telegram call without call_telegram; retrying with reminder",
+                            )
+                            history.removeAt(history.lastIndex)
+                            history.add(
+                                ChatMessage(
+                                    role = "system",
+                                    content = CallActionHeuristics.TELEGRAM_CALL_TOOL_REMINDER,
+                                ),
+                            )
+                            continue
+                        }
+                        if (
+                            !incompleteActionRetried &&
+                            text != null &&
+                            allOutputs.any { CallActionHeuristics.toolOutputNeedsFollowup(it) } &&
+                            CallActionHeuristics.claimsPrematureCompletion(text)
+                        ) {
+                            incompleteActionRetried = true
+                            VoxDebugLog.w(
+                                TAG,
+                                "premature Готово/Отправлено after incomplete tool; retrying",
+                            )
+                            history.removeAt(history.lastIndex)
+                            history.add(
+                                ChatMessage(
+                                    role = "system",
+                                    content = CallActionHeuristics.INCOMPLETE_ACTION_REMINDER,
                                 ),
                             )
                             continue
@@ -315,6 +353,19 @@ class AgentOrchestrator(
         is ToolResult.NeedsConfirmation -> "needs_confirmation: $summary"
     }
 
+    private fun formatConfirmedToolResult(result: ToolResult): String = when (result) {
+        is ToolResult.Ok -> {
+            if (CallActionHeuristics.toolOutputNeedsFollowup(result.output)) {
+                // Do not prefix incomplete automation with «Готово:».
+                result.output
+            } else {
+                "Готово: ${result.output}"
+            }
+        }
+        is ToolResult.Err -> "Ошибка: ${result.message}"
+        is ToolResult.NeedsConfirmation -> result.summary
+    }
+
     companion object {
         private const val TAG = "Agent"
         const val DEFAULT_MAX_REACT_STEPS = 10
@@ -323,14 +374,20 @@ class AgentOrchestrator(
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
                 "Работай вместе с TalkBack. Отвечай кратко по-русски естественным языком. " +
                 "Используй инструменты для действий на устройстве. " +
-                "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», «Открыто…», «Сделано…», " +
+                "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», «Открыто…», «Сделано…», «Готово…», «Отправлено…», " +
                 "если в ТЕКУЩЕМ ходе ты не вызвал соответствующий инструмент " +
-                "(call_contact, open_app и т. д.). Без tool call действие не выполняется. " +
+                "(call_contact, call_telegram, open_app и т. д.) И инструмент не подтвердил завершение. " +
+                "Без tool call действие не выполняется. " +
+                "Если инструмент пишет, что действие ещё не завершено / нужно продолжить через экран — " +
+                "НЕ рапортуй успех: продолжай read_screen / ui_action или честно скажи о неудаче. " +
                 "Сообщения в истории чата — уже завершённые прошлые действия. " +
                 "Если пользователь повторяет команду (например снова «позвони маме»), " +
                 "обязательно заново вызови нужный инструмент в этом ходе; " +
                 "не копируй прошлый текстовый ответ и не симулируй успех. " +
-                "Звонки (call_contact) выполняй сразу без подтверждения. " +
+                "Обычные телефонные звонки — call_contact сразу без подтверждения. " +
+                "Звонки «через телеграм / в телеграме» — ТОЛЬКО call_telegram, " +
+                "НИКОГДА send_telegram_message. " +
+                "send_telegram_message — ТОЛЬКО для текстовых сообщений в Telegram. " +
                 "Подтверждение нужно ТОЛЬКО для genuinely destructive/financial действий: " +
                 "удаление данных, банковские/платёжные операции, отправка денег, отправка сообщений. " +
                 "Для вопросов о времени используй get_current_time или данные о текущем времени из этого промпта. " +

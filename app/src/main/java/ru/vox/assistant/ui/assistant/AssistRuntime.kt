@@ -9,6 +9,7 @@ import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
 import ru.vox.assistant.device.ScreenSnapshotWaiter
+import ru.vox.assistant.device.TelegramCaller
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -154,6 +155,14 @@ class DefaultAssistRuntimeHost(
             },
             callContact = { nameOrNumber ->
                 val result = ContactCaller.call(appContext, nameOrNumber)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            callTelegram = { nameOrNumber ->
+                val result = TelegramCaller.call(
+                    appContext,
+                    nameOrNumber,
+                    memoryFacts = memory.memoryFactsForPrompt(),
+                )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             rememberFact = { text ->

@@ -15,17 +15,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,14 +53,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
@@ -86,6 +96,8 @@ fun AssistantOverlayScreen(
     val scope = rememberCoroutineScope()
     val host = remember { AssistRuntime.host }
     val agentSession = remember { AssistRuntime.agentSession }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val textFieldFocus = remember { FocusRequester() }
 
     val agentState by (
         agentSession?.state
@@ -130,6 +142,14 @@ fun AssistantOverlayScreen(
         phase = AssistUiPhase.Executing
         statusLine = context.getString(R.string.assist_executing)
         agentSession?.submit(trimmed)
+    }
+
+    fun submitTypedCommand() {
+        val text = typedCommand.trim()
+        if (text.isEmpty() || agentState.busy) return
+        typedCommand = ""
+        keyboardController?.hide()
+        submitToAgent(text)
     }
 
     // Mirror application-scoped agent state into overlay UI.
@@ -289,6 +309,15 @@ fun AssistantOverlayScreen(
         }
     }
 
+    LaunchedEffect(textMode) {
+        if (textMode) {
+            stopListeningIfNeeded()
+            // Wait a frame so the field is in the composition before requesting focus.
+            delay(64)
+            runCatching { textFieldFocus.requestFocus() }
+        }
+    }
+
     val busy = agentState.busy
 
     Box(
@@ -298,14 +327,28 @@ fun AssistantOverlayScreen(
             .clickable(onClick = onDismiss)
             .semantics { contentDescription = "Затемнение. Двойное нажатие закрывает ассистента" },
     ) {
+        // Inset the layout bounds first so fillMaxHeight is a fraction of the space
+        // above the keyboard — not of the full screen with the field collapsed to 0 px.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(
+                    WindowInsets.ime
+                        .union(WindowInsets.navigationBars)
+                        .union(WindowInsets.statusBars),
+                ),
+        ) {
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .fillMaxHeight(0.78f)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
+                .then(
+                    if (textMode) {
+                        Modifier.fillMaxHeight(0.92f)
+                    } else {
+                        Modifier.fillMaxHeight(0.78f)
+                    },
+                )
                 .background(SheetColor, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .clickable(onClick = {})
@@ -376,7 +419,10 @@ fun AssistantOverlayScreen(
                     }
 
                     AssistUiPhase.Listening -> {
-                        PulsingMic()
+                        // Hide the large mic pulse in text mode — frees space above the keyboard.
+                        if (!textMode) {
+                            PulsingMic()
+                        }
                         if (partial.isNotBlank()) {
                             Text(
                                 text = partial,
@@ -446,62 +492,38 @@ fun AssistantOverlayScreen(
                         )
                     }
                 }
-
-                if (textMode) {
-                    OutlinedTextField(
-                        value = typedCommand,
-                        onValueChange = { typedCommand = it },
-                        label = { Text(stringResource(R.string.assist_type_hint)) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Поле текстовой команды ассистента" },
-                    )
-                }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                when (phase) {
-                    AssistUiPhase.Confirmation -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    awaitingVoiceConfirmation = false
-                                    submitToAgent("подтверждаю")
-                                },
-                                enabled = !busy,
-                                modifier = Modifier.semantics { contentDescription = "Подтвердить действие" },
-                            ) {
-                                Text(stringResource(R.string.assist_confirm))
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    awaitingVoiceConfirmation = false
-                                    submitToAgent("отмена")
-                                },
-                                enabled = !busy,
-                                modifier = Modifier.semantics { contentDescription = "Отменить действие" },
-                            ) {
-                                Text(stringResource(R.string.assist_cancel))
-                            }
-                        }
-                    }
-                    AssistUiPhase.Response -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    stopListeningIfNeeded()
+            if (textMode) {
+                // Priority block pinned above the keyboard: field + Send must stay visible.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 132.dp)
+                        .padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                textMode = false
+                                keyboardController?.hide()
+                                if (phase == AssistUiPhase.Listening || phase == AssistUiPhase.Response) {
                                     startListening()
-                                },
-                                modifier = Modifier.semantics { contentDescription = "Слушать снова" },
-                            ) {
-                                Text(stringResource(R.string.assist_listen_again))
-                            }
-                            OutlinedButton(
+                                }
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = "Вернуться к голосовому вводу"
+                            },
+                        ) {
+                            Text(stringResource(R.string.assist_voice_toggle))
+                        }
+                        if (phase != AssistUiPhase.Response) {
+                            TextButton(
                                 onClick = onDismiss,
                                 modifier = Modifier.semantics { contentDescription = "Закрыть ассистента" },
                             ) {
@@ -509,30 +531,22 @@ fun AssistantOverlayScreen(
                             }
                         }
                     }
-                    else -> Unit
-                }
 
-                TextButton(
-                    onClick = { textMode = !textMode },
-                    modifier = Modifier.semantics {
-                        contentDescription = if (textMode) {
-                            "Скрыть ввод текстом"
-                        } else {
-                            "Ввести команду текстом"
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.assist_type_toggle))
-                }
+                    OutlinedTextField(
+                        value = typedCommand,
+                        onValueChange = { typedCommand = it },
+                        label = { Text(stringResource(R.string.assist_type_hint)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submitTypedCommand() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(textFieldFocus)
+                            .semantics { contentDescription = "Поле текстовой команды ассистента" },
+                    )
 
-                if (textMode) {
                     Button(
-                        onClick = {
-                            val text = typedCommand.trim()
-                            if (text.isEmpty() || busy) return@Button
-                            typedCommand = ""
-                            submitToAgent(text)
-                        },
+                        onClick = { submitTypedCommand() },
                         enabled = !busy && typedCommand.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -541,18 +555,82 @@ fun AssistantOverlayScreen(
                         Text(stringResource(R.string.assist_send_text))
                     }
                 }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (phase) {
+                        AssistUiPhase.Confirmation -> {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        awaitingVoiceConfirmation = false
+                                        submitToAgent("подтверждаю")
+                                    },
+                                    enabled = !busy,
+                                    modifier = Modifier.semantics { contentDescription = "Подтвердить действие" },
+                                ) {
+                                    Text(stringResource(R.string.assist_confirm))
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        awaitingVoiceConfirmation = false
+                                        submitToAgent("отмена")
+                                    },
+                                    enabled = !busy,
+                                    modifier = Modifier.semantics { contentDescription = "Отменить действие" },
+                                ) {
+                                    Text(stringResource(R.string.assist_cancel))
+                                }
+                            }
+                        }
+                        AssistUiPhase.Response -> {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        stopListeningIfNeeded()
+                                        startListening()
+                                    },
+                                    modifier = Modifier.semantics { contentDescription = "Слушать снова" },
+                                ) {
+                                    Text(stringResource(R.string.assist_listen_again))
+                                }
+                                OutlinedButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.semantics { contentDescription = "Закрыть ассистента" },
+                                ) {
+                                    Text(stringResource(R.string.assist_close))
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
 
-                if (phase != AssistUiPhase.Response) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Закрыть ассистента" },
+                    TextButton(
+                        onClick = { textMode = true },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Ввести команду текстом"
+                        },
                     ) {
-                        Text(stringResource(R.string.assist_close))
+                        Text(stringResource(R.string.assist_type_toggle))
+                    }
+
+                    if (phase != AssistUiPhase.Response) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = "Закрыть ассистента" },
+                        ) {
+                            Text(stringResource(R.string.assist_close))
+                        }
                     }
                 }
             }
+        }
         }
     }
 }
