@@ -1,18 +1,24 @@
 package ru.vox.feature.a11y
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import ru.vox.core.debug.VoxDebugLog
 
 /**
  * TalkBack-safe accessibility service.
- * Uses a 300ms debounce and semantic actions (CLICK / SET_TEXT / SCROLL)
- * instead of coordinate taps so it never fights TalkBack focus/gestures.
+ * Prefers semantic CLICK / SET_TEXT / SCROLL; falls back to a short
+ * [dispatchGesture] tap when ACTION_CLICK fails (common in Telegram lists).
  *
  * Snapshots ignore the Vox overlay package so [lastDistilledJson] keeps the
  * app behind the assistant sheet.
@@ -80,10 +86,92 @@ class VoxAccessibilityService : AccessibilityService() {
     fun performSemanticClick(nodeId: Int): Boolean {
         val node = findNodeByDistilledId(nodeId) ?: return false
         return try {
-            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            clickWithFallbacks(node)
         } finally {
             node.recycle()
         }
+    }
+
+    /**
+     * 1) ACTION_CLICK on the node
+     * 2) walk clickable parents (skip RecyclerView / ListView)
+     * 3) short gesture tap at the center of [boundsInScreen]
+     */
+    private fun clickWithFallbacks(start: AccessibilityNodeInfo): Boolean {
+        if (tryActionClick(start)) {
+            VoxDebugLog.d(TAG, "click ACTION_CLICK ok")
+            return true
+        }
+
+        var parent = start.parent
+        var depth = 0
+        try {
+            while (parent != null && depth < SemanticClickHelper.MAX_PARENT_WALK) {
+                val parentCls = parent.className?.toString()
+                if (!SemanticClickHelper.shouldContinueParentWalk(depth, parentCls)) {
+                    VoxDebugLog.d(TAG, "click parent walk stop at depth=$depth cls=$parentCls")
+                    break
+                }
+                if (parent.isClickable && tryActionClick(parent)) {
+                    VoxDebugLog.d(TAG, "click parent ACTION_CLICK ok depth=$depth cls=$parentCls")
+                    return true
+                }
+                val next = parent.parent
+                parent.recycle()
+                parent = next
+                depth++
+            }
+        } finally {
+            parent?.recycle()
+        }
+
+        val bounds = Rect()
+        start.getBoundsInScreen(bounds)
+        if (!SemanticClickHelper.isValidTapBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)) {
+            VoxDebugLog.w(TAG, "click failed — invalid bounds $bounds")
+            return false
+        }
+        val x = SemanticClickHelper.tapCenterX(bounds.left, bounds.right)
+        val y = SemanticClickHelper.tapCenterY(bounds.top, bounds.bottom)
+        val gestured = dispatchTapGesture(x, y)
+        VoxDebugLog.i(TAG, "click gesture tap ($x,$y) → $gestured")
+        return gestured
+    }
+
+    private fun tryActionClick(node: AccessibilityNodeInfo): Boolean =
+        runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+
+    private fun dispatchTapGesture(x: Float, y: Float): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(
+            path,
+            0,
+            SemanticClickHelper.TAP_DURATION_MS,
+        )
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val ok = AtomicBoolean(false)
+        val latch = CountDownLatch(1)
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    ok.set(true)
+                    latch.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    ok.set(false)
+                    latch.countDown()
+                }
+            },
+            null,
+        )
+        if (!dispatched) {
+            VoxDebugLog.w(TAG, "dispatchGesture returned false (canPerformGestures?)")
+            return false
+        }
+        latch.await(GESTURE_WAIT_MS, TimeUnit.MILLISECONDS)
+        return ok.get()
     }
 
     fun performSetText(nodeId: Int, text: String): Boolean {
@@ -207,6 +295,7 @@ class VoxAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "A11y"
         const val DEBOUNCE_MS = 300L
+        private const val GESTURE_WAIT_MS = 800L
         const val OWN_PACKAGE = "ru.vox.assistant"
 
         @Volatile

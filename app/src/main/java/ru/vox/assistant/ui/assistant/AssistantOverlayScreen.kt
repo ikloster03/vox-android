@@ -113,11 +113,14 @@ fun AssistantOverlayScreen(
     var textMode by remember { mutableStateOf(false) }
     var typedCommand by remember { mutableStateOf("") }
     var awaitingVoiceConfirmation by remember { mutableStateOf(false) }
+    /** True when mic was started automatically after TTS (quiet NO_MATCH → «Готово»). */
+    var autoListenAfterTts by remember { mutableStateOf(false) }
+    var lastHandledSpeakDoneSeq by remember { mutableStateOf(0L) }
 
     val stt = remember(host) { host?.createStt(context) }
     val stopMediaRef = remember { arrayOf<(() -> Unit)?>(null) }
     val bodyScroll = rememberScrollState()
-    val startListeningRef = remember { arrayOf<(Boolean) -> Unit>({}) }
+    val startListeningRef = remember { arrayOf<(Boolean, Boolean) -> Unit>({ _, _ -> }) }
 
     fun stopListeningIfNeeded() {
         if (stt?.isListening == true) {
@@ -159,9 +162,10 @@ fun AssistantOverlayScreen(
         submitToAgent(text)
     }
 
-    // Mirror application-scoped agent state into overlay UI.
+    // Mirror application-scoped agent state into overlay UI (mic starts after TTS — see below).
     LaunchedEffect(agentState.completedSeq, agentState.busy, agentState.awaitingConfirmation) {
         if (agentState.busy) {
+            autoListenAfterTts = false
             phase = AssistUiPhase.Executing
             userPhrase = agentState.userPhrase.ifBlank { userPhrase }
             statusLine = agentState.statusLine.ifBlank {
@@ -176,12 +180,6 @@ fun AssistantOverlayScreen(
             statusLine = OverlaySessionController.confirmationStatusHeader(
                 context.getString(R.string.assist_confirm_title),
             )
-            // Give app-level TTS a moment to start, then listen for confirm/cancel —
-            // but never restart STT if the user already switched to typing.
-            delay(900)
-            if (awaitingVoiceConfirmation && !textMode) {
-                startListeningRef[0](true)
-            }
             return@LaunchedEffect
         }
         if (agentState.completedSeq > 0L && agentState.responseText.isNotBlank()) {
@@ -194,7 +192,36 @@ fun AssistantOverlayScreen(
         }
     }
 
-    fun startListening(forConfirmation: Boolean = false) {
+    // Start STT only after TTS finishes (+ short pause) — never while Vox is still speaking.
+    LaunchedEffect(agentState.speakDoneSeq, agentState.speakSeq, textMode, agentState.busy) {
+        val doneSeq = agentState.speakDoneSeq
+        if (doneSeq <= 0L || doneSeq == lastHandledSpeakDoneSeq) return@LaunchedEffect
+        if (!PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = textMode,
+                busy = agentState.busy,
+                speakDoneSeq = doneSeq,
+                expectedSpeakSeq = agentState.speakSeq,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        lastHandledSpeakDoneSeq = doneSeq
+        delay(PostTtsAutoListenPolicy.POST_TTS_PAUSE_MS)
+        if (textMode || agentState.busy) return@LaunchedEffect
+        if (!PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = textMode,
+                busy = agentState.busy,
+                speakDoneSeq = agentState.speakDoneSeq,
+                expectedSpeakSeq = agentState.speakSeq,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        val forConfirm = agentState.awaitingConfirmation
+        startListeningRef[0](forConfirm, true)
+    }
+
+    fun startListening(forConfirmation: Boolean = false, fromAutoAfterTts: Boolean = false) {
         val engine = stt
         if (engine == null) {
             phase = AssistUiPhase.Response
@@ -215,6 +242,7 @@ fun AssistantOverlayScreen(
         // Fresh session after errors / «Слушать снова»: hard-reset so BUSY cannot stick.
         (engine as? AndroidSpeechRecognizerSttEngine)?.hardReset("listen-again")
         awaitingVoiceConfirmation = forConfirmation
+        autoListenAfterTts = fromAutoAfterTts && !forConfirmation
         if (!forConfirmation) {
             val listening = OverlaySessionController.resetToListening(
                 context.getString(R.string.assist_listening),
@@ -222,8 +250,11 @@ fun AssistantOverlayScreen(
             phase = listening.phase
             partial = listening.partial
             userPhrase = listening.userPhrase
-            responseText = listening.responseText
-            confirmationSummary = listening.confirmationSummary
+            // Keep the last assistant reply visible when auto-resuming after TTS.
+            if (!fromAutoAfterTts) {
+                responseText = listening.responseText
+                confirmationSummary = listening.confirmationSummary
+            }
             statusLine = listening.statusLine
         } else {
             phase = AssistUiPhase.Confirmation
@@ -251,19 +282,25 @@ fun AssistantOverlayScreen(
                         when (VoiceConfirmationMatcher.match(trimmed)) {
                             VoiceConfirmationMatcher.Result.CONFIRM -> {
                                 awaitingVoiceConfirmation = false
+                                autoListenAfterTts = false
                                 submitToAgent("подтверждаю")
                             }
                             VoiceConfirmationMatcher.Result.CANCEL -> {
                                 awaitingVoiceConfirmation = false
+                                autoListenAfterTts = false
                                 submitToAgent("отмена")
                             }
                             VoiceConfirmationMatcher.Result.UNKNOWN -> {
                                 statusLine = context.getString(R.string.assist_confirm_again)
                                 // Re-prompt via app TTS by re-submitting is wrong; just re-listen.
-                                startListeningRef[0](true)
+                                startListeningRef[0](true, true)
                             }
                         }
+                    } else if (autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)) {
+                        autoListenAfterTts = false
+                        onDismiss()
                     } else {
+                        autoListenAfterTts = false
                         submitToAgent(trimmed)
                     }
                 }
@@ -273,6 +310,16 @@ fun AssistantOverlayScreen(
                         statusLine = message
                         return
                     }
+                    if (autoListenAfterTts && PostTtsAutoListenPolicy.isBenignNoSpeechError(message)) {
+                        // Quiet end: stay on «Готово», keep «Слушать снова» — no error spam / loop.
+                        autoListenAfterTts = false
+                        phase = AssistUiPhase.Response
+                        statusLine = OverlaySessionController.responseStatusHeader(
+                            context.getString(R.string.status_ok),
+                        )
+                        return
+                    }
+                    autoListenAfterTts = false
                     phase = AssistUiPhase.Response
                     responseText = message
                     statusLine = OverlaySessionController.responseStatusHeader(
@@ -282,7 +329,7 @@ fun AssistantOverlayScreen(
             })
         }
     }
-    startListeningRef[0] = { startListening(it) }
+    startListeningRef[0] = { forConfirm, fromAuto -> startListening(forConfirm, fromAuto) }
 
     DisposableEffect(Unit) {
         onBindStopMedia?.invoke { stopMediaRef[0]?.invoke() }
@@ -612,7 +659,9 @@ fun AssistantOverlayScreen(
                                 Button(
                                     onClick = {
                                         stopListeningIfNeeded()
-                                        startListening()
+                                        agentSession?.stopSpeaking()
+                                        autoListenAfterTts = false
+                                        startListening(forConfirmation = false, fromAutoAfterTts = false)
                                     },
                                     modifier = Modifier.semantics { contentDescription = "Слушать снова" },
                                 ) {

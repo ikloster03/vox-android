@@ -39,6 +39,7 @@ object BuiltinTools {
     const val CALL_CONTACT = "call_contact"
     const val CALL_TELEGRAM = "call_telegram"
     const val GET_CURRENT_TIME = "get_current_time"
+    const val GET_WEATHER = "get_weather"
     const val REMEMBER_FACT = "remember_fact"
     const val FORGET_FACT = "forget_fact"
     const val CREATE_NOTE = "create_note"
@@ -64,6 +65,10 @@ object BuiltinTools {
         },
         getCurrentTime: suspend () -> ToolResult = {
             ToolResult.Ok(CurrentTimeFormatter.formatForTool())
+        },
+        getWeather: suspend (String?) -> ToolResult = { city ->
+            val where = city?.takeIf { it.isNotBlank() } ?: "текущем месте"
+            ToolResult.Ok("Погода в $where: данные недоступны в этом окружении.")
         },
         rememberFact: suspend (String) -> ToolResult = { text ->
             ToolResult.Ok("Запомнил: $text")
@@ -102,6 +107,8 @@ object BuiltinTools {
                     "НИКОГДА не используй для звонков («позвони … через телеграм») — для этого call_telegram. " +
                     "Параметр chat — ТОЛЬКО имя чата/контакта (например «Избранное»), " +
                     "параметр text — ТОЛЬКО текст сообщения. Никогда не путай их местами. " +
+                    "СРАЗУ вызывай этот инструмент — у него уже есть встроенный экран подтверждения. " +
+                    "НЕ спрашивай подтверждение обычным текстом с tools=[]. " +
                     "Если инструмент сообщает, что отправка не подтверждена / Telegram только открыт — " +
                     "НЕ говори пользователю «Готово» или «Сообщение отправлено».",
                 sensitivity = ToolSensitivity.SENSITIVE,
@@ -243,6 +250,32 @@ object BuiltinTools {
                     putJsonObject("properties") { }
                 },
                 execute = { _, _ -> getCurrentTime() },
+            ),
+            AgentTool(
+                name = GET_WEATHER,
+                description = "Узнать текущую погоду голосом (SAFE, без подтверждения). " +
+                    "Для «какая погода?», «погода в Москве», «погода в Питере» — " +
+                    "сразу вызови get_weather, НЕ открывай приложение Погода и НЕ читай экран. " +
+                    "Опциональный city — если пользователь назвал город; иначе определи место сам.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("city") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Город, если назван (например «Москва», «Питер»). Иначе опусти.",
+                            )
+                        }
+                    }
+                },
+                execute = { args, _ ->
+                    val city = Args.string(args, "city")
+                        ?: Args.string(args, "place")
+                        ?: Args.string(args, "location")
+                    getWeather(city)
+                },
             ),
             AgentTool(
                 name = REMEMBER_FACT,

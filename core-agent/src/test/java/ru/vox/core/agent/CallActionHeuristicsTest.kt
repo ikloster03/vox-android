@@ -23,7 +23,23 @@ class CallActionHeuristicsTest {
         assertTrue(CallActionHeuristics.looksLikeTelegramCallRequest("Позвони маме в Telegram"))
         assertFalse(CallActionHeuristics.looksLikeTelegramCallRequest("напиши жене в телеграм привет"))
         assertTrue(CallActionHeuristics.looksLikeTelegramMessageRequest("напиши жене в телеграм привет"))
+        assertTrue(CallActionHeuristics.looksLikeTelegramMessageRequest("отправить в Telegram в чат Мама привет"))
         assertFalse(CallActionHeuristics.looksLikeTelegramMessageRequest("позвони жене через телеграм"))
+    }
+
+    @Test
+    fun telegramTextConfirmation_triggersToolReminder() {
+        val assistant =
+            "Отправка сообщения в Telegram требует подтверждения. Отправить маме «Привет Как дела»?"
+        assertTrue(CallActionHeuristics.claimsMessageAction(assistant))
+        assertEquals(
+            CallActionHeuristics.SEND_TELEGRAM_TOOL_REMINDER,
+            CallActionHeuristics.deviceActionToolReminder(
+                "отправить в Telegram в чат Мама привет как дела",
+                assistant,
+            ),
+        )
+        assertTrue(CallActionHeuristics.SEND_TELEGRAM_TOOL_REMINDER.contains("подтверждение"))
     }
 
     @Test

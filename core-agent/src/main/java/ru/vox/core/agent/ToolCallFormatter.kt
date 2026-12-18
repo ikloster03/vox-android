@@ -35,6 +35,10 @@ object ToolCallFormatter {
             BuiltinTools.UI_ACTION -> describeUiAction(args, argsJson)
             BuiltinTools.READ_SCREEN -> "Прочитать экран"
             BuiltinTools.GET_CURRENT_TIME -> "Узнать текущее время"
+            BuiltinTools.GET_WEATHER -> {
+                val city = firstArg(args, "city", "place", "location")
+                if (city.isBlank()) "Узнать погоду" else "Узнать погоду в городе $city"
+            }
             BuiltinTools.REMEMBER_FACT -> {
                 val text = args["text"].orEmpty().ifBlank { "факт" }
                 "Запомнить: $text"

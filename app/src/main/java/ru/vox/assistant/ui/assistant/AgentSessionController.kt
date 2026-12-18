@@ -3,6 +3,7 @@ package ru.vox.assistant.ui.assistant
 import android.content.Context
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
@@ -34,6 +35,8 @@ class AgentSessionController(
         val awaitingConfirmation: Boolean = false,
         val confirmationSummary: String? = null,
         val speakSeq: Long = 0L,
+        /** Incremented when TTS finishes (or fallback timeout) for [speakSeq]. */
+        val speakDoneSeq: Long = 0L,
         val speakText: String = "",
         val speakUtteranceId: String = UTTERANCE_ASSIST,
         val completedSeq: Long = 0L,
@@ -48,6 +51,8 @@ class AgentSessionController(
     private var tts: TextToSpeech? = null
     @Volatile
     private var ttsReady = false
+    @Volatile
+    private var suppressSpeakDone = false
 
     private fun orchestrator(): AgentOrchestrator {
         return orchestrator ?: host.createOrchestrator(appContext).also { orchestrator = it }
@@ -59,10 +64,58 @@ class AgentSessionController(
             if (code == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("ru", "RU")
                 ttsReady = true
+                attachUtteranceListener()
             } else {
                 VoxDebugLog.e(TAG, "TTS init failed code=$code")
             }
         }
+    }
+
+    private fun attachUtteranceListener() {
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                VoxDebugLog.d(TAG, "TTS onStart id=$utteranceId")
+            }
+
+            override fun onDone(utteranceId: String?) {
+                VoxDebugLog.d(TAG, "TTS onDone id=$utteranceId")
+                markSpeakDone(utteranceId)
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                VoxDebugLog.w(TAG, "TTS onError id=$utteranceId")
+                markSpeakDone(utteranceId)
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                VoxDebugLog.w(TAG, "TTS onError id=$utteranceId code=$errorCode")
+                markSpeakDone(utteranceId)
+            }
+
+            override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                VoxDebugLog.d(TAG, "TTS onStop id=$utteranceId interrupted=$interrupted")
+                // Interrupted stop (user typed / listen-again) must not trigger auto-listen.
+                if (!interrupted) {
+                    markSpeakDone(utteranceId)
+                }
+            }
+        })
+    }
+
+    private fun markSpeakDone(utteranceId: String?) {
+        if (suppressSpeakDone) return
+        val current = _state.value
+        if (utteranceId != null &&
+            current.speakUtteranceId.isNotBlank() &&
+            utteranceId != current.speakUtteranceId
+        ) {
+            return
+        }
+        val doneFor = current.speakSeq
+        if (doneFor <= 0L) return
+        if (current.speakDoneSeq >= doneFor) return
+        _state.value = current.copy(speakDoneSeq = doneFor)
     }
 
     fun submit(userText: String) {
@@ -86,7 +139,9 @@ class AgentSessionController(
     }
 
     fun stopSpeaking() {
+        suppressSpeakDone = true
         runCatching { tts?.stop() }
+        suppressSpeakDone = false
     }
 
     fun destroy() {
@@ -184,16 +239,32 @@ class AgentSessionController(
             speakSeq = next,
             speakText = text,
             speakUtteranceId = utteranceId,
+            // Reset done marker so overlay waits for this utterance.
+            speakDoneSeq = 0L,
         )
         if (ttsReady) {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
         } else {
-            // TTS may still be initializing; retry shortly on main via speakSeq observers / delayed.
+            // TTS may still be initializing; retry shortly, then fall back to "done".
             appScope.launch {
                 kotlinx.coroutines.delay(400)
-                if (ttsReady && _state.value.speakSeq == next) {
+                if (_state.value.speakSeq != next) return@launch
+                if (ttsReady) {
                     tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
+                } else {
+                    VoxDebugLog.w(TAG, "TTS not ready — fallback speakDone")
+                    markSpeakDone(utteranceId)
+                    return@launch
                 }
+            }
+        }
+        // Safe timeout if TTS never fires onDone (engine bug / disabled).
+        appScope.launch {
+            val timeout = PostTtsAutoListenPolicy.fallbackTimeoutMs(text.length)
+            kotlinx.coroutines.delay(timeout)
+            if (_state.value.speakSeq == next && _state.value.speakDoneSeq < next) {
+                VoxDebugLog.w(TAG, "TTS done fallback after ${timeout}ms id=$utteranceId")
+                markSpeakDone(utteranceId)
             }
         }
     }

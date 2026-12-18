@@ -16,6 +16,8 @@ class AppNameMatcherTest {
         AppNameMatcher.LauncherApp("Chrome", "com.android.chrome"),
         AppNameMatcher.LauncherApp("Заметки", "com.miui.notes"),
         AppNameMatcher.LauncherApp("Keep", "com.google.android.keep"),
+        AppNameMatcher.LauncherApp("Погода", "com.miui.weather2"),
+        AppNameMatcher.LauncherApp("Yandex Weather", "ru.yandex.weatherplugin"),
     )
 
     @Test
@@ -47,6 +49,17 @@ class AppNameMatcherTest {
             "com.android.chrome",
             AppNameMatcher.resolve("chrom", catalog)?.packageName,
         )
+    }
+
+    @Test
+    fun weatherAliasesResolve() {
+        assertEquals("com.miui.weather2", AppNameMatcher.resolve("погода", catalog)?.packageName)
+        assertEquals("com.miui.weather2", AppNameMatcher.resolve("weather", catalog)?.packageName)
+        assertEquals(
+            "ru.yandex.weatherplugin",
+            AppNameMatcher.resolve("яндекс погода", catalog)?.packageName,
+        )
+        assertTrue(AppNameMatcher.aliasPackages("погода").contains("com.miui.weather2"))
     }
 
     @Test

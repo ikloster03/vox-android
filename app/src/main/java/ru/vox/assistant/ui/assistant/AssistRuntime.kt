@@ -11,6 +11,7 @@ import ru.vox.assistant.device.ContactCaller
 import ru.vox.assistant.device.NotesCreator
 import ru.vox.assistant.device.ScreenSnapshotWaiter
 import ru.vox.assistant.device.TelegramCaller
+import ru.vox.assistant.device.WeatherProvider
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -115,13 +116,14 @@ class DefaultAssistRuntimeHost(
         val appContext = context.applicationContext
         val llm = createLlm(appContext)
         val telegram = TelegramAdapter(appContext)
+        val weather = WeatherProvider(appContext)
         val memory = chatMemory()
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
                 val result = AppLauncher.open(appContext, pkg)
                 if (result.ok) {
-                    // Give the target activity a moment before the next ReAct step.
-                    delay(300)
+                    // Give the target activity time to publish a11y nodes (weather/WebView apps are slow).
+                    delay(700)
                     ToolResult.Ok(result.message)
                 } else {
                     ToolResult.Err(result.message)
@@ -180,6 +182,7 @@ class DefaultAssistRuntimeHost(
                 )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
+            getWeather = { city -> weather.getWeather(city) },
             rememberFact = { text ->
                 val fact = memory.addFact(text)
                 ToolResult.Ok("Запомнил: ${fact.text}")

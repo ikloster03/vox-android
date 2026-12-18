@@ -1,5 +1,6 @@
 package ru.vox.core.agent
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,6 +38,20 @@ class ToolCallFormatterTest {
                 """{"name_or_number":"мама"}""",
             ).startsWith("Позвонить:"),
         )
+    }
+
+    @Test
+    fun formatsWeather() {
+        assertEquals(
+            "Узнать погоду",
+            ToolCallFormatter.describeForUser(BuiltinTools.GET_WEATHER, "{}"),
+        )
+        val withCity = ToolCallFormatter.describeForUser(
+            BuiltinTools.GET_WEATHER,
+            """{"city":"Москва"}""",
+        )
+        assertTrue(withCity.contains("Москва"))
+        assertFalse(withCity.contains("get_weather"))
     }
 
     @Test
