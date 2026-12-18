@@ -49,6 +49,15 @@ class PostTtsAutoListenPolicyTest {
                 expectedSpeakSeq = 0L,
             ),
         )
+        assertFalse(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 5L,
+                expectedSpeakSeq = 5L,
+                interruptedSpeakSeq = 5L,
+            ),
+        )
     }
 
     @Test
@@ -74,9 +83,14 @@ class PostTtsAutoListenPolicyTest {
             PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MIN_MS,
             PostTtsAutoListenPolicy.fallbackTimeoutMs(0),
         )
-        val mid = PostTtsAutoListenPolicy.fallbackTimeoutMs(40)
+        assertEquals(
+            PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MIN_MS,
+            PostTtsAutoListenPolicy.fallbackTimeoutMs(50),
+        )
+        val mid = PostTtsAutoListenPolicy.fallbackTimeoutMs(200)
         assertTrue(mid > PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MIN_MS)
         assertTrue(mid < PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MAX_MS)
+        assertEquals(200 * PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_PER_CHAR_MS, mid)
         assertEquals(
             PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MAX_MS,
             PostTtsAutoListenPolicy.fallbackTimeoutMs(10_000),
@@ -86,5 +100,6 @@ class PostTtsAutoListenPolicyTest {
     @Test
     fun postTtsPause_isShortToAvoidEcho() {
         assertTrue(PostTtsAutoListenPolicy.POST_TTS_PAUSE_MS in 250L..350L)
+        assertTrue(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS in 100L..200L)
     }
 }

@@ -147,6 +147,49 @@ object CallActionHeuristics {
         "заметки открыты",
     )
 
+    private val weatherRequestMarkers = listOf(
+        "погода",
+        "погоде",
+        "погоду",
+        "погодой",
+        "weather",
+        "температура",
+        "температуру",
+        "на улице",
+        "прогноз",
+    )
+
+    private val timeRequestMarkers = listOf(
+        "который час",
+        "сколько времени",
+        "сколько час",
+        "какое время",
+        "текущее время",
+        "сколько сейчас времени",
+        "какая дата",
+        "какой сегодня день",
+        "сегодня какое число",
+        "what time",
+        "current time",
+    )
+
+    private val missingWeatherToolMarkers = listOf(
+        "инструмента погоды нет",
+        "инструмента погоды у меня нет",
+        "такого инструмента у меня нет",
+        "нет инструмента погоды",
+        "погоду посмотреть не могу",
+        "не могу узнать погоду",
+        "не умею смотреть погоду",
+    )
+
+    private val missingTimeToolMarkers = listOf(
+        "не знаю который час",
+        "времени у меня нет",
+        "не могу сказать время",
+        "инструмента времени нет",
+    )
+
     /** Ordinary phone call request (not via a messenger). */
     fun looksLikeDirectCallRequest(userText: String): Boolean {
         val lower = userText.lowercase().trim()
@@ -207,9 +250,39 @@ object CallActionHeuristics {
         return markers.any { lower.contains(it) }
     }
 
+    fun looksLikeWeatherRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        // Explicit «открой погоду» is open_app, not get_weather.
+        if (looksLikeOpenAppRequest(lower) &&
+            (lower.contains("погод") || lower.contains("weather"))
+        ) {
+            return false
+        }
+        return weatherRequestMarkers.any { lower.contains(it) }
+    }
+
+    fun looksLikeTimeRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        return timeRequestMarkers.any { lower.contains(it) }
+    }
+
+    fun claimsMissingWeatherTool(assistantText: String): Boolean {
+        val lower = assistantText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        return missingWeatherToolMarkers.any { lower.contains(it) }
+    }
+
+    fun claimsMissingTimeTool(assistantText: String): Boolean {
+        val lower = assistantText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        return missingTimeToolMarkers.any { lower.contains(it) }
+    }
+
     /**
      * Any user request that requires a real device tool call
-     * (open_app / create_note / call_* / send_telegram_message / ui_action).
+     * (open_app / create_note / call_* / send_telegram_message / ui_action / weather / time).
      */
     fun looksLikeDeviceActionRequest(userText: String): Boolean =
         looksLikeDirectCallRequest(userText) ||
@@ -217,7 +290,9 @@ object CallActionHeuristics {
             looksLikeTelegramMessageRequest(userText) ||
             looksLikeOpenAppRequest(userText) ||
             looksLikeNoteRequest(userText) ||
-            looksLikeUiActionRequest(userText)
+            looksLikeUiActionRequest(userText) ||
+            looksLikeWeatherRequest(userText) ||
+            looksLikeTimeRequest(userText)
 
     /** Assistant claims it is placing a call right now. */
     fun claimsCallAction(assistantText: String): Boolean {
@@ -309,6 +384,12 @@ object CallActionHeuristics {
             looksLikeOpenAppRequest(userText) &&
                 (claimsOpenAppAction(assistantText) || hasMeta) ->
                 OPEN_APP_TOOL_REMINDER
+            looksLikeWeatherRequest(userText) &&
+                (claimsMissingWeatherTool(assistantText) || hasMeta || claimsOpenAppAction(assistantText)) ->
+                WEATHER_TOOL_REMINDER
+            looksLikeTimeRequest(userText) &&
+                (claimsMissingTimeTool(assistantText) || hasMeta) ->
+                TIME_TOOL_REMINDER
             hasMeta ->
                 FAKE_TOOLS_USED_REMINDER + " " + preferredToolHint(userText)
             looksLikeDeviceActionRequest(userText) && claimsDeviceAction(assistantText) ->
@@ -328,11 +409,16 @@ object CallActionHeuristics {
             "Обязательно вызови send_telegram_message."
         looksLikeOpenAppRequest(userText) ->
             "Обязательно вызови open_app."
+        looksLikeWeatherRequest(userText) ->
+            "Обязательно вызови get_weather."
+        looksLikeTimeRequest(userText) ->
+            "Обязательно вызови get_current_time."
         looksLikeUiActionRequest(userText) ->
             "Обязательно вызови read_screen и/или ui_action."
         else ->
             "Обязательно вызови нужный инструмент (open_app, create_note, call_contact, " +
-                "call_telegram, send_telegram_message, read_screen, ui_action)."
+                "call_telegram, send_telegram_message, get_weather, get_current_time, " +
+                "read_screen, ui_action)."
     }
 
     const val CALL_TOOL_REMINDER =
@@ -357,6 +443,15 @@ object CallActionHeuristics {
         "Ты не вызвал инструмент send_telegram_message. " +
             "Не спрашивай подтверждение текстом — у инструмента уже есть экран подтверждения. " +
             "Обязательно вызови send_telegram_message сейчас."
+
+    const val WEATHER_TOOL_REMINDER =
+        "Инструмент get_weather ЕСТЬ и зарегистрирован. " +
+            "Не говори, что инструмента погоды нет, и не открывай приложение Погода. " +
+            "Обязательно вызови get_weather сейчас (city опционален)."
+
+    const val TIME_TOOL_REMINDER =
+        "Не бери время из истории чата — оно устарело. " +
+            "Обязательно вызови get_current_time сейчас и ответь по результату инструмента."
 
     const val FAKE_TOOLS_USED_REMINDER =
         "ЗАПРЕЩЕНО писать [tools_used: …] или [past_action_completed …] в тексте ответа. " +

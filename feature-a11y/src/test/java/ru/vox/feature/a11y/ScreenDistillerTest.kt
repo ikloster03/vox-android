@@ -65,6 +65,31 @@ class ScreenDistillerTest {
     }
 
     @Test
+    fun keepsHintStateAndPaneTitleAsSpokenText() {
+        val nodes = distiller.distillFromSnapshots(
+            listOf(
+                ScreenDistiller.NodeSnapshot(
+                    hintText = "Сообщение",
+                    className = "android.widget.EditText",
+                    isEditable = true,
+                ),
+                ScreenDistiller.NodeSnapshot(
+                    stateDescription = "+5°",
+                    className = "android.widget.TextView",
+                ),
+                ScreenDistiller.NodeSnapshot(
+                    paneTitle = "Коньково",
+                    className = "android.widget.FrameLayout",
+                ),
+            ),
+        )
+        assertEquals(3, nodes.size)
+        assertEquals("Сообщение", nodes[0].text)
+        assertEquals("+5°", nodes[1].text)
+        assertEquals("Коньково", nodes[2].text)
+    }
+
+    @Test
     fun serializesCompactJson() {
         val nodes = distiller.distillFromSnapshots(
             listOf(

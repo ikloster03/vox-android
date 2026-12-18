@@ -63,6 +63,10 @@ class TelegramAdapter(
 
         // 1) Try to open chat from the visible chat list (no search).
         var chatOpened = clickChatOnScreen(service, chatQueries, excludeEditable = true)
+        if (chatOpened) {
+            // List / gesture taps need a settle before the composer appears.
+            delay(SCREEN_SETTLE_MS)
+        }
 
         // 2) Otherwise open search and type the CHAT name only — never the message body.
         if (!chatOpened) {
@@ -213,12 +217,8 @@ class TelegramAdapter(
     }
 
     private fun liveNodes(service: VoxAccessibilityService): List<ScreenDistiller.DistilledNode> {
-        val root = service.rootInActiveWindow ?: return emptyList()
-        return try {
-            ScreenDistiller().distillNodes(root)
-        } finally {
-            root.recycle()
-        }
+        // Same preferred non-Vox window as clicks / read_screen — never the overlay tree.
+        return service.currentDistilledNodes()
     }
 
     private fun findNodeIdContaining(

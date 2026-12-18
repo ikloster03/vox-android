@@ -33,6 +33,9 @@ class VoxAccessibilityService : AccessibilityService() {
     var lastDistilledJson: String = "[]"
         private set
 
+    @Volatile
+    private var lastDistilledPackage: String? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -66,15 +69,24 @@ class VoxAccessibilityService : AccessibilityService() {
     private fun scheduleDistill() {
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
         val runnable = Runnable {
-            val root = preferredRoot()
-            if (root == null) {
-                VoxDebugLog.d(TAG, "snapshot skipped (own overlay or no root); keeping previous")
+            val selected = preferredRootSelection()
+            if (selected == null) {
+                VoxDebugLog.d(
+                    TAG,
+                    "snapshot skipped (own overlay or no root); windows=${windows?.size ?: 0}; keeping previous",
+                )
                 return@Runnable
             }
+            val root = selected.root
             try {
                 lastDistilledJson = distiller.distill(root)
+                lastDistilledPackage = selected.packageName
                 val nodeCount = Regex(""""id"\s*:""").findAll(lastDistilledJson).count()
-                VoxDebugLog.d(TAG, "snapshot nodes≈$nodeCount bytes=${lastDistilledJson.length}")
+                VoxDebugLog.d(
+                    TAG,
+                    "snapshot pkg=${selected.packageName ?: "?"} windows=${selected.windowCount} " +
+                        "nodes≈$nodeCount bytes=${lastDistilledJson.length}",
+                )
             } finally {
                 root.recycle()
             }
@@ -196,32 +208,96 @@ class VoxAccessibilityService : AccessibilityService() {
     }
 
     fun currentScreenJson(): String {
-        val root = preferredRoot()
-        if (root == null) {
+        val selected = preferredRootSelection()
+        if (selected == null) {
             return lastDistilledJson
         }
+        val root = selected.root
         return try {
-            distiller.distill(root).also { lastDistilledJson = it }
+            distiller.distill(root).also {
+                lastDistilledJson = it
+                lastDistilledPackage = selected.packageName
+            }
         } finally {
             root.recycle()
         }
     }
 
     /**
-     * Prefer a non-Vox window root so the overlay never becomes the "current screen".
+     * Distilled nodes from the preferred non-Vox application window
+     * (same root used by clicks / [currentScreenJson]).
      */
-    private fun preferredRoot(): AccessibilityNodeInfo? {
+    fun currentDistilledNodes(): List<ScreenDistiller.DistilledNode> {
+        val selected = preferredRootSelection() ?: return emptyList()
+        val root = selected.root
+        return try {
+            val nodes = distiller.distillNodes(root)
+            lastDistilledJson = distiller.encode(nodes)
+            lastDistilledPackage = selected.packageName
+            VoxDebugLog.d(
+                TAG,
+                "distillNodes pkg=${selected.packageName ?: "?"} windows=${selected.windowCount} " +
+                    "nodes≈${nodes.size}",
+            )
+            nodes
+        } finally {
+            root.recycle()
+        }
+    }
+
+    fun lastSnapshotPackage(): String? = lastDistilledPackage
+
+    fun interactiveWindowCount(): Int = windows?.size ?: 0
+
+    /**
+     * Prefer a non-Vox window root so the overlay never becomes the "current screen".
+     * Ranks by application type, then layer; skips empty trees when a richer window exists.
+     */
+    private fun preferredRoot(): AccessibilityNodeInfo? = preferredRootSelection()?.root
+
+    private data class RootSelection(
+        val root: AccessibilityNodeInfo,
+        val packageName: String?,
+        val windowCount: Int,
+    )
+
+    private fun preferredRootSelection(): RootSelection? {
         val windowList = windows
+        val windowCount = windowList?.size ?: 0
         if (!windowList.isNullOrEmpty()) {
-            val ranked = windowList.sortedByDescending { windowTypePriority(it.type) }
-            for (window in ranked) {
+            data class Probed(
+                val window: AccessibilityWindowInfo,
+                val packageName: String?,
+                val hasContentHint: Boolean,
+            )
+            val probed = mutableListOf<Probed>()
+            for (window in windowList) {
                 val root = window.root ?: continue
                 val pkg = root.packageName?.toString()
-                if (isOwnPackage(pkg)) {
-                    root.recycle()
-                    continue
+                val hint = hasLikelyContent(root)
+                root.recycle()
+                if (isOwnPackage(pkg)) continue
+                probed += Probed(window, pkg, hint)
+            }
+            val bestId = AccessibilityWindowPicker.pickBest(
+                probed.mapIndexed { index, item ->
+                    AccessibilityWindowPicker.Candidate(
+                        id = index,
+                        type = item.window.type,
+                        layer = item.window.layer,
+                        packageName = item.packageName,
+                        hasContent = item.hasContentHint,
+                    )
+                },
+                ownPackage = this.packageName ?: OWN_PACKAGE,
+            )?.id
+            if (bestId != null) {
+                val best = probed[bestId]
+                // Re-acquire root after probe — distillNodes recycles children.
+                val root = best.window.root
+                if (root != null) {
+                    return RootSelection(root, best.packageName, windowCount)
                 }
-                return root
             }
         }
         val active = rootInActiveWindow ?: return null
@@ -229,14 +305,15 @@ class VoxAccessibilityService : AccessibilityService() {
             active.recycle()
             return null
         }
-        return active
+        return RootSelection(active, active.packageName?.toString(), windowCount)
     }
 
-    private fun windowTypePriority(type: Int): Int = when (type) {
-        AccessibilityWindowInfo.TYPE_APPLICATION -> 3
-        AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> 2
-        AccessibilityWindowInfo.TYPE_SYSTEM -> 1
-        else -> 0
+    private fun hasLikelyContent(root: AccessibilityNodeInfo): Boolean {
+        if (!root.text.isNullOrBlank() || !root.contentDescription.isNullOrBlank()) return true
+        if (!root.hintText.isNullOrBlank()) return true
+        if (android.os.Build.VERSION.SDK_INT >= 28 && !root.paneTitle.isNullOrBlank()) return true
+        if (android.os.Build.VERSION.SDK_INT >= 30 && !root.stateDescription.isNullOrBlank()) return true
+        return root.childCount > 0
     }
 
     private fun isOwnPackage(packageName: String?): Boolean {

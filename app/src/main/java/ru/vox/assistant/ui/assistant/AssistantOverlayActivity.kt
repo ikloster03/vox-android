@@ -31,8 +31,9 @@ class AssistantOverlayActivity : ComponentActivity() {
     private val sessionId = MutableStateFlow(0L)
     private var lastInvocationId: Long = 0L
 
+    /** `true` = barge-in (stop TTS + STT); `false` = background only (STT). */
     @Volatile
-    private var stopMedia: (() -> Unit)? = null
+    private var stopMedia: ((bargeIn: Boolean) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,6 +63,7 @@ class AssistantOverlayActivity : ComponentActivity() {
                     AssistantOverlayScreen(
                         onDismiss = { finishCleanly() },
                         onBindStopMedia = { stopper -> stopMedia = stopper },
+                        bargeInOnStart = true,
                     )
                 }
             }
@@ -85,7 +87,8 @@ class AssistantOverlayActivity : ComponentActivity() {
             "onNewIntent fromAssist=${intent.getBooleanExtra(EXTRA_FROM_ASSIST, false)} " +
                 "invocationId=$invocationId last=$lastInvocationId",
         )
-        stopActiveMedia()
+        // Re-invoke must barge-in: stop TTS before Compose remounts and starts STT.
+        stopActiveMedia(bargeIn = true)
         audioFocusController?.requestExclusive()
         performHapticClick()
         lastInvocationId = invocationId
@@ -96,13 +99,13 @@ class AssistantOverlayActivity : ComponentActivity() {
         // open_app / dialer push this activity to background. Only stop STT if it is
         // actively listening — never cancel the application-scoped ReAct job or TTS.
         VoxDebugLog.i(TAG, "onStop")
-        stopActiveMedia()
+        stopActiveMedia(bargeIn = false)
         super.onStop()
     }
 
     override fun onDestroy() {
         VoxDebugLog.i(TAG, "onDestroy")
-        stopActiveMedia()
+        stopActiveMedia(bargeIn = false)
         stopMedia = null
         audioFocusController?.abandon()
         audioFocusController = null
@@ -110,12 +113,12 @@ class AssistantOverlayActivity : ComponentActivity() {
     }
 
     private fun finishCleanly() {
-        stopActiveMedia()
+        stopActiveMedia(bargeIn = true)
         finish()
     }
 
-    private fun stopActiveMedia() {
-        runCatching { stopMedia?.invoke() }
+    private fun stopActiveMedia(bargeIn: Boolean) {
+        runCatching { stopMedia?.invoke(bargeIn) }
     }
 
     private fun readInvocationId(intent: Intent?): Long {

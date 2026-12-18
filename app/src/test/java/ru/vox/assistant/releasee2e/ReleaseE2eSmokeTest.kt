@@ -14,6 +14,7 @@ import ru.vox.assistant.ui.assistant.PostTtsAutoListenPolicy
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.AssistantMetaTags
 import ru.vox.core.agent.BuiltinTools
+import ru.vox.core.agent.CallActionHeuristics
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.audio.RecognitionServiceSelector
 import ru.vox.core.audio.SttRetryPolicy
@@ -24,6 +25,7 @@ import ru.vox.core.llm.LlmResponse
 import ru.vox.core.llm.LlmResult
 import ru.vox.core.llm.ToolCall
 import ru.vox.core.llm.ToolFunctionCall
+import ru.vox.feature.a11y.AccessibilityWindowPicker
 import ru.vox.feature.a11y.SemanticClickHelper
 
 /**
@@ -343,6 +345,126 @@ class ReleaseE2eSmokeTest {
         assertFalse(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, retryCount = 2))
         assertEquals(300L, SttRetryPolicy.delayMsForRetryAttempt(0))
         assertEquals(600L, SttRetryPolicy.delayMsForRetryAttempt(1))
+    }
+
+    // -------------------------------------------------------------------------
+    // 5b. Weather/time hallucination retry + TTS barge-in policy
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun weatherAndTime_hallucinationRetry_andFreshClockPrompt() = runBlocking {
+        val weatherCity = AtomicReference<String?>(null)
+        val timeHits = AtomicInteger(0)
+        val registry = BuiltinTools.defaultRegistry(
+            getWeather = { city ->
+                weatherCity.set(city)
+                ToolResult.Ok("В Москве ясно.")
+            },
+            getCurrentTime = {
+                timeHits.incrementAndGet()
+                ToolResult.Ok("Сейчас 12:31.")
+            },
+        )
+
+        var llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Инструмента погоды у меня нет",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("w1", BuiltinTools.GET_WEATHER, """{"city":"Москва"}"""),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "В Москве ясно.")),
+            ),
+        )
+        var history = mutableListOf(
+            ChatMessage(role = "assistant", content = "Инструмента погоды у меня нет"),
+        )
+        var r = AgentOrchestrator(llm, registry).handleUserText("какая погода", history = history)
+        assertEquals("Москва", weatherCity.get())
+        assertTrue(r.toolsUsed.contains(BuiltinTools.GET_WEATHER))
+        assertTrue(history.any { it.content == CallActionHeuristics.WEATHER_TOOL_REMINDER })
+
+        llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 11:38.")),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(toolCall("t1", BuiltinTools.GET_CURRENT_TIME, "{}")),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:31.")),
+            ),
+        )
+        history = mutableListOf(ChatMessage(role = "assistant", content = "Сейчас 11:38."))
+        r = AgentOrchestrator(llm, registry).handleUserText("который час", history = history)
+        assertEquals(1, timeHits.get())
+        assertTrue(r.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
+        assertTrue(history.any { it.content == CallActionHeuristics.TIME_TOOL_REMINDER })
+    }
+
+    @Test
+    fun ttsBargeInPolicy_andWindowPickerUnderOverlay() {
+        assertTrue(PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MIN_MS >= 15_000L)
+        assertEquals(
+            PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MIN_MS,
+            PostTtsAutoListenPolicy.fallbackTimeoutMs(10),
+        )
+        assertFalse(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 3L,
+                expectedSpeakSeq = 3L,
+                interruptedSpeakSeq = 3L,
+            ),
+        )
+        assertTrue(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 4L,
+                expectedSpeakSeq = 4L,
+                interruptedSpeakSeq = 3L,
+            ),
+        )
+        assertTrue(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS in 100L..200L)
+
+        val picked = AccessibilityWindowPicker.pickBest(
+            listOf(
+                AccessibilityWindowPicker.Candidate(
+                    id = 1,
+                    type = AccessibilityWindowPicker.TYPE_APPLICATION,
+                    layer = 20,
+                    packageName = "ru.vox.assistant",
+                ),
+                AccessibilityWindowPicker.Candidate(
+                    id = 2,
+                    type = AccessibilityWindowPicker.TYPE_APPLICATION,
+                    layer = 10,
+                    packageName = "com.miui.weather2",
+                    hasContent = true,
+                ),
+            ),
+        )
+        assertEquals("com.miui.weather2", picked?.packageName)
     }
 
     // -------------------------------------------------------------------------
