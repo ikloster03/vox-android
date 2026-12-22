@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -27,6 +30,7 @@ import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.TelegramBottomBar
 import ru.vox.assistant.ui.navigation.VoxBottomBarContentGap
 import ru.vox.assistant.ui.navigation.VoxNavigation
+import ru.vox.assistant.ui.plan.PlanScreen
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
 import ru.vox.assistant.ui.setup.SetupScreen
@@ -51,6 +55,13 @@ internal fun VoxRoot(startInTest: Boolean) {
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
     val showBottomBar = VoxNavigation.showsBottomBar(current)
+    val app = LocalContext.current.applicationContext as VoxApp
+    val planRepo = remember { app.planRepository }
+    val planTasks by planRepo.tasks.collectAsState()
+    val planBadge = planTasks.count {
+        it.status == ru.vox.assistant.data.PlanTaskStatus.PAUSED ||
+            it.status == ru.vox.assistant.data.PlanTaskStatus.IN_PROGRESS
+    }
 
     fun navigateRootTab(route: String) {
         navController.navigate(route) {
@@ -92,6 +103,9 @@ internal fun VoxRoot(startInTest: Boolean) {
             ) {
                 composable(VoxNavigation.CHAT) {
                     ChatScreen()
+                }
+                composable(VoxNavigation.PLAN) {
+                    PlanScreen()
                 }
                 composable(VoxNavigation.SETTINGS) {
                     SettingsHubScreen(onOpenDestination = ::navigateFromSettingsHub)
@@ -135,6 +149,7 @@ internal fun VoxRoot(startInTest: Boolean) {
             TelegramBottomBar(
                 currentRoute = current,
                 onTabSelected = ::navigateRootTab,
+                planBadgeCount = planBadge,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }

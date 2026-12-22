@@ -43,6 +43,13 @@ object BuiltinTools {
     const val REMEMBER_FACT = "remember_fact"
     const val FORGET_FACT = "forget_fact"
     const val CREATE_NOTE = "create_note"
+    const val LIST_PLAN_TASKS = "list_plan_tasks"
+    const val ADD_PLAN_TASK = "add_plan_task"
+    const val EDIT_PLAN_TASK = "edit_plan_task"
+    const val DELETE_PLAN_TASK = "delete_plan_task"
+    const val PAUSE_CURRENT_TASK = "pause_current_task"
+    const val GET_LAST_ACTION = "get_last_action"
+    const val RESUME_PLAN_TASK = "resume_plan_task"
 
     fun defaultRegistry(
         openApp: suspend (String) -> ToolResult = { pkg ->
@@ -79,6 +86,30 @@ object BuiltinTools {
         createNote: suspend (String?, String) -> ToolResult = { title, body ->
             val heading = title?.takeIf { it.isNotBlank() } ?: "Заметка"
             ToolResult.Ok("Черновик заметки «$heading»: $body")
+        },
+        listPlanTasks: suspend () -> ToolResult = {
+            ToolResult.Ok("В плане нет будущих или запаузенных задач.")
+        },
+        addPlanTask: suspend (String, String, String?) -> ToolResult = { title, details, note ->
+            val notePart = note?.takeIf { it.isNotBlank() }?.let { " (заметка: $it)" }.orEmpty()
+            ToolResult.Ok("Добавил задачу в план: $title — $details$notePart")
+        },
+        editPlanTask: suspend (String, String?, String?, String?) -> ToolResult =
+            { idOrTitle, title, details, note ->
+                ToolResult.Ok("Обновил задачу $idOrTitle")
+            },
+        deletePlanTask: suspend (String) -> ToolResult = { idOrTitle ->
+            ToolResult.Ok("Удалил задачу: $idOrTitle")
+        },
+        pauseCurrentTask: suspend () -> ToolResult = {
+            ToolResult.Ok("Поставил текущую задачу на паузу.")
+        },
+        getLastAction: suspend () -> ToolResult = {
+            ToolResult.Ok("Последний шаг неизвестен. Статус: нет активной задачи.")
+        },
+        resumePlanTask: suspend (String?) -> ToolResult = { idOrTitle ->
+            val who = idOrTitle?.takeIf { it.isNotBlank() } ?: "последнюю запаузенную"
+            ToolResult.Ok("Продолжаю задачу: $who")
         },
     ): ToolRegistry {
         val tools = listOf(
@@ -373,6 +404,174 @@ object BuiltinTools {
                         ?: return@AgentTool ToolResult.Err("Нужен body")
                     val title = Args.string(args, "title")
                     createNote(title, body)
+                },
+            ),
+            AgentTool(
+                name = LIST_PLAN_TASKS,
+                description = "Показать будущие и запаузенные задачи из «Плана» " +
+                    "(включая последний выполненный шаг). SAFE.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { }
+                },
+                execute = { _, _ -> listPlanTasks() },
+            ),
+            AgentTool(
+                name = ADD_PLAN_TASK,
+                description = "Добавить задачу в «План» на будущее. SAFE. " +
+                    "title — короткое название, details — инструкция/описание, " +
+                    "scheduled_note — опциональная пометка времени/условия.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("title") {
+                            put("type", "string")
+                            put("description", "Короткое название задачи")
+                        }
+                        putJsonObject("details") {
+                            put("type", "string")
+                            put("description", "Инструкция или описание задачи")
+                        }
+                        putJsonObject("scheduled_note") {
+                            put("type", "string")
+                            put("description", "Опциональная пометка времени/условия")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(
+                                kotlinx.serialization.json.JsonPrimitive("title"),
+                                kotlinx.serialization.json.JsonPrimitive("details"),
+                            ),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val title = Args.string(args, "title")
+                        ?: return@AgentTool ToolResult.Err("Нужен title")
+                    val details = Args.string(args, "details")
+                        ?: Args.string(args, "instruction")
+                        ?: return@AgentTool ToolResult.Err("Нужен details")
+                    val note = Args.string(args, "scheduled_note")
+                        ?: Args.string(args, "note")
+                    addPlanTask(title, details, note)
+                },
+            ),
+            AgentTool(
+                name = EDIT_PLAN_TASK,
+                description = "Изменить существующую задачу плана по id или названию. SAFE.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("id_or_title") {
+                            put("type", "string")
+                            put("description", "Id или название задачи")
+                        }
+                        putJsonObject("title") {
+                            put("type", "string")
+                        }
+                        putJsonObject("details") {
+                            put("type", "string")
+                        }
+                        putJsonObject("scheduled_note") {
+                            put("type", "string")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("id_or_title")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val idOrTitle = Args.string(args, "id_or_title")
+                        ?: Args.string(args, "id")
+                        ?: return@AgentTool ToolResult.Err("Нужен id_or_title")
+                    editPlanTask(
+                        idOrTitle,
+                        Args.string(args, "title") ?: Args.string(args, "new_title"),
+                        Args.string(args, "details") ?: Args.string(args, "instruction"),
+                        Args.string(args, "scheduled_note") ?: Args.string(args, "note"),
+                    )
+                },
+            ),
+            AgentTool(
+                name = DELETE_PLAN_TASK,
+                description = "Удалить задачу из плана по id или названию. " +
+                    "ДЕСТРУКТИВНО: требует голосового подтверждения «подтверждаю». " +
+                    "Сразу вызывай tool — НЕ спрашивай подтверждение обычным текстом с tools=[].",
+                sensitivity = ToolSensitivity.SENSITIVE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("id_or_title") {
+                            put("type", "string")
+                            put("description", "Id или название задачи")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("id_or_title")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val idOrTitle = Args.string(args, "id_or_title")
+                        ?: Args.string(args, "id")
+                        ?: Args.string(args, "title")
+                        ?: Args.string(args, "query")
+                        ?: return@AgentTool ToolResult.Err("Нужен id_or_title")
+                    deletePlanTask(idOrTitle)
+                },
+            ),
+            AgentTool(
+                name = PAUSE_CURRENT_TASK,
+                description = "Поставить текущее выполнение ассистента на паузу и сохранить в «План». " +
+                    "Для «пауза», «поставь на паузу», «останови пока». SAFE.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { }
+                },
+                execute = { _, _ -> pauseCurrentTask() },
+            ),
+            AgentTool(
+                name = GET_LAST_ACTION,
+                description = "Сообщить последний выполненный шаг и статус текущей/запаузенной задачи. " +
+                    "Для «что делалось последнее?», «на чём остановились?». SAFE.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { }
+                },
+                execute = { _, _ -> getLastAction() },
+            ),
+            AgentTool(
+                name = RESUME_PLAN_TASK,
+                description = "Продолжить запаузенную (или выбранную) задачу из «Плана». " +
+                    "Для «продолжи», «продолжай задачу». SAFE. " +
+                    "Если id/название не указаны — бери последнюю запаузенную.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("id_or_title") {
+                            put("type", "string")
+                            put("description", "Опционально: id или название задачи")
+                        }
+                    }
+                },
+                execute = { args, _ ->
+                    val idOrTitle = Args.string(args, "id_or_title")
+                        ?: Args.string(args, "id")
+                        ?: Args.string(args, "title")
+                    resumePlanTask(idOrTitle)
                 },
             ),
         )

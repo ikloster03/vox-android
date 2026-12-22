@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.VoiceConfirmationMatcher
+import ru.vox.core.agent.VoiceControlPhrases
 import ru.vox.core.debug.VoxDebugLog
 
 /**
@@ -60,8 +61,25 @@ class AgentSessionController(
     @Volatile
     private var suppressSpeakDone = false
 
+    @Volatile
+    var actionTransparency: ActionTransparencyCoordinator? = null
+
     private fun orchestrator(): AgentOrchestrator {
         return orchestrator ?: host.createOrchestrator(appContext).also { orchestrator = it }
+    }
+
+    /**
+     * Short non-final step narration. Uses QUEUE_ADD so it does not aggressively
+     * wipe a pending final reply; barge-in still stops via [stopSpeaking].
+     */
+    fun speakStepPhrase(phrase: String) {
+        val sanitized = ru.vox.core.agent.UserFacingSpeechSanitizer.forSpeech(phrase)
+        if (sanitized.isBlank()) return
+        ensureTts()
+        // Do not advance speakSeq / auto-listen — step chatter must not restart STT mid-run.
+        if (ttsReady) {
+            tts?.speak(sanitized, TextToSpeech.QUEUE_ADD, Bundle(), UTTERANCE_STEP)
+        }
     }
 
     fun ensureTts() {
@@ -130,11 +148,17 @@ class AgentSessionController(
     fun submit(userText: String) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
+        ensureTts()
+
+        val control = VoiceControlPhrases.match(trimmed)
+        if (control != null && handleControlPhrase(control, allowWhileBusy = true)) {
+            return
+        }
+
         if (_state.value.busy) {
             VoxDebugLog.w(TAG, "submit ignored — agent busy")
             return
         }
-        ensureTts()
         agentJob = appScope.launch {
             runTurn(trimmed)
         }
@@ -142,9 +166,55 @@ class AgentSessionController(
 
     /** Cancel only on explicit user dismiss / new conflicting session — not on overlay onStop. */
     fun cancelActive() {
+        stopSpeaking()
         agentJob?.cancel()
         agentJob = null
         _state.value = _state.value.copy(busy = false)
+    }
+
+    private fun handleControlPhrase(
+        intent: VoiceControlPhrases.Intent,
+        allowWhileBusy: Boolean,
+    ): Boolean {
+        val coord = actionTransparency ?: return false
+        return when (intent) {
+            VoiceControlPhrases.Intent.PAUSE -> {
+                if (!allowWhileBusy && _state.value.busy) return false
+                val result = coord.pauseCurrentTask(cancel = true)
+                val text = when (result) {
+                    is ru.vox.core.agent.ToolResult.Ok -> result.output
+                    is ru.vox.core.agent.ToolResult.Err -> result.message
+                    else -> "Пауза"
+                }
+                emitSpeak(text, UTTERANCE_ASSIST)
+                _state.value = _state.value.copy(
+                    responseText = text,
+                    statusLine = "На паузе",
+                    completedSeq = seq.incrementAndGet(),
+                )
+                true
+            }
+            VoiceControlPhrases.Intent.LAST_ACTION -> {
+                if (_state.value.busy) return false
+                val text = when (val result = coord.getLastAction()) {
+                    is ru.vox.core.agent.ToolResult.Ok -> result.output
+                    is ru.vox.core.agent.ToolResult.Err -> result.message
+                    else -> "Нет данных"
+                }
+                emitSpeak(text, UTTERANCE_ASSIST)
+                _state.value = _state.value.copy(
+                    responseText = text,
+                    statusLine = "Готово",
+                    completedSeq = seq.incrementAndGet(),
+                )
+                true
+            }
+            VoiceControlPhrases.Intent.RESUME -> {
+                // Let the LLM/tool path handle resume when idle so multi-step can continue.
+                if (_state.value.busy) return false
+                false
+            }
+        }
     }
 
     /**
@@ -190,6 +260,7 @@ class AgentSessionController(
             val history = host.seedHistory()
             if (!isConfirmToken) {
                 host.recordTurn(role = ChatMemoryStore.ROLE_USER, text = text)
+                actionTransparency?.beginUserTask(text)
             }
             val result = orchestrator().handleUserText(
                 text,
@@ -233,6 +304,7 @@ class AgentSessionController(
                     toolsUsed = result.toolsUsed,
                 )
                 emitSpeak(spoken, UTTERANCE_ASSIST)
+                actionTransparency?.onAgentTurnFinished(success = result.error == null)
                 _state.value = _state.value.copy(
                     busy = false,
                     awaitingConfirmation = false,
@@ -243,12 +315,14 @@ class AgentSessionController(
                 )
             }
         } catch (e: CancellationException) {
+            // Auto-pause / user pause cancels the job — keep PAUSED tracker state.
             _state.value = _state.value.copy(busy = false)
             throw e
         } catch (e: Exception) {
             VoxDebugLog.e(TAG, "agent turn failed: ${e.message}")
             val err = "Ошибка: ${e.message ?: e.javaClass.simpleName}"
             host.recordTurn(role = ChatMemoryStore.ROLE_ASSISTANT, text = err)
+            actionTransparency?.onAgentTurnFinished(success = false)
             emitSpeak(err, UTTERANCE_ASSIST)
             _state.value = _state.value.copy(
                 busy = false,
@@ -330,5 +404,6 @@ class AgentSessionController(
         private const val TAG = "AgentSession"
         const val UTTERANCE_ASSIST = "vox-assist"
         const val UTTERANCE_CONFIRM = "vox-confirm"
+        const val UTTERANCE_STEP = "vox-step"
     }
 }

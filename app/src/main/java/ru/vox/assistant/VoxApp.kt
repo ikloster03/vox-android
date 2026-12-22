@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import ru.vox.assistant.data.ChatMemoryStore
+import ru.vox.assistant.data.PlanRepository
 import ru.vox.assistant.data.SecureSettingsStore
 import ru.vox.assistant.data.models.ConnectivityNetworkGuard
 import ru.vox.assistant.data.models.FileModelStorage
@@ -12,6 +13,7 @@ import ru.vox.assistant.data.models.ModelDownloadManager
 import ru.vox.assistant.data.models.ModelPreferences
 import ru.vox.assistant.data.models.ModelStorage
 import ru.vox.assistant.data.models.NetworkGuard
+import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
@@ -29,9 +31,13 @@ class VoxApp : Application() {
         private set
     lateinit var chatMemoryStore: ChatMemoryStore
         private set
+    lateinit var planRepository: PlanRepository
+        private set
     lateinit var applicationScope: CoroutineScope
         private set
     lateinit var agentSession: AgentSessionController
+        private set
+    lateinit var actionTransparency: ActionTransparencyCoordinator
         private set
 
     override fun onCreate() {
@@ -43,6 +49,7 @@ class VoxApp : Application() {
         modelStorage = FileModelStorage(this)
         networkGuard = ConnectivityNetworkGuard(this)
         chatMemoryStore = ChatMemoryStore(this)
+        planRepository = PlanRepository(this)
         modelDownloadManager = ModelDownloadManager(
             storage = modelStorage,
             preferences = modelPreferences,
@@ -56,8 +63,16 @@ class VoxApp : Application() {
             appContext = this,
             host = host,
         )
+        actionTransparency = ActionTransparencyCoordinator(
+            planRepository = planRepository,
+            speakStep = { phrase -> agentSession.speakStepPhrase(phrase) },
+            cancelAgent = { agentSession.cancelActive() },
+        )
+        actionTransparency.installHooks()
+        agentSession.actionTransparency = actionTransparency
         agentSession.ensureTts()
         AssistRuntime.agentSession = agentSession
+        AssistRuntime.actionTransparency = actionTransparency
     }
 
     companion object {

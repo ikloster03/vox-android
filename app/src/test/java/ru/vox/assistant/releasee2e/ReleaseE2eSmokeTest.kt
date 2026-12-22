@@ -11,11 +11,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.vox.assistant.ui.assistant.PostTtsAutoListenPolicy
+import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.AssistantMetaTags
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.CallActionHeuristics
 import ru.vox.core.agent.ToolResult
+import ru.vox.core.agent.ToolSensitivity
 import ru.vox.core.audio.RecognitionServiceSelector
 import ru.vox.core.audio.SttRetryPolicy
 import ru.vox.core.llm.ChatMessage
@@ -588,16 +590,16 @@ class ReleaseE2eSmokeTest {
     }
 
     // -------------------------------------------------------------------------
-    // App UI: Telegram-style 2-tab bottom nav + Settings hub
+    // App UI: Telegram-style 3-tab bottom nav + Settings hub
     // -------------------------------------------------------------------------
 
     @Test
-    fun appNavigation_twoRootTabs_andSettingsHubWithBackVisibility() {
+    fun appNavigation_threeRootTabs_andSettingsHubWithBackVisibility() {
         assertEquals(
-            listOf(VoxNavigation.CHAT, VoxNavigation.SETTINGS),
+            listOf(VoxNavigation.CHAT, VoxNavigation.PLAN, VoxNavigation.SETTINGS),
             VoxNavigation.rootTabs,
         )
-        assertEquals(2, VoxBottomTabs.size)
+        assertEquals(3, VoxBottomTabs.size)
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
@@ -608,6 +610,7 @@ class ReleaseE2eSmokeTest {
             VoxNavigation.settingsHubDestinations,
         )
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.CHAT))
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.PLAN))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
         VoxNavigation.settingsHubDestinations.forEach { nested ->
             assertFalse(
@@ -617,6 +620,20 @@ class ReleaseE2eSmokeTest {
             assertTrue(VoxNavigation.isNestedSettingsRoute(nested))
             assertNotNull(VoxNavigation.titleResFor(nested))
         }
+    }
+
+    @Test
+    fun planTools_sensitivityAndSpeechFormatting() {
+        val registry = BuiltinTools.defaultRegistry()
+        assertEquals(ToolSensitivity.SENSITIVE, registry.get(BuiltinTools.DELETE_PLAN_TASK)!!.sensitivity)
+        assertEquals(ToolSensitivity.SAFE, registry.get(BuiltinTools.LIST_PLAN_TASKS)!!.sensitivity)
+        assertEquals(ToolSensitivity.SAFE, registry.get(BuiltinTools.PAUSE_CURRENT_TASK)!!.sensitivity)
+        val spoken = ActionStepSpeechFormatter.forSpeech(
+            "Шаг pkg=org.telegram.messenger id=12 bounds=[1,2,3,4]",
+        )
+        assertFalse(spoken.contains("pkg="))
+        assertFalse(spoken.contains("id="))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("resume_plan_task"))
     }
 
     // --- helpers -------------------------------------------------------------
