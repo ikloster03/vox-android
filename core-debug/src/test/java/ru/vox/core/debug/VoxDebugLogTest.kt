@@ -79,4 +79,29 @@ class VoxDebugLogTest {
         assertTrue(report.contains("I/App: boot"))
         assertFalse(report.contains("Bearer "))
     }
+
+    @Test
+    fun actionOverlayAndActionStep_appearInDiagnosticsExport() {
+        VoxDebugLog.i("ActionStep", "state=RUNNING instruction=Открой настройки")
+        VoxDebugLog.i("ActionOverlay", "skip — service not active state=RUNNING label=Выполняю…")
+        VoxDebugLog.e("ActionOverlay", "attach failed: BadTokenException: token null")
+        val report = DiagnosticReport.format(
+            DiagnosticReport.Header(
+                versionName = "0.8.1",
+                versionCode = 801,
+                androidRelease = "16",
+                sdkInt = 36,
+                manufacturer = "Xiaomi",
+                model = "25113PN0EG",
+                digitalAssistant = "ru.vox.assistant/ru.vox.feature.voice.VoxVoiceInteractionService",
+                accessibilityEnabled = true,
+                micPermissionGranted = true,
+                sttProvider = "android-speech-recognizer",
+                llmProvider = "DEEPSEEK/deepseek-chat",
+            ),
+        )
+        assertTrue(report.contains("I/ActionStep: state=RUNNING"))
+        assertTrue(report.contains("I/ActionOverlay: skip — service not active"))
+        assertTrue(report.contains("E/ActionOverlay: attach failed"))
+    }
 }

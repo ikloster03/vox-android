@@ -85,15 +85,56 @@ class VoxAccessibilityService : AccessibilityService() {
         highlightOverlay?.hideSoon()
     }
 
+    /** Manual smoke probe from the Test screen — no LLM turn required. */
+    fun probeHighlightOverlay(
+        label: String = ActionHighlightOverlay.PROBE_LABEL,
+        durationMs: Long = ActionHighlightOverlay.PROBE_DURATION_MS,
+    ): Boolean {
+        ensureOverlay()
+        val overlay = highlightOverlay
+        if (overlay == null) {
+            VoxDebugLog.e(TAG, "probe failed — overlay unavailable")
+            return false
+        }
+        VoxDebugLog.i(TAG, "probe highlight requested")
+        overlay.showProbe(label = label, durationMs = durationMs)
+        return true
+    }
+
     private fun ensureOverlay() {
         if (highlightOverlay == null) {
+            // Must pass the AccessibilityService itself — never applicationContext.
             highlightOverlay = ActionHighlightOverlay(this)
+            VoxDebugLog.i(TAG, "highlight overlay host created")
         }
     }
 
     private fun tearDownOverlay() {
         highlightOverlay?.detach()
         highlightOverlay = null
+        VoxDebugLog.i(TAG, "highlight overlay torn down")
+    }
+
+    private fun reportHighlightBounds(
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        packageName: String?,
+        label: String,
+    ) {
+        if (!ActionAutomationHooks.isExecutionRunning()) return
+        if (!SemanticClickHelper.isValidTapBounds(left, top, right, bottom)) return
+        ActionAutomationHooks.onHighlightBounds(
+            ActionAutomationHooks.HighlightReport(
+                label = label,
+                packageName = packageName,
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+            ),
+        )
     }
 
     private fun maybeAutoPauseOnUserIntervention(eventType: Int, eventPackage: String?) {
@@ -186,6 +227,14 @@ class VoxAccessibilityService : AccessibilityService() {
             VoxDebugLog.w(TAG, "gesture tap skipped — invalid bounds [$left,$top,$right,$bottom]")
             return false
         }
+        reportHighlightBounds(
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom,
+            packageName = lastDistilledPackage,
+            label = ActionStepLabel.click(null),
+        )
         val x = SemanticClickHelper.tapCenterX(left, right)
         val y = SemanticClickHelper.tapCenterY(top, bottom)
         val gestured = dispatchTapGesture(x, y)
@@ -199,6 +248,19 @@ class VoxAccessibilityService : AccessibilityService() {
      * 3) short gesture tap at the center of [boundsInScreen] when ACTION_CLICK failed
      */
     private fun clickWithFallbacks(start: AccessibilityNodeInfo): Boolean {
+        val startBounds = Rect()
+        start.getBoundsInScreen(startBounds)
+        val spoken = start.text?.toString()?.takeIf { it.isNotBlank() }
+            ?: start.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+        val clickLabel = ActionStepLabel.click(spoken)
+        reportHighlightBounds(
+            left = startBounds.left,
+            top = startBounds.top,
+            right = startBounds.right,
+            bottom = startBounds.bottom,
+            packageName = start.packageName?.toString(),
+            label = clickLabel,
+        )
         if (tryActionClick(start)) {
             VoxDebugLog.d(TAG, "click ACTION_CLICK ok")
             return true
@@ -215,6 +277,16 @@ class VoxAccessibilityService : AccessibilityService() {
                     break
                 }
                 if (parent.isClickable && tryActionClick(parent)) {
+                    val parentBounds = Rect()
+                    parent.getBoundsInScreen(parentBounds)
+                    reportHighlightBounds(
+                        left = parentBounds.left,
+                        top = parentBounds.top,
+                        right = parentBounds.right,
+                        bottom = parentBounds.bottom,
+                        packageName = parent.packageName?.toString(),
+                        label = clickLabel,
+                    )
                     VoxDebugLog.d(TAG, "click parent ACTION_CLICK ok depth=$depth cls=$parentCls")
                     return true
                 }
@@ -227,8 +299,7 @@ class VoxAccessibilityService : AccessibilityService() {
             parent?.recycle()
         }
 
-        val bounds = Rect()
-        start.getBoundsInScreen(bounds)
+        val bounds = startBounds
         if (!SemanticClickHelper.isValidTapBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)) {
             VoxDebugLog.w(TAG, "click failed — invalid bounds $bounds")
             return false

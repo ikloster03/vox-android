@@ -88,21 +88,31 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         logPreview = VoxDebugLog.formatLines()
     }
 
+    fun transparency() =
+        AssistRuntime.actionTransparency ?: app.actionTransparency
+
     fun buildOrchestrator(): AgentOrchestrator {
         val config = app.settingsStore.loadConfig()
         val llm = LlmFactory.create(context, config)
         val telegram = TelegramAdapter(context)
         val memory = app.chatMemoryStore
+        val coord = transparency()
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
+                coord.noteToolStep(BuiltinTools.OPEN_APP, """{"package":"$pkg"}""")
                 val result = AppLauncher.open(context, pkg)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             sendTelegram = { chat, text ->
+                coord.noteToolStep(
+                    BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                    """{"chat":"$chat","text":"$text"}""",
+                )
                 val result = telegram.sendMessage(chat, text)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             uiAction = { args ->
+                coord.noteToolStep(BuiltinTools.UI_ACTION, args)
                 val service = VoxAccessibilityService.instance
                     ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
@@ -132,6 +142,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 }
             },
             readScreen = { ctx ->
+                coord.noteToolStep(BuiltinTools.READ_SCREEN, "{}")
                 val json = VoxAccessibilityService.instance?.currentScreenJson()
                     ?: ctx.screenJson
                     ?: "[]"
@@ -232,6 +243,36 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         )
     }
 
+    suspend fun runTrackedCommand(text: String): String {
+        val trimmed = text.trim()
+        val coord = transparency()
+        coord.beginUserTask(trimmed)
+        return try {
+            val screen = VoxAccessibilityService.instance?.currentScreenJson()
+            val result = buildOrchestrator().handleUserText(trimmed, screenJson = screen)
+            if (!result.awaitingConfirmation) {
+                coord.onAgentTurnFinished(success = result.error == null)
+            }
+            buildString {
+                appendLine("assistant: ${result.assistantText ?: "—"}")
+                if (result.awaitingConfirmation) {
+                    appendLine("awaiting_confirmation: ${result.confirmationSummary}")
+                }
+                if (result.toolOutputs.isNotEmpty()) {
+                    appendLine("tools:")
+                    result.toolOutputs.forEach { line -> appendLine(" - $line") }
+                }
+                result.error?.let { err -> appendLine("error: $err") }
+                appendLine()
+                appendLine("screen:")
+                append(screen ?: VoxAccessibilityService.instance?.lastDistilledJson ?: "[]")
+            }
+        } catch (t: Throwable) {
+            coord.onAgentTurnFinished(success = false)
+            throw t
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -256,22 +297,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 busy = true
                 scope.launch {
                     output = runCatching {
-                        val screen = VoxAccessibilityService.instance?.currentScreenJson()
-                        val result = buildOrchestrator().handleUserText(input.trim(), screenJson = screen)
-                        buildString {
-                            appendLine("assistant: ${result.assistantText ?: "—"}")
-                            if (result.awaitingConfirmation) {
-                                appendLine("awaiting_confirmation: ${result.confirmationSummary}")
-                            }
-                            if (result.toolOutputs.isNotEmpty()) {
-                                appendLine("tools:")
-                                result.toolOutputs.forEach { appendLine(" - $it") }
-                            }
-                            result.error?.let { appendLine("error: $it") }
-                            appendLine()
-                            appendLine("screen:")
-                            append(screen ?: VoxAccessibilityService.instance?.lastDistilledJson ?: "[]")
-                        }
+                        runTrackedCommand(input)
                     }.getOrElse { "Ошибка: ${it.message}" }
                     refreshLogPreview()
                     busy = false
@@ -304,6 +330,19 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
 
         Button(
             onClick = {
+                output = transparency().probeOverlay()
+                refreshLogPreview()
+            },
+            enabled = !busy,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = "Проверить оверлей подсветки экрана" },
+        ) {
+            Text(stringResource(R.string.test_probe_action_overlay))
+        }
+
+        Button(
+            onClick = {
                 if (busy) return@Button
                 busy = true
                 output = "Слушаю…"
@@ -318,17 +357,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                             input = text
                             scope.launch {
                                 output = runCatching {
-                                    val screen = VoxAccessibilityService.instance?.currentScreenJson()
-                                    val result = buildOrchestrator().handleUserText(text, screenJson = screen)
-                                    buildString {
-                                        appendLine("voice: $text")
-                                        appendLine("assistant: ${result.assistantText ?: "—"}")
-                                        if (result.toolOutputs.isNotEmpty()) {
-                                            appendLine("tools:")
-                                            result.toolOutputs.forEach { appendLine(" - $it") }
-                                        }
-                                        result.error?.let { appendLine("error: $it") }
-                                    }
+                                    "voice: $text\n" + runTrackedCommand(text)
                                 }.getOrElse { "Ошибка: ${it.message}" }
                                 refreshLogPreview()
                                 busy = false

@@ -99,9 +99,38 @@ class ActionExecutionTracker(
             instruction = instruction.trim(),
             title = title?.trim()?.ifBlank { null } ?: deriveTitle(instruction),
             state = ActionRunState.RUNNING,
+            currentStepLabel = "Выполняю…",
             planTaskId = planTaskId,
         )
         publish(next, logTag = "ActionStep", logMsg = "state=RUNNING instruction=${next.instruction}")
+        next
+    }
+
+    /**
+     * Updates overlay target bounds / chip without a new spoken step
+     * (used when a11y reports the clicked element's rect mid-tool).
+     */
+    fun updateTarget(
+        bounds: ActionStepBounds?,
+        packageName: String? = null,
+        label: String? = null,
+    ): ActionRunSnapshot = synchronized(lock) {
+        val current = _snapshot.value
+        if (current.state != ActionRunState.RUNNING && current.state != ActionRunState.PAUSED) {
+            return current
+        }
+        val phrase = label?.let { ActionStepSpeechFormatter.forSpeech(it) }
+        val next = current.copy(
+            targetBounds = bounds ?: current.targetBounds,
+            packageName = packageName ?: current.packageName,
+            currentStepLabel = phrase?.takeIf { it.isNotBlank() } ?: current.currentStepLabel,
+        )
+        publish(
+            next,
+            logTag = "ActionStep",
+            logMsg = "target pkg=${next.packageName ?: "-"} bounds=${formatBounds(next.targetBounds)} " +
+                "label=${next.currentStepLabel ?: "-"}",
+        )
         next
     }
 

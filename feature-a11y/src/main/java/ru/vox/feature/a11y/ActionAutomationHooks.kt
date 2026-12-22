@@ -5,9 +5,22 @@ package ru.vox.feature.a11y
  * [ru.vox.core.agent.ActionExecutionTracker]. Wired from [ru.vox.assistant.VoxApp].
  */
 object ActionAutomationHooks {
+    data class HighlightReport(
+        val label: String,
+        val packageName: String? = null,
+        val left: Int? = null,
+        val top: Int? = null,
+        val right: Int? = null,
+        val bottom: Int? = null,
+    )
+
     @Volatile
     var isExecutionRunning: () -> Boolean = { false }
 
     @Volatile
     var onUserIntervention: () -> Unit = {}
+
+    /** Optional target highlight while a run is active (semantic click / gesture). */
+    @Volatile
+    var onHighlightBounds: (HighlightReport) -> Unit = {}
 }

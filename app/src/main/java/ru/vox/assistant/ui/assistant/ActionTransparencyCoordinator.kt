@@ -6,6 +6,7 @@ import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.core.agent.ActionExecutionTracker
 import ru.vox.core.agent.ActionRunSnapshot
 import ru.vox.core.agent.ActionRunState
+import ru.vox.core.agent.ActionStepBounds
 import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.debug.VoxDebugLog
@@ -44,6 +45,39 @@ class ActionTransparencyCoordinator(
     fun installHooks() {
         ActionAutomationHooks.isExecutionRunning = { tracker.isRunning() }
         ActionAutomationHooks.onUserIntervention = { pauseFromUserIntervention() }
+        ActionAutomationHooks.onHighlightBounds = { report ->
+            if (tracker.isRunning()) {
+                val left = report.left
+                val top = report.top
+                val right = report.right
+                val bottom = report.bottom
+                val bounds = if (left != null && top != null && right != null && bottom != null) {
+                    ActionStepBounds(left, top, right, bottom).takeIf { it.isValid() }
+                } else {
+                    null
+                }
+                tracker.updateTarget(
+                    bounds = bounds,
+                    packageName = report.packageName,
+                    label = report.label,
+                )
+            }
+        }
+    }
+
+    /** Manual overlay probe from the Test screen. */
+    fun probeOverlay(): String {
+        val service = VoxAccessibilityService.instance
+        if (service == null) {
+            VoxDebugLog.i("ActionOverlay", "probe skip — service not active")
+            return "Сервис доступности Vox не активен — включите его в настройках."
+        }
+        val ok = service.probeHighlightOverlay()
+        return if (ok) {
+            "Показываю подсветку на экране на пару секунд."
+        } else {
+            "Не удалось показать подсветку — смотрите логи ActionOverlay."
+        }
     }
 
     fun beginUserTask(instruction: String, planTaskId: String? = null) {
@@ -224,10 +258,17 @@ class ActionTransparencyCoordinator(
         val service = VoxAccessibilityService.instance
         if (service == null) {
             if (visible) {
-                VoxDebugLog.d("ActionOverlay", "service not active — skip overlay render")
+                VoxDebugLog.i(
+                    "ActionOverlay",
+                    "skip — service not active state=${snapshot.state} label=${snapshot.currentStepLabel}",
+                )
             }
             return
         }
+        VoxDebugLog.i(
+            "ActionOverlay",
+            "render request visible=$visible paused=${state.paused} label=${state.label}",
+        )
         service.updateHighlight(state)
         if (!visible) service.hideHighlightSoon()
     }

@@ -172,6 +172,7 @@ class DefaultAssistRuntimeHost(
                 }
             },
             readScreen = { ctx ->
+                AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.READ_SCREEN, "{}")
                 val json = ScreenSnapshotWaiter.awaitNonEmpty(
                     read = {
                         VoxAccessibilityService.instance?.currentScreenJson()
