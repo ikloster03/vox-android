@@ -19,6 +19,7 @@ class AgentOrchestrator(
     private val confirmationGuard: ConfirmationGuard = ConfirmationGuard(),
     private val systemPromptBase: String = DEFAULT_SYSTEM_PROMPT,
     private val memoryFactsProvider: () -> List<String> = { emptyList() },
+    private val defaultAppsProvider: () -> List<DefaultAppPromptEntry> = { emptyList() },
     private val clock: () -> ZonedDateTime = { CurrentTimeFormatter.now() },
     private val maxReactSteps: Int = DEFAULT_MAX_REACT_STEPS,
 ) {
@@ -333,10 +334,15 @@ class AgentOrchestrator(
         } else {
             facts.joinToString("\n") { "- $it" }
         }
+        val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider())
         return buildString {
             append(systemPromptBase)
             append("\n\n")
             append(timeLine)
+            if (defaultsBlock != null) {
+                append("\n\n")
+                append(defaultsBlock)
+            }
             append("\n\nПамять о пользователе:\n")
             append(memoryBlock)
         }
@@ -413,16 +419,30 @@ class AgentOrchestrator(
                 "НИКОГДА send_telegram_message. " +
                 "send_telegram_message — ТОЛЬКО для текстовых сообщений в Telegram: " +
                 "chat = имя чата (например «Избранное»), text = текст сообщения; не путай параметры. " +
-                "Если пользователь ЯВНО указал канал Telegram («в телеграме», «через телеграм») — " +
-                "сразу вызывай send_telegram_message БЕЗ подтверждения. " +
-                "Если канал НЕ назван («отправь маме сообщение…», «напиши маме…») — " +
-                "НЕ вызывай send tool и НЕ угадывай канал: кратко спроси " +
+                "Если пользователь ЯВНО указал канал или приложение " +
+                "(«в телеграме», «через телеграм», «через WhatsApp», «по почте», «в Google Keep») — " +
+                "это ВСЕГДА важнее «Приложений по умолчанию в Vox»: следуй явному запросу. " +
+                "Если пользователь ЯВНО указал Telegram — сразу send_telegram_message БЕЗ подтверждения. " +
+                "Если канал/приложение НЕ названы («отправь маме сообщение…», «напиши маме…»): " +
+                "смотри блок «Приложения по умолчанию в Vox» — если задан мессенджер или почта, " +
+                "сразу используй это приложение и НЕ переспрашивай " +
+                "(пакет Telegram → send_telegram_message; иначе open_app с packageName и при необходимости ui_action / mailto). " +
+                "Если дефолт для канала НЕ задан — НЕ вызывай send tool и НЕ угадывай канал: кратко спроси " +
                 "«Через что отправить: Telegram, SMS или почту?». " +
-                "Заметки: если пользователь просит открыть заметки — вызови open_app с query «Заметки». " +
-                "Если просит что-то записать/сохранить в заметки — вызови create_note. " +
+                "Заметки: если пользователь просит открыть заметки — вызови open_app " +
+                "(дефолт заметок из блока, иначе query «Заметки»). " +
+                "Если просит что-то записать/сохранить в заметки — вызови create_note " +
+                "(он учитывает дефолт заметок Vox, пока пользователь не назвал другое приложение). " +
                 "Весь диктуемый текст клади в body. " +
                 "title сгенерируй сам короткий по смыслу, ЕСЛИ пользователь явно не сказал " +
                 "«назови заметку…», «с заголовком…», «заголовок…». " +
+                "Таск-менеджер / календарь / карты / время и часы: при общей фразе без имени приложения " +
+                "и при заданном дефолте Vox — open_app с указанным packageName, не уточняй приложение. " +
+                "Будильник / таймер / секундомер / «открой часы»: если задан дефолт «время и часы» — " +
+                "open_app с его packageName (не спрашивай, какие часы открыть). " +
+                "Для вопросов «который час» по-прежнему get_current_time. " +
+                "«Добавь в план…» / задачи внутри Vox — add_plan_task (это не внешний таск-менеджер). " +
+                "Звонки и контакты: обычный звонок — call_contact; если дефолт звонков задан и нужен open_app — используй его packageName. " +
                 "Подтверждение (через tool со встроенным confirm) ОБЯЗАТЕЛЬНО для destructive действий: " +
                 "удаление данных/сообщений/контактов/файлов/событий/приложений, forget_fact, " +
                 "банковские/платёжные операции, отправка денег. " +

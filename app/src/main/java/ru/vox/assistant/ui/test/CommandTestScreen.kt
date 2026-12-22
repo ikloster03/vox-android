@@ -178,7 +178,15 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     BuiltinTools.CREATE_NOTE,
                     """{"title":"${title.orEmpty()}","body":"$body"}""",
                 )
-                val result = NotesCreator.create(context, title, body)
+                val notesDefault = app.defaultAppsStore
+                    .get(ru.vox.assistant.data.defaultapps.DefaultAppCategory.NOTES)
+                    ?.packageName
+                val result = NotesCreator.create(
+                    context,
+                    title,
+                    body,
+                    preferredPackageName = notesDefault,
+                )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             listPlanTasks = {
@@ -227,6 +235,12 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             llm = llm,
             registry = registry,
             memoryFactsProvider = { memory.memoryFactsForPrompt() },
+            defaultAppsProvider = {
+                val installed = ru.vox.assistant.device.InstalledAppsCatalog
+                    .fromContext(app)
+                    .installedPackageNames()
+                app.defaultAppsStore.promptEntries(installed)
+            },
         )
     }
 

@@ -6,8 +6,10 @@ import kotlinx.coroutines.delay
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
+import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
+import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.device.NotesCreator
 import ru.vox.assistant.device.ScreenSnapshotWaiter
 import ru.vox.assistant.device.TelegramCaller
@@ -230,7 +232,15 @@ class DefaultAssistRuntimeHost(
                     BuiltinTools.CREATE_NOTE,
                     """{"title":"${title.orEmpty()}","body":"$body"}""",
                 )
-                val result = NotesCreator.create(appContext, title, body)
+                val notesDefault = app.defaultAppsStore
+                    .get(DefaultAppCategory.NOTES)
+                    ?.packageName
+                val result = NotesCreator.create(
+                    appContext,
+                    title,
+                    body,
+                    preferredPackageName = notesDefault,
+                )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             listPlanTasks = {
@@ -266,6 +276,10 @@ class DefaultAssistRuntimeHost(
             llm = llm,
             registry = registry,
             memoryFactsProvider = { memory.memoryFactsForPrompt() },
+            defaultAppsProvider = {
+                val installed = InstalledAppsCatalog.fromContext(app).installedPackageNames()
+                app.defaultAppsStore.promptEntries(installed)
+            },
         )
     }
 
