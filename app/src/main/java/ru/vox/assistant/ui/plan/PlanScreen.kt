@@ -2,21 +2,16 @@ package ru.vox.assistant.ui.plan
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -37,9 +33,16 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.components.CompactNavLinkRow
+import ru.vox.assistant.ui.components.VoxAbovePillFab
+import ru.vox.assistant.ui.components.VoxCompactListStyle
 
 @Composable
-fun PlanScreen() {
+fun PlanScreen(
+    onOpenTask: (taskId: String) -> Unit,
+    onOpenCompleted: () -> Unit,
+    onCreateTask: () -> Unit,
+) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val plan = remember { app.planRepository }
@@ -47,377 +50,142 @@ fun PlanScreen() {
     val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
     val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
 
-    var showEditor by remember { mutableStateOf<EditorMode?>(null) }
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
 
-    val active = tasks.filter {
-        it.status == PlanTaskStatus.PAUSED || it.status == PlanTaskStatus.IN_PROGRESS
-    }.sortedByDescending { it.updatedAt }
-    val future = tasks.filter { it.status == PlanTaskStatus.PLANNED }
-        .sortedByDescending { it.updatedAt }
-    val done = tasks.filter { it.status == PlanTaskStatus.COMPLETED }
-        .sortedByDescending { it.updatedAt }
-        .take(10)
+    val open = remember(tasks) { PlanListFormatting.openTasks(tasks) }
+    val doneCount = remember(tasks) { PlanListFormatting.completedTasks(tasks).size }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .background(MaterialTheme.colorScheme.background),
     ) {
-        Text(
-            text = stringResource(R.string.plan_title),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading() },
-        )
-
-        Button(
-            onClick = { showEditor = EditorMode.Add },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .semantics { contentDescription = "Добавить задачу в план" },
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
+                end = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
+                top = VoxCompactListStyle.SCREEN_TOP_DP.dp,
+                bottom = VoxCompactListStyle.LIST_FAB_CLEARANCE_DP.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
         ) {
-            Text(stringResource(R.string.plan_add))
-        }
-
-        if (tasks.isEmpty()) {
-            Text(
-                text = stringResource(R.string.plan_empty),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics {
-                    contentDescription = "План пуст"
-                },
-            )
-        }
-
-        if (active.isNotEmpty()) {
-            SectionTitle(stringResource(R.string.plan_section_active))
-            active.forEach { task ->
-                PlanTaskCard(
-                    task = task,
-                    onResume = {
-                        val resume = transparency.prepareUiResume(task)
-                        agentSession.submit(resume.agentText, planTaskId = resume.planTaskId)
-                    },
-                    onStop = if (task.status == PlanTaskStatus.IN_PROGRESS) {
-                        {
-                            transparency.pauseCurrentTask(cancel = true)
-                        }
-                    } else {
-                        null
-                    },
-                    onEdit = { showEditor = EditorMode.Edit(task) },
-                    onDelete = { pendingDelete = task },
+            item {
+                Text(
+                    text = stringResource(R.string.plan_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .semantics { heading() },
                 )
+            }
+
+            if (open.isEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.plan_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics {
+                            contentDescription = "План пуст"
+                        },
+                    )
+                }
+            } else {
+                items(open, key = { it.id }) { task ->
+                    val canResume = task.status == PlanTaskStatus.PAUSED ||
+                        task.status == PlanTaskStatus.PLANNED
+                    val canStop = task.status == PlanTaskStatus.IN_PROGRESS
+                    PlanTaskRow(
+                        task = task,
+                        onOpen = { onOpenTask(task.id) },
+                        onDelete = { pendingDelete = task },
+                        onResume = if (canResume) {
+                            {
+                                val resume = transparency.prepareUiResume(task)
+                                agentSession.submit(
+                                    resume.agentText,
+                                    planTaskId = resume.planTaskId,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onStop = if (canStop) {
+                            { transparency.pauseCurrentTask(cancel = true) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+
+            if (doneCount > 0) {
+                item {
+                    CompactNavLinkRow(
+                        title = stringResource(R.string.plan_section_done),
+                        count = doneCount,
+                        onClick = onOpenCompleted,
+                        contentDescription = stringResource(
+                            R.string.plan_completed_link_a11y,
+                            doneCount,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                    )
+                }
             }
         }
 
-        if (future.isNotEmpty()) {
-            SectionTitle(stringResource(R.string.plan_section_future))
-            future.forEach { task ->
-                PlanTaskCard(
-                    task = task,
-                    onResume = {
-                        val resume = transparency.prepareUiResume(task)
-                        agentSession.submit(resume.agentText, planTaskId = resume.planTaskId)
-                    },
-                    onStop = null,
-                    onEdit = { showEditor = EditorMode.Edit(task) },
-                    onDelete = { pendingDelete = task },
-                )
-            }
-        }
-
-        if (done.isNotEmpty()) {
-            SectionTitle(stringResource(R.string.plan_section_done))
-            done.forEach { task ->
-                PlanTaskCard(
-                    task = task,
-                    onResume = null,
-                    onStop = null,
-                    onEdit = { showEditor = EditorMode.Edit(task) },
-                    onDelete = { pendingDelete = task },
-                )
-            }
-        }
-    }
-
-    when (val mode = showEditor) {
-        is EditorMode.Add -> TaskEditorDialog(
-            title = stringResource(R.string.plan_dialog_add_title),
-            initialTitle = "",
-            initialDetails = "",
-            initialNote = "",
-            onDismiss = { showEditor = null },
-            onSave = { title, details, note ->
-                plan.add(title = title, details = details, scheduledNote = note)
-                showEditor = null
-            },
+        VoxAbovePillFab(
+            onClick = onCreateTask,
+            contentDescription = stringResource(R.string.plan_add_fab_a11y),
+            modifier = Modifier.align(Alignment.BottomEnd),
         )
-        is EditorMode.Edit -> TaskEditorDialog(
-            title = stringResource(R.string.plan_dialog_edit_title),
-            initialTitle = mode.task.title,
-            initialDetails = mode.task.details,
-            initialNote = mode.task.scheduledNote.orEmpty(),
-            onDismiss = { showEditor = null },
-            onSave = { title, details, note ->
-                plan.edit(
-                    idOrTitle = mode.task.id,
-                    title = title,
-                    details = details,
-                    scheduledNote = note,
-                )
-                showEditor = null
-            },
-        )
-        null -> Unit
     }
 
     pendingDelete?.let { task ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(stringResource(R.string.plan_delete_confirm_title)) },
-            text = {
-                Text(stringResource(R.string.plan_delete_confirm_body, task.title))
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        transparency.deletePlanTaskFromUi(task.id)
-                        pendingDelete = null
-                    },
-                    modifier = Modifier.semantics {
-                        contentDescription = "Подтвердить удаление задачи ${task.title}"
-                    },
-                ) {
-                    Text(stringResource(R.string.plan_delete_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingDelete = null },
-                    modifier = Modifier.semantics {
-                        contentDescription = "Отменить удаление"
-                    },
-                ) {
-                    Text(stringResource(R.string.plan_cancel))
-                }
+        PlanDeleteConfirmDialog(
+            task = task,
+            onDismiss = { pendingDelete = null },
+            onConfirm = {
+                transparency.deletePlanTaskFromUi(task.id)
+                pendingDelete = null
             },
         )
     }
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onBackground,
-        modifier = Modifier.semantics { heading() },
-    )
-}
-
-@Composable
-private fun PlanTaskCard(
+internal fun PlanDeleteConfirmDialog(
     task: PlanTask,
-    onResume: (() -> Unit)?,
-    onStop: (() -> Unit)?,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val statusLabel = when (task.status) {
-        PlanTaskStatus.PAUSED -> stringResource(R.string.plan_status_paused)
-        PlanTaskStatus.IN_PROGRESS -> stringResource(R.string.plan_status_in_progress)
-        PlanTaskStatus.PLANNED -> stringResource(R.string.plan_status_planned)
-        PlanTaskStatus.COMPLETED -> stringResource(R.string.plan_status_completed)
-    }
-    val cardDesc = buildString {
-        append(task.title)
-        append(". ")
-        append(statusLabel)
-        append(". ")
-        append(task.details)
-        task.lastCompletedStep?.let {
-            append(". Последний шаг: ")
-            append(it)
-        }
-    }
-    val showResume = onResume != null &&
-        (task.status == PlanTaskStatus.PAUSED || task.status == PlanTaskStatus.PLANNED)
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { contentDescription = cardDesc },
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = task.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = task.details,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            task.lastCompletedStep?.let { step ->
-                Text(
-                    text = stringResource(R.string.plan_last_step, step),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            task.scheduledNote?.takeIf { it.isNotBlank() }?.let { note ->
-                Text(
-                    text = note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // Primary action on its own row so Edit/Delete never compress to a sliver.
-            if (showResume) {
-                Button(
-                    onClick = onResume!!,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            contentDescription = "Продолжить задачу ${task.title}"
-                        },
-                ) {
-                    Text(stringResource(R.string.plan_resume))
-                }
-            } else if (onStop != null) {
-                Button(
-                    onClick = onStop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            contentDescription = "Остановить задачу ${task.title}"
-                        },
-                ) {
-                    Text(stringResource(R.string.plan_pause))
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onEdit,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            contentDescription = "Редактировать задачу ${task.title}"
-                        },
-                ) {
-                    Text(stringResource(R.string.plan_edit))
-                }
-                OutlinedButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            contentDescription = "Удалить задачу ${task.title}"
-                        },
-                ) {
-                    Text(stringResource(R.string.plan_delete))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TaskEditorDialog(
-    title: String,
-    initialTitle: String,
-    initialDetails: String,
-    initialNote: String,
     onDismiss: () -> Unit,
-    onSave: (title: String, details: String, note: String?) -> Unit,
+    onConfirm: () -> Unit,
 ) {
-    var fieldTitle by remember { mutableStateOf(initialTitle) }
-    var fieldDetails by remember { mutableStateOf(initialDetails) }
-    var fieldNote by remember { mutableStateOf(initialNote) }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(stringResource(R.string.plan_delete_confirm_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = fieldTitle,
-                    onValueChange = { fieldTitle = it },
-                    label = { Text(stringResource(R.string.plan_field_title)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Название задачи" },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = fieldDetails,
-                    onValueChange = { fieldDetails = it },
-                    label = { Text(stringResource(R.string.plan_field_details)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Описание или инструкция задачи" },
-                    minLines = 3,
-                )
-                OutlinedTextField(
-                    value = fieldNote,
-                    onValueChange = { fieldNote = it },
-                    label = { Text(stringResource(R.string.plan_field_note)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Пометка времени задачи" },
-                    singleLine = true,
-                )
-            }
+            Text(stringResource(R.string.plan_delete_confirm_body, task.title))
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    if (fieldTitle.isBlank() && fieldDetails.isBlank()) return@TextButton
-                    onSave(
-                        fieldTitle.ifBlank { fieldDetails.take(48) },
-                        fieldDetails.ifBlank { fieldTitle },
-                        fieldNote.trim().ifBlank { null },
-                    )
+                onClick = onConfirm,
+                modifier = Modifier.semantics {
+                    contentDescription = "Подтвердить удаление задачи ${task.title}"
                 },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Сохранить задачу" },
             ) {
-                Text(stringResource(R.string.plan_save))
+                Text(stringResource(R.string.plan_delete_confirm))
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Отменить редактирование задачи" },
+                modifier = Modifier.semantics {
+                    contentDescription = "Отменить удаление"
+                },
             ) {
                 Text(stringResource(R.string.plan_cancel))
             }
@@ -425,7 +193,3 @@ private fun TaskEditorDialog(
     )
 }
 
-private sealed class EditorMode {
-    data object Add : EditorMode()
-    data class Edit(val task: PlanTask) : EditorMode()
-}

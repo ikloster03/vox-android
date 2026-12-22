@@ -138,6 +138,19 @@ class ChatMemoryStoreTest {
     }
 
     @Test
+    fun memoryEditFact_updatesSameId() {
+        val s = store()
+        val fact = s.addFact("старый факт")
+        val updated = s.editFact(fact.id, "новый факт")
+        assertEquals(fact.id, updated!!.id)
+        assertEquals("новый факт", updated.text)
+        assertEquals(1, s.facts.value.size)
+        assertEquals("новый факт", s.facts.value.single().text)
+        assertEquals(null, s.editFact("missing", "x"))
+        assertEquals(null, s.editFact(fact.id, "   "))
+    }
+
+    @Test
     fun forgetByTextFragment() {
         val s = store()
         s.addFact("любимый цвет синий")

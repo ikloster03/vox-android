@@ -100,9 +100,32 @@ class VoxNavigationTest {
             VoxNavigation.MODELS,
             VoxNavigation.LLM,
             VoxNavigation.TEST,
+            VoxNavigation.PLAN_COMPLETED,
+            VoxNavigation.planTaskRoute("abc"),
+            VoxNavigation.memoryFactRoute("abc"),
         ).forEach { route ->
             assertTrue(VoxNavigation.titleResFor(route) != null)
         }
         assertEquals(null, VoxNavigation.titleResFor("missing"))
+    }
+
+    @Test
+    fun planMemoryNestedRoutes_hideBottomBar() {
+        assertTrue(VoxNavigation.isNestedPlanMemoryRoute(VoxNavigation.PLAN_COMPLETED))
+        assertTrue(VoxNavigation.isNestedPlanMemoryRoute(VoxNavigation.planTaskRoute("new")))
+        assertTrue(VoxNavigation.isNestedPlanMemoryRoute(VoxNavigation.memoryFactRoute("id1")))
+        assertFalse(VoxNavigation.isNestedPlanMemoryRoute(VoxNavigation.PLAN))
+        assertFalse(VoxNavigation.isNestedPlanMemoryRoute(VoxNavigation.MEMORY))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PLAN_COMPLETED))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.planTaskRoute("x")))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.memoryFactRoute("y")))
+    }
+
+    @Test
+    fun planTaskAndMemoryFactRoutes_useNewSentinel() {
+        assertEquals("plan_task/new", VoxNavigation.planTaskRoute())
+        assertEquals("memory_fact/new", VoxNavigation.memoryFactRoute())
+        assertEquals(VoxNavigation.NEW_ITEM_ID, "new")
+        assertEquals(3, VoxNavigation.planMemoryNestedDestinations.size)
     }
 }

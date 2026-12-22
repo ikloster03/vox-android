@@ -119,6 +119,20 @@ class ChatMemoryStore(
         }
     }
 
+    fun editFact(id: String, text: String): MemoryFact? {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return null
+        return lock.withLock {
+            val index = _facts.value.indexOfFirst { it.id == id }
+            if (index < 0) return@withLock null
+            val updated = _facts.value[index].copy(text = cleaned)
+            val next = _facts.value.toMutableList().also { it[index] = updated }
+            _facts.value = next
+            persistFacts(next)
+            updated
+        }
+    }
+
     /**
      * Last [limit] turns as LLM [ChatMessage]s (user/assistant only).
      * Does NOT inject `[tools_used:…]` / `[past_action_completed…]` into content —

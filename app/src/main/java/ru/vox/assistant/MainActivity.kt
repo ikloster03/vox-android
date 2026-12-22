@@ -30,11 +30,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import ru.vox.assistant.ui.chat.ChatScreen
+import ru.vox.assistant.ui.memory.MemoryFactEditorScreen
 import ru.vox.assistant.ui.memory.MemoryScreen
 import ru.vox.assistant.ui.models.ModelsScreen
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
@@ -42,7 +45,9 @@ import ru.vox.assistant.ui.navigation.TelegramBottomBar
 import ru.vox.assistant.ui.navigation.VoxBottomBarContentGap
 import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
 import ru.vox.assistant.ui.navigation.VoxNavigation
+import ru.vox.assistant.ui.plan.PlanCompletedScreen
 import ru.vox.assistant.ui.plan.PlanScreen
+import ru.vox.assistant.ui.plan.PlanTaskEditorScreen
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
 import ru.vox.assistant.ui.setup.SetupScreen
@@ -129,10 +134,65 @@ internal fun VoxRoot(startInTest: Boolean) {
                     ChatScreen()
                 }
                 composable(VoxNavigation.PLAN) {
-                    PlanScreen()
+                    PlanScreen(
+                        onOpenTask = { taskId ->
+                            navController.navigate(VoxNavigation.planTaskRoute(taskId))
+                        },
+                        onOpenCompleted = {
+                            navController.navigate(VoxNavigation.PLAN_COMPLETED)
+                        },
+                        onCreateTask = {
+                            navController.navigate(
+                                VoxNavigation.planTaskRoute(VoxNavigation.NEW_ITEM_ID),
+                            )
+                        },
+                    )
+                }
+                composable(VoxNavigation.PLAN_COMPLETED) {
+                    PlanCompletedScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenTask = { taskId ->
+                            navController.navigate(VoxNavigation.planTaskRoute(taskId))
+                        },
+                    )
+                }
+                composable(
+                    route = VoxNavigation.PLAN_TASK,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.TASK_ID_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    PlanTaskEditorScreen(
+                        taskId = entry.arguments?.getString(VoxNavigation.TASK_ID_ARG),
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(VoxNavigation.MEMORY) {
-                    MemoryScreen()
+                    MemoryScreen(
+                        onOpenFact = { factId ->
+                            navController.navigate(VoxNavigation.memoryFactRoute(factId))
+                        },
+                        onCreateFact = {
+                            navController.navigate(
+                                VoxNavigation.memoryFactRoute(VoxNavigation.NEW_ITEM_ID),
+                            )
+                        },
+                    )
+                }
+                composable(
+                    route = VoxNavigation.MEMORY_FACT,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.FACT_ID_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    MemoryFactEditorScreen(
+                        factId = entry.arguments?.getString(VoxNavigation.FACT_ID_ARG),
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(VoxNavigation.SETTINGS) {
                     SettingsHubScreen(onOpenDestination = ::navigateFromSettingsHub)
