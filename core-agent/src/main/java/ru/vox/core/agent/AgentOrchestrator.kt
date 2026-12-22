@@ -20,6 +20,7 @@ class AgentOrchestrator(
     private val systemPromptBase: String = DEFAULT_SYSTEM_PROMPT,
     private val memoryFactsProvider: () -> List<String> = { emptyList() },
     private val defaultAppsProvider: () -> List<DefaultAppPromptEntry> = { emptyList() },
+    private val accessibilityAvailableProvider: () -> Boolean = { false },
     private val clock: () -> ZonedDateTime = { CurrentTimeFormatter.now() },
     private val maxReactSteps: Int = DEFAULT_MAX_REACT_STEPS,
 ) {
@@ -95,6 +96,7 @@ class AgentOrchestrator(
         var steps = 0
         var actionHallucinationRetried = false
         var incompleteActionRetried = false
+        var screenAccessDenialRetried = false
 
         while (steps < maxReactSteps) {
             steps += 1
@@ -172,6 +174,29 @@ class AgentOrchestrator(
                                 history.add(ChatMessage(role = "system", content = reminder))
                                 continue
                             }
+                        }
+                        // False «нет доступа к экрану» while Accessibility is on — one nudge.
+                        if (
+                            !screenAccessDenialRetried &&
+                            allOutputs.isEmpty() &&
+                            toolsUsed.isEmpty() &&
+                            accessibilityAvailableProvider() &&
+                            text != null &&
+                            CallActionHeuristics.claimsMissingScreenAccess(text)
+                        ) {
+                            screenAccessDenialRetried = true
+                            VoxDebugLog.w(
+                                TAG,
+                                "false screen-access denial (tools=[]); retrying once",
+                            )
+                            history.removeAt(history.lastIndex)
+                            history.add(
+                                ChatMessage(
+                                    role = "system",
+                                    content = CallActionHeuristics.SCREEN_ACCESS_TOOL_REMINDER,
+                                ),
+                            )
+                            continue
                         }
                         if (
                             !incompleteActionRetried &&
@@ -441,6 +466,15 @@ class AgentOrchestrator(
                 "Будильник / таймер / секундомер / «открой часы»: если задан дефолт «время и часы» — " +
                 "open_app с его packageName (не спрашивай, какие часы открыть). " +
                 "Для вопросов «который час» по-прежнему get_current_time. " +
+                "ДОСТУП К ЭКРАНУ: при включённом Accessibility у тебя ЕСТЬ полный доступ к экрану и приложениям " +
+                "через open_app, read_screen и ui_action. " +
+                "Если пользователь просит проверить или узнать данные из приложения " +
+                "(сколько осталось до конца таймера, будильники, сообщения, почта, заметки, календарь, задачи и т.д.), " +
+                "а нужное приложение сейчас не видно на снимке экрана — ОБЯЗАТЕЛЬНО сначала открой его через open_app " +
+                "(ориентируйся на «Приложения по умолчанию», например Часы для таймера/будильника) " +
+                "и прочитай экран через read_screen. " +
+                "НИКОГДА не отвечай «нет доступа к экрану / к приложению» и не говори «не могу посмотреть», " +
+                "не попытавшись открыть приложение и прочитать экран. " +
                 "«Добавь в план…» / задачи внутри Vox — add_plan_task (это не внешний таск-менеджер). " +
                 "Звонки и контакты: обычный звонок — call_contact; если дефолт звонков задан и нужен open_app — используй его packageName. " +
                 "Подтверждение (через tool со встроенным confirm) ОБЯЗАТЕЛЬНО для destructive действий: " +

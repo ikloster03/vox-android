@@ -190,6 +190,23 @@ object CallActionHeuristics {
         "инструмента времени нет",
     )
 
+    private val missingScreenAccessMarkers = listOf(
+        "нет доступа к экрану",
+        "доступа к экрану",
+        "нет доступа к приложению",
+        "доступа к приложению у меня нет",
+        "не имею доступа к экрану",
+        "не имею доступа к приложению",
+        "не вижу экран",
+        "не вижу приложение",
+        "не могу посмотреть экран",
+        "не могу посмотреть оставшееся",
+        "экрана таймера у меня нет",
+        "доступа к экрану таймера",
+        "у меня нет доступа к экрану",
+        "у меня нет доступа к приложению",
+    )
+
     /** Ordinary phone call request (not via a messenger). */
     fun looksLikeDirectCallRequest(userText: String): Boolean {
         val lower = userText.lowercase().trim()
@@ -278,6 +295,27 @@ object CallActionHeuristics {
         val lower = assistantText.lowercase().trim()
         if (lower.isEmpty()) return false
         return missingTimeToolMarkers.any { lower.contains(it) }
+    }
+
+    /**
+     * Assistant falsely claims it cannot see the screen / app
+     * (Accessibility is actually available; tools were not tried).
+     */
+    fun claimsMissingScreenAccess(assistantText: String): Boolean {
+        val lower = assistantText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        if (missingScreenAccessMarkers.any { lower.contains(it) }) return true
+        val deniesAccess = lower.contains("нет доступа") ||
+            lower.contains("не имею доступа") ||
+            (lower.contains("доступа") && lower.contains("нет"))
+        val aboutScreenOrApp = lower.contains("экран") ||
+            lower.contains("приложен") ||
+            lower.contains("таймер") ||
+            lower.contains("будильник")
+        val cannotLook = lower.contains("не могу посмотреть") ||
+            lower.contains("не могу увидеть") ||
+            lower.contains("не вижу")
+        return (deniesAccess || cannotLook) && aboutScreenOrApp
     }
 
     /**
@@ -452,6 +490,12 @@ object CallActionHeuristics {
     const val TIME_TOOL_REMINDER =
         "Не бери время из истории чата — оно устарело. " +
             "Обязательно вызови get_current_time сейчас и ответь по результату инструмента."
+
+    const val SCREEN_ACCESS_TOOL_REMINDER =
+        "У тебя ЕСТЬ доступ к экрану и приложениям через open_app, read_screen и ui_action " +
+            "(Accessibility включён). Не говори, что доступа нет. " +
+            "Открой нужное приложение по умолчанию (например Часы для таймера/будильника) " +
+            "через open_app, затем read_screen, и ответь по факту с экрана."
 
     const val FAKE_TOOLS_USED_REMINDER =
         "ЗАПРЕЩЕНО писать [tools_used: …] или [past_action_completed …] в тексте ответа. " +
