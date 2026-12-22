@@ -6,6 +6,8 @@ package ru.vox.core.agent
  */
 object ActionStepSpeechFormatter {
 
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
     private val TECH_NOISE = Regex(
         """(?i)(pkg\s*=|id\s*=|nodes?\s*=|bounds?\s*=|recovery\s*=|""" +
             """left\s*=|top\s*=|right\s*=|bottom\s*=|""" +
@@ -48,7 +50,9 @@ object ActionStepSpeechFormatter {
 
     fun clickElement(label: String? = null): String {
         val name = label?.let { cleanLabel(it) }.orEmpty()
-        return if (name.isBlank()) "Нажимаю на элемент" else "Нажимаю $name"
+            .takeUnless { it.isBlank() || it.all { ch -> ch.isDigit() } }
+            .orEmpty()
+        return if (name.isBlank()) "Нажимаю кнопку" else "Нажимаю $name"
     }
 
     fun enterText(preview: String? = null): String {
@@ -76,16 +80,74 @@ object ActionStepSpeechFormatter {
     }
 
     fun fromTool(toolName: String, argsJson: String = "{}"): String {
-        val described = ToolCallFormatter.describeForUser(toolName, argsJson)
-        return forSpeech(described)
+        val args = parseArgs(argsJson)
+        return when (toolName) {
+            BuiltinTools.OPEN_APP -> {
+                val display = firstArg(args, "display", "label", "name", "app")
+                val pkg = firstArg(args, "package", "packageName")
+                val name = when {
+                    display.isNotBlank() && !looksLikePackageName(display) -> display
+                    pkg.isNotBlank() && !looksLikePackageName(pkg) -> pkg
+                    display.isNotBlank() -> humanizePackageFallback(display)
+                    pkg.isNotBlank() -> humanizePackageFallback(pkg)
+                    else -> "приложение"
+                }
+                openApp(name)
+            }
+            BuiltinTools.UI_ACTION -> {
+                val action = args["action"].orEmpty().lowercase()
+                val label = firstArg(args, "label", "desc", "description", "text")
+                when (action) {
+                    "click", "tap", "tap_node" -> clickElement(label.takeIf { it.isNotBlank() })
+                    "set_text", "input_text", "type" ->
+                        enterText(args["text"]?.takeIf { it.isNotBlank() })
+                    "scroll" -> scroll()
+                    "navigate_back", "back" -> goBack()
+                    else -> forSpeech(ToolCallFormatter.describeForUser(toolName, argsJson))
+                }
+            }
+            else -> forSpeech(ToolCallFormatter.describeForUser(toolName, argsJson))
+        }
+    }
+
+    private fun humanizePackageFallback(value: String): String {
+        val cleaned = cleanLabel(value)
+        return cleaned.ifBlank { "приложение" }
+    }
+
+    private fun looksLikePackageName(value: String): Boolean =
+        value.contains('.') && value.none { it.isWhitespace() } &&
+            value.split('.').size >= 2
+
+    private fun firstArg(args: Map<String, String>, vararg keys: String): String {
+        for (key in keys) {
+            val value = args[key]
+            if (!value.isNullOrBlank()) return value.trim()
+        }
+        return ""
+    }
+
+    private fun parseArgs(argsJson: String): Map<String, String> {
+        val element = runCatching {
+            json.parseToJsonElement(argsJson)
+        }.getOrNull() as? kotlinx.serialization.json.JsonObject ?: return emptyMap()
+        return element.entries.mapNotNull { (key, value) ->
+            val content = when (value) {
+                is kotlinx.serialization.json.JsonPrimitive -> value.content
+                else -> forSpeech(value.toString())
+            }.trim()
+            if (content.isEmpty()) null else key to content
+        }.toMap()
     }
 
     private fun cleanLabel(value: String): String =
         forSpeech(
             value
-                .substringAfterLast('.')
-                .replace('_', ' ')
                 .replace(Regex("""org\.telegram\.messenger(\.\w+)?"""), "Telegram")
+                .let { text ->
+                    if (looksLikePackageName(text)) text.substringAfterLast('.') else text
+                }
+                .replace('_', ' ')
                 .replace(Regex("""(?i)telegram"""), "Telegram"),
         )
 }

@@ -1,5 +1,6 @@
 package ru.vox.core.agent
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,5 +36,35 @@ class ActionStepSpeechFormatterTest {
         assertFalse(spoken.contains("{"))
         assertFalse(spoken.contains("package"))
         assertTrue(spoken.isNotBlank())
+    }
+
+    @Test
+    fun openAppPrefersDisplayNameOverPackage() {
+        val spoken = ActionStepSpeechFormatter.fromTool(
+            BuiltinTools.OPEN_APP,
+            """{"package":"com.android.deskclock","display":"Часы"}""",
+        )
+        assertTrue(spoken.contains("Открываю"))
+        assertTrue(spoken.contains("Часы"))
+        assertFalse(spoken.contains("com.android.deskclock"))
+        assertFalse(spoken.contains("deskclock"))
+    }
+
+    @Test
+    fun uiActionClickUsesLabelNotNumericNodeId() {
+        val withLabel = ActionStepSpeechFormatter.fromTool(
+            BuiltinTools.UI_ACTION,
+            """{"action":"click","node":36,"label":"Таймер"}""",
+        )
+        assertTrue(withLabel.contains("Таймер"))
+        assertFalse(withLabel.contains("36"))
+        assertFalse(withLabel.contains("элемент"))
+
+        val withoutLabel = ActionStepSpeechFormatter.fromTool(
+            BuiltinTools.UI_ACTION,
+            """{"action":"click","node":36}""",
+        )
+        assertEquals("Нажимаю кнопку", withoutLabel)
+        assertFalse(withoutLabel.contains("36"))
     }
 }

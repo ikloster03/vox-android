@@ -29,8 +29,13 @@ object ToolCallFormatter {
                 "Позвонить: $who"
             }
             BuiltinTools.OPEN_APP -> {
-                val app = firstArg(args, "package", "app", "name").ifBlank { "приложение" }
-                "Открыть приложение $app"
+                val app = firstArg(args, "display", "label", "app", "name", "package")
+                    .ifBlank { "приложение" }
+                if (looksLikePackageName(app)) {
+                    "Открыть приложение"
+                } else {
+                    "Открыть приложение $app"
+                }
             }
             BuiltinTools.UI_ACTION -> describeUiAction(args, argsJson)
             BuiltinTools.READ_SCREEN -> "Прочитать экран"
@@ -89,16 +94,29 @@ object ToolCallFormatter {
     private fun describeUiAction(args: Map<String, String>, raw: String): String {
         val action = args["action"].orEmpty().lowercase()
         val text = args["text"].orEmpty()
-        val node = args["node"].orEmpty()
+        val label = firstArg(args, "label", "desc", "description").ifBlank { text }
         return when (action) {
             "click", "tap", "tap_node" ->
-                if (node.isNotBlank()) "Нажать элемент $node" else "Нажать на экране"
+                if (label.isNotBlank() && !looksLikeNumericId(label)) {
+                    "Нажать $label"
+                } else {
+                    "Нажать кнопку"
+                }
             "set_text", "input_text", "type" ->
                 if (text.isNotBlank()) "Ввести текст: $text" else "Ввести текст на экране"
             "scroll" -> "Прокрутить экран"
+            "navigate_back", "back" -> "Назад"
             else -> sanitizeFallback("действие на экране", args, raw)
         }
     }
+
+    private fun looksLikePackageName(value: String): Boolean =
+        value.contains('.') && value.any { it.isLetter() } &&
+            value.split('.').size >= 2 &&
+            value.none { it.isWhitespace() }
+
+    private fun looksLikeNumericId(value: String): Boolean =
+        value.trim().all { it.isDigit() }
 
     private fun sanitizeFallback(
         toolName: String,

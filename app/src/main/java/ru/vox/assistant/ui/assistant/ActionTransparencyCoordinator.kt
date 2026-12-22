@@ -174,13 +174,18 @@ class ActionTransparencyCoordinator(
         )
     }
 
-    fun noteToolStep(toolName: String, argsJson: String) {
+    fun noteToolStep(
+        toolName: String,
+        argsJson: String,
+        spokenOverride: String? = null,
+    ) {
         if (!tracker.isRunning()) {
             VoxDebugLog.w("ActionStep", "noteToolStep skipped — tracker not RUNNING tool=$toolName")
             return
         }
         runCatching {
-            val phrase = ActionStepSpeechFormatter.fromTool(toolName, argsJson)
+            val phrase = spokenOverride?.trim()?.takeIf { it.isNotEmpty() }
+                ?: ActionStepSpeechFormatter.fromTool(toolName, argsJson)
             val step = tracker.beginStep(type = toolName, humanDescription = phrase)
             tracker.completeStep(step)
         }.onFailure {
