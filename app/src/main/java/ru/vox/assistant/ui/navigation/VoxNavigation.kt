@@ -13,6 +13,9 @@ object VoxNavigation {
     const val MODELS = "models"
     const val LLM = "llm"
     const val TEST = "test"
+    const val DEFAULT_APPS = "default_apps"
+    const val DEFAULT_APP_PICKER = "default_app_picker/{categoryId}"
+    const val CATEGORY_ID_ARG = "categoryId"
 
     const val PLAN_COMPLETED = "plan_completed"
     const val PLAN_TASK = "plan_task/{taskId}"
@@ -27,6 +30,7 @@ object VoxNavigation {
     /** Nested screens opened from the Settings hub. */
     val settingsHubDestinations: List<String> = listOf(
         PERMISSIONS,
+        DEFAULT_APPS,
         MODELS,
         LLM,
         TEST,
@@ -43,11 +47,17 @@ object VoxNavigation {
 
     fun memoryFactRoute(factId: String = NEW_ITEM_ID): String = "memory_fact/$factId"
 
+    fun defaultAppPickerRoute(categoryId: String): String = "default_app_picker/$categoryId"
+
     fun isRootTab(route: String?): Boolean =
         route != null && route in rootTabs
 
-    fun isNestedSettingsRoute(route: String?): Boolean =
-        route != null && route in settingsHubDestinations
+    fun isNestedSettingsRoute(route: String?): Boolean {
+        if (route == null) return false
+        if (route in settingsHubDestinations) return true
+        if (route.startsWith("default_app_picker/")) return true
+        return false
+    }
 
     fun isNestedPlanMemoryRoute(route: String?): Boolean {
         if (route == null) return false
@@ -66,12 +76,14 @@ object VoxNavigation {
         route == MEMORY -> ru.vox.assistant.R.string.nav_memory
         route == SETTINGS -> ru.vox.assistant.R.string.nav_settings
         route == PERMISSIONS -> ru.vox.assistant.R.string.settings_permissions
+        route == DEFAULT_APPS -> ru.vox.assistant.R.string.settings_default_apps
         route == MODELS -> ru.vox.assistant.R.string.nav_models
         route == LLM -> ru.vox.assistant.R.string.nav_llm
         route == TEST -> ru.vox.assistant.R.string.nav_test
         route == PLAN_COMPLETED -> ru.vox.assistant.R.string.plan_section_done
         route.startsWith("plan_task/") -> ru.vox.assistant.R.string.plan_dialog_edit_title
         route.startsWith("memory_fact/") -> ru.vox.assistant.R.string.memory_dialog_edit_title
+        route.startsWith("default_app_picker/") -> ru.vox.assistant.R.string.settings_default_apps_picker
         else -> null
     }
 }

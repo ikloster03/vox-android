@@ -1,0 +1,136 @@
+package ru.vox.assistant.device
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import java.util.Locale
+import ru.vox.assistant.data.defaultapps.DefaultAppCategory
+
+data class CatalogApp(
+    val label: String,
+    val packageName: String,
+)
+
+/**
+ * Discovers launchable installed apps and ranks category-suitable ones.
+ * Listing is injected for unit tests; production uses [PackageManager] via [fromContext].
+ */
+class InstalledAppsCatalog(
+    private val listLauncherApps: () -> List<CatalogApp>,
+    private val intentHandlerPackages: (DefaultAppCategory) -> Set<String> = { emptySet() },
+) {
+
+    fun allLaunchableSorted(): List<CatalogApp> =
+        listLauncherApps()
+            .distinctBy { it.packageName.lowercase(Locale.US) }
+            .sortedBy { it.label.lowercase(Locale.getDefault()) }
+
+    fun installedPackageNames(): Set<String> =
+        allLaunchableSorted().map { it.packageName.lowercase(Locale.US) }.toSet()
+
+    /**
+     * Recommended installed apps for [category]: known packages first (priority order),
+     * then any additional intent handlers not already listed.
+     */
+    fun recommendedFor(category: DefaultAppCategory): List<CatalogApp> {
+        val byPkg = allLaunchableSorted().associateBy { it.packageName.lowercase(Locale.US) }
+        val seen = linkedSetOf<String>()
+        val out = mutableListOf<CatalogApp>()
+
+        for (pkg in DefaultAppKnownPackages.recommended(category)) {
+            val key = pkg.lowercase(Locale.US)
+            val app = byPkg[key] ?: continue
+            if (seen.add(key)) out += app
+        }
+        for (pkg in intentHandlerPackages(category)) {
+            val key = pkg.lowercase(Locale.US)
+            val app = byPkg[key] ?: continue
+            if (seen.add(key)) out += app
+        }
+        return out
+    }
+
+    fun search(query: String, apps: List<CatalogApp> = allLaunchableSorted()): List<CatalogApp> {
+        val q = query.trim().lowercase(Locale.getDefault())
+        if (q.isEmpty()) return apps
+        return apps.filter {
+            it.label.lowercase(Locale.getDefault()).contains(q) ||
+                it.packageName.lowercase(Locale.US).contains(q)
+        }
+    }
+
+    companion object {
+        fun fromContext(context: Context): InstalledAppsCatalog {
+            val appContext = context.applicationContext
+            val pm = appContext.packageManager
+            return InstalledAppsCatalog(
+                listLauncherApps = {
+                    AppLauncher.listLauncherApps(pm).map {
+                        CatalogApp(label = it.label, packageName = it.packageName)
+                    }
+                },
+                intentHandlerPackages = { category ->
+                    queryIntentPackages(pm, category)
+                },
+            )
+        }
+
+        private fun queryIntentPackages(
+            pm: PackageManager,
+            category: DefaultAppCategory,
+        ): Set<String> {
+            val intents = when (category) {
+                DefaultAppCategory.MAIL -> listOf(
+                    Intent(Intent.ACTION_SENDTO).apply { data = Uri.parse("mailto:") },
+                    Intent(Intent.ACTION_SEND).apply { type = "message/rfc822" },
+                )
+                DefaultAppCategory.CALLS_CONTACTS -> listOf(
+                    Intent(Intent.ACTION_DIAL).apply { data = Uri.parse("tel:") },
+                    Intent(Intent.ACTION_CALL).apply { data = Uri.parse("tel:") },
+                )
+                DefaultAppCategory.MESSENGER -> listOf(
+                    Intent(Intent.ACTION_SENDTO).apply { data = Uri.parse("smsto:") },
+                    Intent(Intent.ACTION_SEND).apply { type = "text/plain" },
+                )
+                DefaultAppCategory.CALENDAR -> listOf(
+                    Intent(Intent.ACTION_INSERT).apply { data = CalendarContract.Events.CONTENT_URI },
+                    Intent(Intent.ACTION_VIEW).apply { data = CalendarContract.CONTENT_URI },
+                )
+                DefaultAppCategory.NOTES -> listOf(
+                    Intent(Intent.ACTION_SEND).apply { type = "text/plain" },
+                )
+                DefaultAppCategory.MAPS -> listOf(
+                    Intent(Intent.ACTION_VIEW).apply { data = Uri.parse("geo:0,0?q=test") },
+                    Intent(Intent.ACTION_VIEW).apply {
+                        data = Uri.parse("google.navigation:q=test")
+                    },
+                )
+                DefaultAppCategory.CLOCKS -> listOf(
+                    Intent(AlarmClock.ACTION_SET_ALARM),
+                    Intent(AlarmClock.ACTION_SET_TIMER),
+                    Intent(AlarmClock.ACTION_SHOW_ALARMS),
+                )
+                DefaultAppCategory.TASKS -> emptyList()
+            }
+            val out = linkedSetOf<String>()
+            for (intent in intents) {
+                out += resolvePackages(pm, intent)
+            }
+            return out
+        }
+
+        private fun resolvePackages(pm: PackageManager, intent: Intent): Set<String> {
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+            return resolved.mapNotNull { it.activityInfo?.packageName }.toSet()
+        }
+    }
+}

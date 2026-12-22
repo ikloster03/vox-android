@@ -640,6 +640,7 @@ class ReleaseE2eSmokeTest {
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
+                VoxNavigation.DEFAULT_APPS,
                 VoxNavigation.MODELS,
                 VoxNavigation.LLM,
                 VoxNavigation.TEST,

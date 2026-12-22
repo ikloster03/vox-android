@@ -1,0 +1,105 @@
+package ru.vox.assistant.data.defaultapps
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DefaultAppsStoreTest {
+
+    @Test
+    fun set_and_get_persistsSelection() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        store.set(
+            DefaultAppCategory.MESSENGER,
+            DefaultAppSelection("org.telegram.messenger", "Telegram"),
+        )
+        assertEquals(
+            DefaultAppSelection("org.telegram.messenger", "Telegram"),
+            store.get(DefaultAppCategory.MESSENGER),
+        )
+        assertEquals(1, store.selections.value.size)
+    }
+
+    @Test
+    fun clear_removesSelection() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        store.set(
+            DefaultAppCategory.NOTES,
+            DefaultAppSelection("com.evernote", "Evernote"),
+        )
+        store.clear(DefaultAppCategory.NOTES)
+        assertNull(store.get(DefaultAppCategory.NOTES))
+        assertTrue(store.selections.value.isEmpty())
+    }
+
+    @Test
+    fun resolve_returnsNullWhenPackageUninstalled() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        store.set(
+            DefaultAppCategory.CLOCKS,
+            DefaultAppSelection("com.google.android.deskclock", "Clock"),
+        )
+        assertNull(
+            store.resolve(
+                DefaultAppCategory.CLOCKS,
+                installedPackages = setOf("com.android.chrome"),
+            ),
+        )
+        assertEquals(
+            DefaultAppSelection("com.google.android.deskclock", "Clock"),
+            store.resolve(
+                DefaultAppCategory.CLOCKS,
+                installedPackages = setOf("com.google.android.deskclock"),
+            ),
+        )
+    }
+
+    @Test
+    fun resolve_clearStale_removesMissingPackage() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        store.set(
+            DefaultAppCategory.MAIL,
+            DefaultAppSelection("com.google.android.gm", "Gmail"),
+        )
+        assertNull(
+            store.resolve(
+                DefaultAppCategory.MAIL,
+                installedPackages = emptySet(),
+                clearStale = true,
+            ),
+        )
+        assertNull(store.get(DefaultAppCategory.MAIL))
+    }
+
+    @Test
+    fun promptEntries_includesClocksAndSkipsUninstalled() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        store.set(
+            DefaultAppCategory.MESSENGER,
+            DefaultAppSelection("org.telegram.messenger", "Telegram"),
+        )
+        store.set(
+            DefaultAppCategory.CLOCKS,
+            DefaultAppSelection("com.android.deskclock", "Часы"),
+        )
+        store.set(
+            DefaultAppCategory.MAPS,
+            DefaultAppSelection("com.missing.maps", "Gone"),
+        )
+        val entries = store.promptEntries(
+            setOf("org.telegram.messenger", "com.android.deskclock"),
+        )
+        assertEquals(2, entries.size)
+        assertEquals("messenger", entries[0].categoryId)
+        assertEquals("clocks", entries[1].categoryId)
+        assertEquals("Часы", entries[1].appLabel)
+    }
+
+    @Test
+    fun allCategories_areDefinedIncludingClocks() {
+        assertTrue(DefaultAppCategory.entries.any { it == DefaultAppCategory.CLOCKS })
+        assertEquals("Время и часы", DefaultAppCategory.CLOCKS.labelRu)
+        assertEquals(DefaultAppCategory.CLOCKS, DefaultAppCategory.fromId("clocks"))
+    }
+}
