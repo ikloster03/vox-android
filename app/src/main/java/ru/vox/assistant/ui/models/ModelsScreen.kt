@@ -53,6 +53,8 @@ import ru.vox.assistant.data.models.ModelGroup
 import ru.vox.assistant.data.models.ModelSizeFormatter
 import ru.vox.assistant.data.models.ModelSource
 import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.assistant.ui.settings.SettingsChrome
+import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.RecognitionServiceSelector
 
@@ -112,8 +114,8 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(SettingsChrome.ScreenContentPadding),
+        verticalArrangement = Arrangement.spacedBy(SettingsChrome.GROUP_SPACING_DP.dp),
     ) {
         val modelsNote = stringResource(R.string.models_note)
         Text(
@@ -125,10 +127,7 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
             },
         )
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        SettingsGroupCard {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -191,10 +190,7 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
             )
         }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        SettingsGroupCard {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -438,7 +434,11 @@ private fun ModelCard(
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = SettingsChrome.CardShape,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = Modifier
             .fillMaxWidth()
             .semantics {

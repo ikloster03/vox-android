@@ -29,7 +29,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +40,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
+import ru.vox.assistant.ui.settings.SettingsChrome
+import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.feature.a11y.VoxAccessibilityService
 
 @Composable
@@ -82,109 +83,142 @@ fun SetupScreen(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(SettingsChrome.ScreenContentPadding),
+        verticalArrangement = Arrangement.spacedBy(SettingsChrome.GROUP_SPACING_DP.dp),
     ) {
-        Text(
-            text = stringResource(R.string.setup_title),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading() },
-        )
         Text(
             text = stringResource(R.string.setup_hint_talkback),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        StatusRow(
-            title = stringResource(R.string.setup_assistant),
-            ok = assistantHint.contains("vox", ignoreCase = true),
-            detail = assistantHint.ifBlank { "не задан" },
-            actionLabel = stringResource(R.string.setup_open_settings),
-            onAction = { openVoiceInputSettings(context) },
-        )
-        StatusRow(
-            title = stringResource(R.string.setup_a11y),
-            ok = a11yEnabled,
-            detail = if (a11yEnabled) stringResource(R.string.status_ok) else stringResource(R.string.status_missing),
-            actionLabel = stringResource(R.string.setup_open_settings),
-            onAction = {
-                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            },
-        )
-        Text(
-            text = stringResource(R.string.setup_a11y_restricted_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.semantics {
-                contentDescription = "Подсказка про ограниченные настройки спецвозможностей на Android 13 и HyperOS"
-            },
-        )
-        TextButton(
-            onClick = { openAppDetails(context) },
-            modifier = Modifier.semantics {
-                contentDescription = "Открыть экран «О приложении» для разрешения настроек с ограниченным доступом"
-            },
-        ) {
-            Text(stringResource(R.string.setup_open_app_details))
+        SettingsGroupCard {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                StatusRow(
+                    title = stringResource(R.string.setup_assistant),
+                    ok = assistantHint.contains("vox", ignoreCase = true),
+                    detail = assistantHint.ifBlank { "не задан" },
+                    actionLabel = stringResource(R.string.setup_open_settings),
+                    onAction = { openVoiceInputSettings(context) },
+                )
+                StatusRow(
+                    title = stringResource(R.string.setup_a11y),
+                    ok = a11yEnabled,
+                    detail = if (a11yEnabled) {
+                        stringResource(R.string.status_ok)
+                    } else {
+                        stringResource(R.string.status_missing)
+                    },
+                    actionLabel = stringResource(R.string.setup_open_settings),
+                    onAction = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    },
+                )
+                Text(
+                    text = stringResource(R.string.setup_a11y_restricted_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics {
+                        contentDescription =
+                            "Подсказка про ограниченные настройки спецвозможностей на Android 13 и HyperOS"
+                    },
+                )
+                TextButton(
+                    onClick = { openAppDetails(context) },
+                    modifier = Modifier.semantics {
+                        contentDescription =
+                            "Открыть экран «О приложении» для разрешения настроек с ограниченным доступом"
+                    },
+                ) {
+                    Text(stringResource(R.string.setup_open_app_details))
+                }
+            }
         }
-        StatusRow(
-            title = stringResource(R.string.setup_mic),
-            ok = micGranted,
-            detail = if (micGranted) stringResource(R.string.status_ok) else stringResource(R.string.status_missing),
-            actionLabel = if (micGranted) stringResource(R.string.setup_open_settings) else "Запросить",
-            onAction = {
-                if (micGranted) {
-                    openAppDetails(context)
-                } else {
-                    micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            },
-        )
-        StatusRow(
-            title = stringResource(R.string.setup_contacts),
-            ok = contactsGranted,
-            detail = if (contactsGranted) {
-                stringResource(R.string.status_ok)
-            } else {
-                stringResource(R.string.status_missing)
-            },
-            actionLabel = if (contactsGranted) stringResource(R.string.setup_open_settings) else "Запросить",
-            onAction = {
-                if (contactsGranted) {
-                    openAppDetails(context)
-                } else {
-                    contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
-                }
-            },
-        )
-        StatusRow(
-            title = stringResource(R.string.setup_phone),
-            ok = phoneGranted,
-            detail = if (phoneGranted) {
-                stringResource(R.string.status_ok)
-            } else {
-                stringResource(R.string.status_missing)
-            },
-            actionLabel = if (phoneGranted) stringResource(R.string.setup_open_settings) else "Запросить",
-            onAction = {
-                if (phoneGranted) {
-                    openAppDetails(context)
-                } else {
-                    phoneLauncher.launch(Manifest.permission.CALL_PHONE)
-                }
-            },
-        )
-        StatusRow(
-            title = stringResource(R.string.setup_hyperos),
-            ok = false,
-            detail = "Разрешите автозапуск и отключите ограничение батареи для Vox",
-            actionLabel = stringResource(R.string.setup_open_settings),
-            onAction = { openHyperOsHints(context) },
-        )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        SettingsGroupCard {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                StatusRow(
+                    title = stringResource(R.string.setup_mic),
+                    ok = micGranted,
+                    detail = if (micGranted) {
+                        stringResource(R.string.status_ok)
+                    } else {
+                        stringResource(R.string.status_missing)
+                    },
+                    actionLabel = if (micGranted) {
+                        stringResource(R.string.setup_open_settings)
+                    } else {
+                        "Запросить"
+                    },
+                    onAction = {
+                        if (micGranted) {
+                            openAppDetails(context)
+                        } else {
+                            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                )
+                StatusRow(
+                    title = stringResource(R.string.setup_contacts),
+                    ok = contactsGranted,
+                    detail = if (contactsGranted) {
+                        stringResource(R.string.status_ok)
+                    } else {
+                        stringResource(R.string.status_missing)
+                    },
+                    actionLabel = if (contactsGranted) {
+                        stringResource(R.string.setup_open_settings)
+                    } else {
+                        "Запросить"
+                    },
+                    onAction = {
+                        if (contactsGranted) {
+                            openAppDetails(context)
+                        } else {
+                            contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    },
+                )
+                StatusRow(
+                    title = stringResource(R.string.setup_phone),
+                    ok = phoneGranted,
+                    detail = if (phoneGranted) {
+                        stringResource(R.string.status_ok)
+                    } else {
+                        stringResource(R.string.status_missing)
+                    },
+                    actionLabel = if (phoneGranted) {
+                        stringResource(R.string.setup_open_settings)
+                    } else {
+                        "Запросить"
+                    },
+                    onAction = {
+                        if (phoneGranted) {
+                            openAppDetails(context)
+                        } else {
+                            phoneLauncher.launch(Manifest.permission.CALL_PHONE)
+                        }
+                    },
+                )
+                StatusRow(
+                    title = stringResource(R.string.setup_hyperos),
+                    ok = false,
+                    detail = "Разрешите автозапуск и отключите ограничение батареи для Vox",
+                    actionLabel = stringResource(R.string.setup_open_settings),
+                    onAction = { openHyperOsHints(context) },
+                )
+            }
+        }
+
         Text(
             text = "Vox v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             style = MaterialTheme.typography.bodySmall,
@@ -213,7 +247,7 @@ private fun StatusRow(
                 contentDescription = "$title. Статус: $statusText. $detail"
             },
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
+        Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(4.dp))
         Text(
             text = "$statusText — $detail",

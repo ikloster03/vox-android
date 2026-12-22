@@ -80,35 +80,108 @@ fun LlmSettingsScreen(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(SettingsChrome.ScreenContentPadding),
+        verticalArrangement = Arrangement.spacedBy(SettingsChrome.GROUP_SPACING_DP.dp),
     ) {
         val providerLabel = kindLabel(kind)
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = it },
-        ) {
-            OutlinedTextField(
-                value = providerLabel,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text(stringResource(R.string.llm_provider)) },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-                modifier = Modifier
-                    .menuAnchor()
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Активный провайдер: $providerLabel" },
-            )
-            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                LlmProviderKind.entries.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(kindLabel(option)) },
-                        onClick = {
-                            kind = option
-                            expanded = false
-                            if (option == LlmProviderKind.DEEPSEEK) {
-                                baseUrl = LlmConfig.DEFAULT_DEEPSEEK_BASE_URL
-                                model = LlmConfig.DEFAULT_DEEPSEEK_MODEL
+        SettingsGroupCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ExposedDropdownMenuBox(
+                    expanded = expanded,
+                    onExpandedChange = { expanded = it },
+                ) {
+                    OutlinedTextField(
+                        value = providerLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(R.string.llm_provider)) },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                        modifier = Modifier
+                            .menuAnchor()
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Активный провайдер: $providerLabel" },
+                    )
+                    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        LlmProviderKind.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(kindLabel(option)) },
+                                onClick = {
+                                    kind = option
+                                    expanded = false
+                                    if (option == LlmProviderKind.DEEPSEEK) {
+                                        baseUrl = LlmConfig.DEFAULT_DEEPSEEK_BASE_URL
+                                        model = LlmConfig.DEFAULT_DEEPSEEK_MODEL
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text(stringResource(R.string.llm_base_url)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Base URL LLM" },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text(stringResource(R.string.llm_model)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Имя модели" },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text(stringResource(R.string.llm_api_key)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = "API-ключ, хранится в EncryptedSharedPreferences"
+                        },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                OutlinedTextField(
+                    value = headersText,
+                    onValueChange = { headersText = it },
+                    label = { Text(stringResource(R.string.llm_extra_headers)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Дополнительные HTTP-заголовки" },
+                    minLines = 3,
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.llm_offline_fallback),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { contentDescription = "Офлайн fallback на локальную модель" },
+                    )
+                    Switch(
+                        checked = offlineFallback,
+                        onCheckedChange = { offlineFallback = it },
+                        modifier = Modifier.semantics {
+                            contentDescription = if (offlineFallback) {
+                                "Офлайн fallback включён"
+                            } else {
+                                "Офлайн fallback выключен"
                             }
                         },
                     )
@@ -116,160 +189,104 @@ fun LlmSettingsScreen(modifier: Modifier = Modifier) {
             }
         }
 
-        OutlinedTextField(
-            value = baseUrl,
-            onValueChange = { baseUrl = it },
-            label = { Text(stringResource(R.string.llm_base_url)) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Base URL LLM" },
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = model,
-            onValueChange = { model = it },
-            label = { Text(stringResource(R.string.llm_model)) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Имя модели" },
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it },
-            label = { Text(stringResource(R.string.llm_api_key)) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "API-ключ, хранится в EncryptedSharedPreferences" },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-        )
-        OutlinedTextField(
-            value = headersText,
-            onValueChange = { headersText = it },
-            label = { Text(stringResource(R.string.llm_extra_headers)) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Дополнительные HTTP-заголовки" },
-            minLines = 3,
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = stringResource(R.string.llm_offline_fallback),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = "Офлайн fallback на локальную модель" },
-            )
-            Switch(
-                checked = offlineFallback,
-                onCheckedChange = { offlineFallback = it },
-                modifier = Modifier.semantics {
-                    contentDescription = if (offlineFallback) {
-                        "Офлайн fallback включён"
-                    } else {
-                        "Офлайн fallback выключен"
-                    }
-                },
-            )
-        }
-
-        Button(
-            onClick = {
-                store.saveConfig(currentConfig())
-                savedMessage = context.getString(R.string.llm_saved)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Сохранить настройки LLM" },
-        ) {
-            Text(stringResource(R.string.llm_save))
-        }
-
-        savedMessage?.let {
-            Text(it, color = MaterialTheme.colorScheme.primary)
-        }
-
-        OutlinedButton(
-            onClick = {
-                if (checking) return@OutlinedButton
-                checking = true
-                checkStatus = null
-                checkOk = null
-                val configSnapshot = currentConfig()
-                scope.launch {
-                    val result = OpenAiCompatibleProvider(config = configSnapshot).testConnection()
-                    checking = false
-                    when (result) {
-                        is LlmConnectionCheckResult.Success -> {
-                            checkOk = true
-                            checkStatus = context.getString(
-                                R.string.llm_check_success,
-                                result.latencyMs,
-                            )
-                        }
-                        is LlmConnectionCheckResult.Failure -> {
-                            checkOk = false
-                            checkStatus = context.getString(
-                                R.string.llm_check_failure,
-                                result.message,
-                            )
-                        }
-                    }
-                }
-            },
-            enabled = !checking,
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Проверить соединение с LLM" },
-        ) {
-            if (checking) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Text(stringResource(R.string.llm_check_in_progress))
-                }
-            } else {
-                Text(stringResource(R.string.llm_check_connection))
-            }
-        }
-
-        checkStatus?.let { status ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics {
-                        contentDescription = "Результат проверки соединения: $status"
-                    },
-                colors = CardDefaults.cardColors(
-                    containerColor = if (checkOk == true) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.errorContainer
-                    },
-                ),
+        SettingsGroupCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = status,
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (checkOk == true) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onErrorContainer
+                Button(
+                    onClick = {
+                        store.saveConfig(currentConfig())
+                        savedMessage = context.getString(R.string.llm_saved)
                     },
-                )
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Сохранить настройки LLM" },
+                ) {
+                    Text(stringResource(R.string.llm_save))
+                }
+
+                savedMessage?.let {
+                    Text(it, color = MaterialTheme.colorScheme.primary)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (checking) return@OutlinedButton
+                        checking = true
+                        checkStatus = null
+                        checkOk = null
+                        val configSnapshot = currentConfig()
+                        scope.launch {
+                            val result = OpenAiCompatibleProvider(config = configSnapshot).testConnection()
+                            checking = false
+                            when (result) {
+                                is LlmConnectionCheckResult.Success -> {
+                                    checkOk = true
+                                    checkStatus = context.getString(
+                                        R.string.llm_check_success,
+                                        result.latencyMs,
+                                    )
+                                }
+                                is LlmConnectionCheckResult.Failure -> {
+                                    checkOk = false
+                                    checkStatus = context.getString(
+                                        R.string.llm_check_failure,
+                                        result.message,
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    enabled = !checking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Проверить соединение с LLM" },
+                ) {
+                    if (checking) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(stringResource(R.string.llm_check_in_progress))
+                        }
+                    } else {
+                        Text(stringResource(R.string.llm_check_connection))
+                    }
+                }
+
+                checkStatus?.let { status ->
+                    Card(
+                        shape = SettingsChrome.CardShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                contentDescription = "Результат проверки соединения: $status"
+                            },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (checkOk == true) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer
+                            },
+                        ),
+                    ) {
+                        Text(
+                            text = status,
+                            modifier = Modifier.padding(16.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (checkOk == true) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            },
+                        )
+                    }
+                }
             }
         }
     }

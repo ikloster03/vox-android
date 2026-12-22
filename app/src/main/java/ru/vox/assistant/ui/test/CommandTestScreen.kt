@@ -44,6 +44,8 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.settings.SettingsChrome
+import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
 import ru.vox.assistant.device.NotesCreator
@@ -278,231 +280,257 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(SettingsChrome.ScreenContentPadding),
+        verticalArrangement = Arrangement.spacedBy(SettingsChrome.GROUP_SPACING_DP.dp),
     ) {
-        OutlinedTextField(
-            value = input,
-            onValueChange = { input = it },
-            label = { Text(stringResource(R.string.test_input_hint)) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Поле текстовой команды" },
-            minLines = 2,
-        )
+        SettingsGroupCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    label = { Text(stringResource(R.string.test_input_hint)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Поле текстовой команды" },
+                    minLines = 2,
+                )
 
-        Button(
-            onClick = {
-                if (busy || input.isBlank()) return@Button
-                busy = true
-                scope.launch {
-                    output = runCatching {
-                        runTrackedCommand(input)
-                    }.getOrElse { "Ошибка: ${it.message}" }
-                    refreshLogPreview()
-                    busy = false
-                }
-            },
-            enabled = !busy,
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Выполнить текстовую команду" },
-        ) {
-            Text(stringResource(R.string.test_run_text))
-        }
-
-        Button(
-            onClick = {
-                val intent = Intent(
-                    context,
-                    ru.vox.assistant.ui.assistant.AssistantOverlayActivity::class.java,
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Открыть экран ассистента для проверки" },
-        ) {
-            Text(stringResource(R.string.test_open_assistant_overlay))
-        }
-
-        Button(
-            onClick = {
-                output = transparency().probeOverlay()
-                refreshLogPreview()
-            },
-            enabled = !busy,
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Проверить оверлей подсветки экрана" },
-        ) {
-            Text(stringResource(R.string.test_probe_action_overlay))
-        }
-
-        Button(
-            onClick = {
-                if (busy) return@Button
-                busy = true
-                output = "Слушаю…"
-                scope.launch {
-                    stt.startListening(object : SttListener {
-                        override fun onPartialResult(text: String) {
-                            output = "Частично: $text"
-                            refreshLogPreview()
-                        }
-
-                        override fun onFinalResult(text: String) {
-                            input = text
-                            scope.launch {
-                                output = runCatching {
-                                    "voice: $text\n" + runTrackedCommand(text)
-                                }.getOrElse { "Ошибка: ${it.message}" }
-                                refreshLogPreview()
-                                busy = false
-                            }
-                        }
-
-                        override fun onError(message: String) {
-                            output = message
+                Button(
+                    onClick = {
+                        if (busy || input.isBlank()) return@Button
+                        busy = true
+                        scope.launch {
+                            output = runCatching {
+                                runTrackedCommand(input)
+                            }.getOrElse { "Ошибка: ${it.message}" }
                             refreshLogPreview()
                             busy = false
                         }
-                    })
-                }
-            },
-            enabled = !busy,
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Записать и выполнить голосовую команду" },
-        ) {
-            Text(stringResource(R.string.test_run_voice))
-        }
-
-        Text(
-            text = stringResource(R.string.test_output),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            text = output.ifBlank { "—" },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 160.dp)
-                .semantics { contentDescription = "Результат выполнения команды: ${output.ifBlank { "пусто" }}" },
-        )
-
-        Text(
-            text = stringResource(R.string.test_debug_logs_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics {
-                heading()
-                contentDescription = "Раздел логов отладки"
-            },
-        )
-
-        Button(
-            onClick = {
-                val report = buildDiagnosticText()
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Vox logs", report))
-                val count = VoxDebugLog.size()
-                logStatus = context.getString(R.string.test_debug_logs_copied, count)
-                refreshLogPreview()
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Скопировать диагностические логи в буфер обмена" },
-        ) {
-            Text(stringResource(R.string.test_debug_logs_copy))
-        }
-
-        Button(
-            onClick = {
-                val report = buildDiagnosticText()
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Vox diagnostics")
-                    putExtra(Intent.EXTRA_TEXT, report)
-                }
-                context.startActivity(Intent.createChooser(share, context.getString(R.string.test_debug_logs_share)))
-                refreshLogPreview()
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Поделиться диагностическими логами" },
-        ) {
-            Text(stringResource(R.string.test_debug_logs_share))
-        }
-
-        OutlinedButton(
-            onClick = {
-                VoxDebugLog.clear()
-                logStatus = context.getString(R.string.test_debug_logs_cleared)
-                refreshLogPreview()
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { contentDescription = "Очистить буфер логов отладки" },
-        ) {
-            Text(stringResource(R.string.test_debug_logs_clear))
-        }
-
-        OutlinedButton(
-            onClick = {
-                logsExpanded = !logsExpanded
-                if (logsExpanded) refreshLogPreview()
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics {
-                    contentDescription = if (logsExpanded) {
-                        "Свернуть превью логов"
-                    } else {
-                        "Развернуть превью логов"
-                    }
-                },
-        ) {
-            Text(
-                if (logsExpanded) {
-                    stringResource(R.string.test_debug_logs_collapse)
-                } else {
-                    stringResource(R.string.test_debug_logs_expand)
-                },
-            )
-        }
-
-        if (logStatus.isNotBlank()) {
-            Text(
-                text = logStatus,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.semantics { contentDescription = logStatus },
-            )
-        }
-
-        if (logsExpanded) {
-            val previewText = remember(logPreview) {
-                val lines = logPreview.lines()
-                if (lines.size <= 80) logPreview
-                else lines.takeLast(80).joinToString("\n")
-            }
-            Text(
-                text = previewText.ifBlank { stringResource(R.string.test_debug_logs_empty) },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 120.dp)
-                    .semantics {
-                        contentDescription = "Превью логов отладки, записей: ${VoxDebugLog.size()}"
                     },
-            )
+                    enabled = !busy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Выполнить текстовую команду" },
+                ) {
+                    Text(stringResource(R.string.test_run_text))
+                }
+
+                Button(
+                    onClick = {
+                        val intent = Intent(
+                            context,
+                            ru.vox.assistant.ui.assistant.AssistantOverlayActivity::class.java,
+                        ).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Открыть экран ассистента для проверки" },
+                ) {
+                    Text(stringResource(R.string.test_open_assistant_overlay))
+                }
+
+                Button(
+                    onClick = {
+                        output = transparency().probeOverlay()
+                        refreshLogPreview()
+                    },
+                    enabled = !busy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Проверить оверлей подсветки экрана" },
+                ) {
+                    Text(stringResource(R.string.test_probe_action_overlay))
+                }
+
+                Button(
+                    onClick = {
+                        if (busy) return@Button
+                        busy = true
+                        output = "Слушаю…"
+                        scope.launch {
+                            stt.startListening(object : SttListener {
+                                override fun onPartialResult(text: String) {
+                                    output = "Частично: $text"
+                                    refreshLogPreview()
+                                }
+
+                                override fun onFinalResult(text: String) {
+                                    input = text
+                                    scope.launch {
+                                        output = runCatching {
+                                            "voice: $text\n" + runTrackedCommand(text)
+                                        }.getOrElse { "Ошибка: ${it.message}" }
+                                        refreshLogPreview()
+                                        busy = false
+                                    }
+                                }
+
+                                override fun onError(message: String) {
+                                    output = message
+                                    refreshLogPreview()
+                                    busy = false
+                                }
+                            })
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Записать и выполнить голосовую команду" },
+                ) {
+                    Text(stringResource(R.string.test_run_voice))
+                }
+
+                Text(
+                    text = stringResource(R.string.test_output),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = output.ifBlank { "—" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp)
+                        .semantics {
+                            contentDescription =
+                                "Результат выполнения команды: ${output.ifBlank { "пусто" }}"
+                        },
+                )
+            }
+        }
+
+        SettingsGroupCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.test_debug_logs_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.semantics {
+                        heading()
+                        contentDescription = "Раздел логов отладки"
+                    },
+                )
+
+                Button(
+                    onClick = {
+                        val report = buildDiagnosticText()
+                        val clipboard =
+                            context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Vox logs", report))
+                        val count = VoxDebugLog.size()
+                        logStatus = context.getString(R.string.test_debug_logs_copied, count)
+                        refreshLogPreview()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = "Скопировать диагностические логи в буфер обмена"
+                        },
+                ) {
+                    Text(stringResource(R.string.test_debug_logs_copy))
+                }
+
+                Button(
+                    onClick = {
+                        val report = buildDiagnosticText()
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Vox diagnostics")
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(
+                                share,
+                                context.getString(R.string.test_debug_logs_share),
+                            ),
+                        )
+                        refreshLogPreview()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Поделиться диагностическими логами" },
+                ) {
+                    Text(stringResource(R.string.test_debug_logs_share))
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        VoxDebugLog.clear()
+                        logStatus = context.getString(R.string.test_debug_logs_cleared)
+                        refreshLogPreview()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Очистить буфер логов отладки" },
+                ) {
+                    Text(stringResource(R.string.test_debug_logs_clear))
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        logsExpanded = !logsExpanded
+                        if (logsExpanded) refreshLogPreview()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = if (logsExpanded) {
+                                "Свернуть превью логов"
+                            } else {
+                                "Развернуть превью логов"
+                            }
+                        },
+                ) {
+                    Text(
+                        if (logsExpanded) {
+                            stringResource(R.string.test_debug_logs_collapse)
+                        } else {
+                            stringResource(R.string.test_debug_logs_expand)
+                        },
+                    )
+                }
+
+                if (logStatus.isNotBlank()) {
+                    Text(
+                        text = logStatus,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.semantics { contentDescription = logStatus },
+                    )
+                }
+
+                if (logsExpanded) {
+                    val previewText = remember(logPreview) {
+                        val lines = logPreview.lines()
+                        if (lines.size <= 80) logPreview
+                        else lines.takeLast(80).joinToString("\n")
+                    }
+                    Text(
+                        text = previewText.ifBlank { stringResource(R.string.test_debug_logs_empty) },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp)
+                            .semantics {
+                                contentDescription =
+                                    "Превью логов отладки, записей: ${VoxDebugLog.size()}"
+                            },
+                    )
+                }
+            }
         }
     }
 }
