@@ -150,13 +150,22 @@ object BuiltinTools {
             ),
             AgentTool(
                 name = UI_ACTION,
-                description = "Выполнить семантическое действие на элементе экрана (click/set_text/scroll)",
+                description = "Выполнить семантическое действие на элементе экрана " +
+                    "(click/set_text/scroll/navigate_back). " +
+                    "navigate_back (или back) — системная кнопка «Назад» (закрыть диалог/модальное окно). " +
+                    "Если инструмент или send_telegram_message сообщает о неожиданном окне — " +
+                    "сначала read_screen, затем navigate_back / клик «Закрыть»/«Отмена», " +
+                    "при необходимости open_app, и только потом сообщай пользователю об ошибке.",
                 sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")
                     putJsonObject("properties") {
                         putJsonObject("action") {
                             put("type", "string")
+                            put(
+                                "description",
+                                "click | set_text | scroll | navigate_back (alias: back)",
+                            )
                         }
                         putJsonObject("node") {
                             put("type", "integer")

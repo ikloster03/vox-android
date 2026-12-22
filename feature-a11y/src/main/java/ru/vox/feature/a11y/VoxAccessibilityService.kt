@@ -249,6 +249,20 @@ class VoxAccessibilityService : AccessibilityService() {
 
     fun interactiveWindowCount(): Int = windows?.size ?: 0
 
+    /** Global Back — used by [AppNavigationRecovery] and `ui_action navigate_back`. */
+    fun performGlobalBack(): Boolean {
+        val ok = performGlobalAction(GLOBAL_ACTION_BACK)
+        VoxDebugLog.i(AppNavigationRecovery.LOG_TAG, "global_back → $ok")
+        return ok
+    }
+
+    /** Global Home — prelude to clean app relaunch. */
+    fun performGlobalHome(): Boolean {
+        val ok = performGlobalAction(GLOBAL_ACTION_HOME)
+        VoxDebugLog.i(AppNavigationRecovery.LOG_TAG, "global_home → $ok")
+        return ok
+    }
+
     /**
      * Prefer a non-Vox window root so the overlay never becomes the "current screen".
      * Ranks by application type, then layer; skips empty trees when a richer window exists.

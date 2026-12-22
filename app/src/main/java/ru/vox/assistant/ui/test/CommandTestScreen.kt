@@ -123,6 +123,10 @@ fun CommandTestScreen() {
                         if (service.performScrollForward(id)) ToolResult.Ok("scroll $id")
                         else ToolResult.Err("scroll failed")
                     }
+                    "navigate_back", "back" -> {
+                        if (service.performGlobalBack()) ToolResult.Ok("navigate_back")
+                        else ToolResult.Err("navigate_back failed")
+                    }
                     else -> ToolResult.Err("Unknown action: $action")
                 }
             },
