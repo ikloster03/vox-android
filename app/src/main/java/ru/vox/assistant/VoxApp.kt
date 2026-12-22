@@ -4,7 +4,10 @@ import android.app.Application
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import ru.vox.assistant.data.ActionMemoryStore
+import ru.vox.assistant.data.AutoFactExtractor
 import ru.vox.assistant.data.ChatMemoryStore
+import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.PlanRepository
 import ru.vox.assistant.data.SecureSettingsStore
 import ru.vox.assistant.data.defaultapps.DefaultAppsStore
@@ -32,11 +35,15 @@ class VoxApp : Application() {
         private set
     lateinit var chatMemoryStore: ChatMemoryStore
         private set
+    lateinit var actionMemoryStore: ActionMemoryStore
+        private set
     lateinit var planRepository: PlanRepository
         private set
     lateinit var defaultAppsStore: DefaultAppsStore
         private set
     lateinit var applicationScope: CoroutineScope
+        private set
+    lateinit var autoFactExtractor: AutoFactExtractor
         private set
     lateinit var agentSession: AgentSessionController
         private set
@@ -52,6 +59,7 @@ class VoxApp : Application() {
         modelStorage = FileModelStorage(this)
         networkGuard = ConnectivityNetworkGuard(this)
         chatMemoryStore = ChatMemoryStore(this)
+        actionMemoryStore = ActionMemoryStore(this)
         planRepository = PlanRepository(this)
         defaultAppsStore = DefaultAppsStore(this)
         modelDownloadManager = ModelDownloadManager(
@@ -60,12 +68,20 @@ class VoxApp : Application() {
             networkGuard = networkGuard,
         )
         modelDownloadManager.refreshStates()
+        autoFactExtractor = AutoFactExtractor(
+            memory = chatMemoryStore,
+            llmProvider = {
+                LlmFactory.create(this, settingsStore.loadConfig())
+            },
+            scope = applicationScope,
+        )
         val host = DefaultAssistRuntimeHost(this)
         AssistRuntime.host = host
         agentSession = AgentSessionController(
             appScope = applicationScope,
             appContext = this,
             host = host,
+            autoFactExtractor = autoFactExtractor,
         )
         actionTransparency = ActionTransparencyCoordinator(
             planRepository = planRepository,

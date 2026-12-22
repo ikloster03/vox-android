@@ -220,7 +220,10 @@ class DefaultAssistRuntimeHost(
                 weather.getWeather(city)
             },
             rememberFact = { text ->
-                val fact = memory.addFact(text)
+                val fact = memory.addFact(
+                    text = text,
+                    source = ru.vox.assistant.data.MemoryFactSource.MANUAL,
+                )
                 ToolResult.Ok("Запомнил: ${fact.text}")
             },
             forgetFact = { query ->

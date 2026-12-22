@@ -188,4 +188,83 @@ class ChatMemoryStoreTest {
         )
         assertEquals("Открываю Телеграм.", ChatMemoryStore.contentForLlm(legacy))
     }
+
+    @Test
+    fun legacyMemoryJson_loadsWithDefaults() {
+        val dir = tmp.newFolder("legacy-memory")
+        val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
+        val memory = File(dir, ChatMemoryStore.MEMORY_FILE_NAME)
+        history.writeText("""{"turns":[]}""")
+        memory.writeText(
+            """
+            {
+              "facts": [
+                {
+                  "id": "legacy-1",
+                  "text": "жена Надя",
+                  "createdAt": 1700000000000
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val store = ChatMemoryStore(history, memory)
+        val fact = store.facts.value.single()
+        assertEquals("legacy-1", fact.id)
+        assertEquals("жена Надя", fact.text)
+        assertEquals(MemoryFactCategory.OTHER, fact.category)
+        assertEquals(MemoryFactSource.MANUAL, fact.source)
+        assertEquals(1_700_000_000_000L, fact.createdAt)
+        assertEquals(1_700_000_000_000L, fact.updatedAt)
+    }
+
+    @Test
+    fun addFact_dedupesByNormalizedText_andPreservesManualSource() {
+        val s = store()
+        val first = s.addFact(
+            text = "Любимый цвет синий",
+            category = MemoryFactCategory.PREFERENCES,
+            source = MemoryFactSource.MANUAL,
+            createdAt = 10L,
+        )
+        val second = s.addFact(
+            text = "любимый цвет синий",
+            category = MemoryFactCategory.PREFERENCES,
+            source = MemoryFactSource.AUTO,
+            createdAt = 20L,
+        )
+        assertEquals(1, s.facts.value.size)
+        assertEquals(first.id, second.id)
+        assertEquals(MemoryFactSource.MANUAL, second.source)
+        assertEquals(20L, second.updatedAt)
+    }
+
+    @Test
+    fun updateFactById_bumpsUpdatedAt_andCategory() {
+        val s = store()
+        val fact = s.addFact("старое", createdAt = 1L)
+        val updated = s.updateFactById(
+            id = fact.id,
+            text = "новое",
+            category = MemoryFactCategory.HABITS,
+            nowMs = 99L,
+        )
+        assertEquals("новое", updated!!.text)
+        assertEquals(MemoryFactCategory.HABITS, updated.category)
+        assertEquals(99L, updated.updatedAt)
+        assertEquals(1L, updated.createdAt)
+    }
+
+    @Test
+    fun memoryFactsForPrompt_sortsByFreshnessAndCaps() {
+        val s = store()
+        repeat(45) { i ->
+            s.addFact("факт $i", createdAt = i.toLong())
+        }
+        val prompt = s.memoryFactsForPrompt(limit = 40)
+        assertEquals(40, prompt.size)
+        assertEquals("факт 44", prompt.first())
+        assertEquals("факт 5", prompt.last())
+        assertFalse(prompt.any { it == "факт 0" })
+    }
 }

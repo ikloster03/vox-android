@@ -20,9 +20,11 @@ object VoxNavigation {
     const val PLAN_COMPLETED = "plan_completed"
     const val PLAN_TASK = "plan_task/{taskId}"
     const val MEMORY_FACT = "memory_fact/{factId}"
+    const val MEMORY_ACTION = "memory_action/{recipeId}"
     const val NEW_ITEM_ID = "new"
     const val TASK_ID_ARG = "taskId"
     const val FACT_ID_ARG = "factId"
+    const val RECIPE_ID_ARG = "recipeId"
 
     /** Root bottom-bar tabs only (Telegram-style pill). */
     val rootTabs: List<String> = listOf(CHAT, PLAN, MEMORY, SETTINGS)
@@ -41,11 +43,14 @@ object VoxNavigation {
         PLAN_COMPLETED,
         PLAN_TASK,
         MEMORY_FACT,
+        MEMORY_ACTION,
     )
 
     fun planTaskRoute(taskId: String = NEW_ITEM_ID): String = "plan_task/$taskId"
 
     fun memoryFactRoute(factId: String = NEW_ITEM_ID): String = "memory_fact/$factId"
+
+    fun memoryActionRoute(recipeId: String): String = "memory_action/$recipeId"
 
     fun defaultAppPickerRoute(categoryId: String): String = "default_app_picker/$categoryId"
 
@@ -64,6 +69,7 @@ object VoxNavigation {
         if (route == PLAN_COMPLETED) return true
         if (route.startsWith("plan_task/")) return true
         if (route.startsWith("memory_fact/")) return true
+        if (route.startsWith("memory_action/")) return true
         return false
     }
 
@@ -83,6 +89,7 @@ object VoxNavigation {
         route == PLAN_COMPLETED -> ru.vox.assistant.R.string.plan_section_done
         route.startsWith("plan_task/") -> ru.vox.assistant.R.string.plan_dialog_edit_title
         route.startsWith("memory_fact/") -> ru.vox.assistant.R.string.memory_dialog_edit_title
+        route.startsWith("memory_action/") -> ru.vox.assistant.R.string.memory_action_detail_title
         route.startsWith("default_app_picker/") -> ru.vox.assistant.R.string.settings_default_apps_picker
         else -> null
     }

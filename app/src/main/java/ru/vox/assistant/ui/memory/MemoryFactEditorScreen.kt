@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -27,10 +31,13 @@ import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.MemoryFact
+import ru.vox.assistant.data.MemoryFactCategory
+import ru.vox.assistant.data.MemoryFactSource
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.VoxNavigation
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MemoryFactEditorScreen(
     factId: String?,
@@ -47,6 +54,10 @@ fun MemoryFactEditorScreen(
     var fieldText by remember(existing?.id) {
         mutableStateOf(existing?.text.orEmpty())
     }
+    var category by remember(existing?.id) {
+        mutableStateOf(existing?.category ?: MemoryFactCategory.OTHER)
+    }
+    var categoryExpanded by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf(false) }
 
     val screenTitle = if (isCreate) {
@@ -78,14 +89,59 @@ fun MemoryFactEditorScreen(
                 minLines = 4,
             )
 
+            ExposedDropdownMenuBox(
+                expanded = categoryExpanded,
+                onExpandedChange = { categoryExpanded = it },
+            ) {
+                OutlinedTextField(
+                    value = MemoryListFormatting.categoryLabel(category),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(R.string.memory_fact_category)) },
+                    trailingIcon = {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = categoryExpanded)
+                    },
+                    modifier = Modifier
+                        .menuAnchor()
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Категория факта памяти" },
+                )
+                ExposedDropdownMenu(
+                    expanded = categoryExpanded,
+                    onDismissRequest = { categoryExpanded = false },
+                ) {
+                    MemoryFactCategory.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(MemoryListFormatting.categoryLabel(option)) },
+                            onClick = {
+                                category = option
+                                categoryExpanded = false
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription =
+                                    "Выбрать категорию ${MemoryListFormatting.categoryLabel(option)}"
+                            },
+                        )
+                    }
+                }
+            }
+
             Button(
                 onClick = {
                     val text = fieldText.trim()
                     if (text.isEmpty()) return@Button
                     if (isCreate) {
-                        memory.addFact(text)
+                        memory.addFact(
+                            text = text,
+                            category = category,
+                            source = MemoryFactSource.MANUAL,
+                        )
                     } else if (existing != null) {
-                        memory.editFact(existing.id, text)
+                        memory.editFact(
+                            id = existing.id,
+                            text = text,
+                            category = category,
+                        )
                     }
                     onBack()
                 },
