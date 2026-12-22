@@ -190,4 +190,18 @@ class RecognitionServiceSelectorTest {
         assertEquals(ha, ranked.first())
         assertTrue(ranked.contains(google))
     }
+
+    @Test
+    fun autoRankExcludesGrokAndClaudeAssistants() {
+        val grok = c("ai.x.grok.bot", "expo.modules.nativehelpers.GrokBotRecognitionService")
+        val claude = c("com.anthropic.claude", "com.anthropic.claude.bell.assist.ClaudeRecognitionService")
+        val google = c("com.google.android.tts", "GoogleRecognitionService")
+        assertTrue(RecognitionServiceSelector.isLikelyNonSttPackage(grok.packageName))
+        assertTrue(RecognitionServiceSelector.isLikelyNonSttPackage(claude.packageName))
+        val ranked = RecognitionServiceSelector.rank(
+            ownPackage = own,
+            candidates = listOf(grok, claude, google, c(own, "VoxRecognitionService")),
+        )
+        assertEquals(listOf(google), ranked)
+    }
 }

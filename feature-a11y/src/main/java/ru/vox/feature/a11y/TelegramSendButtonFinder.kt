@@ -26,7 +26,14 @@ object TelegramSendButtonFinder {
     data class Match(
         val nodeId: Int,
         val method: MatchMethod,
-    )
+        val left: Int = 0,
+        val top: Int = 0,
+        val right: Int = 0,
+        val bottom: Int = 0,
+    ) {
+        val hasBounds: Boolean
+            get() = SemanticClickHelper.isValidTapBounds(left, top, right, bottom)
+    }
 
     /**
      * Minimal on-screen node view for unit tests (no Android framework types).
@@ -89,14 +96,14 @@ object TelegramSendButtonFinder {
             looksLikeSendLabel(listOfNotNull(node.text, node.desc).joinToString(" "))
         }
         if (byLabel != null) {
-            return Match(byLabel.id, MatchMethod.DESC)
+            return matchOf(byLabel, MatchMethod.DESC)
         }
 
         val byViewId = nodes.firstOrNull { node ->
             looksLikeSendLabel(node.viewId.orEmpty())
         }
         if (byViewId != null) {
-            return Match(byViewId.id, MatchMethod.VIEW_ID)
+            return matchOf(byViewId, MatchMethod.VIEW_ID)
         }
 
         return findByBounds(nodes)
@@ -112,8 +119,18 @@ object TelegramSendButtonFinder {
                     .thenByDescending { it.left },
             )
             .firstOrNull()
-        return best?.let { Match(it.id, MatchMethod.BOUNDS) }
+        return best?.let { matchOf(it, MatchMethod.BOUNDS) }
     }
+
+    private fun matchOf(node: NodeView, method: MatchMethod): Match =
+        Match(
+            nodeId = node.id,
+            method = method,
+            left = node.left,
+            top = node.top,
+            right = node.right,
+            bottom = node.bottom,
+        )
 
     fun messageComposer(nodes: List<NodeView>): NodeView? {
         val editable = nodes.filter { it.editable && it.hasBounds }
