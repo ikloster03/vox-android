@@ -37,6 +37,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import ru.vox.assistant.ui.chat.ChatScreen
+import ru.vox.assistant.ui.memory.ActionRecipeDetailScreen
 import ru.vox.assistant.ui.memory.MemoryFactEditorScreen
 import ru.vox.assistant.ui.memory.MemoryScreen
 import ru.vox.assistant.ui.models.ModelsScreen
@@ -181,6 +182,9 @@ internal fun VoxRoot(startInTest: Boolean) {
                                 VoxNavigation.memoryFactRoute(VoxNavigation.NEW_ITEM_ID),
                             )
                         },
+                        onOpenAction = { recipeId ->
+                            navController.navigate(VoxNavigation.memoryActionRoute(recipeId))
+                        },
                     )
                 }
                 composable(
@@ -193,6 +197,19 @@ internal fun VoxRoot(startInTest: Boolean) {
                 ) { entry ->
                     MemoryFactEditorScreen(
                         factId = entry.arguments?.getString(VoxNavigation.FACT_ID_ARG),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(
+                    route = VoxNavigation.MEMORY_ACTION,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.RECIPE_ID_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    ActionRecipeDetailScreen(
+                        recipeId = entry.arguments?.getString(VoxNavigation.RECIPE_ID_ARG),
                         onBack = { navController.popBackStack() },
                     )
                 }

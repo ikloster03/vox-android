@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import ru.vox.assistant.data.AutoFactExtractor
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.VoiceConfirmationMatcher
@@ -27,6 +28,7 @@ class AgentSessionController(
     private val appScope: CoroutineScope,
     private val appContext: Context,
     private val host: AssistRuntime.Host,
+    private val autoFactExtractor: AutoFactExtractor? = null,
 ) {
     data class State(
         val busy: Boolean = false,
@@ -339,6 +341,12 @@ class AgentSessionController(
                     toolSummary = result.toolSummary,
                     toolsUsed = result.toolsUsed,
                 )
+                if (!isConfirmToken) {
+                    autoFactExtractor?.scheduleAfterTurn(
+                        userText = text,
+                        assistantText = rawReply,
+                    )
+                }
                 emitSpeak(spoken, UTTERANCE_ASSIST)
                 actionTransparency?.onAgentTurnFinished(success = result.error == null)
                 _state.value = _state.value.copy(

@@ -43,7 +43,7 @@ class ChatMemoryStore(
     init {
         lock.withLock {
             _messages.value = loadHistory().map { stripTurnForDisplay(it) }
-            _facts.value = loadFacts()
+            _facts.value = loadFacts().map { normalizeFact(it) }
         }
     }
 
@@ -77,18 +77,51 @@ class ChatMemoryStore(
         }
     }
 
-    fun addFact(text: String, createdAt: Long = System.currentTimeMillis()): MemoryFact {
-        val fact = MemoryFact(
-            id = UUID.randomUUID().toString(),
-            text = text.trim(),
-            createdAt = createdAt,
-        )
-        lock.withLock {
+    fun addFact(
+        text: String,
+        createdAt: Long = System.currentTimeMillis(),
+        category: MemoryFactCategory = MemoryFactCategory.OTHER,
+        source: MemoryFactSource = MemoryFactSource.MANUAL,
+    ): MemoryFact {
+        val cleaned = text.trim()
+        return lock.withLock {
+            if (cleaned.isNotEmpty()) {
+                val normalized = normalizeFactText(cleaned)
+                val existingIndex = _facts.value.indexOfFirst {
+                    normalizeFactText(it.text) == normalized
+                }
+                if (existingIndex >= 0) {
+                    val current = _facts.value[existingIndex]
+                    val updated = current.copy(
+                        text = cleaned,
+                        category = category,
+                        // Keep MANUAL if the user previously wrote it.
+                        source = if (current.source == MemoryFactSource.MANUAL) {
+                            MemoryFactSource.MANUAL
+                        } else {
+                            source
+                        },
+                        updatedAt = createdAt,
+                    )
+                    val next = _facts.value.toMutableList().also { it[existingIndex] = updated }
+                    _facts.value = next
+                    persistFacts(next)
+                    return@withLock updated
+                }
+            }
+            val fact = MemoryFact(
+                id = UUID.randomUUID().toString(),
+                text = cleaned,
+                createdAt = createdAt,
+                category = category,
+                source = source,
+                updatedAt = createdAt,
+            )
             val next = _facts.value + fact
             _facts.value = next
             persistFacts(next)
+            fact
         }
-        return fact
     }
 
     fun forgetFact(idOrText: String): Boolean {
@@ -119,13 +152,68 @@ class ChatMemoryStore(
         }
     }
 
-    fun editFact(id: String, text: String): MemoryFact? {
+    fun editFact(
+        id: String,
+        text: String,
+        category: MemoryFactCategory? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): MemoryFact? {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return null
+        return updateFactById(
+            id = id,
+            text = cleaned,
+            category = category,
+            nowMs = nowMs,
+        )
+    }
+
+    /**
+     * Update an existing fact by id. Blank [text] leaves text unchanged when null;
+     * empty trimmed text is rejected. Dedupes against other facts by normalized text.
+     */
+    fun updateFactById(
+        id: String,
+        text: String? = null,
+        category: MemoryFactCategory? = null,
+        source: MemoryFactSource? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): MemoryFact? {
         return lock.withLock {
             val index = _facts.value.indexOfFirst { it.id == id }
             if (index < 0) return@withLock null
-            val updated = _facts.value[index].copy(text = cleaned)
+            val current = _facts.value[index]
+            val cleanedText = text?.trim()
+            if (cleanedText != null && cleanedText.isEmpty()) return@withLock null
+            val nextText = cleanedText ?: current.text
+            val normalized = normalizeFactText(nextText)
+            val duplicate = _facts.value.any {
+                it.id != id && normalizeFactText(it.text) == normalized
+            }
+            if (duplicate) {
+                // Prefer keeping the updated text on this id: drop the other duplicate.
+                val withoutDupes = _facts.value.filterNot {
+                    it.id != id && normalizeFactText(it.text) == normalized
+                }.toMutableList()
+                val idx = withoutDupes.indexOfFirst { it.id == id }
+                if (idx < 0) return@withLock null
+                val updated = withoutDupes[idx].copy(
+                    text = nextText,
+                    category = category ?: withoutDupes[idx].category,
+                    source = source ?: withoutDupes[idx].source,
+                    updatedAt = nowMs,
+                )
+                withoutDupes[idx] = updated
+                _facts.value = withoutDupes
+                persistFacts(withoutDupes)
+                return@withLock updated
+            }
+            val updated = current.copy(
+                text = nextText,
+                category = category ?: current.category,
+                source = source ?: current.source,
+                updatedAt = nowMs,
+            )
             val next = _facts.value.toMutableList().also { it[index] = updated }
             _facts.value = next
             persistFacts(next)
@@ -156,8 +244,23 @@ class ChatMemoryStore(
         }
     }
 
-    fun memoryFactsForPrompt(): List<String> =
-        lock.withLock { _facts.value.map { it.text } }
+    /** Compact fact texts for the system prompt (fresh-first, capped). */
+    fun memoryFactsForPrompt(limit: Int = MAX_FACTS_FOR_PROMPT): List<String> =
+        lock.withLock {
+            _facts.value
+                .sortedByDescending { it.updatedAt }
+                .take(limit.coerceAtLeast(0))
+                .map { it.text }
+        }
+
+    /** Compact id+text snapshot for auto-extract prompts. */
+    fun factsSnapshotForExtract(limit: Int = MAX_FACTS_FOR_PROMPT): List<MemoryFactRef> =
+        lock.withLock {
+            _facts.value
+                .sortedByDescending { it.updatedAt }
+                .take(limit.coerceAtLeast(0))
+                .map { MemoryFactRef(id = it.id, text = it.text) }
+        }
 
     fun formatMemoryForPrompt(): String {
         val facts = memoryFactsForPrompt()
@@ -194,8 +297,17 @@ class ChatMemoryStore(
         const val MEMORY_FILE_NAME = "memory.json"
         const val MAX_STORED_TURNS = 200
         const val DEFAULT_CONTEXT_WINDOW = 20
+        const val MAX_FACTS_FOR_PROMPT = 40
         const val ROLE_USER = "user"
         const val ROLE_ASSISTANT = "assistant"
+
+        fun normalizeFactText(text: String): String =
+            text.trim().lowercase().replace(Regex("""\s+"""), " ")
+
+        fun normalizeFact(fact: MemoryFact): MemoryFact {
+            val updatedAt = if (fact.updatedAt <= 0L) fact.createdAt else fact.updatedAt
+            return if (updatedAt == fact.updatedAt) fact else fact.copy(updatedAt = updatedAt)
+        }
 
         /**
          * Content sent to the LLM for an assistant turn.
@@ -218,6 +330,36 @@ class ChatMemoryStore(
 }
 
 @Serializable
+enum class MemoryFactCategory {
+    PEOPLE,
+    PREFERENCES,
+    HABITS,
+    OTHER,
+}
+
+@Serializable
+enum class MemoryFactSource {
+    MANUAL,
+    AUTO,
+}
+
+@Serializable
+data class MemoryFact(
+    val id: String,
+    val text: String,
+    val createdAt: Long,
+    val category: MemoryFactCategory = MemoryFactCategory.OTHER,
+    val source: MemoryFactSource = MemoryFactSource.MANUAL,
+    val updatedAt: Long = createdAt,
+)
+
+/** Compact ref for auto-extract prompts (id + text only). */
+data class MemoryFactRef(
+    val id: String,
+    val text: String,
+)
+
+@Serializable
 data class ChatTurn(
     val id: String,
     val role: String,
@@ -225,13 +367,6 @@ data class ChatTurn(
     val toolSummary: String? = null,
     val toolsUsed: List<String> = emptyList(),
     val timestamp: Long,
-)
-
-@Serializable
-data class MemoryFact(
-    val id: String,
-    val text: String,
-    val createdAt: Long,
 )
 
 @Serializable
