@@ -27,8 +27,12 @@ private val VoxDarkColors = darkColorScheme(
     onSurface = Mist,
     surfaceVariant = Color(0xFF1E4338),
     onSurfaceVariant = Color(0xFFB7D7C8),
-    // Floating bottom pill / elevated chrome — stay in the forest family (not Telegram blue).
+    // Elevated cards / bubbles / floating chrome — forest family only (not Telegram blue).
+    surfaceContainerLowest = Color(0xFF081511),
+    surfaceContainerLow = Color(0xFF122821),
+    surfaceContainer = Color(0xFF16352C),
     surfaceContainerHigh = Color(0xFF1A3D32),
+    surfaceContainerHighest = Color(0xFF1E4338),
     outline = Color(0xFF4A7A68),
     outlineVariant = Color(0xFF3D5C50),
 )
