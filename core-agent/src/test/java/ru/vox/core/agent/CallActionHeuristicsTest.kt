@@ -115,4 +115,33 @@ class CallActionHeuristicsTest {
         )
         assertFalse(CallActionHeuristics.toolOutputNeedsFollowup("Звоню в Telegram: Жена."))
     }
+
+    @Test
+    fun detectsWeatherAndTimeRequests() {
+        assertTrue(CallActionHeuristics.looksLikeWeatherRequest("какая погода"))
+        assertTrue(CallActionHeuristics.looksLikeWeatherRequest("погода в Москве"))
+        assertFalse(CallActionHeuristics.looksLikeWeatherRequest("открой погоду"))
+        assertTrue(CallActionHeuristics.looksLikeTimeRequest("который час"))
+        assertTrue(CallActionHeuristics.looksLikeTimeRequest("сколько времени"))
+        assertFalse(CallActionHeuristics.looksLikeTimeRequest("какая погода"))
+        assertTrue(
+            CallActionHeuristics.claimsMissingWeatherTool(
+                "Погоду посмотреть не могу — такого инструмента у меня нет.",
+            ),
+        )
+        assertEquals(
+            CallActionHeuristics.WEATHER_TOOL_REMINDER,
+            CallActionHeuristics.deviceActionToolReminder(
+                "какая погода",
+                "Инструмента погоды у меня нет",
+            ),
+        )
+        assertEquals(
+            CallActionHeuristics.TIME_TOOL_REMINDER,
+            CallActionHeuristics.deviceActionToolReminder(
+                "который час",
+                "не могу сказать время",
+            ),
+        )
+    }
 }

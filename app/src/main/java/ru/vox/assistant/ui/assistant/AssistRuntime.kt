@@ -167,7 +167,13 @@ class DefaultAssistRuntimeHost(
                     },
                 )
                 val nodeCount = ScreenSnapshotWaiter.nodeCount(json)
-                VoxDebugLog.d("A11y", "read_screen nodes≈$nodeCount bytes=${json.length}")
+                val svc = VoxAccessibilityService.instance
+                VoxDebugLog.d(
+                    "A11y",
+                    "read_screen pkg=${svc?.lastSnapshotPackage() ?: "?"} " +
+                        "windows=${svc?.interactiveWindowCount() ?: 0} " +
+                        "nodes≈$nodeCount bytes=${json.length}",
+                )
                 ToolResult.Ok(json)
             },
             callContact = { nameOrNumber ->

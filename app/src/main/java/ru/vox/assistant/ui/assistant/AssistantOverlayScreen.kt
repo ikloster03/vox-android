@@ -67,12 +67,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.core.agent.VoiceConfirmationMatcher
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttListener
+import ru.vox.core.debug.VoxDebugLog
 
 private val ScrimColor = Color(0xCC000000)
 private val SheetColor = Color(0xFF0B1C17)
@@ -90,7 +92,9 @@ enum class AssistUiPhase {
 @Composable
 fun AssistantOverlayScreen(
     onDismiss: () -> Unit,
-    onBindStopMedia: ((() -> Unit) -> Unit)? = null,
+    onBindStopMedia: (((bargeIn: Boolean) -> Unit) -> Unit)? = null,
+    /** When true (new assist session), stop TTS then start a single clean STT. */
+    bargeInOnStart: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -118,11 +122,14 @@ fun AssistantOverlayScreen(
     var lastHandledSpeakDoneSeq by remember { mutableStateOf(0L) }
 
     val stt = remember(host) { host?.createStt(context) }
-    val stopMediaRef = remember { arrayOf<(() -> Unit)?>(null) }
+    val stopMediaRef = remember { arrayOf<((Boolean) -> Unit)?>(null) }
+    val listenJobRef = remember { arrayOf<Job?>(null) }
     val bodyScroll = rememberScrollState()
     val startListeningRef = remember { arrayOf<(Boolean, Boolean) -> Unit>({ _, _ -> }) }
 
     fun stopListeningIfNeeded() {
+        listenJobRef[0]?.cancel()
+        listenJobRef[0] = null
         if (stt?.isListening == true) {
             runCatching { stt.stopListening() }
         }
@@ -136,13 +143,20 @@ fun AssistantOverlayScreen(
     }
 
     /**
-     * Called from Activity onStop / onDestroy / finish.
-     * Must NOT cancel the application-scoped agent job — open_app backgrounds the overlay.
+     * Called from Activity onStop / onDestroy / finish / onNewIntent.
+     * [bargeIn]=false (open_app background): stop STT only, keep TTS.
+     * [bargeIn]=true (re-invoke / dismiss / listen-again prep): also stop TTS.
+     * Must NOT cancel the application-scoped agent job.
      */
-    fun stopOverlayMedia() {
+    fun stopOverlayMedia(bargeIn: Boolean) {
         stopListeningIfNeeded()
+        if (bargeIn) {
+            autoListenAfterTts = false
+            agentSession?.stopSpeaking()
+            VoxDebugLog.i("Overlay", "barge-in: TTS stopped")
+        }
     }
-    stopMediaRef[0] = { stopOverlayMedia() }
+    stopMediaRef[0] = { bargeIn -> stopOverlayMedia(bargeIn) }
 
     fun submitToAgent(text: String) {
         stopListeningIfNeeded()
@@ -193,7 +207,13 @@ fun AssistantOverlayScreen(
     }
 
     // Start STT only after TTS finishes (+ short pause) — never while Vox is still speaking.
-    LaunchedEffect(agentState.speakDoneSeq, agentState.speakSeq, textMode, agentState.busy) {
+    LaunchedEffect(
+        agentState.speakDoneSeq,
+        agentState.speakSeq,
+        agentState.interruptedSpeakSeq,
+        textMode,
+        agentState.busy,
+    ) {
         val doneSeq = agentState.speakDoneSeq
         if (doneSeq <= 0L || doneSeq == lastHandledSpeakDoneSeq) return@LaunchedEffect
         if (!PostTtsAutoListenPolicy.shouldAutoListen(
@@ -201,6 +221,7 @@ fun AssistantOverlayScreen(
                 busy = agentState.busy,
                 speakDoneSeq = doneSeq,
                 expectedSpeakSeq = agentState.speakSeq,
+                interruptedSpeakSeq = agentState.interruptedSpeakSeq,
             )
         ) {
             return@LaunchedEffect
@@ -213,6 +234,7 @@ fun AssistantOverlayScreen(
                 busy = agentState.busy,
                 speakDoneSeq = agentState.speakDoneSeq,
                 expectedSpeakSeq = agentState.speakSeq,
+                interruptedSpeakSeq = agentState.interruptedSpeakSeq,
             )
         ) {
             return@LaunchedEffect
@@ -238,6 +260,8 @@ fun AssistantOverlayScreen(
             statusLine = context.getString(R.string.assist_mic_permission_title)
             return
         }
+        // Cancel any in-flight listen start — exactly one STT session.
+        listenJobRef[0]?.cancel()
         stopListeningIfNeeded()
         // Fresh session after errors / «Слушать снова»: hard-reset so BUSY cannot stick.
         (engine as? AndroidSpeechRecognizerSttEngine)?.hardReset("listen-again")
@@ -261,7 +285,7 @@ fun AssistantOverlayScreen(
             statusLine = context.getString(R.string.assist_confirm_listen)
             partial = ""
         }
-        scope.launch {
+        listenJobRef[0] = scope.launch {
             delay(AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS)
             engine.startListening(object : SttListener {
                 override fun onPartialResult(text: String) {
@@ -332,7 +356,7 @@ fun AssistantOverlayScreen(
     startListeningRef[0] = { forConfirm, fromAuto -> startListening(forConfirm, fromAuto) }
 
     DisposableEffect(Unit) {
-        onBindStopMedia?.invoke { stopMediaRef[0]?.invoke() }
+        onBindStopMedia?.invoke { bargeIn -> stopMediaRef[0]?.invoke(bargeIn) }
         onDispose {
             stopListeningIfNeeded()
             stt?.destroy()
@@ -358,6 +382,11 @@ fun AssistantOverlayScreen(
     }
 
     LaunchedEffect(Unit) {
+        if (bargeInOnStart) {
+            agentSession?.stopSpeaking()
+            autoListenAfterTts = false
+            delay(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS)
+        }
         if (hasMicPermission()) {
             startListening()
         } else {
@@ -658,10 +687,11 @@ fun AssistantOverlayScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = {
-                                        stopListeningIfNeeded()
-                                        agentSession?.stopSpeaking()
-                                        autoListenAfterTts = false
-                                        startListening(forConfirmation = false, fromAutoAfterTts = false)
+                                        stopOverlayMedia(bargeIn = true)
+                                        scope.launch {
+                                            delay(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS)
+                                            startListening(forConfirmation = false, fromAutoAfterTts = false)
+                                        }
                                     },
                                     modifier = Modifier.semantics { contentDescription = "Слушать снова" },
                                 ) {

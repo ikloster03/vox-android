@@ -37,6 +37,11 @@ class AgentSessionController(
         val speakSeq: Long = 0L,
         /** Incremented when TTS finishes (or fallback timeout) for [speakSeq]. */
         val speakDoneSeq: Long = 0L,
+        /**
+         * Last [speakSeq] interrupted by barge-in / «Слушать снова».
+         * Auto-listen must ignore done events for seq ≤ this value.
+         */
+        val interruptedSpeakSeq: Long = 0L,
         val speakText: String = "",
         val speakUtteranceId: String = UTTERANCE_ASSIST,
         val completedSeq: Long = 0L,
@@ -49,6 +54,7 @@ class AgentSessionController(
     private var agentJob: Job? = null
     private var orchestrator: AgentOrchestrator? = null
     private var tts: TextToSpeech? = null
+    private var ttsFallbackJob: Job? = null
     @Volatile
     private var ttsReady = false
     @Volatile
@@ -114,9 +120,12 @@ class AgentSessionController(
         }
         val doneFor = current.speakSeq
         if (doneFor <= 0L) return
+        if (doneFor <= current.interruptedSpeakSeq) return
         if (current.speakDoneSeq >= doneFor) return
         _state.value = current.copy(speakDoneSeq = doneFor)
     }
+
+    fun isTtsSpeaking(): Boolean = tts?.isSpeaking == true
 
     fun submit(userText: String) {
         val trimmed = userText.trim()
@@ -138,14 +147,29 @@ class AgentSessionController(
         _state.value = _state.value.copy(busy = false)
     }
 
+    /**
+     * Barge-in: stop TTS immediately, cancel the done-fallback job, and mark the
+     * current utterance interrupted so it cannot auto-start STT later.
+     */
     fun stopSpeaking() {
+        ttsFallbackJob?.cancel()
+        ttsFallbackJob = null
+        val current = _state.value
+        val speakSeq = current.speakSeq
         suppressSpeakDone = true
         runCatching { tts?.stop() }
         suppressSpeakDone = false
+        if (speakSeq > 0L) {
+            _state.value = current.copy(
+                interruptedSpeakSeq = maxOf(current.interruptedSpeakSeq, speakSeq),
+            )
+        }
     }
 
     fun destroy() {
         cancelActive()
+        ttsFallbackJob?.cancel()
+        ttsFallbackJob = null
         runCatching { tts?.shutdown() }
         tts = null
         ttsReady = false
@@ -234,6 +258,7 @@ class AgentSessionController(
 
     private fun emitSpeak(text: String, utteranceId: String) {
         if (text.isBlank()) return
+        ttsFallbackJob?.cancel()
         val next = seq.incrementAndGet()
         _state.value = _state.value.copy(
             speakSeq = next,
@@ -249,6 +274,7 @@ class AgentSessionController(
             appScope.launch {
                 kotlinx.coroutines.delay(400)
                 if (_state.value.speakSeq != next) return@launch
+                if (next <= _state.value.interruptedSpeakSeq) return@launch
                 if (ttsReady) {
                     tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
                 } else {
@@ -259,12 +285,38 @@ class AgentSessionController(
             }
         }
         // Safe timeout if TTS never fires onDone (engine bug / disabled).
-        appScope.launch {
+        // Never fire while TTS is still speaking — poll until idle or absolute max.
+        ttsFallbackJob = appScope.launch {
             val timeout = PostTtsAutoListenPolicy.fallbackTimeoutMs(text.length)
             kotlinx.coroutines.delay(timeout)
-            if (_state.value.speakSeq == next && _state.value.speakDoneSeq < next) {
-                VoxDebugLog.w(TAG, "TTS done fallback after ${timeout}ms id=$utteranceId")
+            var waited = timeout
+            while (
+                _state.value.speakSeq == next &&
+                _state.value.speakDoneSeq < next &&
+                next > _state.value.interruptedSpeakSeq &&
+                isTtsSpeaking() &&
+                waited < PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MAX_MS
+            ) {
+                kotlinx.coroutines.delay(PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_SPEAKING_POLL_MS)
+                waited += PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_SPEAKING_POLL_MS
+            }
+            if (
+                _state.value.speakSeq == next &&
+                _state.value.speakDoneSeq < next &&
+                next > _state.value.interruptedSpeakSeq &&
+                !isTtsSpeaking()
+            ) {
+                VoxDebugLog.w(TAG, "TTS done fallback after ${waited}ms id=$utteranceId")
                 markSpeakDone(utteranceId)
+            } else if (
+                _state.value.speakSeq == next &&
+                _state.value.speakDoneSeq < next &&
+                isTtsSpeaking()
+            ) {
+                VoxDebugLog.w(
+                    TAG,
+                    "TTS still speaking after ${waited}ms — skip fallback id=$utteranceId",
+                )
             }
         }
     }
