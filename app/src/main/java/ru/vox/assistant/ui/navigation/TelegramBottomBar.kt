@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +62,7 @@ data class BottomTab(
 val VoxBottomTabs: List<BottomTab> = listOf(
     BottomTab(VoxNavigation.CHAT, R.string.nav_chat, Icons.Rounded.ChatBubble),
     BottomTab(VoxNavigation.PLAN, R.string.nav_plan, Icons.AutoMirrored.Rounded.EventNote),
+    BottomTab(VoxNavigation.MEMORY, R.string.nav_memory, Icons.Rounded.Memory),
     BottomTab(VoxNavigation.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings),
 )
 

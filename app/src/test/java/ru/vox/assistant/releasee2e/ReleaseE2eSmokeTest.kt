@@ -591,16 +591,21 @@ class ReleaseE2eSmokeTest {
     }
 
     // -------------------------------------------------------------------------
-    // App UI: Telegram-style 3-tab bottom nav + Settings hub
+    // App UI: Telegram-style 4-tab bottom nav + Settings hub
     // -------------------------------------------------------------------------
 
     @Test
-    fun appNavigation_threeRootTabs_andSettingsHubWithBackVisibility() {
+    fun appNavigation_fourRootTabs_andSettingsHubWithBackVisibility() {
         assertEquals(
-            listOf(VoxNavigation.CHAT, VoxNavigation.PLAN, VoxNavigation.SETTINGS),
+            listOf(
+                VoxNavigation.CHAT,
+                VoxNavigation.PLAN,
+                VoxNavigation.MEMORY,
+                VoxNavigation.SETTINGS,
+            ),
             VoxNavigation.rootTabs,
         )
-        assertEquals(3, VoxBottomTabs.size)
+        assertEquals(4, VoxBottomTabs.size)
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
@@ -612,6 +617,7 @@ class ReleaseE2eSmokeTest {
         )
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.CHAT))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.PLAN))
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.MEMORY))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
         VoxNavigation.settingsHubDestinations.forEach { nested ->
             assertFalse(

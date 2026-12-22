@@ -12,14 +12,23 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,12 +37,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -78,12 +89,36 @@ fun SetupScreen(modifier: Modifier = Modifier) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val assistantOk = assistantHint.contains("vox", ignoreCase = true)
+    // HyperOS/battery is advisory (never auto-detected) — exclude from N/M summary.
+    val summaryItems = listOf(
+        SetupStatus.Item("assistant", assistantOk, assistantHint.ifBlank { null }),
+        SetupStatus.Item("a11y", a11yEnabled),
+        SetupStatus.Item("mic", micGranted),
+        SetupStatus.Item("contacts", contactsGranted),
+        SetupStatus.Item("phone", phoneGranted),
+    )
+    val summary = SetupStatus.summarize(summaryItems)
+    val summaryConnected = stringResource(
+        R.string.setup_summary_connected,
+        summary.connectedCount,
+        summary.totalCount,
+    )
+    val summaryRequired = stringResource(R.string.setup_summary_required, summary.requiredCount)
+    val summaryTalkBack = if (summary.requiredCount > 0) {
+        "$summaryConnected. $summaryRequired"
+    } else {
+        summaryConnected
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(SettingsChrome.ScreenContentPadding),
+            .navigationBarsPadding()
+            .padding(SettingsChrome.ScreenContentPadding)
+            .padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(SettingsChrome.GROUP_SPACING_DP.dp),
     ) {
         Text(
@@ -94,32 +129,60 @@ fun SetupScreen(modifier: Modifier = Modifier) {
 
         SettingsGroupCard {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .padding(16.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = summaryTalkBack
+                    },
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                StatusRow(
-                    title = stringResource(R.string.setup_assistant),
-                    ok = assistantHint.contains("vox", ignoreCase = true),
-                    detail = assistantHint.ifBlank { "не задан" },
-                    actionLabel = stringResource(R.string.setup_open_settings),
-                    onAction = { openVoiceInputSettings(context) },
+                Text(
+                    text = summaryConnected,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
-                StatusRow(
-                    title = stringResource(R.string.setup_a11y),
-                    ok = a11yEnabled,
-                    detail = if (a11yEnabled) {
-                        stringResource(R.string.status_ok)
-                    } else {
-                        stringResource(R.string.status_missing)
-                    },
-                    actionLabel = stringResource(R.string.setup_open_settings),
-                    onAction = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    },
+                if (summary.requiredCount > 0) {
+                    Text(
+                        text = summaryRequired,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+            }
+        }
+
+        PermissionCard(
+            title = stringResource(R.string.setup_assistant),
+            connected = assistantOk,
+            detail = assistantHint.ifBlank { "не задан" },
+            enabledWording = false,
+            actionLabel = if (assistantOk) {
+                stringResource(R.string.setup_action_configure)
+            } else {
+                stringResource(R.string.setup_open_settings)
+            },
+            accentAction = !assistantOk,
+            onAction = { openVoiceInputSettings(context) },
+        )
+
+        PermissionCard(
+            title = stringResource(R.string.setup_a11y),
+            connected = a11yEnabled,
+            detail = null,
+            enabledWording = true,
+            actionLabel = if (a11yEnabled) {
+                stringResource(R.string.setup_action_configure)
+            } else {
+                stringResource(R.string.setup_open_settings)
+            },
+            accentAction = !a11yEnabled,
+            onAction = {
+                context.startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
+            },
+            footer = {
                 Text(
                     text = stringResource(R.string.setup_a11y_restricted_hint),
                     style = MaterialTheme.typography.bodyMedium,
@@ -131,93 +194,74 @@ fun SetupScreen(modifier: Modifier = Modifier) {
                 )
                 TextButton(
                     onClick = { openAppDetails(context) },
-                    modifier = Modifier.semantics {
-                        contentDescription =
-                            "Открыть экран «О приложении» для разрешения настроек с ограниченным доступом"
-                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription =
+                                "Открыть экран «О приложении» для разрешения настроек с ограниченным доступом"
+                        },
                 ) {
                     Text(stringResource(R.string.setup_open_app_details))
                 }
-            }
-        }
+            },
+        )
 
-        SettingsGroupCard {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                StatusRow(
-                    title = stringResource(R.string.setup_mic),
-                    ok = micGranted,
-                    detail = if (micGranted) {
-                        stringResource(R.string.status_ok)
-                    } else {
-                        stringResource(R.string.status_missing)
-                    },
-                    actionLabel = if (micGranted) {
-                        stringResource(R.string.setup_open_settings)
-                    } else {
-                        "Запросить"
-                    },
-                    onAction = {
-                        if (micGranted) {
-                            openAppDetails(context)
-                        } else {
-                            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                )
-                StatusRow(
-                    title = stringResource(R.string.setup_contacts),
-                    ok = contactsGranted,
-                    detail = if (contactsGranted) {
-                        stringResource(R.string.status_ok)
-                    } else {
-                        stringResource(R.string.status_missing)
-                    },
-                    actionLabel = if (contactsGranted) {
-                        stringResource(R.string.setup_open_settings)
-                    } else {
-                        "Запросить"
-                    },
-                    onAction = {
-                        if (contactsGranted) {
-                            openAppDetails(context)
-                        } else {
-                            contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
-                        }
-                    },
-                )
-                StatusRow(
-                    title = stringResource(R.string.setup_phone),
-                    ok = phoneGranted,
-                    detail = if (phoneGranted) {
-                        stringResource(R.string.status_ok)
-                    } else {
-                        stringResource(R.string.status_missing)
-                    },
-                    actionLabel = if (phoneGranted) {
-                        stringResource(R.string.setup_open_settings)
-                    } else {
-                        "Запросить"
-                    },
-                    onAction = {
-                        if (phoneGranted) {
-                            openAppDetails(context)
-                        } else {
-                            phoneLauncher.launch(Manifest.permission.CALL_PHONE)
-                        }
-                    },
-                )
-                StatusRow(
-                    title = stringResource(R.string.setup_hyperos),
-                    ok = false,
-                    detail = "Разрешите автозапуск и отключите ограничение батареи для Vox",
-                    actionLabel = stringResource(R.string.setup_open_settings),
-                    onAction = { openHyperOsHints(context) },
-                )
-            }
-        }
+        PermissionCard(
+            title = stringResource(R.string.setup_mic),
+            connected = micGranted,
+            detail = null,
+            actionLabel = if (micGranted) {
+                stringResource(R.string.setup_action_configure)
+            } else {
+                stringResource(R.string.setup_action_request)
+            },
+            accentAction = !micGranted,
+            onAction = {
+                if (micGranted) openAppDetails(context)
+                else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
+        )
+
+        PermissionCard(
+            title = stringResource(R.string.setup_contacts),
+            connected = contactsGranted,
+            detail = null,
+            actionLabel = if (contactsGranted) {
+                stringResource(R.string.setup_action_configure)
+            } else {
+                stringResource(R.string.setup_action_request)
+            },
+            accentAction = !contactsGranted,
+            onAction = {
+                if (contactsGranted) openAppDetails(context)
+                else contactsLauncher.launch(Manifest.permission.READ_CONTACTS)
+            },
+        )
+
+        PermissionCard(
+            title = stringResource(R.string.setup_phone),
+            connected = phoneGranted,
+            detail = null,
+            actionLabel = if (phoneGranted) {
+                stringResource(R.string.setup_action_configure)
+            } else {
+                stringResource(R.string.setup_action_request)
+            },
+            accentAction = !phoneGranted,
+            onAction = {
+                if (phoneGranted) openAppDetails(context)
+                else phoneLauncher.launch(Manifest.permission.CALL_PHONE)
+            },
+        )
+
+        PermissionCard(
+            title = stringResource(R.string.setup_hyperos),
+            connected = false,
+            detail = "Разрешите автозапуск и отключите ограничение батареи для Vox",
+            actionLabel = stringResource(R.string.setup_open_settings),
+            accentAction = true,
+            onAction = { openHyperOsHints(context) },
+        )
 
         Text(
             text = "Vox v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -232,34 +276,105 @@ fun SetupScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun StatusRow(
+private fun PermissionCard(
     title: String,
-    ok: Boolean,
-    detail: String,
+    connected: Boolean,
+    detail: String?,
     actionLabel: String,
+    accentAction: Boolean,
     onAction: () -> Unit,
+    enabledWording: Boolean = false,
+    footer: (@Composable () -> Unit)? = null,
 ) {
-    val statusText = if (ok) stringResource(R.string.status_ok) else stringResource(R.string.status_missing)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                contentDescription = "$title. Статус: $statusText. $detail"
-            },
+    val status = SetupStatus.statusLabel(connected, enabledWording)
+    val talkBack = SetupStatus.talkBackDescription(title, connected, detail, enabledWording)
+    SettingsGroupCard(
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = talkBack
+        },
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "$statusText — $detail",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-        )
-        TextButton(
-            onClick = onAction,
-            modifier = Modifier.semantics { contentDescription = "$actionLabel: $title" },
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(actionLabel)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            StatusBadge(connected = connected, label = status)
+            if (!detail.isNullOrBlank() &&
+                !detail.equals(status, ignoreCase = true) &&
+                detail != "Готово" &&
+                detail != "Требуется настройка"
+            ) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (accentAction) {
+                Button(
+                    onClick = onAction,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = "$actionLabel: $title" },
+                ) {
+                    Text(actionLabel)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onAction,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = "$actionLabel: $title" },
+                ) {
+                    Text(actionLabel)
+                }
+            }
+            footer?.invoke()
         }
+    }
+}
+
+@Composable
+private fun StatusBadge(
+    connected: Boolean,
+    label: String,
+) {
+    val bg = if (connected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+    } else {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+    }
+    val fg = if (connected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.error
+    }
+    val icon = if (connected) Icons.Rounded.CheckCircle else Icons.Rounded.Warning
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(percent = 50))
+            .background(bg)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = fg,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = fg,
+        )
     }
 }
 

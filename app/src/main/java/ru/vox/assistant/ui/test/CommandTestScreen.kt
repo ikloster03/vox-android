@@ -174,6 +174,10 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 else ToolResult.Err("Факт не найден: $query")
             },
             createNote = { title, body ->
+                coord.noteToolStep(
+                    BuiltinTools.CREATE_NOTE,
+                    """{"title":"${title.orEmpty()}","body":"$body"}""",
+                )
                 val result = NotesCreator.create(context, title, body)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },

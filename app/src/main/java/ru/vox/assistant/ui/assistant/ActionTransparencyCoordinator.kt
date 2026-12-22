@@ -16,6 +16,11 @@ import ru.vox.feature.a11y.VoxAccessibilityService
 
 /**
  * Wires [ActionExecutionTracker] to overlay, Plan persistence, and step TTS.
+ *
+ * Plan contract:
+ * - Every new user task is persisted as [PlanTaskStatus.IN_PROGRESS] immediately.
+ * - Pause / fail / cancel / interruption always land as [PlanTaskStatus.PAUSED]
+ *   so the Plan tab never loses an abandoned run.
  */
 class ActionTransparencyCoordinator(
     private val planRepository: PlanRepository,
@@ -29,6 +34,7 @@ class ActionTransparencyCoordinator(
             }
 
             override fun onSpeakStep(phrase: String) {
+                VoxDebugLog.i("ActionStep", "speak request: $phrase")
                 speakStep(phrase)
             }
 
@@ -37,7 +43,11 @@ class ActionTransparencyCoordinator(
             }
 
             override fun onPaused(snapshot: ActionRunSnapshot) {
-                persistPaused(snapshot)
+                persistPaused(snapshot, reason = "paused")
+            }
+
+            override fun onFailed(snapshot: ActionRunSnapshot, reason: String?) {
+                persistPaused(snapshot, reason = reason ?: "failed")
             }
         },
     )
@@ -81,21 +91,69 @@ class ActionTransparencyCoordinator(
     }
 
     fun beginUserTask(instruction: String, planTaskId: String? = null) {
-        if (tracker.isRunning() || tracker.isPaused()) return
-        tracker.start(instruction = instruction, planTaskId = planTaskId)
+        val trimmed = instruction.trim()
+        if (trimmed.isEmpty()) return
+
+        // A stale PAUSED/RUNNING tracker must not silently swallow a new user request.
+        if (tracker.isPaused()) {
+            VoxDebugLog.w(
+                "ActionStep",
+                "beginUserTask while PAUSED — persisting prior pause then starting new run",
+            )
+            persistPaused(tracker.snapshot.value, reason = "superseded")
+            tracker.clear()
+        } else if (tracker.isRunning()) {
+            VoxDebugLog.w(
+                "ActionStep",
+                "beginUserTask while RUNNING — interrupting prior run into Plan",
+            )
+            persistPaused(tracker.snapshot.value, reason = "interrupted")
+            tracker.fail("interrupted_by_new_task")
+        }
+
+        val taskId = when {
+            !planTaskId.isNullOrBlank() -> {
+                planRepository.markInProgress(planTaskId)
+                planTaskId
+            }
+            else -> {
+                val existingInProgress = planRepository.list().firstOrNull {
+                    it.status == PlanTaskStatus.IN_PROGRESS &&
+                        it.details.equals(trimmed, ignoreCase = true)
+                }
+                if (existingInProgress != null) {
+                    existingInProgress.id
+                } else {
+                    planRepository.add(
+                        title = ActionStepSpeechFormatter.forSpeech(trimmed, 48)
+                            .ifBlank { "Задача" },
+                        details = trimmed,
+                        status = PlanTaskStatus.IN_PROGRESS,
+                    ).id
+                }
+            }
+        }
+        VoxDebugLog.i("Plan", "beginUserTask planTaskId=$taskId instruction=${trimmed.take(80)}")
+        tracker.start(instruction = trimmed, planTaskId = taskId)
     }
 
     fun noteToolStep(toolName: String, argsJson: String) {
-        if (!tracker.isRunning()) return
+        if (!tracker.isRunning()) {
+            VoxDebugLog.w("ActionStep", "noteToolStep skipped — tracker not RUNNING tool=$toolName")
+            return
+        }
         runCatching {
             val phrase = ActionStepSpeechFormatter.fromTool(toolName, argsJson)
             val step = tracker.beginStep(type = toolName, humanDescription = phrase)
             tracker.completeStep(step)
+        }.onFailure {
+            VoxDebugLog.e("ActionStep", "noteToolStep failed tool=$toolName: ${it.message}")
         }
     }
 
     fun pauseFromUserIntervention() {
         if (!tracker.isRunning()) return
+        VoxDebugLog.i("ActionStep", "auto-pause from user intervention")
         tracker.pause(reason = "user_intervention")
         cancelAgent()
     }
@@ -109,6 +167,25 @@ class ActionTransparencyCoordinator(
             if (cancel) cancelAgent()
         }
         return ToolResult.Ok(ActionStepSpeechFormatter.paused())
+    }
+
+    /**
+     * Persist the active run as PAUSED and clear the tracker.
+     * Used for CancellationException / explicit cancelActive.
+     */
+    fun interruptActiveRun(reason: String) {
+        if (!tracker.isRunning() && !tracker.isPaused()) {
+            VoxDebugLog.d("ActionStep", "interruptActiveRun noop — idle reason=$reason")
+            return
+        }
+        VoxDebugLog.i("ActionStep", "interruptActiveRun reason=$reason")
+        val snap = tracker.snapshot.value
+        if (tracker.isRunning()) {
+            // pause() → onPaused → persistPaused
+            tracker.pause(reason = reason)
+        } else {
+            persistPaused(snap, reason = reason)
+        }
     }
 
     fun getLastAction(): ToolResult = ToolResult.Ok(tracker.lastActionSummary())
@@ -161,6 +238,10 @@ class ActionTransparencyCoordinator(
         if (tracker.isPaused() && tracker.snapshot.value.planTaskId == task.id) {
             tracker.resume()
         } else {
+            if (tracker.isActive()) {
+                persistPaused(tracker.snapshot.value, reason = "superseded_by_resume")
+                tracker.clear()
+            }
             tracker.start(
                 instruction = task.details,
                 title = task.title,
@@ -182,6 +263,10 @@ class ActionTransparencyCoordinator(
 
     fun prepareUiResume(task: PlanTask): String {
         planRepository.markInProgress(task.id)
+        if (tracker.isActive()) {
+            persistPaused(tracker.snapshot.value, reason = "superseded_by_ui_resume")
+            tracker.clear()
+        }
         tracker.start(
             instruction = task.details,
             title = task.title,
@@ -195,9 +280,18 @@ class ActionTransparencyCoordinator(
         when {
             success && tracker.isRunning() -> {
                 tracker.complete()
-                if (!id.isNullOrBlank()) planRepository.markCompleted(id)
+                if (!id.isNullOrBlank()) {
+                    planRepository.markCompleted(id)
+                    VoxDebugLog.i("Plan", "markCompleted id=$id")
+                }
             }
-            !success && tracker.isRunning() -> tracker.fail(null)
+            !success && tracker.isRunning() -> {
+                // fail() → onFailed → persistPaused
+                tracker.fail("agent_error")
+            }
+            !success && tracker.isPaused() -> {
+                persistPaused(tracker.snapshot.value, reason = "agent_error_while_paused")
+            }
         }
     }
 
@@ -228,17 +322,22 @@ class ActionTransparencyCoordinator(
         }
     }
 
-    private fun persistPaused(snapshot: ActionRunSnapshot) {
-        val instruction = snapshot.instruction ?: return
+    private fun persistPaused(snapshot: ActionRunSnapshot, reason: String) {
+        val instruction = snapshot.instruction
+        if (instruction.isNullOrBlank()) {
+            VoxDebugLog.w("Plan", "persistPaused skipped — empty instruction reason=$reason")
+            return
+        }
         val saved = planRepository.savePausedFromRun(
             instruction = instruction,
             title = snapshot.title,
-            lastCompletedStep = snapshot.lastCompletedStep?.humanDescription,
+            lastCompletedStep = snapshot.lastCompletedStep?.humanDescription
+                ?: snapshot.currentStepLabel,
             existingTaskId = snapshot.planTaskId,
         )
         VoxDebugLog.i(
             "Plan",
-            "paused task id=${saved.id} last=${saved.lastCompletedStep}",
+            "paused task id=${saved.id} reason=$reason last=${saved.lastCompletedStep}",
         )
     }
 

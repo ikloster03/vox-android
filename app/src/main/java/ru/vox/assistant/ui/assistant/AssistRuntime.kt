@@ -191,10 +191,18 @@ class DefaultAssistRuntimeHost(
                 ToolResult.Ok(json)
             },
             callContact = { nameOrNumber ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.CALL_CONTACT,
+                    """{"name":"$nameOrNumber"}""",
+                )
                 val result = ContactCaller.call(appContext, nameOrNumber)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             callTelegram = { nameOrNumber ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.CALL_TELEGRAM,
+                    """{"name":"$nameOrNumber"}""",
+                )
                 val result = TelegramCaller.call(
                     appContext,
                     nameOrNumber,
@@ -202,7 +210,13 @@ class DefaultAssistRuntimeHost(
                 )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
-            getWeather = { city -> weather.getWeather(city) },
+            getWeather = { city ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.GET_WEATHER,
+                    """{"city":"${city.orEmpty()}"}""",
+                )
+                weather.getWeather(city)
+            },
             rememberFact = { text ->
                 val fact = memory.addFact(text)
                 ToolResult.Ok("Запомнил: ${fact.text}")
@@ -212,6 +226,10 @@ class DefaultAssistRuntimeHost(
                 else ToolResult.Err("Факт не найден: $query")
             },
             createNote = { title, body ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.CREATE_NOTE,
+                    """{"title":"${title.orEmpty()}","body":"$body"}""",
+                )
                 val result = NotesCreator.create(appContext, title, body)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },

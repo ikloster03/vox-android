@@ -71,15 +71,44 @@ class AgentSessionController(
     /**
      * Short non-final step narration. Uses QUEUE_ADD so it does not aggressively
      * wipe a pending final reply; barge-in still stops via [stopSpeaking].
+     * Retries briefly when TTS is still initializing (unlike a silent drop).
      */
     fun speakStepPhrase(phrase: String) {
-        val sanitized = ru.vox.core.agent.UserFacingSpeechSanitizer.forSpeech(phrase)
-        if (sanitized.isBlank()) return
-        ensureTts()
-        // Do not advance speakSeq / auto-listen — step chatter must not restart STT mid-run.
-        if (ttsReady) {
-            tts?.speak(sanitized, TextToSpeech.QUEUE_ADD, Bundle(), UTTERANCE_STEP)
+        val sanitized = StepTtsDispatch.sanitizeStepPhrase(phrase)
+        when (StepTtsDispatch.decide(ttsReady = ttsReady, sanitizedPhrase = sanitized)) {
+            StepTtsDispatch.Action.SKIP_BLANK -> {
+                VoxDebugLog.w(TAG, "TTS step skip blank raw=${phrase.take(80)}")
+                return
+            }
+            StepTtsDispatch.Action.SPEAK_NOW -> {
+                ensureTts()
+                enqueueStepSpeech(sanitized)
+            }
+            StepTtsDispatch.Action.RETRY_WHEN_READY -> {
+                ensureTts()
+                VoxDebugLog.i(TAG, "TTS step retry — engine not ready phrase=${sanitized.take(80)}")
+                appScope.launch {
+                    kotlinx.coroutines.delay(StepTtsDispatch.RETRY_DELAY_MS)
+                    if (ttsReady) {
+                        enqueueStepSpeech(sanitized)
+                    } else {
+                        VoxDebugLog.w(
+                            TAG,
+                            "TTS step skip — still not ready phrase=${sanitized.take(80)}",
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    private fun enqueueStepSpeech(sanitized: String) {
+        // Do not advance speakSeq / auto-listen — step chatter must not restart STT mid-run.
+        val result = tts?.speak(sanitized, TextToSpeech.QUEUE_ADD, Bundle(), UTTERANCE_STEP)
+        VoxDebugLog.i(
+            TAG,
+            "TTS step speak result=$result phrase=${sanitized.take(80)}",
+        )
     }
 
     fun ensureTts() {
@@ -129,6 +158,11 @@ class AgentSessionController(
 
     private fun markSpeakDone(utteranceId: String?) {
         if (suppressSpeakDone) return
+        // Step narration must never complete the final-reply auto-listen contract.
+        if (StepTtsDispatch.shouldIgnoreUtteranceForAutoListen(utteranceId)) {
+            VoxDebugLog.d(TAG, "TTS step done ignored for auto-listen id=$utteranceId")
+            return
+        }
         val current = _state.value
         if (utteranceId != null &&
             current.speakUtteranceId.isNotBlank() &&
@@ -166,6 +200,8 @@ class AgentSessionController(
 
     /** Cancel only on explicit user dismiss / new conflicting session — not on overlay onStop. */
     fun cancelActive() {
+        // Persist any in-flight automation into Plan before dropping the coroutine.
+        actionTransparency?.interruptActiveRun(reason = "session_cancel")
         stopSpeaking()
         agentJob?.cancel()
         agentJob = null
@@ -315,7 +351,9 @@ class AgentSessionController(
                 )
             }
         } catch (e: CancellationException) {
-            // Auto-pause / user pause cancels the job — keep PAUSED tracker state.
+            // Auto-pause / user pause / session cancel — ensure Plan keeps the run.
+            VoxDebugLog.i(TAG, "agent turn cancelled")
+            actionTransparency?.interruptActiveRun(reason = "cancellation")
             _state.value = _state.value.copy(busy = false)
             throw e
         } catch (e: Exception) {

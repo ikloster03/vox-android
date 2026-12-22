@@ -8,15 +8,25 @@ import org.junit.Test
 class VoxNavigationTest {
 
     @Test
-    fun rootTabs_areExactlyChatPlanAndSettings() {
+    fun rootTabs_areExactlyChatPlanMemoryAndSettings() {
         assertEquals(
-            listOf(VoxNavigation.CHAT, VoxNavigation.PLAN, VoxNavigation.SETTINGS),
+            listOf(
+                VoxNavigation.CHAT,
+                VoxNavigation.PLAN,
+                VoxNavigation.MEMORY,
+                VoxNavigation.SETTINGS,
+            ),
             VoxNavigation.rootTabs,
         )
-        assertEquals(3, VoxNavigation.rootTabs.size)
-        assertEquals(3, VoxBottomTabs.size)
+        assertEquals(4, VoxNavigation.rootTabs.size)
+        assertEquals(4, VoxBottomTabs.size)
         assertEquals(
-            listOf(VoxNavigation.CHAT, VoxNavigation.PLAN, VoxNavigation.SETTINGS),
+            listOf(
+                VoxNavigation.CHAT,
+                VoxNavigation.PLAN,
+                VoxNavigation.MEMORY,
+                VoxNavigation.SETTINGS,
+            ),
             VoxBottomTabs.map { it.route },
         )
     }
@@ -39,6 +49,7 @@ class VoxNavigationTest {
     fun showsBottomBar_onlyOnRootTabs() {
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.CHAT))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.PLAN))
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.MEMORY))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PERMISSIONS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.MODELS))
@@ -55,14 +66,14 @@ class VoxNavigationTest {
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = false),
         )
         assertEquals(
-            VoxNavigation.showsBottomBar(VoxNavigation.PLAN),
-            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = false),
+            VoxNavigation.showsBottomBar(VoxNavigation.MEMORY),
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.MEMORY, imeVisible = false),
         )
         assertFalse(
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = true),
         )
         assertFalse(
-            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = true),
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.MEMORY, imeVisible = true),
         )
     }
 
@@ -74,6 +85,7 @@ class VoxNavigationTest {
         }
         assertTrue(VoxNavigation.isRootTab(VoxNavigation.CHAT))
         assertTrue(VoxNavigation.isRootTab(VoxNavigation.PLAN))
+        assertTrue(VoxNavigation.isRootTab(VoxNavigation.MEMORY))
         assertTrue(VoxNavigation.isRootTab(VoxNavigation.SETTINGS))
     }
 
@@ -82,6 +94,7 @@ class VoxNavigationTest {
         listOf(
             VoxNavigation.CHAT,
             VoxNavigation.PLAN,
+            VoxNavigation.MEMORY,
             VoxNavigation.SETTINGS,
             VoxNavigation.PERMISSIONS,
             VoxNavigation.MODELS,
