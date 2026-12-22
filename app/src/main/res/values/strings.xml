@@ -117,6 +117,7 @@
     <string name="models_custom_url_label">URL для загрузки</string>
 
     <string name="test_open_assistant_overlay">Открыть экран ассистента</string>
+    <string name="test_probe_action_overlay">Проверить подсветку</string>
     <string name="test_debug_logs_title">Логи отладки</string>
     <string name="test_debug_logs_copy">Скопировать логи</string>
     <string name="test_debug_logs_share">Поделиться</string>

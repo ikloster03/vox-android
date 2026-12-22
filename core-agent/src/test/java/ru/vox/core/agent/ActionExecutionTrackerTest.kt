@@ -106,4 +106,48 @@ class ActionExecutionTrackerTest {
         assertTrue(summary.contains("Открываю Telegram"))
         assertTrue(summary.contains("паузе"))
     }
+
+    @Test
+    fun start_setsDefaultChipLabelAndLogsActionStep() {
+        val logs = mutableListOf<String>()
+        val overlays = mutableListOf<ActionRunSnapshot>()
+        val tracker = ActionExecutionTracker(
+            listener = object : ActionExecutionTracker.Listener {
+                override fun onLog(tag: String, message: String) {
+                    logs += "$tag:$message"
+                }
+
+                override fun onOverlay(snapshot: ActionRunSnapshot) {
+                    overlays += snapshot
+                }
+            },
+        )
+        tracker.start("Открой настройки")
+        assertEquals("Выполняю…", tracker.snapshot.value.currentStepLabel)
+        assertTrue(logs.any { it.startsWith("ActionStep:") && it.contains("state=RUNNING") })
+        assertTrue(overlays.any { it.state == ActionRunState.RUNNING && it.currentStepLabel == "Выполняю…" })
+    }
+
+    @Test
+    fun updateTarget_logsBoundsWithoutChangingRunState() {
+        val logs = mutableListOf<String>()
+        val tracker = ActionExecutionTracker(
+            listener = object : ActionExecutionTracker.Listener {
+                override fun onLog(tag: String, message: String) {
+                    logs += "$tag:$message"
+                }
+            },
+        )
+        tracker.start("Кликни кнопку")
+        tracker.updateTarget(
+            bounds = ActionStepBounds(12, 34, 120, 90),
+            packageName = "com.android.settings",
+            label = "Нажимаю Wi‑Fi",
+        )
+        assertTrue(tracker.isRunning())
+        assertEquals(ActionStepBounds(12, 34, 120, 90), tracker.snapshot.value.targetBounds)
+        assertEquals("com.android.settings", tracker.snapshot.value.packageName)
+        assertTrue(tracker.snapshot.value.currentStepLabel!!.contains("Wi"))
+        assertTrue(logs.any { it.startsWith("ActionStep:") && it.contains("bounds=[12,34,120,90]") })
+    }
 }
