@@ -23,10 +23,17 @@ object VoxBottomBarStyle {
     const val MIN_TOUCH_TARGET_DP = 48
 
     /**
-     * Reserved space under root [NavHost] content so the floating pill does not cover UI.
-     * Covers pill height + outer bottom padding + a small buffer (nav insets live on the pill).
+     * Visual gap between root content (e.g. Chat composer) and the top of the floating pill.
+     * System navigation-bar inset is applied separately in [ru.vox.assistant.VoxRoot].
      */
-    const val CONTENT_GAP_DP = 76
+    const val ABOVE_PILL_GAP_DP = 12
+
+    /**
+     * Reserved space under root [NavHost] content so the floating pill does not cover UI.
+     * Covers pill height + outer bottom padding + [ABOVE_PILL_GAP_DP].
+     * Navigation-bar inset is added on top of this when the pill is visible.
+     */
+    const val CONTENT_GAP_DP = HEIGHT_DP + OUTER_BOTTOM_PADDING_DP + ABOVE_PILL_GAP_DP
 
     /** Selected tab fill: primary at this alpha over the pill surface. */
     const val SELECTED_SCRIM_ALPHA = 0.16f

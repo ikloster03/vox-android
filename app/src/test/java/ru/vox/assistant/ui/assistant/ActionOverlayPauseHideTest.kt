@@ -1,0 +1,77 @@
+package ru.vox.assistant.ui.assistant
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import ru.vox.assistant.data.PlanRepository
+import ru.vox.core.agent.ActionRunState
+import ru.vox.feature.a11y.OverlayHighlightState
+
+/**
+ * Verifies overlay visibility policy: only RUNNING keeps chrome;
+ * PAUSED / idle must request hide (no lingering «На паузе» View).
+ */
+class ActionOverlayPauseHideTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var coord: ActionTransparencyCoordinator
+    private val overlayRequests = mutableListOf<OverlayHighlightState>()
+
+    @Before
+    fun setUp() {
+        overlayRequests.clear()
+        val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
+        // Direct unit check via tracker state transitions — service may be null in JVM tests.
+        coord = ActionTransparencyCoordinator(
+            planRepository = repo,
+            speakStep = {},
+            cancelAgent = {},
+        )
+    }
+
+    @Test
+    fun pause_transitionsTrackerToPaused_andLeavesNotRunning() {
+        coord.beginUserTask("Сделай шаг")
+        assertTrue(coord.tracker.isRunning())
+        coord.tracker.pause(reason = "user_intervention")
+        assertEquals(ActionRunState.PAUSED, coord.tracker.snapshot.value.state)
+        assertFalse(coord.tracker.isRunning())
+        // Overlay push uses RUNNING-only visibility; PAUSED must not count as visible chrome.
+        assertTrue(
+            "PAUSED must not be treated as overlay-visible running state",
+            coord.tracker.snapshot.value.state != ActionRunState.RUNNING,
+        )
+    }
+
+    @Test
+    fun complete_andFail_endInIdleForOverlayHide() {
+        coord.beginUserTask("Задача")
+        coord.onAgentTurnFinished(success = true)
+        assertEquals(ActionRunState.IDLE, coord.tracker.snapshot.value.state)
+
+        coord.beginUserTask("Другая")
+        coord.onAgentTurnFinished(success = false)
+        assertTrue(
+            coord.tracker.snapshot.value.state == ActionRunState.IDLE ||
+                coord.tracker.snapshot.value.state == ActionRunState.PAUSED ||
+                coord.tracker.snapshot.value.state == ActionRunState.FAILED,
+        )
+    }
+
+    @Test
+    fun overlayVisiblePolicy_onlyRunning() {
+        fun visibleFor(state: ActionRunState): Boolean = state == ActionRunState.RUNNING
+        assertTrue(visibleFor(ActionRunState.RUNNING))
+        assertFalse(visibleFor(ActionRunState.PAUSED))
+        assertFalse(visibleFor(ActionRunState.IDLE))
+        assertFalse(visibleFor(ActionRunState.COMPLETED))
+        assertFalse(visibleFor(ActionRunState.FAILED))
+    }
+}

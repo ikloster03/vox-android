@@ -128,30 +128,32 @@ class ActionHighlightOverlay(
     }
 
     fun detach() {
-        runOnMain {
-            hideRunnable?.let { mainHandler.removeCallbacks(it) }
-            hideRunnable = null
-            val current = view
-            view = null
-            val wasAttached = attached
-            attached = false
-            if (current != null) {
-                runCatching { windowManager.removeView(current) }
-                    .onFailure {
-                        VoxDebugLog.e(TAG, "detach removeView failed: ${it.message}")
-                    }
-                VoxDebugLog.i(TAG, "detach ok wasAttached=$wasAttached")
-            } else if (wasAttached) {
-                VoxDebugLog.w(TAG, "detach — attached flag set but view null")
-            }
+        runOnMain { detachLocked() }
+    }
+
+    private fun detachLocked() {
+        hideRunnable?.let { mainHandler.removeCallbacks(it) }
+        hideRunnable = null
+        val current = view
+        view = null
+        val wasAttached = attached
+        attached = false
+        if (current != null) {
+            runCatching { windowManager.removeView(current) }
+                .onFailure {
+                    VoxDebugLog.e(TAG, "detach removeView failed: ${it.message}")
+                }
+            VoxDebugLog.i(TAG, "detach ok wasAttached=$wasAttached")
+        } else if (wasAttached) {
+            VoxDebugLog.w(TAG, "detach — attached flag set but view null")
         }
     }
 
     fun render(state: OverlayHighlightState) {
         mainHandler.post {
             if (!state.visible) {
-                VoxDebugLog.i(TAG, "hide requested")
-                scheduleHide()
+                VoxDebugLog.i(TAG, "hide requested — detach immediate")
+                hideImmediateLocked()
                 return@post
             }
             cancelHide()
@@ -176,6 +178,17 @@ class ActionHighlightOverlay(
         mainHandler.post { scheduleHide(delayMs) }
     }
 
+    /** Fully remove the overlay View from WindowManager (no INVISIBLE linger). */
+    fun hideImmediate() {
+        runOnMain { hideImmediateLocked() }
+    }
+
+    private fun hideImmediateLocked() {
+        cancelHide()
+        view?.clearVisual()
+        detachLocked()
+    }
+
     /** Brief on-device smoke check without an agent turn. */
     fun showProbe(label: String = PROBE_LABEL, durationMs: Long = PROBE_DURATION_MS) {
         VoxDebugLog.i(TAG, "probe start durationMs=$durationMs")
@@ -195,10 +208,14 @@ class ActionHighlightOverlay(
 
     private fun scheduleHide(delayMs: Long = HIDE_DELAY_MS) {
         cancelHide()
+        if (delayMs <= 0L) {
+            hideImmediateLocked()
+            return
+        }
         val runnable = Runnable {
             view?.clearVisual()
             VoxDebugLog.i(TAG, "hide after ${delayMs}ms")
-            detach()
+            detachLocked()
         }
         hideRunnable = runnable
         mainHandler.postDelayed(runnable, delayMs)

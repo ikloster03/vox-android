@@ -179,7 +179,7 @@ class AgentSessionController(
 
     fun isTtsSpeaking(): Boolean = tts?.isSpeaking == true
 
-    fun submit(userText: String) {
+    fun submit(userText: String, planTaskId: String? = null) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
         ensureTts()
@@ -194,7 +194,7 @@ class AgentSessionController(
             return
         }
         agentJob = appScope.launch {
-            runTurn(trimmed)
+            runTurn(trimmed, planTaskId = planTaskId)
         }
     }
 
@@ -281,7 +281,7 @@ class AgentSessionController(
         ttsReady = false
     }
 
-    private suspend fun runTurn(text: String) {
+    private suspend fun runTurn(text: String, planTaskId: String? = null) {
         val isConfirmToken =
             VoiceConfirmationMatcher.match(text) != VoiceConfirmationMatcher.Result.UNKNOWN
         _state.value = _state.value.copy(
@@ -296,7 +296,7 @@ class AgentSessionController(
             val history = host.seedHistory()
             if (!isConfirmToken) {
                 host.recordTurn(role = ChatMemoryStore.ROLE_USER, text = text)
-                actionTransparency?.beginUserTask(text)
+                actionTransparency?.beginUserTask(text, planTaskId = planTaskId)
             }
             val result = orchestrator().handleUserText(
                 text,

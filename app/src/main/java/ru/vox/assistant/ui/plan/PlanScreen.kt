@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -102,8 +101,15 @@ fun PlanScreen() {
                 PlanTaskCard(
                     task = task,
                     onResume = {
-                        val instruction = transparency.prepareUiResume(task)
-                        agentSession.submit(instruction)
+                        val resume = transparency.prepareUiResume(task)
+                        agentSession.submit(resume.agentText, planTaskId = resume.planTaskId)
+                    },
+                    onStop = if (task.status == PlanTaskStatus.IN_PROGRESS) {
+                        {
+                            transparency.pauseCurrentTask(cancel = true)
+                        }
+                    } else {
+                        null
                     },
                     onEdit = { showEditor = EditorMode.Edit(task) },
                     onDelete = { pendingDelete = task },
@@ -117,9 +123,10 @@ fun PlanScreen() {
                 PlanTaskCard(
                     task = task,
                     onResume = {
-                        val instruction = transparency.prepareUiResume(task)
-                        agentSession.submit(instruction)
+                        val resume = transparency.prepareUiResume(task)
+                        agentSession.submit(resume.agentText, planTaskId = resume.planTaskId)
                     },
+                    onStop = null,
                     onEdit = { showEditor = EditorMode.Edit(task) },
                     onDelete = { pendingDelete = task },
                 )
@@ -132,6 +139,7 @@ fun PlanScreen() {
                 PlanTaskCard(
                     task = task,
                     onResume = null,
+                    onStop = null,
                     onEdit = { showEditor = EditorMode.Edit(task) },
                     onDelete = { pendingDelete = task },
                 )
@@ -180,7 +188,7 @@ fun PlanScreen() {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        plan.delete(task.id)
+                        transparency.deletePlanTaskFromUi(task.id)
                         pendingDelete = null
                     },
                     modifier = Modifier.semantics {
@@ -218,6 +226,7 @@ private fun SectionTitle(text: String) {
 private fun PlanTaskCard(
     task: PlanTask,
     onResume: (() -> Unit)?,
+    onStop: (() -> Unit)?,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -238,6 +247,8 @@ private fun PlanTaskCard(
             append(it)
         }
     }
+    val showResume = onResume != null &&
+        (task.status == PlanTaskStatus.PAUSED || task.status == PlanTaskStatus.PLANNED)
 
     Card(
         modifier = Modifier
@@ -280,27 +291,40 @@ private fun PlanTaskCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            // Primary action on its own row so Edit/Delete never compress to a sliver.
+            if (showResume) {
+                Button(
+                    onClick = onResume!!,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = "Продолжить задачу ${task.title}"
+                        },
+                ) {
+                    Text(stringResource(R.string.plan_resume))
+                }
+            } else if (onStop != null) {
+                Button(
+                    onClick = onStop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = "Остановить задачу ${task.title}"
+                        },
+                ) {
+                    Text(stringResource(R.string.plan_pause))
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (onResume != null &&
-                    (task.status == PlanTaskStatus.PAUSED || task.status == PlanTaskStatus.PLANNED)
-                ) {
-                    Button(
-                        onClick = onResume,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics {
-                                contentDescription = "Продолжить задачу ${task.title}"
-                            },
-                    ) {
-                        Text(stringResource(R.string.plan_resume))
-                    }
-                }
                 OutlinedButton(
                     onClick = onEdit,
                     modifier = Modifier
+                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .semantics {
                             contentDescription = "Редактировать задачу ${task.title}"
@@ -311,6 +335,7 @@ private fun PlanTaskCard(
                 OutlinedButton(
                     onClick = onDelete,
                     modifier = Modifier
+                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .semantics {
                             contentDescription = "Удалить задачу ${task.title}"

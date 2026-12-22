@@ -64,11 +64,35 @@ class UserInterventionPolicyTest {
     }
 
     @Test
-    fun touchAndScrollAreUserEvents() {
+    fun touchClickAndTextAreUserEvents_scrollIsNot() {
         assertTrue(UserInterventionPolicy.isUserInteractionEventType(AccessibilityEvent.TYPE_TOUCH_INTERACTION_START))
-        assertTrue(UserInterventionPolicy.isUserInteractionEventType(AccessibilityEvent.TYPE_VIEW_SCROLLED))
+        assertTrue(UserInterventionPolicy.isUserInteractionEventType(AccessibilityEvent.TYPE_VIEW_CLICKED))
         assertTrue(UserInterventionPolicy.isUserInteractionEventType(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED))
+        assertFalse(
+            "App-driven TYPE_VIEW_SCROLLED must not count as user intervention",
+            UserInterventionPolicy.isUserInteractionEventType(AccessibilityEvent.TYPE_VIEW_SCROLLED),
+        )
         assertFalse(UserInterventionPolicy.isUserInteractionEventType(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED))
+    }
+
+    @Test
+    fun viewScrolled_afterVoxAction_doesNotAutoPause() {
+        assertFalse(
+            UserInterventionPolicy.shouldAutoPause(
+                executionActive = true,
+                ownActionActive = false,
+                eventType = AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                eventPackage = "org.telegram.messenger.web",
+            ),
+        )
+        assertFalse(
+            UserInterventionPolicy.shouldAutoPause(
+                executionActive = true,
+                ownActionActive = false,
+                eventType = AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                eventPackage = "org.telegram.messenger",
+            ),
+        )
     }
 
     @Test

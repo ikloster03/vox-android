@@ -8,11 +8,16 @@ import android.view.accessibility.AccessibilityEvent
  */
 object UserInterventionPolicy {
 
-    /** Event types that indicate explicit user interaction. */
+    /**
+     * Event types that indicate explicit user interaction.
+     *
+     * `TYPE_VIEW_SCROLLED` is intentionally excluded: apps emit it while opening
+     * lists / rendering (e.g. Telegram after Vox `send_telegram_message`) without
+     * any user touch, which caused false auto-pauses.
+     */
     val USER_INTERACTION_EVENT_TYPES: Set<Int> = setOf(
         AccessibilityEvent.TYPE_TOUCH_INTERACTION_START,
         AccessibilityEvent.TYPE_VIEW_CLICKED,
-        AccessibilityEvent.TYPE_VIEW_SCROLLED,
         AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
     )
 

@@ -21,6 +21,7 @@ import ru.vox.feature.a11y.VoxAccessibilityService
  * - Every new user task is persisted as [PlanTaskStatus.IN_PROGRESS] immediately.
  * - Pause / fail / cancel / interruption always land as [PlanTaskStatus.PAUSED]
  *   so the Plan tab never loses an abandoned run.
+ * - Resume (UI or voice) MUST reuse the existing [PlanTask.id] — never spawn a duplicate.
  */
 class ActionTransparencyCoordinator(
     private val planRepository: PlanRepository,
@@ -90,51 +91,87 @@ class ActionTransparencyCoordinator(
         }
     }
 
+    /**
+     * Starts (or resumes) a user task.
+     *
+     * @param instruction Agent-facing text for this turn (may include resume hints).
+     * @param planTaskId When set, reuse that Plan row; tracker instruction stays the clean
+     *   task [PlanTask.details] so resume annotations never pollute persistence.
+     */
     fun beginUserTask(instruction: String, planTaskId: String? = null) {
         val trimmed = instruction.trim()
         if (trimmed.isEmpty()) return
 
-        // A stale PAUSED/RUNNING tracker must not silently swallow a new user request.
-        if (tracker.isPaused()) {
-            VoxDebugLog.w(
-                "ActionStep",
-                "beginUserTask while PAUSED — persisting prior pause then starting new run",
-            )
-            persistPaused(tracker.snapshot.value, reason = "superseded")
-            tracker.clear()
-        } else if (tracker.isRunning()) {
-            VoxDebugLog.w(
-                "ActionStep",
-                "beginUserTask while RUNNING — interrupting prior run into Plan",
-            )
-            persistPaused(tracker.snapshot.value, reason = "interrupted")
-            tracker.fail("interrupted_by_new_task")
+        val existing = planTaskId?.takeIf { it.isNotBlank() }?.let { planRepository.find(it) }
+        val resolvedId: String
+        val trackerInstruction: String
+        val trackerTitle: String?
+
+        if (existing != null) {
+            val cleanDetails = stripResumeAnnotations(existing.details).ifBlank { existing.details }
+            if (cleanDetails != existing.details) {
+                planRepository.edit(idOrTitle = existing.id, details = cleanDetails)
+            }
+            planRepository.markInProgress(existing.id)
+            resolvedId = existing.id
+            trackerInstruction = cleanDetails
+            trackerTitle = existing.title
+        } else {
+            val matchInProgress = planRepository.list().firstOrNull {
+                it.status == PlanTaskStatus.IN_PROGRESS &&
+                    it.details.equals(trimmed, ignoreCase = true)
+            }
+            if (matchInProgress != null) {
+                resolvedId = matchInProgress.id
+                trackerInstruction = matchInProgress.details
+                trackerTitle = matchInProgress.title
+            } else {
+                resolvedId = planRepository.add(
+                    title = ActionStepSpeechFormatter.forSpeech(trimmed, 48)
+                        .ifBlank { "Задача" },
+                    details = trimmed,
+                    status = PlanTaskStatus.IN_PROGRESS,
+                ).id
+                trackerInstruction = trimmed
+                trackerTitle = null
+            }
         }
 
-        val taskId = when {
-            !planTaskId.isNullOrBlank() -> {
-                planRepository.markInProgress(planTaskId)
-                planTaskId
+        // Same-task resume: drop tracker quietly (already IN_PROGRESS in repo).
+        // Different active run: persist that other task as PAUSED, then start.
+        val priorId = tracker.snapshot.value.planTaskId
+        when {
+            tracker.isActive() && priorId == resolvedId -> {
+                VoxDebugLog.i("Plan", "resume same planTaskId=$resolvedId — clear tracker without supersede")
+                tracker.clear()
             }
-            else -> {
-                val existingInProgress = planRepository.list().firstOrNull {
-                    it.status == PlanTaskStatus.IN_PROGRESS &&
-                        it.details.equals(trimmed, ignoreCase = true)
-                }
-                if (existingInProgress != null) {
-                    existingInProgress.id
-                } else {
-                    planRepository.add(
-                        title = ActionStepSpeechFormatter.forSpeech(trimmed, 48)
-                            .ifBlank { "Задача" },
-                        details = trimmed,
-                        status = PlanTaskStatus.IN_PROGRESS,
-                    ).id
-                }
+            tracker.isPaused() -> {
+                VoxDebugLog.w(
+                    "ActionStep",
+                    "beginUserTask while PAUSED — persisting prior pause then starting new run",
+                )
+                persistPaused(tracker.snapshot.value, reason = "superseded")
+                tracker.clear()
+            }
+            tracker.isRunning() -> {
+                VoxDebugLog.w(
+                    "ActionStep",
+                    "beginUserTask while RUNNING — interrupting prior run into Plan",
+                )
+                persistPaused(tracker.snapshot.value, reason = "interrupted")
+                tracker.fail("interrupted_by_new_task")
             }
         }
-        VoxDebugLog.i("Plan", "beginUserTask planTaskId=$taskId instruction=${trimmed.take(80)}")
-        tracker.start(instruction = trimmed, planTaskId = taskId)
+
+        VoxDebugLog.i(
+            "Plan",
+            "beginUserTask planTaskId=$resolvedId instruction=${trackerInstruction.take(80)}",
+        )
+        tracker.start(
+            instruction = trackerInstruction,
+            title = trackerTitle,
+            planTaskId = resolvedId,
+        )
     }
 
     fun noteToolStep(toolName: String, argsJson: String) {
@@ -186,6 +223,7 @@ class ActionTransparencyCoordinator(
         } else {
             persistPaused(snap, reason = reason)
         }
+        hideOverlayNow()
     }
 
     fun getLastAction(): ToolResult = ToolResult.Ok(tracker.lastActionSummary())
@@ -213,12 +251,25 @@ class ActionTransparencyCoordinator(
     }
 
     fun deletePlanTask(idOrTitle: String): ToolResult {
-        val ok = planRepository.delete(idOrTitle)
+        val task = planRepository.find(idOrTitle)
+            ?: return ToolResult.Err("Задача не найдена: $idOrTitle")
+        cancelRunIfMatches(task.id)
+        val ok = planRepository.delete(task.id)
         return if (ok) {
-            ToolResult.Ok("Удалил задачу: $idOrTitle")
+            ToolResult.Ok("Удалил задачу: ${task.title}")
         } else {
             ToolResult.Err("Задача не найдена: $idOrTitle")
         }
+    }
+
+    /**
+     * Deletes a Plan task from UI. Cancels the agent and clears overlay when the
+     * task is the active/paused run.
+     */
+    fun deletePlanTaskFromUi(taskId: String): Boolean {
+        val task = planRepository.find(taskId) ?: return false
+        cancelRunIfMatches(task.id)
+        return planRepository.delete(task.id)
     }
 
     /**
@@ -234,46 +285,56 @@ class ActionTransparencyCoordinator(
                     "Задача не найдена: $idOrTitle"
                 },
             )
-        planRepository.markInProgress(task.id)
-        if (tracker.isPaused() && tracker.snapshot.value.planTaskId == task.id) {
+        val clean = ensureCleanDetails(task)
+        planRepository.markInProgress(clean.id)
+        if (tracker.isPaused() && tracker.snapshot.value.planTaskId == clean.id) {
             tracker.resume()
         } else {
-            if (tracker.isActive()) {
+            if (tracker.isActive() && tracker.snapshot.value.planTaskId != clean.id) {
                 persistPaused(tracker.snapshot.value, reason = "superseded_by_resume")
+                tracker.clear()
+            } else if (tracker.isActive() && tracker.snapshot.value.planTaskId == clean.id) {
                 tracker.clear()
             }
             tracker.start(
-                instruction = task.details,
-                title = task.title,
-                planTaskId = task.id,
+                instruction = clean.details,
+                title = clean.title,
+                planTaskId = clean.id,
             )
         }
-        return ToolResult.Ok(buildResumeMessage(task))
+        return ToolResult.Ok(buildResumeMessage(clean))
     }
 
-    fun buildResumeInstruction(task: PlanTask): String = buildString {
-        append(task.details.trim())
-        val last = task.lastCompletedStep
-        if (!last.isNullOrBlank()) {
-            append("\nУже сделано ранее: ")
-            append(last)
-            append(". Продолжи со следующего шага, не повторяя завершённое.")
+    fun buildResumeInstruction(task: PlanTask): String {
+        val cleanDetails = stripResumeAnnotations(task.details).ifBlank { task.details.trim() }
+        return buildString {
+            append(cleanDetails)
+            val last = task.lastCompletedStep
+            if (!last.isNullOrBlank()) {
+                append("\nУже сделано ранее: ")
+                append(last.trim())
+                append(". Продолжи со следующего шага, не повторяя завершённое.")
+            }
         }
     }
 
-    fun prepareUiResume(task: PlanTask): String {
-        planRepository.markInProgress(task.id)
-        if (tracker.isActive()) {
-            persistPaused(tracker.snapshot.value, reason = "superseded_by_ui_resume")
-            tracker.clear()
-        }
-        tracker.start(
-            instruction = task.details,
-            title = task.title,
-            planTaskId = task.id,
+    /**
+     * Prepares a UI resume: returns agent text + [planTaskId] for [AgentSessionController.submit].
+     * Does not start the tracker itself — [beginUserTask] with [UiResume.planTaskId] owns that.
+     */
+    fun prepareUiResume(task: PlanTask): UiResume {
+        val clean = ensureCleanDetails(task)
+        VoxDebugLog.i("Plan", "prepareUiResume id=${clean.id} status=${clean.status}")
+        return UiResume(
+            planTaskId = clean.id,
+            agentText = buildResumeInstruction(clean),
         )
-        return buildResumeInstruction(task)
     }
+
+    data class UiResume(
+        val planTaskId: String,
+        val agentText: String,
+    )
 
     fun onAgentTurnFinished(success: Boolean) {
         val id = tracker.snapshot.value.planTaskId
@@ -284,13 +345,16 @@ class ActionTransparencyCoordinator(
                     planRepository.markCompleted(id)
                     VoxDebugLog.i("Plan", "markCompleted id=$id")
                 }
+                hideOverlayNow()
             }
             !success && tracker.isRunning() -> {
                 // fail() → onFailed → persistPaused
                 tracker.fail("agent_error")
+                hideOverlayNow()
             }
             !success && tracker.isPaused() -> {
                 persistPaused(tracker.snapshot.value, reason = "agent_error_while_paused")
+                hideOverlayNow()
             }
         }
     }
@@ -312,7 +376,7 @@ class ActionTransparencyCoordinator(
 
     private fun buildResumeMessage(task: PlanTask): String = buildString {
         append("Продолжаю задачу «${task.title}». ")
-        append("Инструкция: ${task.details}. ")
+        append("Инструкция: ${stripResumeAnnotations(task.details).ifBlank { task.details }}. ")
         val last = task.lastCompletedStep
         if (!last.isNullOrBlank()) {
             append("Уже сделано: $last. Продолжи со следующего шага инструментами, ")
@@ -328,8 +392,9 @@ class ActionTransparencyCoordinator(
             VoxDebugLog.w("Plan", "persistPaused skipped — empty instruction reason=$reason")
             return
         }
+        val cleanInstruction = stripResumeAnnotations(instruction).ifBlank { instruction }
         val saved = planRepository.savePausedFromRun(
-            instruction = instruction,
+            instruction = cleanInstruction,
             title = snapshot.title,
             lastCompletedStep = snapshot.lastCompletedStep?.humanDescription
                 ?: snapshot.currentStepLabel,
@@ -339,15 +404,33 @@ class ActionTransparencyCoordinator(
             "Plan",
             "paused task id=${saved.id} reason=$reason last=${saved.lastCompletedStep}",
         )
+        hideOverlayNow()
+    }
+
+    private fun cancelRunIfMatches(taskId: String) {
+        val snap = tracker.snapshot.value
+        if (snap.planTaskId == taskId && tracker.isActive()) {
+            VoxDebugLog.i("Plan", "delete cancels active run id=$taskId")
+            // Clear without persisting PAUSED — the row is about to be removed.
+            tracker.clear()
+            cancelAgent()
+        }
+        hideOverlayNow()
+    }
+
+    private fun ensureCleanDetails(task: PlanTask): PlanTask {
+        val clean = stripResumeAnnotations(task.details)
+        if (clean == task.details || clean.isBlank()) return task
+        return planRepository.edit(idOrTitle = task.id, details = clean) ?: task.copy(details = clean)
     }
 
     private fun pushOverlay(snapshot: ActionRunSnapshot) {
-        val visible = snapshot.state == ActionRunState.RUNNING ||
-            snapshot.state == ActionRunState.PAUSED
+        // Overlay only while RUNNING — PAUSED / COMPLETED / FAILED / IDLE must detach.
+        val visible = snapshot.state == ActionRunState.RUNNING
         val bounds = snapshot.targetBounds
         val state = OverlayHighlightState(
             visible = visible,
-            paused = snapshot.state == ActionRunState.PAUSED,
+            paused = false,
             label = snapshot.currentStepLabel,
             left = bounds?.left,
             top = bounds?.top,
@@ -366,9 +449,29 @@ class ActionTransparencyCoordinator(
         }
         VoxDebugLog.i(
             "ActionOverlay",
-            "render request visible=$visible paused=${state.paused} label=${state.label}",
+            "render request visible=$visible paused=false state=${snapshot.state} label=${state.label}",
         )
-        service.updateHighlight(state)
-        if (!visible) service.hideHighlightSoon()
+        if (visible) {
+            service.updateHighlight(state)
+        } else {
+            service.hideHighlightImmediate()
+        }
+    }
+
+    private fun hideOverlayNow() {
+        val service = VoxAccessibilityService.instance ?: return
+        VoxDebugLog.i("ActionOverlay", "hide immediate (pause/cancel/delete)")
+        service.hideHighlightImmediate()
+    }
+
+    companion object {
+        private const val RESUME_MARKER = "Уже сделано ранее"
+
+        /** Removes nested resume hints so details stay the original user instruction. */
+        fun stripResumeAnnotations(details: String): String {
+            val text = details.trim()
+            val idx = text.indexOf(RESUME_MARKER, ignoreCase = true)
+            return if (idx < 0) text else text.substring(0, idx).trim()
+        }
     }
 }
