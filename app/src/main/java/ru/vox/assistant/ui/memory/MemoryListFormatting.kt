@@ -46,8 +46,32 @@ object MemoryListFormatting {
             in 2..4 -> "$steps шага"
             else -> "$steps шагов"
         }
-        val status = if (recipe.enabled) "Включено" else "Выключено"
-        return "$app · $stepsLabel · $status"
+        val status = enabledStatusLabel(recipe)
+        val stats = "✓${recipe.successCount} · ✗${recipe.failCount}"
+        return "$app · $stepsLabel · $status · $stats"
+    }
+
+    fun enabledStatusLabel(recipe: ActionRecipe): String = when {
+        recipe.enabled -> "Включено"
+        recipe.failCount >= 3 -> "Отключено (ошибки)"
+        else -> "Отключено"
+    }
+
+    fun actionStatsLine(recipe: ActionRecipe): String {
+        val version = if (recipe.appVersionCode > 0L) {
+            "версия ${recipe.appVersionCode}"
+        } else {
+            "версия неизвестна"
+        }
+        return "Успехи: ${recipe.successCount} · Ошибки: ${recipe.failCount} · $version"
+    }
+
+    fun actionSlotsLine(recipe: ActionRecipe): String {
+        if (recipe.slots.isEmpty()) return "Слоты не заданы"
+        return recipe.slots.joinToString(separator = ", ") { slot ->
+            val example = slot.example?.takeIf { it.isNotBlank() }
+            if (example != null) "${slot.name}=«$example»" else slot.name
+        }
     }
 
     fun actionRowContentDescription(recipe: ActionRecipe): String =

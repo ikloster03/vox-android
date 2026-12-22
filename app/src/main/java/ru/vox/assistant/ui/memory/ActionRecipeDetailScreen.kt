@@ -111,6 +111,41 @@ fun ActionRecipeDetailScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            Text(
+                text = stringResource(
+                    R.string.memory_action_status,
+                    MemoryListFormatting.enabledStatusLabel(existing),
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics {
+                    contentDescription =
+                        "Статус авто-прогона: ${MemoryListFormatting.enabledStatusLabel(existing)}"
+                },
+            )
+
+            Text(
+                text = stringResource(R.string.memory_action_stats_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = MemoryListFormatting.actionStatsLine(existing),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Text(
+                text = stringResource(R.string.memory_action_slots_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = MemoryListFormatting.actionSlotsLine(existing),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

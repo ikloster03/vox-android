@@ -10,6 +10,10 @@ import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.PlanRepository
 import ru.vox.assistant.data.SecureSettingsStore
+import ru.vox.assistant.data.actionmemory.ActionRecipeMatcher
+import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
+import ru.vox.assistant.data.actionmemory.ActionRecipeReplayer
+import ru.vox.assistant.data.actionmemory.AndroidActionRecipeDeviceGateway
 import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.models.ConnectivityNetworkGuard
 import ru.vox.assistant.data.models.FileModelStorage
@@ -17,6 +21,7 @@ import ru.vox.assistant.data.models.ModelDownloadManager
 import ru.vox.assistant.data.models.ModelPreferences
 import ru.vox.assistant.data.models.ModelStorage
 import ru.vox.assistant.data.models.NetworkGuard
+import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
@@ -36,6 +41,8 @@ class VoxApp : Application() {
     lateinit var chatMemoryStore: ChatMemoryStore
         private set
     lateinit var actionMemoryStore: ActionMemoryStore
+        private set
+    lateinit var actionRecipeRecorder: ActionRecipeRecorder
         private set
     lateinit var planRepository: PlanRepository
         private set
@@ -60,6 +67,7 @@ class VoxApp : Application() {
         networkGuard = ConnectivityNetworkGuard(this)
         chatMemoryStore = ChatMemoryStore(this)
         actionMemoryStore = ActionMemoryStore(this)
+        actionRecipeRecorder = ActionRecipeRecorder(actionMemoryStore)
         planRepository = PlanRepository(this)
         defaultAppsStore = DefaultAppsStore(this)
         modelDownloadManager = ModelDownloadManager(
@@ -77,11 +85,30 @@ class VoxApp : Application() {
         )
         val host = DefaultAssistRuntimeHost(this)
         AssistRuntime.host = host
+        AssistRuntime.actionRecipeRecorder = actionRecipeRecorder
+        val recipeMatcher = ActionRecipeMatcher(actionMemoryStore)
+        // Device gateway resolves transparency lazily so init order stays safe.
+        val recipeReplayer = ActionRecipeReplayer(
+            device = AndroidActionRecipeDeviceGateway(
+                context = this,
+                transparency = { if (::actionTransparency.isInitialized) actionTransparency else null },
+            ),
+            store = actionMemoryStore,
+        )
         agentSession = AgentSessionController(
             appScope = applicationScope,
             appContext = this,
             host = host,
             autoFactExtractor = autoFactExtractor,
+            actionRecipeRecorder = actionRecipeRecorder,
+            actionRecipeMatcher = recipeMatcher,
+            actionRecipeReplayer = recipeReplayer,
+            defaultAppsProvider = {
+                defaultAppsStore.resolvedMap(
+                    installedPackages = InstalledAppsCatalog.fromContext(this).installedPackageNames(),
+                    clearStale = false,
+                )
+            },
         )
         actionTransparency = ActionTransparencyCoordinator(
             planRepository = planRepository,

@@ -1,0 +1,240 @@
+package ru.vox.assistant.data.actionmemory
+
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import ru.vox.assistant.data.ActionMemoryStore
+import ru.vox.assistant.data.ActionNodeSelector
+import ru.vox.assistant.data.ActionRecipe
+import ru.vox.assistant.data.ActionRecipeSlot
+import ru.vox.assistant.data.ActionRecipeStep
+import ru.vox.feature.a11y.ScreenDistiller
+
+class ActionRecipeReplayerTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun store() = ActionMemoryStore(File(tmp.root, "action_memory.json"))
+
+    private class FakeDevice(
+        var nodes: List<ScreenDistiller.DistilledNode> = emptyList(),
+        var pkg: String? = "org.telegram.messenger",
+        var version: Long = 10L,
+        var running: Boolean = true,
+    ) : ActionRecipeDeviceGateway {
+        val opened = mutableListOf<String>()
+        val clicks = mutableListOf<Int>()
+        val texts = mutableListOf<Pair<Int, String>>()
+        var llmCalls = 0
+
+        override suspend fun openApp(packageName: String): Boolean {
+            opened += packageName
+            return true
+        }
+
+        override suspend fun awaitScreenReady() = Unit
+
+        override fun currentNodes() = nodes
+
+        override fun currentPackage() = pkg
+
+        override fun appVersionCode(packageName: String) = version
+
+        override fun performClick(
+            nodeId: Int,
+            left: Int?,
+            top: Int?,
+            right: Int?,
+            bottom: Int?,
+        ): Boolean {
+            clicks += nodeId
+            return true
+        }
+
+        override fun performSetText(nodeId: Int, text: String): Boolean {
+            texts += nodeId to text
+            return true
+        }
+
+        override fun performScroll(nodeId: Int): Boolean = true
+
+        override fun performBack(): Boolean = true
+
+        override fun noteStep(type: String, humanLabel: String) = Unit
+
+        override fun isExecutionActive(): Boolean = running
+    }
+
+    private fun sampleRecipe(
+        id: String = "r1",
+        failCount: Int = 0,
+        enabled: Boolean = true,
+        version: Long = 10L,
+    ) = ActionRecipe(
+        id = id,
+        title = "Написать",
+        packageName = "org.telegram.messenger",
+        appLabel = "Telegram",
+        intentKey = "напиши {text}",
+        enabled = enabled,
+        failCount = failCount,
+        successCount = 1,
+        appVersionCode = version,
+        slots = listOf(ActionRecipeSlot(name = "text", example = "привет")),
+        steps = listOf(
+            ActionRecipeStep(
+                ordinal = 0,
+                actionType = "open_app",
+                humanLabel = "Telegram",
+                argValue = "org.telegram.messenger",
+            ),
+            ActionRecipeStep(
+                ordinal = 1,
+                actionType = "set_text",
+                humanLabel = "Текст",
+                selector = ActionNodeSelector(
+                    packageName = "org.telegram.messenger",
+                    viewId = "message",
+                    cls = "EditText",
+                    editable = true,
+                    bounds = "10,900,900,1000",
+                ),
+                slotName = "text",
+            ),
+        ),
+    )
+
+    @Test
+    fun replay_succeedsWithoutBlindClick_andRecordsSuccess() = runBlocking {
+        val store = store()
+        store.upsert(sampleRecipe())
+        val device = FakeDevice(
+            nodes = listOf(
+                ScreenDistiller.DistilledNode(
+                    id = 5,
+                    text = null,
+                    desc = "Сообщение",
+                    cls = "EditText",
+                    viewId = "message",
+                    editable = true,
+                    packageName = "org.telegram.messenger",
+                    left = 10,
+                    top = 900,
+                    right = 900,
+                    bottom = 1000,
+                ),
+            ),
+        )
+        val replayer = ActionRecipeReplayer(device, store)
+        val outcome = replayer.replay(
+            recipe = store.findById("r1")!!,
+            slotValues = mapOf("text" to "пока"),
+        )
+        assertTrue(outcome is ActionRecipeReplayer.Outcome.Success)
+        assertEquals(listOf("org.telegram.messenger"), device.opened)
+        assertEquals(listOf(5 to "пока"), device.texts)
+        assertEquals(2, store.findById("r1")!!.successCount)
+        assertEquals(0, store.findById("r1")!!.failCount)
+        assertEquals(0, device.llmCalls)
+    }
+
+    @Test
+    fun replay_nodeMiss_fallsBackAndIncrementsFailCount() = runBlocking {
+        val store = store()
+        store.upsert(sampleRecipe(failCount = 0))
+        val device = FakeDevice(nodes = emptyList())
+        val replayer = ActionRecipeReplayer(device, store)
+        val outcome = replayer.replay(
+            recipe = store.findById("r1")!!,
+            slotValues = mapOf("text" to "пока"),
+        )
+        assertTrue(outcome is ActionRecipeReplayer.Outcome.Fallback)
+        val fallback = outcome as ActionRecipeReplayer.Outcome.Fallback
+        assertEquals("node_not_found", fallback.reason)
+        assertEquals(1, fallback.completedSteps.size) // open_app done
+        assertEquals(1, store.findById("r1")!!.failCount)
+        assertTrue(store.findById("r1")!!.enabled)
+        val prompt = ActionRecipeFallbackPrompt.build(
+            originalQuery = "напиши пока",
+            recipe = fallback.recipe,
+            completedSteps = fallback.completedSteps,
+            reason = fallback.reason,
+        )
+        assertTrue(prompt.contains("напиши пока"))
+        assertTrue(prompt.contains("ActionMemory fallback"))
+        assertTrue(prompt.contains("Уже выполнено"))
+    }
+
+    @Test
+    fun replay_unexpectedPackage_fallsBackWithoutClick() = runBlocking {
+        val store = store()
+        store.upsert(sampleRecipe())
+        val device = FakeDevice(
+            pkg = "com.android.systemui",
+            nodes = listOf(
+                ScreenDistiller.DistilledNode(
+                    id = 5,
+                    viewId = "message",
+                    cls = "EditText",
+                    editable = true,
+                    packageName = "com.android.systemui",
+                    left = 10,
+                    top = 900,
+                    right = 900,
+                    bottom = 1000,
+                ),
+            ),
+        )
+        val outcome = ActionRecipeReplayer(device, store).replay(
+            recipe = store.findById("r1")!!,
+            slotValues = mapOf("text" to "x"),
+        )
+        assertTrue(outcome is ActionRecipeReplayer.Outcome.Fallback)
+        assertTrue((outcome as ActionRecipeReplayer.Outcome.Fallback).reason.startsWith("unexpected_package"))
+        assertTrue(device.texts.isEmpty())
+        assertTrue(device.clicks.isEmpty())
+    }
+
+    @Test
+    fun threeFailures_disableRecipe_andHealRestores() = runBlocking {
+        val store = store()
+        store.upsert(sampleRecipe(failCount = 2))
+        val device = FakeDevice(nodes = emptyList())
+        val replayer = ActionRecipeReplayer(device, store)
+        val outcome = replayer.replay(
+            recipe = store.findById("r1")!!,
+            slotValues = mapOf("text" to "x"),
+        )
+        assertTrue(outcome is ActionRecipeReplayer.Outcome.Fallback)
+        assertFalse(store.findById("r1")!!.enabled)
+        assertEquals(3, store.findById("r1")!!.failCount)
+
+        val healed = store.heal(
+            id = "r1",
+            steps = listOf(
+                ActionRecipeStep(
+                    ordinal = 0,
+                    actionType = "set_text",
+                    humanLabel = "Текст",
+                    selector = ActionNodeSelector(viewId = "input", editable = true),
+                    slotName = "text",
+                ),
+            ),
+            slots = listOf(ActionRecipeSlot(name = "text")),
+            intentKey = "напиши {text}",
+            packageName = "org.telegram.messenger",
+            appLabel = "Telegram",
+            appVersionCode = 11L,
+        )!!
+        assertTrue(healed.enabled)
+        assertEquals(0, healed.failCount)
+        assertEquals(11L, healed.appVersionCode)
+        assertEquals("input", healed.steps.single().selector.viewId)
+    }
+}

@@ -15,6 +15,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import ru.vox.assistant.data.AutoFactExtractor
 import ru.vox.assistant.data.ChatMemoryStore
+import ru.vox.assistant.data.actionmemory.ActionRecipeFallbackPrompt
+import ru.vox.assistant.data.actionmemory.ActionRecipeMatcher
+import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
+import ru.vox.assistant.data.actionmemory.ActionRecipeReplayer
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.VoiceConfirmationMatcher
 import ru.vox.core.agent.VoiceControlPhrases
@@ -29,6 +33,13 @@ class AgentSessionController(
     private val appContext: Context,
     private val host: AssistRuntime.Host,
     private val autoFactExtractor: AutoFactExtractor? = null,
+    private val actionRecipeRecorder: ActionRecipeRecorder? = null,
+    private val actionRecipeMatcher: ActionRecipeMatcher? = null,
+    private val actionRecipeReplayer: ActionRecipeReplayer? = null,
+    private val defaultAppsProvider: () -> Map<
+        ru.vox.assistant.data.defaultapps.DefaultAppCategory,
+        ru.vox.assistant.data.defaultapps.DefaultAppSelection,
+        > = { emptyMap() },
 ) {
     data class State(
         val busy: Boolean = false,
@@ -203,6 +214,7 @@ class AgentSessionController(
     /** Cancel only on explicit user dismiss / new conflicting session — not on overlay onStop. */
     fun cancelActive() {
         // Persist any in-flight automation into Plan before dropping the coroutine.
+        actionRecipeRecorder?.markInterrupted()
         actionTransparency?.interruptActiveRun(reason = "session_cancel")
         stopSpeaking()
         agentJob?.cancel()
@@ -300,8 +312,72 @@ class AgentSessionController(
                 host.recordTurn(role = ChatMemoryStore.ROLE_USER, text = text)
                 actionTransparency?.beginUserTask(text, planTaskId = planTaskId)
             }
+
+            var agentText = text
+
+            if (!isConfirmToken) {
+                val match = actionRecipeMatcher?.findMatch(
+                    userQuery = text,
+                    defaultApps = defaultAppsProvider(),
+                )
+                if (match != null && actionRecipeReplayer != null) {
+                    actionRecipeRecorder?.begin(text, healRecipeId = match.recipe.id)
+                    when (
+                        val outcome = actionRecipeReplayer.replay(
+                            recipe = match.recipe,
+                            slotValues = match.slots,
+                        )
+                    ) {
+                        is ActionRecipeReplayer.Outcome.Success -> {
+                            actionRecipeRecorder?.clear()
+                            val rawReply = "Готово."
+                            host.recordTurn(
+                                role = ChatMemoryStore.ROLE_ASSISTANT,
+                                text = rawReply,
+                                toolSummary = "action_memory_replay:${match.recipe.id}",
+                                toolsUsed = listOf("action_memory_replay"),
+                            )
+                            emitSpeak(rawReply, UTTERANCE_ASSIST)
+                            actionTransparency?.onAgentTurnFinished(success = true)
+                            _state.value = _state.value.copy(
+                                busy = false,
+                                awaitingConfirmation = false,
+                                confirmationSummary = null,
+                                responseText = rawReply,
+                                statusLine = "Готово",
+                                completedSeq = seq.incrementAndGet(),
+                            )
+                            return
+                        }
+                        is ActionRecipeReplayer.Outcome.Fallback -> {
+                            agentText = ActionRecipeFallbackPrompt.build(
+                                originalQuery = text,
+                                recipe = match.recipe,
+                                completedSteps = outcome.completedSteps,
+                                reason = outcome.reason,
+                            )
+                            // Re-open recorder for LLM heal with the same recipe id.
+                            actionRecipeRecorder?.begin(text, healRecipeId = match.recipe.id)
+                            VoxDebugLog.i(
+                                TAG,
+                                "ActionMemory fallback → LLM reason=${outcome.reason}",
+                            )
+                        }
+                        is ActionRecipeReplayer.Outcome.Aborted -> {
+                            actionRecipeRecorder?.markInterrupted()
+                            actionRecipeRecorder?.clear()
+                            actionTransparency?.interruptActiveRun(reason = outcome.reason)
+                            _state.value = _state.value.copy(busy = false)
+                            return
+                        }
+                    }
+                } else {
+                    actionRecipeRecorder?.begin(text)
+                }
+            }
+
             val result = orchestrator().handleUserText(
-                text,
+                agentText,
                 screenJson = host.currentScreenJson(),
                 history = history,
             )
@@ -346,6 +422,7 @@ class AgentSessionController(
                         userText = text,
                         assistantText = rawReply,
                     )
+                    actionRecipeRecorder?.commitIfSuccessful(turnSuccess = result.error == null)
                 }
                 emitSpeak(spoken, UTTERANCE_ASSIST)
                 actionTransparency?.onAgentTurnFinished(success = result.error == null)
@@ -361,11 +438,15 @@ class AgentSessionController(
         } catch (e: CancellationException) {
             // Auto-pause / user pause / session cancel — ensure Plan keeps the run.
             VoxDebugLog.i(TAG, "agent turn cancelled")
+            actionRecipeRecorder?.markInterrupted()
+            actionRecipeRecorder?.clear()
             actionTransparency?.interruptActiveRun(reason = "cancellation")
             _state.value = _state.value.copy(busy = false)
             throw e
         } catch (e: Exception) {
             VoxDebugLog.e(TAG, "agent turn failed: ${e.message}")
+            actionRecipeRecorder?.markInterrupted()
+            actionRecipeRecorder?.clear()
             val err = "Ошибка: ${e.message ?: e.javaClass.simpleName}"
             host.recordTurn(role = ChatMemoryStore.ROLE_ASSISTANT, text = err)
             actionTransparency?.onAgentTurnFinished(success = false)

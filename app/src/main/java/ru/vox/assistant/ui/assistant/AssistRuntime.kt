@@ -39,6 +39,9 @@ object AssistRuntime {
     @Volatile
     var actionTransparency: ActionTransparencyCoordinator? = null
 
+    @Volatile
+    var actionRecipeRecorder: ru.vox.assistant.data.actionmemory.ActionRecipeRecorder? = null
+
     interface Host {
         fun createStt(context: Context): SttEngine
         fun createLlm(context: Context): LlmProvider
@@ -127,6 +130,17 @@ class DefaultAssistRuntimeHost(
             openApp = { pkg ->
                 AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.OPEN_APP, """{"package":"$pkg"}""")
                 val result = AppLauncher.open(appContext, pkg)
+                val resolvedPkg = result.packageName?.trim().orEmpty().ifBlank { pkg.trim() }
+                val label = ru.vox.assistant.data.actionmemory.AppPackageVersions
+                    .appLabel(appContext, resolvedPkg)
+                val version = ru.vox.assistant.data.actionmemory.AppPackageVersions
+                    .versionCode(appContext, resolvedPkg)
+                AssistRuntime.actionRecipeRecorder?.onOpenApp(
+                    packageName = resolvedPkg,
+                    appLabel = label,
+                    appVersionCode = version,
+                    success = result.ok,
+                )
                 if (result.ok) {
                     // Give the target activity time to publish a11y nodes (weather/WebView apps are slow).
                     delay(700)
@@ -150,7 +164,10 @@ class DefaultAssistRuntimeHost(
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
                 val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
-                when (action) {
+                val matchedNode = node?.let { id ->
+                    service.currentDistilledNodes().firstOrNull { it.id == id }
+                }
+                val toolResult = when (action) {
                     "click" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
                         if (service.performSemanticClick(id)) ToolResult.Ok("click $id")
@@ -172,6 +189,13 @@ class DefaultAssistRuntimeHost(
                     }
                     else -> ToolResult.Err("Unknown action: $action")
                 }
+                AssistRuntime.actionRecipeRecorder?.onUiAction(
+                    action = action.orEmpty(),
+                    node = matchedNode,
+                    textArg = text,
+                    success = toolResult is ToolResult.Ok,
+                )
+                toolResult
             },
             readScreen = { ctx ->
                 AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.READ_SCREEN, "{}")
@@ -227,6 +251,7 @@ class DefaultAssistRuntimeHost(
                 ToolResult.Ok("Запомнил: ${fact.text}")
             },
             forgetFact = { query ->
+                AssistRuntime.actionRecipeRecorder?.onToolUsed(BuiltinTools.FORGET_FACT)
                 if (memory.forgetFact(query)) ToolResult.Ok("Забыл факт: $query")
                 else ToolResult.Err("Факт не найден: $query")
             },
@@ -259,10 +284,12 @@ class DefaultAssistRuntimeHost(
                     ?: ToolResult.Err("План недоступен.")
             },
             deletePlanTask = { idOrTitle ->
+                AssistRuntime.actionRecipeRecorder?.onToolUsed(BuiltinTools.DELETE_PLAN_TASK)
                 AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
                     ?: ToolResult.Err("План недоступен.")
             },
             pauseCurrentTask = {
+                AssistRuntime.actionRecipeRecorder?.markInterrupted()
                 AssistRuntime.actionTransparency?.pauseCurrentTask(cancel = true)
                     ?: ToolResult.Err("План недоступен.")
             },
