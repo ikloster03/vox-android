@@ -32,17 +32,18 @@ class VoxNavigationTest {
     }
 
     @Test
-    fun settingsHub_exposesFourNestedDestinations() {
+    fun settingsHub_exposesFiveNestedDestinations() {
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
+                VoxNavigation.DEFAULT_APPS,
                 VoxNavigation.MODELS,
                 VoxNavigation.LLM,
                 VoxNavigation.TEST,
             ),
             VoxNavigation.settingsHubDestinations,
         )
-        assertEquals(4, VoxNavigation.settingsHubDestinations.size)
+        assertEquals(5, VoxNavigation.settingsHubDestinations.size)
     }
 
     @Test
@@ -52,6 +53,8 @@ class VoxNavigationTest {
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.MEMORY))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PERMISSIONS))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.DEFAULT_APPS))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.defaultAppPickerRoute("clocks")))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.MODELS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.LLM))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.TEST))
@@ -97,12 +100,14 @@ class VoxNavigationTest {
             VoxNavigation.MEMORY,
             VoxNavigation.SETTINGS,
             VoxNavigation.PERMISSIONS,
+            VoxNavigation.DEFAULT_APPS,
             VoxNavigation.MODELS,
             VoxNavigation.LLM,
             VoxNavigation.TEST,
             VoxNavigation.PLAN_COMPLETED,
             VoxNavigation.planTaskRoute("abc"),
             VoxNavigation.memoryFactRoute("abc"),
+            VoxNavigation.defaultAppPickerRoute("clocks"),
         ).forEach { route ->
             assertTrue(VoxNavigation.titleResFor(route) != null)
         }

@@ -7,6 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.PlanRepository
 import ru.vox.assistant.data.SecureSettingsStore
+import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.models.ConnectivityNetworkGuard
 import ru.vox.assistant.data.models.FileModelStorage
 import ru.vox.assistant.data.models.ModelDownloadManager
@@ -33,6 +34,8 @@ class VoxApp : Application() {
         private set
     lateinit var planRepository: PlanRepository
         private set
+    lateinit var defaultAppsStore: DefaultAppsStore
+        private set
     lateinit var applicationScope: CoroutineScope
         private set
     lateinit var agentSession: AgentSessionController
@@ -50,6 +53,7 @@ class VoxApp : Application() {
         networkGuard = ConnectivityNetworkGuard(this)
         chatMemoryStore = ChatMemoryStore(this)
         planRepository = PlanRepository(this)
+        defaultAppsStore = DefaultAppsStore(this)
         modelDownloadManager = ModelDownloadManager(
             storage = modelStorage,
             preferences = modelPreferences,

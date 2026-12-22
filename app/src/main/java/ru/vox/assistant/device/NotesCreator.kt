@@ -27,7 +27,12 @@ object NotesCreator {
         "com.simplemobiletools.notes.pro",
     )
 
-    fun create(context: Context, title: String?, body: String): Result {
+    fun create(
+        context: Context,
+        title: String?,
+        body: String,
+        preferredPackageName: String? = null,
+    ): Result {
         val content = body.trim()
         if (content.isBlank()) {
             return Result(false, "Пустое тело заметки — нечего сохранять.")
@@ -44,7 +49,13 @@ object NotesCreator {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        for (pkg in NOTES_PACKAGES) {
+        val preferred = preferredPackageName?.trim()?.takeIf { it.isNotEmpty() }
+        val packageOrder = buildList {
+            if (preferred != null) add(preferred)
+            NOTES_PACKAGES.filterNot { it.equals(preferred, ignoreCase = true) }.forEach { add(it) }
+        }
+
+        for (pkg in packageOrder) {
             if (!isPackageInstalled(context, pkg)) continue
             val targeted = Intent(share).setPackage(pkg)
             if (targeted.resolveActivity(context.packageManager) != null) {

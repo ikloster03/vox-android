@@ -48,6 +48,8 @@ import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.assistant.ui.plan.PlanCompletedScreen
 import ru.vox.assistant.ui.plan.PlanScreen
 import ru.vox.assistant.ui.plan.PlanTaskEditorScreen
+import ru.vox.assistant.ui.settings.DefaultAppPickerScreen
+import ru.vox.assistant.ui.settings.DefaultAppsScreen
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
 import ru.vox.assistant.ui.setup.SetupScreen
@@ -203,6 +205,39 @@ internal fun VoxRoot(startInTest: Boolean) {
                         onBack = ::navigateBackToSettings,
                     ) { padding ->
                         SetupScreen(modifier = Modifier.padding(padding))
+                    }
+                }
+                composable(VoxNavigation.DEFAULT_APPS) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_default_apps),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        DefaultAppsScreen(
+                            onOpenCategory = { route -> navController.navigate(route) },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(
+                    route = VoxNavigation.DEFAULT_APP_PICKER,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.CATEGORY_ID_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    val categoryId = entry.arguments
+                        ?.getString(VoxNavigation.CATEGORY_ID_ARG)
+                        .orEmpty()
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_default_apps_picker),
+                        onBack = { navController.popBackStack() },
+                    ) { padding ->
+                        DefaultAppPickerScreen(
+                            categoryId = categoryId,
+                            onDone = { navController.popBackStack() },
+                            modifier = Modifier.padding(padding),
+                        )
                     }
                 }
                 composable(VoxNavigation.MODELS) {
