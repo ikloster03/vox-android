@@ -650,6 +650,13 @@ class ReleaseE2eSmokeTest {
         assertTrue(VoxBottomBarStyle.ICON_SIZE_DP in 22..24)
         assertTrue(VoxBottomBarStyle.LABEL_SP in 11..12)
         assertTrue(VoxBottomBarStyle.MIN_TOUCH_TARGET_DP >= 48)
+        assertTrue(VoxBottomBarStyle.ABOVE_PILL_GAP_DP in 10..12)
+        assertEquals(
+            VoxBottomBarStyle.HEIGHT_DP +
+                VoxBottomBarStyle.OUTER_BOTTOM_PADDING_DP +
+                VoxBottomBarStyle.ABOVE_PILL_GAP_DP,
+            VoxBottomBarStyle.CONTENT_GAP_DP,
+        )
         assertTrue(
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = false),
         )

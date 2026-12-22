@@ -75,6 +75,20 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
+    fun prepareUiResume_doesNotSupersedeSameTask() {
+        coord.beginUserTask("Задача для продолжения")
+        val id = repo.list().single().id
+        coord.interruptActiveRun(reason = "user")
+        val resume = coord.prepareUiResume(repo.find(id)!!)
+        assertEquals(id, resume.planTaskId)
+        // prepareUiResume must not flip the same row PAUSED via superseded_by_ui_resume
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
+        coord.beginUserTask(resume.agentText, planTaskId = resume.planTaskId)
+        assertEquals(1, repo.list().size)
+        assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
+    }
+
+    @Test
     fun noteToolStep_speaksHumanPhrase() {
         coord.beginUserTask("Сделай заметку")
         spoken.clear()

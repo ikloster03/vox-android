@@ -23,10 +23,23 @@ class VoxBottomBarStyleTest {
             "TalkBack touch target must be at least 48.dp",
             VoxBottomBarStyle.MIN_TOUCH_TARGET_DP >= 48,
         )
+        assertEquals(12, VoxBottomBarStyle.ABOVE_PILL_GAP_DP)
         assertTrue(
-            "Content gap must clear pill height + outer bottom padding",
+            "Above-pill gap must be about 10–12.dp",
+            VoxBottomBarStyle.ABOVE_PILL_GAP_DP in 10..12,
+        )
+        assertEquals(
+            VoxBottomBarStyle.HEIGHT_DP +
+                VoxBottomBarStyle.OUTER_BOTTOM_PADDING_DP +
+                VoxBottomBarStyle.ABOVE_PILL_GAP_DP,
+            VoxBottomBarStyle.CONTENT_GAP_DP,
+        )
+        assertTrue(
+            "Content gap must clear pill height + outer bottom padding + above-pill gap",
             VoxBottomBarStyle.CONTENT_GAP_DP >=
-                VoxBottomBarStyle.HEIGHT_DP + VoxBottomBarStyle.OUTER_BOTTOM_PADDING_DP,
+                VoxBottomBarStyle.HEIGHT_DP +
+                VoxBottomBarStyle.OUTER_BOTTOM_PADDING_DP +
+                VoxBottomBarStyle.ABOVE_PILL_GAP_DP,
         )
         assertEquals(0.16f, VoxBottomBarStyle.SELECTED_SCRIM_ALPHA, 0.001f)
         assertEquals(0.5f, VoxBottomBarStyle.BORDER_ALPHA, 0.001f)

@@ -12,9 +12,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
@@ -67,6 +69,13 @@ internal fun VoxRoot(startInTest: Boolean) {
     val current = backStack?.destination?.route
     val imeVisible = WindowInsets.isImeVisible
     val showBottomBar = VoxBottomBarStyle.shouldShowFloatingBar(current, imeVisible)
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // Pill applies navigationBarsPadding itself; content must reserve the same inset + above-pill gap.
+    val bottomContentPad = if (showBottomBar) {
+        VoxBottomBarContentGap + navBarBottom
+    } else {
+        0.dp
+    }
     val app = LocalContext.current.applicationContext as VoxApp
     val planRepo = remember { app.planRepository }
     val planTasks by planRepo.tasks.collectAsState()
@@ -110,8 +119,8 @@ internal fun VoxRoot(startInTest: Boolean) {
                 },
                 modifier = Modifier
                     .padding(scaffoldPadding)
-                    // Reserve space for the pill only while it is visible; drop gap when IME opens.
-                    .padding(bottom = if (showBottomBar) VoxBottomBarContentGap else 0.dp)
+                    // Reserve pill + nav bars + ~12.dp gap while visible; drop when IME opens.
+                    .padding(bottom = bottomContentPad)
                     // Lift content above the keyboard; when IME is closed this is a no-op (no double nav inset).
                     .imePadding()
                     .fillMaxSize(),

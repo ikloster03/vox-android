@@ -49,7 +49,8 @@ class VoxAccessibilityService : AccessibilityService() {
         if (event == null) return
         val eventPackage = event.packageName?.toString()
         if (isOwnPackage(eventPackage)) {
-            // Ignore overlay / own-UI events so we don't overwrite the underlying app snapshot.
+            // Ignore overlay / own-UI events so typing in Vox Chat stays smooth
+            // and we don't overwrite the underlying app snapshot.
             return
         }
         maybeAutoPauseOnUserIntervention(event.eventType, eventPackage)
@@ -83,6 +84,11 @@ class VoxAccessibilityService : AccessibilityService() {
 
     fun hideHighlightSoon() {
         highlightOverlay?.hideSoon()
+    }
+
+    /** Immediate detach — used on PAUSED / cancel / delete / idle. */
+    fun hideHighlightImmediate() {
+        highlightOverlay?.hideImmediate()
     }
 
     /** Manual smoke probe from the Test screen — no LLM turn required. */

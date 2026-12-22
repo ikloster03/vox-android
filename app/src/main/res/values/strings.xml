@@ -17,6 +17,7 @@
     <string name="plan_last_step">Последний шаг: %1$s</string>
     <string name="plan_add">Добавить задачу</string>
     <string name="plan_resume">Продолжить</string>
+    <string name="plan_pause">Остановить</string>
     <string name="plan_edit">Редактировать</string>
     <string name="plan_delete">Удалить</string>
     <string name="plan_delete_confirm_title">Удалить задачу?</string>
