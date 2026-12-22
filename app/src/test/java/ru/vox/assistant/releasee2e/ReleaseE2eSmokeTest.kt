@@ -26,7 +26,11 @@ import ru.vox.core.llm.LlmResult
 import ru.vox.core.llm.ToolCall
 import ru.vox.core.llm.ToolFunctionCall
 import ru.vox.feature.a11y.AccessibilityWindowPicker
+import ru.vox.feature.a11y.AppNavigationRecovery
+import ru.vox.feature.a11y.ScreenDistiller
+import ru.vox.feature.a11y.ScreenFailureContext
 import ru.vox.feature.a11y.SemanticClickHelper
+import ru.vox.feature.a11y.TelegramAdapter
 
 /**
  * Anti-flap **Release E2E** smoke suite — deterministic, no network, no emulators,
@@ -520,6 +524,29 @@ class ReleaseE2eSmokeTest {
             assertFalse(result.awaitingConfirmation)
             assertEquals("Нажал.", result.assistantText)
         }
+    }
+
+    @Test
+    fun navigationRecovery_budgetAndPromptContract() {
+        assertEquals(1, AppNavigationRecovery.MAX_CLEAN_RELAUNCH)
+        assertTrue(AppNavigationRecovery.MAX_BACK_STEPS in 2..3)
+        assertTrue(AppNavigationRecovery.BACK_SETTLE_MS in 350L..450L)
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("navigate_back"))
+        assertTrue(
+            BuiltinTools.defaultRegistry().get(BuiltinTools.UI_ACTION)!!
+                .description.contains("navigate_back"),
+        )
+        val context = ScreenFailureContext.format(
+            reason = "Неожиданное окно",
+            packageName = "org.telegram.messenger.web",
+            nodes = listOf(
+                ScreenDistiller.DistilledNode(1, text = "Отмена", clickable = true),
+            ),
+            recoverySteps = listOf("back: exhausted_after_3 [fail]", "relaunch: ok"),
+        )
+        assertTrue(context.contains("pkg=org.telegram.messenger.web"))
+        assertTrue(context.contains("recovery=["))
+        assertFalse(context.contains(TelegramAdapter.FORBIDDEN_FAKE_SUCCESS))
     }
 
     // --- helpers -------------------------------------------------------------

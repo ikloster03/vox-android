@@ -664,6 +664,9 @@ class AgentOrchestratorTest {
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА send_telegram_message"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("get_weather"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("get_current_time"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("navigate_back"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("неожиданном окне"))
+        assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("navigate_back"))
     }
 
     @Test

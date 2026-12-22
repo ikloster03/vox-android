@@ -12,6 +12,9 @@ import ru.vox.core.debug.VoxDebugLog
  *
  * Search always receives the chat name from [TelegramSendPlanner.searchQuery],
  * never the message body. Never reports fake "Сообщение отправлено".
+ *
+ * Uses [TelegramChatContext] fast-path and [AppNavigationRecovery] when the
+ * current window is unexpected (modal / nested / foreign chat).
  */
 class TelegramAdapter(
     private val context: Context,
@@ -19,14 +22,21 @@ class TelegramAdapter(
 ) {
     data class Result(val ok: Boolean, val message: String)
 
-    suspend fun openTelegram(): Result {
+    suspend fun openTelegram(): Result = openTelegramInternal(cleanRelaunch = false)
+
+    private suspend fun openTelegramInternal(cleanRelaunch: Boolean): Result {
         for (pkg in TELEGRAM_PACKAGES) {
             val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: continue
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (cleanRelaunch) {
+                launch.addFlags(
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+                )
+            }
             return try {
                 context.startActivity(launch)
-                delay(OPEN_SETTLE_MS)
-                Result(true, MSG_OPENED)
+                delay(if (cleanRelaunch) AppNavigationRecovery.RELAUNCH_SETTLE_MS else OPEN_SETTLE_MS)
+                Result(true, if (cleanRelaunch) MSG_RELAUNCHED else MSG_OPENED)
             } catch (t: Throwable) {
                 Result(false, "Не удалось открыть Telegram ($pkg): ${t.message}")
             }
@@ -53,25 +63,139 @@ class TelegramAdapter(
             return Result(false, "Нужен текст сообщения (text).")
         }
 
-        val open = openTelegram()
-        if (!open.ok) return open
+        val recoveryLog = mutableListOf<String>()
+        val first = sendMessageAttempt(chat, body, normalized.swapped, cleanRelaunch = false)
+        if (first.ok) return first
+
+        val service = serviceProvider()
+        if (service == null) {
+            // Without a11y we cannot recover — keep the original honest error.
+            return first
+        }
+
+        val chatQueries = TelegramSendPlanner.chatSearchQueries(chat)
+        val decision = AppNavigationRecovery.recoverNavigation(
+            isRecovered = {
+                TelegramChatContext.isNavigableForChatOpen(liveNodes(service), chatQueries)
+            },
+            pressBack = { service.performGlobalBack() },
+            settle = { ms -> delay(ms) },
+            relaunchAlreadyUsed = false,
+        )
+        recoveryLog += AppNavigationRecovery.formatSteps(decision.steps)
+        for (line in recoveryLog) {
+            VoxDebugLog.i(AppNavigationRecovery.LOG_TAG, line)
+        }
+
+        if (decision.back.recovered) {
+            VoxDebugLog.i(
+                AppNavigationRecovery.LOG_TAG,
+                "back_unwind recovered after ${decision.back.backsPressed} press(es) — retry send",
+            )
+            val afterBack = composeAndSend(service, chat, body, normalized.swapped)
+            if (afterBack.ok) return afterBack
+            recoveryLog += "retry_after_back: fail"
+        }
+
+        if (decision.shouldCleanRelaunch) {
+            VoxDebugLog.i(
+                AppNavigationRecovery.LOG_TAG,
+                "clean_relaunch: home + relaunch (${AppNavigationRecovery.CLEAN_RELAUNCH_FLAGS_DOC})",
+            )
+            service.performGlobalHome()
+            delay(AppNavigationRecovery.BACK_SETTLE_MS)
+            val relaunch = openTelegramInternal(cleanRelaunch = true)
+            recoveryLog += if (relaunch.ok) {
+                "relaunch: ok"
+            } else {
+                "relaunch: fail ${relaunch.message}"
+            }
+            if (!relaunch.ok) {
+                return failureWithContext(
+                    service = service,
+                    reason = "$MSG_OPENED_CONTINUE ${relaunch.message}",
+                    recoveryLog = recoveryLog,
+                    chat = chat,
+                )
+            }
+            // Exactly one full retry — no further relaunch.
+            val retry = sendMessageAttempt(
+                chat = chat,
+                body = body,
+                swapped = normalized.swapped,
+                cleanRelaunch = false,
+                skipOpen = false,
+            )
+            if (retry.ok) return retry
+            recoveryLog += "retry_after_relaunch: fail"
+            return failureWithContext(
+                service = serviceProvider(),
+                reason = retry.message,
+                recoveryLog = recoveryLog,
+                chat = chat,
+            )
+        }
+
+        return failureWithContext(
+            service = service,
+            reason = first.message,
+            recoveryLog = recoveryLog,
+            chat = chat,
+        )
+    }
+
+    /**
+     * One send attempt. When [skipOpen] is true, assumes Telegram is already foreground.
+     */
+    private suspend fun sendMessageAttempt(
+        chat: String,
+        body: String,
+        swapped: Boolean,
+        cleanRelaunch: Boolean,
+        skipOpen: Boolean = false,
+    ): Result {
+        if (!skipOpen) {
+            val open = openTelegramInternal(cleanRelaunch = cleanRelaunch)
+            if (!open.ok) return open
+        }
 
         val service = serviceProvider()
             ?: return Result(false, "$MSG_OPENED_CONTINUE ${MSG_A11Y_REQUIRED}")
 
         delay(SCREEN_SETTLE_MS)
+        return composeAndSend(service, chat, body, swapped)
+    }
+
+    private suspend fun composeAndSend(
+        service: VoxAccessibilityService,
+        chat: String,
+        body: String,
+        swapped: Boolean,
+    ): Result {
         val chatQueries = TelegramSendPlanner.chatSearchQueries(chat)
+        val nodes = liveNodes(service)
+
+        // Fast path: already in the target chat — do not break context.
+        if (TelegramChatContext.isAlreadyInTargetChat(nodes, chatQueries)) {
+            VoxDebugLog.i(TAG, "context: already in target chat «$chat» — skip search")
+            return typeMessageAndSend(service, chat, body)
+        }
 
         // 1) Try to open chat from the visible chat list (no search).
         var chatOpened = clickChatOnScreen(service, chatQueries, excludeEditable = true)
         if (chatOpened) {
-            // List / gesture taps need a settle before the composer appears.
             delay(SCREEN_SETTLE_MS)
         }
 
         // 2) Otherwise open search and type the CHAT name only — never the message body.
         if (!chatOpened) {
-            ensureSearchOpen(service)
+            if (!ensureSearchOpen(service)) {
+                return Result(
+                    false,
+                    "$MSG_OPENED_CONTINUE Неожиданное окно Telegram: нет поиска и чата «$chat». " +
+                        MSG_SEND_NOT_CONFIRMED,
+                )
+            }
             delay(250)
             val searchField = findSearchFieldId(service)
                 ?: return Result(
@@ -80,8 +204,7 @@ class TelegramAdapter(
                         MSG_SEND_NOT_CONFIRMED,
                 )
             val searchText = TelegramSendPlanner.searchQuery(chat, body)
-            if (searchText != chat && !normalized.swapped) {
-                // Defensive: planner must never hand the message body to search.
+            if (searchText != chat && !swapped) {
                 return Result(
                     false,
                     "$MSG_OPENED_CONTINUE Внутренняя ошибка: в поиск попал не chat.",
@@ -110,7 +233,14 @@ class TelegramAdapter(
             delay(SCREEN_SETTLE_MS)
         }
 
-        // 3) Message composer must be present and must not be the search field.
+        return typeMessageAndSend(service, chat, body)
+    }
+
+    private suspend fun typeMessageAndSend(
+        service: VoxAccessibilityService,
+        chat: String,
+        body: String,
+    ): Result {
         val messageField = findMessageFieldId(service)
             ?: return Result(
                 false,
@@ -153,8 +283,29 @@ class TelegramAdapter(
         return Result(true, MSG_SEND_VERIFIED)
     }
 
-    private suspend fun ensureSearchOpen(service: VoxAccessibilityService) {
-        if (findSearchFieldId(service) != null) return
+    private fun failureWithContext(
+        service: VoxAccessibilityService?,
+        reason: String,
+        recoveryLog: List<String>,
+        chat: String,
+    ): Result {
+        val nodes = service?.let { liveNodes(it) }.orEmpty()
+        val pkg = service?.lastSnapshotPackage()
+        val message = ScreenFailureContext.format(
+            reason = reason.ifBlank {
+                "$MSG_OPENED_CONTINUE Не удалось отправить в «$chat» после recovery."
+            },
+            packageName = pkg,
+            nodes = nodes,
+            recoverySteps = recoveryLog,
+            extraHint = "Оцени контекст через read_screen; попробуй navigate_back / open_app.",
+        )
+        VoxDebugLog.w(AppNavigationRecovery.LOG_TAG, "exhausted: $message")
+        return Result(false, message)
+    }
+
+    private suspend fun ensureSearchOpen(service: VoxAccessibilityService): Boolean {
+        if (findSearchFieldId(service) != null) return true
         val searchButton = findNodeIdContaining(service, listOf("поиск", "search"))
             ?: liveNodes(service).firstOrNull { node ->
                 node.clickable && (
@@ -166,7 +317,10 @@ class TelegramAdapter(
         if (searchButton != null) {
             service.performSemanticClick(searchButton)
             delay(350)
+            return findSearchFieldId(service) != null ||
+                TelegramChatContext.findSearchAffordance(liveNodes(service)) != null
         }
+        return false
     }
 
     private fun clickChatOnScreen(
@@ -175,17 +329,13 @@ class TelegramAdapter(
         excludeEditable: Boolean,
         excludeNodeId: Int? = null,
     ): Boolean {
-        val lowered = queries.map { it.lowercase() }
-        val matches = liveNodes(service).filter { candidate ->
-            if (excludeNodeId != null && candidate.id == excludeNodeId) return@filter false
-            if (excludeEditable && candidate.editable) return@filter false
-            val hay = listOfNotNull(candidate.text, candidate.desc).joinToString(" ").lowercase()
-            if (hay.isBlank()) return@filter false
-            lowered.any { q -> hay == q || hay.contains(q) || hay.startsWith("$q,") || hay.startsWith("$q ") }
-        }
-        if (matches.isEmpty()) return false
-        // Prefer clickable rows; text/ViewGroup hits still go through click fallbacks (parent / gesture).
-        val node = matches.firstOrNull { it.clickable } ?: matches.first()
+        val node = TelegramChatContext.findChatRow(
+            nodes = liveNodes(service),
+            chatQueries = queries,
+            excludeNodeId = excludeNodeId,
+        ) ?: return false
+        // findChatRow already skips editable nodes when excludeEditable semantics apply.
+        if (excludeEditable && node.editable) return false
         return service.performSemanticClick(node.id)
     }
 
@@ -197,19 +347,8 @@ class TelegramAdapter(
         }?.id
     }
 
-    private fun findMessageFieldId(service: VoxAccessibilityService): Int? {
-        val editable = liveNodes(service).filter { it.editable }
-        val preferred = editable.firstOrNull { node ->
-            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ")
-            TelegramSendPlanner.looksLikeMessageField(hay)
-        }
-        if (preferred != null) return preferred.id
-        // Fallback: last editable that is NOT a search field.
-        return editable.lastOrNull { node ->
-            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ")
-            !TelegramSendPlanner.looksLikeSearchField(hay)
-        }?.id
-    }
+    private fun findMessageFieldId(service: VoxAccessibilityService): Int? =
+        TelegramChatContext.findMessageComposer(liveNodes(service))?.id
 
     private fun messageFieldStillContains(service: VoxAccessibilityService, text: String): Boolean {
         val needle = text.trim()
@@ -284,6 +423,7 @@ class TelegramAdapter(
         )
 
         const val MSG_OPENED = "Telegram открыт"
+        const val MSG_RELAUNCHED = "Telegram перезапущен (clean relaunch)"
         const val MSG_OPENED_CONTINUE = "Открыт Telegram — продолжаю через экран."
         const val MSG_A11Y_REQUIRED =
             "Сервис доступности Vox не активен — автоматическая отправка невозможна."

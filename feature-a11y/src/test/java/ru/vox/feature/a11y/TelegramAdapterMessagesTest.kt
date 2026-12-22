@@ -1,5 +1,6 @@
 package ru.vox.feature.a11y
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,5 +50,13 @@ class TelegramAdapterMessagesTest {
         assertTrue(
             TelegramSendButtonFinder.looksLikeSendLabel("Send"),
         )
+    }
+
+    @Test
+    fun recoveryConstantsMatchSpecBudget() {
+        assertTrue(AppNavigationRecovery.MAX_BACK_STEPS in 2..3)
+        assertEquals(1, AppNavigationRecovery.MAX_CLEAN_RELAUNCH)
+        assertTrue(AppNavigationRecovery.BACK_SETTLE_MS in 350L..450L)
+        assertTrue(TelegramAdapter.MSG_RELAUNCHED.contains("перезапущен"))
     }
 }

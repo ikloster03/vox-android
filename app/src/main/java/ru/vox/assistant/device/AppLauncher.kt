@@ -19,7 +19,21 @@ object AppLauncher {
         val packageName: String? = null,
     )
 
-    fun open(context: Context, query: String): LaunchResult {
+    fun open(context: Context, query: String): LaunchResult =
+        openInternal(context, query, cleanRelaunch = false)
+
+    /**
+     * Clean task relaunch: NEW_TASK | CLEAR_TOP | RESET_TASK_IF_NEEDED.
+     * Used by navigation recovery when Back unwind is insufficient.
+     */
+    fun relaunchClean(context: Context, query: String): LaunchResult =
+        openInternal(context, query, cleanRelaunch = true)
+
+    private fun openInternal(
+        context: Context,
+        query: String,
+        cleanRelaunch: Boolean,
+    ): LaunchResult {
         val trimmed = query.trim().trim('"')
         if (trimmed.isBlank()) {
             VoxDebugLog.w(TAG, "open_app empty query")
@@ -31,7 +45,14 @@ object AppLauncher {
         pm.getLaunchIntentForPackage(trimmed)?.let { intent ->
             val label = applicationLabel(pm, trimmed)
             val display = OpenAppMessages.displayName(label, trimmed)
-            return launch(context, intent, trimmed, display, "exact-package")
+            return launch(
+                context,
+                intent,
+                trimmed,
+                display,
+                if (cleanRelaunch) "exact-package-clean-relaunch" else "exact-package",
+                cleanRelaunch,
+            )
         }
 
         val apps = listLauncherApps(pm)
@@ -52,7 +73,12 @@ object AppLauncher {
             intent,
             matched.packageName,
             display,
-            "matched label='${matched.label}'",
+            if (cleanRelaunch) {
+                "matched-clean-relaunch label='${matched.label}'"
+            } else {
+                "matched label='${matched.label}'"
+            },
+            cleanRelaunch,
         )
     }
 
@@ -62,8 +88,14 @@ object AppLauncher {
         packageName: String,
         displayName: String,
         how: String,
+        cleanRelaunch: Boolean = false,
     ): LaunchResult {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (cleanRelaunch) {
+            intent.addFlags(
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED,
+            )
+        }
         return try {
             context.startActivity(intent)
             VoxDebugLog.i(TAG, "open_app → $packageName ($how) display='$displayName'")
