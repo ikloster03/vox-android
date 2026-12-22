@@ -39,4 +39,4 @@
 
 - [x] 7.1 `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] 7.2 `./gradlew releaseE2eSmokeTest` ×2
-- [ ] 7.3 PR to `main` (do not merge)
+- [x] 7.3 PR to `main` (do not merge) — https://github.com/ikloster03/vox-android/pull/27
