@@ -144,4 +144,25 @@ class CallActionHeuristicsTest {
             ),
         )
     }
+
+    @Test
+    fun detectsFalseMissingScreenAccessClaims() {
+        assertTrue(
+            CallActionHeuristics.claimsMissingScreenAccess(
+                "Не могу посмотреть оставшееся время — доступа к экрану таймера у меня нет.",
+            ),
+        )
+        assertTrue(
+            CallActionHeuristics.claimsMissingScreenAccess(
+                "Нет доступа к приложению Часы.",
+            ),
+        )
+        assertFalse(
+            CallActionHeuristics.claimsMissingScreenAccess(
+                "На таймере осталось 14 минут 37 секунд.",
+            ),
+        )
+        assertTrue(CallActionHeuristics.SCREEN_ACCESS_TOOL_REMINDER.contains("open_app"))
+        assertTrue(CallActionHeuristics.SCREEN_ACCESS_TOOL_REMINDER.contains("read_screen"))
+    }
 }

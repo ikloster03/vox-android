@@ -714,7 +714,139 @@ class AgentOrchestratorTest {
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("get_current_time"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("navigate_back"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("неожиданном окне"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("ДОСТУП К ЭКРАНУ"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА не отвечай «нет доступа к экрану"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("open_app"))
         assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("navigate_back"))
+    }
+
+    @Test
+    fun retriesOnceOnFalseScreenAccessDenialWhenA11yAvailable() = runBlocking {
+        var openHits = 0
+        val registry = BuiltinTools.defaultRegistry(
+            openApp = { pkg ->
+                openHits += 1
+                ToolResult.Ok("opened:$pkg")
+            },
+            readScreen = { ToolResult.Ok("""[{"id":1,"text":"14:37"}]""") },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Не могу посмотреть оставшееся время — доступа к экрану таймера у меня нет.",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "o1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.OPEN_APP,
+                                    arguments = """{"package":"com.android.deskclock"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "r1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.READ_SCREEN,
+                                    arguments = "{}",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Осталось 14 минут 37 секунд.",
+                    ),
+                ),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = registry,
+            accessibilityAvailableProvider = { true },
+        ).handleUserText("сколько осталось до конца таймера", history = history)
+        assertEquals(1, openHits)
+        assertEquals("Осталось 14 минут 37 секунд.", result.assistantText)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.OPEN_APP))
+        assertTrue(history.any { it.content == CallActionHeuristics.SCREEN_ACCESS_TOOL_REMINDER })
+    }
+
+    @Test
+    fun doesNotLoopWhenScreenAccessDenialPersistsAfterNudge() = runBlocking {
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Нет доступа к экрану таймера.",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Всё ещё нет доступа к экрану.",
+                    ),
+                ),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(),
+            accessibilityAvailableProvider = { true },
+            maxReactSteps = 5,
+        ).handleUserText("сколько осталось на таймере", history = history)
+        assertEquals("Всё ещё нет доступа к экрану.", result.assistantText)
+        assertEquals(
+            1,
+            history.count { it.content == CallActionHeuristics.SCREEN_ACCESS_TOOL_REMINDER },
+        )
+        assertTrue(result.toolsUsed.isEmpty())
+    }
+
+    @Test
+    fun skipsScreenAccessNudgeWhenAccessibilityUnavailable() = runBlocking {
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Нет доступа к экрану.",
+                    ),
+                ),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(),
+            accessibilityAvailableProvider = { false },
+        ).handleUserText("сколько осталось на таймере", history = history)
+        assertEquals("Нет доступа к экрану.", result.assistantText)
+        assertFalse(history.any { it.content == CallActionHeuristics.SCREEN_ACCESS_TOOL_REMINDER })
     }
 
     @Test

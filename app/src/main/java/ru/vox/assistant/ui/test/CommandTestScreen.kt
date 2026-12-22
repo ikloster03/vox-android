@@ -101,8 +101,20 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         val coord = transparency()
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
-                coord.noteToolStep(BuiltinTools.OPEN_APP, """{"package":"$pkg"}""")
-                val result = AppLauncher.open(context, pkg)
+                val query = pkg.trim()
+                val preLabel = ru.vox.assistant.data.actionmemory.AppPackageVersions
+                    .appLabel(context, query)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                val spokenName = preLabel
+                    ?: query.takeUnless { it.contains('.') && !it.contains(' ') }
+                    ?: "приложение"
+                coord.noteToolStep(
+                    toolName = BuiltinTools.OPEN_APP,
+                    argsJson = """{"package":"$query","display":"${preLabel ?: spokenName}"}""",
+                    spokenOverride = ru.vox.core.agent.ActionStepSpeechFormatter.openApp(spokenName),
+                )
+                val result = AppLauncher.open(context, query)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             sendTelegram = { chat, text ->
@@ -114,12 +126,30 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             uiAction = { args ->
-                coord.noteToolStep(BuiltinTools.UI_ACTION, args)
                 val service = VoxAccessibilityService.instance
                     ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
                 val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
+                val matchedNode = node?.let { id ->
+                    service.currentDistilledNodes().firstOrNull { it.id == id }
+                }
+                val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
+                    ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
+                val spoken = when (action) {
+                    "click", "tap", "tap_node" ->
+                        ru.vox.core.agent.ActionStepSpeechFormatter.clickElement(nodeLabel)
+                    "set_text", "input_text", "type" ->
+                        ru.vox.core.agent.ActionStepSpeechFormatter.enterText(text)
+                    "scroll" -> ru.vox.core.agent.ActionStepSpeechFormatter.scroll()
+                    "navigate_back", "back" -> ru.vox.core.agent.ActionStepSpeechFormatter.goBack()
+                    else -> null
+                }
+                coord.noteToolStep(
+                    toolName = BuiltinTools.UI_ACTION,
+                    argsJson = args,
+                    spokenOverride = spoken,
+                )
                 when (action) {
                     "click" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
@@ -241,6 +271,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     .installedPackageNames()
                 app.defaultAppsStore.promptEntries(installed)
             },
+            accessibilityAvailableProvider = { VoxAccessibilityService.instance != null },
         )
     }
 

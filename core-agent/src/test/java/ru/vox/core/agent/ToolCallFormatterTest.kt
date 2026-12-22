@@ -74,11 +74,19 @@ class ToolCallFormatterTest {
 
     @Test
     fun formatsUiActionsAndScrubsUnknownTools() {
-        assertTrue(
+        assertEquals(
+            "Нажать кнопку",
             ToolCallFormatter.describeForUser(
                 BuiltinTools.UI_ACTION,
                 """{"action":"click","node":12}""",
-            ).contains("Нажать"),
+            ),
+        )
+        assertEquals(
+            "Нажать Таймер",
+            ToolCallFormatter.describeForUser(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","node":36,"label":"Таймер"}""",
+            ),
         )
         assertTrue(
             ToolCallFormatter.describeForUser(

@@ -14,6 +14,7 @@ import ru.vox.assistant.device.NotesCreator
 import ru.vox.assistant.device.ScreenSnapshotWaiter
 import ru.vox.assistant.device.TelegramCaller
 import ru.vox.assistant.device.WeatherProvider
+import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -128,11 +129,38 @@ class DefaultAssistRuntimeHost(
         val memory = chatMemory()
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
-                AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.OPEN_APP, """{"package":"$pkg"}""")
-                val result = AppLauncher.open(appContext, pkg)
-                val resolvedPkg = result.packageName?.trim().orEmpty().ifBlank { pkg.trim() }
+                val query = pkg.trim()
+                val preLabel = ru.vox.assistant.data.actionmemory.AppPackageVersions
+                    .appLabel(appContext, query)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                val spokenName = preLabel
+                    ?: query.takeUnless { it.contains('.') && !it.contains(' ') }
+                    ?: "приложение"
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    toolName = BuiltinTools.OPEN_APP,
+                    argsJson = """{"package":"$query","display":"${preLabel ?: spokenName}"}""",
+                    spokenOverride = ActionStepSpeechFormatter.openApp(spokenName),
+                )
+                val result = AppLauncher.open(appContext, query)
+                val resolvedPkg = result.packageName?.trim().orEmpty().ifBlank { query }
                 val label = ru.vox.assistant.data.actionmemory.AppPackageVersions
                     .appLabel(appContext, resolvedPkg)
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: preLabel
+                if (
+                    result.ok &&
+                    !label.isNullOrBlank() &&
+                    !label.equals(spokenName, ignoreCase = true)
+                ) {
+                    // Chip only — TTS already spoke; avoid repeating.
+                    AssistRuntime.actionTransparency?.tracker?.updateTarget(
+                        bounds = null,
+                        packageName = resolvedPkg,
+                        label = ActionStepSpeechFormatter.openApp(label),
+                    )
+                }
                 val version = ru.vox.assistant.data.actionmemory.AppPackageVersions
                     .versionCode(appContext, resolvedPkg)
                 AssistRuntime.actionRecipeRecorder?.onOpenApp(
@@ -158,7 +186,6 @@ class DefaultAssistRuntimeHost(
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             uiAction = { args ->
-                AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.UI_ACTION, args)
                 val service = VoxAccessibilityService.instance
                     ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
@@ -167,6 +194,30 @@ class DefaultAssistRuntimeHost(
                 val matchedNode = node?.let { id ->
                     service.currentDistilledNodes().firstOrNull { it.id == id }
                 }
+                val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
+                    ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
+                val spoken = when (action) {
+                    "click", "tap", "tap_node" -> ActionStepSpeechFormatter.clickElement(nodeLabel)
+                    "set_text", "input_text", "type" -> ActionStepSpeechFormatter.enterText(text)
+                    "scroll" -> ActionStepSpeechFormatter.scroll()
+                    "navigate_back", "back" -> ActionStepSpeechFormatter.goBack()
+                    else -> null
+                }
+                val argsForSpeech = if (nodeLabel != null) {
+                    val escaped = nodeLabel.replace("\"", "'")
+                    if (args.contains("\"label\"")) args
+                    else args.trim().removeSuffix("}").let { base ->
+                        val sep = if (base.endsWith("{") || base.isBlank()) "" else ","
+                        """$base$sep"label":"$escaped"}"""
+                    }
+                } else {
+                    args
+                }
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    toolName = BuiltinTools.UI_ACTION,
+                    argsJson = argsForSpeech,
+                    spokenOverride = spoken,
+                )
                 val toolResult = when (action) {
                     "click" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
@@ -310,6 +361,7 @@ class DefaultAssistRuntimeHost(
                 val installed = InstalledAppsCatalog.fromContext(app).installedPackageNames()
                 app.defaultAppsStore.promptEntries(installed)
             },
+            accessibilityAvailableProvider = { VoxAccessibilityService.instance != null },
         )
     }
 

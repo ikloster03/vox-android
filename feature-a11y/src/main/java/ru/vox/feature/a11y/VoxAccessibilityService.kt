@@ -457,15 +457,17 @@ class VoxAccessibilityService : AccessibilityService() {
                 val window: AccessibilityWindowInfo,
                 val packageName: String?,
                 val hasContentHint: Boolean,
+                val nodeCountHint: Int,
             )
             val probed = mutableListOf<Probed>()
             for (window in windowList) {
                 val root = window.root ?: continue
                 val pkg = root.packageName?.toString()
-                val hint = hasLikelyContent(root)
+                val nodeCount = estimateNodeCount(root)
+                val hint = nodeCount > 0 || hasLikelyContent(root)
                 root.recycle()
                 if (isOwnPackage(pkg)) continue
-                probed += Probed(window, pkg, hint)
+                probed += Probed(window, pkg, hint, nodeCount)
             }
             val bestId = AccessibilityWindowPicker.pickBest(
                 probed.mapIndexed { index, item ->
@@ -475,6 +477,7 @@ class VoxAccessibilityService : AccessibilityService() {
                         layer = item.window.layer,
                         packageName = item.packageName,
                         hasContent = item.hasContentHint,
+                        nodeCountHint = item.nodeCountHint,
                     )
                 },
                 ownPackage = this.packageName ?: OWN_PACKAGE,
@@ -502,6 +505,26 @@ class VoxAccessibilityService : AccessibilityService() {
         if (android.os.Build.VERSION.SDK_INT >= 28 && !root.paneTitle.isNullOrBlank()) return true
         if (android.os.Build.VERSION.SDK_INT >= 30 && !root.stateDescription.isNullOrBlank()) return true
         return root.childCount > 0
+    }
+
+    /** Bounded DFS count so HyperOS islands (~3 nodes) lose to richer app trees. */
+    private fun estimateNodeCount(root: AccessibilityNodeInfo, limit: Int = 24): Int {
+        var count = 0
+        fun walk(node: AccessibilityNodeInfo) {
+            if (count >= limit) return
+            count += 1
+            for (i in 0 until node.childCount) {
+                if (count >= limit) return
+                val child = node.getChild(i) ?: continue
+                try {
+                    walk(child)
+                } finally {
+                    child.recycle()
+                }
+            }
+        }
+        walk(root)
+        return count
     }
 
     private fun isOwnPackage(packageName: String?): Boolean {
