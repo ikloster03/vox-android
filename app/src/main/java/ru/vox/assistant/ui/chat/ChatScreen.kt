@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -60,13 +61,19 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.ChatTurn
 import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.assistant.SttListenGate
 import ru.vox.core.audio.SttListener
+import ru.vox.core.debug.VoxDebugLog
+
+private const val TAG = "ChatScreen"
 
 private val BubbleCornerLarge = 18.dp
 private val BubbleCornerTail = 6.dp
@@ -78,6 +85,7 @@ private val StatusPillShape = RoundedCornerShape(16.dp)
 @Composable
 fun ChatScreen() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val app = context.applicationContext as VoxApp
     val host = remember { AssistRuntime.host }
@@ -94,16 +102,31 @@ fun ChatScreen() {
     val listState = rememberLazyListState()
 
     val stt = remember(host) { host?.createStt(context) }
+    val listenGate = remember { SttListenGate() }
     val busy = agentState.busy
     val timeline = remember(turns) { ChatTimeline.buildItems(turns) }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            if (stt?.isListening == true) {
-                stt.stopListening()
+    fun releaseMic(reason: String) {
+        listenGate.invalidate(reason)
+        listening = false
+        if (stt != null) {
+            runCatching { stt.stopListening() }
+            VoxDebugLog.i(TAG, "STT: stop reason=$reason")
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, stt) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                releaseMic(reason = "chat-${event.name.lowercase()}")
             }
-            stt?.destroy()
-            listening = false
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            releaseMic(reason = "chat-dispose")
+            runCatching { stt?.destroy() }
+            VoxDebugLog.i(TAG, "STT: destroy")
         }
     }
 
@@ -146,17 +169,16 @@ fun ChatScreen() {
             PackageManager.PERMISSION_GRANTED
 
     fun stopVoiceInputForTyping() {
-        if (stt?.isListening == true) {
-            runCatching { stt.stopListening() }
-        }
-        listening = false
+        releaseMic(reason = "typing")
         agentSession.stopSpeaking()
     }
 
     fun sendText(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || busy) return
-        stopVoiceInputForTyping()
+        // Phrase accepted → mic off immediately; never listen during/after the turn.
+        releaseMic(reason = "phrase-accepted")
+        agentSession.stopSpeaking()
         if (AssistRuntime.host == null) {
             status = "Среда ассистента не инициализирована."
             return
@@ -174,22 +196,36 @@ fun ChatScreen() {
             return
         }
         stopVoiceInputForTyping()
+        val listenToken = listenGate.begin(reason = "chat-mic")
         listening = true
         status = "Слушаю…"
         scope.launch {
+            if (!listenGate.shouldAccept(listenToken)) return@launch
             engine.startListening(object : SttListener {
                 override fun onPartialResult(text: String) {
+                    if (!listenGate.shouldAccept(listenToken)) {
+                        VoxDebugLog.d(TAG, "STT: drop late result kind=partial")
+                        return
+                    }
                     status = text.ifBlank { "Слушаю…" }
                 }
 
                 override fun onFinalResult(text: String) {
+                    if (!listenGate.shouldAccept(listenToken)) {
+                        VoxDebugLog.d(TAG, "STT: drop late result kind=final")
+                        return
+                    }
                     listening = false
                     input = text
                     sendText(text)
                 }
 
                 override fun onError(message: String) {
-                    listening = false
+                    if (!listenGate.shouldAccept(listenToken)) {
+                        VoxDebugLog.d(TAG, "STT: drop late result kind=error")
+                        return
+                    }
+                    releaseMic(reason = "stt-error")
                     status = message
                 }
             })

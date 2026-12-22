@@ -11,6 +11,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.vox.assistant.ui.assistant.PostTtsAutoListenPolicy
+import ru.vox.assistant.ui.assistant.SttListenGate
 import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.AssistantMetaTags
@@ -50,7 +51,7 @@ class ReleaseE2eSmokeTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun voiceLoop_reactThenAutoListenAfterTts_andQuietNoMatch() = runBlocking {
+    fun voiceLoop_noAutoListenAfterFinalReply_confirmOnly_andQuietNoMatch() = runBlocking {
         val llm = ScriptedLlm(
             LlmResult.Success(
                 LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:00.")),
@@ -60,13 +61,24 @@ class ReleaseE2eSmokeTest {
         assertEquals("Сейчас 12:00.", result.assistantText)
         assertFalse(result.awaitingConfirmation)
 
-        // TTS onDone → auto-STT only when speakDone matches and agent is idle.
+        // Final reply TTS must NOT auto-start STT (ambient speech ≠ new task).
+        assertFalse(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 3L,
+                expectedSpeakSeq = 3L,
+                awaitingConfirmation = false,
+            ),
+        )
+        // Confirmation prompt may auto-listen once.
         assertTrue(
             PostTtsAutoListenPolicy.shouldAutoListen(
                 textMode = false,
                 busy = false,
                 speakDoneSeq = 3L,
                 expectedSpeakSeq = 3L,
+                awaitingConfirmation = true,
             ),
         )
         assertFalse(
@@ -75,6 +87,7 @@ class ReleaseE2eSmokeTest {
                 busy = true,
                 speakDoneSeq = 3L,
                 expectedSpeakSeq = 3L,
+                awaitingConfirmation = true,
             ),
         )
         assertTrue(PostTtsAutoListenPolicy.POST_TTS_PAUSE_MS in 250L..350L)
@@ -89,6 +102,12 @@ class ReleaseE2eSmokeTest {
                 "STT ERROR_CLIENT (5): клиентская ошибка",
             ),
         )
+
+        // Listen gate: stop after phrase / dismiss drops late results.
+        val gate = SttListenGate()
+        val token = gate.begin(reason = "listen")
+        gate.invalidate(reason = "phrase-accepted")
+        assertFalse(gate.shouldAccept(token))
     }
 
     // -------------------------------------------------------------------------
@@ -479,6 +498,7 @@ class ReleaseE2eSmokeTest {
                 speakDoneSeq = 3L,
                 expectedSpeakSeq = 3L,
                 interruptedSpeakSeq = 3L,
+                awaitingConfirmation = true,
             ),
         )
         assertTrue(
@@ -488,6 +508,17 @@ class ReleaseE2eSmokeTest {
                 speakDoneSeq = 4L,
                 expectedSpeakSeq = 4L,
                 interruptedSpeakSeq = 3L,
+                awaitingConfirmation = true,
+            ),
+        )
+        assertFalse(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 4L,
+                expectedSpeakSeq = 4L,
+                interruptedSpeakSeq = 3L,
+                awaitingConfirmation = false,
             ),
         )
         assertTrue(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS in 100L..200L)

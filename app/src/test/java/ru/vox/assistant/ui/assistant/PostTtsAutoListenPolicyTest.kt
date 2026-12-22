@@ -8,13 +8,24 @@ import org.junit.Test
 class PostTtsAutoListenPolicyTest {
 
     @Test
-    fun shouldAutoListen_onlyWhenIdleVoiceModeAndDoneMatchesSpeak() {
+    fun shouldAutoListen_onlyForConfirmationWhenIdleVoiceModeAndDoneMatchesSpeak() {
         assertTrue(
             PostTtsAutoListenPolicy.shouldAutoListen(
                 textMode = false,
                 busy = false,
                 speakDoneSeq = 5L,
                 expectedSpeakSeq = 5L,
+                awaitingConfirmation = true,
+            ),
+        )
+        // Final reply must never auto-start the mic.
+        assertFalse(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 5L,
+                expectedSpeakSeq = 5L,
+                awaitingConfirmation = false,
             ),
         )
         assertFalse(
@@ -23,6 +34,7 @@ class PostTtsAutoListenPolicyTest {
                 busy = false,
                 speakDoneSeq = 5L,
                 expectedSpeakSeq = 5L,
+                awaitingConfirmation = true,
             ),
         )
         assertFalse(
@@ -31,6 +43,7 @@ class PostTtsAutoListenPolicyTest {
                 busy = true,
                 speakDoneSeq = 5L,
                 expectedSpeakSeq = 5L,
+                awaitingConfirmation = true,
             ),
         )
         assertFalse(
@@ -39,6 +52,7 @@ class PostTtsAutoListenPolicyTest {
                 busy = false,
                 speakDoneSeq = 4L,
                 expectedSpeakSeq = 5L,
+                awaitingConfirmation = true,
             ),
         )
         assertFalse(
@@ -47,6 +61,7 @@ class PostTtsAutoListenPolicyTest {
                 busy = false,
                 speakDoneSeq = 0L,
                 expectedSpeakSeq = 0L,
+                awaitingConfirmation = true,
             ),
         )
         assertFalse(
@@ -56,6 +71,19 @@ class PostTtsAutoListenPolicyTest {
                 speakDoneSeq = 5L,
                 expectedSpeakSeq = 5L,
                 interruptedSpeakSeq = 5L,
+                awaitingConfirmation = true,
+            ),
+        )
+    }
+
+    @Test
+    fun finalReply_neverAutoListensEvenWhenDoneMatches() {
+        assertFalse(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 3L,
+                expectedSpeakSeq = 3L,
             ),
         )
     }

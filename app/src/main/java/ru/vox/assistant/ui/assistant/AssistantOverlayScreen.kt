@@ -117,27 +117,31 @@ fun AssistantOverlayScreen(
     var textMode by remember { mutableStateOf(false) }
     var typedCommand by remember { mutableStateOf("") }
     var awaitingVoiceConfirmation by remember { mutableStateOf(false) }
-    /** True when mic was started automatically after TTS (quiet NO_MATCH → «Готово»). */
+    /** True when mic was started automatically after confirmation TTS (quiet NO_MATCH). */
     var autoListenAfterTts by remember { mutableStateOf(false) }
     var lastHandledSpeakDoneSeq by remember { mutableStateOf(0L) }
 
     val stt = remember(host) { host?.createStt(context) }
+    val listenGate = remember { SttListenGate() }
     val stopMediaRef = remember { arrayOf<((Boolean) -> Unit)?>(null) }
     val listenJobRef = remember { arrayOf<Job?>(null) }
     val bodyScroll = rememberScrollState()
     val startListeningRef = remember { arrayOf<(Boolean, Boolean) -> Unit>({ _, _ -> }) }
 
-    fun stopListeningIfNeeded() {
+    fun stopListeningIfNeeded(reason: String = "stop") {
         listenJobRef[0]?.cancel()
         listenJobRef[0] = null
-        if (stt?.isListening == true) {
+        listenGate.invalidate(reason)
+        autoListenAfterTts = false
+        if (stt != null) {
             runCatching { stt.stopListening() }
+            VoxDebugLog.i("Overlay", "STT: stop reason=$reason")
         }
     }
 
     /** Entering text input must cancel STT and any pending voice-confirm re-listen. */
     fun stopVoiceInputForTyping() {
-        stopListeningIfNeeded()
+        stopListeningIfNeeded(reason = "typing")
         awaitingVoiceConfirmation = false
         agentSession?.stopSpeaking()
     }
@@ -149,9 +153,8 @@ fun AssistantOverlayScreen(
      * Must NOT cancel the application-scoped agent job.
      */
     fun stopOverlayMedia(bargeIn: Boolean) {
-        stopListeningIfNeeded()
+        stopListeningIfNeeded(reason = if (bargeIn) "dismiss-or-barge-in" else "overlay-onStop")
         if (bargeIn) {
-            autoListenAfterTts = false
             agentSession?.stopSpeaking()
             VoxDebugLog.i("Overlay", "barge-in: TTS stopped")
         }
@@ -159,7 +162,8 @@ fun AssistantOverlayScreen(
     stopMediaRef[0] = { bargeIn -> stopOverlayMedia(bargeIn) }
 
     fun submitToAgent(text: String) {
-        stopListeningIfNeeded()
+        // Mic off as soon as the phrase is accepted — never listen during/after the turn.
+        stopListeningIfNeeded(reason = "phrase-accepted")
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         userPhrase = trimmed
@@ -206,11 +210,12 @@ fun AssistantOverlayScreen(
         }
     }
 
-    // Start STT only after TTS finishes (+ short pause) — never while Vox is still speaking.
+    // Confirmation-only: start STT after confirmation TTS (+ short pause). Never after final reply.
     LaunchedEffect(
         agentState.speakDoneSeq,
         agentState.speakSeq,
         agentState.interruptedSpeakSeq,
+        agentState.awaitingConfirmation,
         textMode,
         agentState.busy,
     ) {
@@ -222,6 +227,7 @@ fun AssistantOverlayScreen(
                 speakDoneSeq = doneSeq,
                 expectedSpeakSeq = agentState.speakSeq,
                 interruptedSpeakSeq = agentState.interruptedSpeakSeq,
+                awaitingConfirmation = agentState.awaitingConfirmation,
             )
         ) {
             return@LaunchedEffect
@@ -235,12 +241,12 @@ fun AssistantOverlayScreen(
                 speakDoneSeq = agentState.speakDoneSeq,
                 expectedSpeakSeq = agentState.speakSeq,
                 interruptedSpeakSeq = agentState.interruptedSpeakSeq,
+                awaitingConfirmation = agentState.awaitingConfirmation,
             )
         ) {
             return@LaunchedEffect
         }
-        val forConfirm = agentState.awaitingConfirmation
-        startListeningRef[0](forConfirm, true)
+        startListeningRef[0](true, true)
     }
 
     fun startListening(forConfirmation: Boolean = false, fromAutoAfterTts: Boolean = false) {
@@ -262,11 +268,16 @@ fun AssistantOverlayScreen(
         }
         // Cancel any in-flight listen start — exactly one STT session.
         listenJobRef[0]?.cancel()
-        stopListeningIfNeeded()
+        listenJobRef[0] = null
+        listenGate.invalidate(reason = "before-restart")
+        if (engine.isListening) {
+            runCatching { engine.stopListening() }
+        }
         // Fresh session after errors / «Слушать снова»: hard-reset so BUSY cannot stick.
         (engine as? AndroidSpeechRecognizerSttEngine)?.hardReset("listen-again")
+        val listenToken = listenGate.begin(reason = if (forConfirmation) "confirm" else "listen")
         awaitingVoiceConfirmation = forConfirmation
-        autoListenAfterTts = fromAutoAfterTts && !forConfirmation
+        autoListenAfterTts = fromAutoAfterTts && forConfirmation
         if (!forConfirmation) {
             val listening = OverlaySessionController.resetToListening(
                 context.getString(R.string.assist_listening),
@@ -274,7 +285,6 @@ fun AssistantOverlayScreen(
             phase = listening.phase
             partial = listening.partial
             userPhrase = listening.userPhrase
-            // Keep the last assistant reply visible when auto-resuming after TTS.
             if (!fromAutoAfterTts) {
                 responseText = listening.responseText
                 confirmationSummary = listening.confirmationSummary
@@ -287,8 +297,16 @@ fun AssistantOverlayScreen(
         }
         listenJobRef[0] = scope.launch {
             delay(AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS)
+            if (!listenGate.shouldAccept(listenToken)) {
+                VoxDebugLog.d("Overlay", "STT: drop late result kind=start-aborted token=$listenToken")
+                return@launch
+            }
             engine.startListening(object : SttListener {
                 override fun onPartialResult(text: String) {
+                    if (!listenGate.shouldAccept(listenToken)) {
+                        VoxDebugLog.d("Overlay", "STT: drop late result kind=partial")
+                        return
+                    }
                     partial = text
                     statusLine = text.ifBlank {
                         if (forConfirmation) {
@@ -300,6 +318,10 @@ fun AssistantOverlayScreen(
                 }
 
                 override fun onFinalResult(text: String) {
+                    if (!listenGate.shouldAccept(listenToken)) {
+                        VoxDebugLog.d("Overlay", "STT: drop late result kind=final")
+                        return
+                    }
                     partial = text
                     val trimmed = text.trim()
                     if (forConfirmation || awaitingVoiceConfirmation) {
@@ -330,20 +352,22 @@ fun AssistantOverlayScreen(
                 }
 
                 override fun onError(message: String) {
+                    if (!listenGate.shouldAccept(listenToken)) {
+                        VoxDebugLog.d("Overlay", "STT: drop late result kind=error")
+                        return
+                    }
                     if (forConfirmation || awaitingVoiceConfirmation) {
                         statusLine = message
                         return
                     }
                     if (autoListenAfterTts && PostTtsAutoListenPolicy.isBenignNoSpeechError(message)) {
-                        // Quiet end: stay on «Готово», keep «Слушать снова» — no error spam / loop.
+                        // Quiet end: stay on confirmation/ready — no error spam / loop.
                         autoListenAfterTts = false
-                        phase = AssistUiPhase.Response
-                        statusLine = OverlaySessionController.responseStatusHeader(
-                            context.getString(R.string.status_ok),
-                        )
+                        listenGate.invalidate(reason = "benign-no-match")
                         return
                     }
                     autoListenAfterTts = false
+                    listenGate.invalidate(reason = "stt-error")
                     phase = AssistUiPhase.Response
                     responseText = message
                     statusLine = OverlaySessionController.responseStatusHeader(
@@ -358,8 +382,9 @@ fun AssistantOverlayScreen(
     DisposableEffect(Unit) {
         onBindStopMedia?.invoke { bargeIn -> stopMediaRef[0]?.invoke(bargeIn) }
         onDispose {
-            stopListeningIfNeeded()
-            stt?.destroy()
+            stopListeningIfNeeded(reason = "overlay-dispose")
+            runCatching { stt?.destroy() }
+            VoxDebugLog.i("Overlay", "STT: destroy")
             onBindStopMedia?.invoke { }
         }
     }
@@ -387,8 +412,9 @@ fun AssistantOverlayScreen(
             autoListenAfterTts = false
             delay(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS)
         }
+        // Open assistant → one listen for the user task. No auto-restart after the turn ends.
         if (hasMicPermission()) {
-            startListening()
+            startListening(forConfirmation = false, fromAutoAfterTts = false)
         } else {
             phase = AssistUiPhase.NeedMicPermission
             statusLine = context.getString(R.string.assist_mic_permission_title)

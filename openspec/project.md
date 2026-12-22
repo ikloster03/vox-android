@@ -31,7 +31,7 @@ Target: Android 12+ (`minSdk 31`, `targetSdk 35`), ABI `arm64-v8a`.
 1. **Sensitive tools** (destructive deletes like `forget_fact`, payments, …) require explicit voice/button confirmation via `ConfirmationGuard`. Never claim «отправлено» without a real successful tool result.
 2. **Safe tools** (`call_contact`, `create_note`, `get_weather`, `get_current_time`, `open_app`, `send_telegram_message` when channel is explicit, …) execute without confirmation. If the user asks to send a message without naming Telegram/SMS/email, ask which channel — do not guess.
 3. **Anti-hallucination**: strip `[tools_used: …]` / `[past_action_completed …]` from history, UI, and TTS; corrective retry when the model narrates device actions with `tools=[]`.
-4. **Voice loop**: after TTS `onDone` (+ short pause) auto-start STT; quiet `NO_MATCH` / speech-timeout must not error-loop or capture TTS echo.
+4. **Voice / mic lifecycle**: STT listens only while the overlay is open for voice input (or Chat mic is explicitly pressed). After a final task reply, do **not** auto-start STT; confirmation prompts may auto-listen once. On dismiss/hide/stop/submit, stop+release STT immediately and drop late callbacks. Quiet `NO_MATCH` / speech-timeout must not error-loop or capture TTS echo.
 5. **STT resilience**: prefer Google Speech Services over AiAi; rotate services on `ERROR_NO_MATCH`; hard-reset + retry on `ERROR_RECOGNIZER_BUSY` / `ERROR_SERVER_DISCONNECTED`.
 6. **UI click reliability**: `ACTION_CLICK` → clickable parent walk → `dispatchGesture` center tap.
 

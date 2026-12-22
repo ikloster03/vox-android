@@ -116,6 +116,11 @@ class AndroidSpeechRecognizerSttEngine(
                 )
                 speechRecognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
+                        if (sessionId != sessionGeneration.get()) {
+                            VoxDebugLog.d(TAG, "drop late result kind=onReadyForSpeech session=$sessionId")
+                            if (cont.isActive) cont.resume(Unit)
+                            return
+                        }
                         readyForSpeech = true
                         VoxDebugLog.i(TAG, "onReadyForSpeech component=$resolvedComponent")
                         listener.onListeningStarted()
@@ -123,6 +128,10 @@ class AndroidSpeechRecognizerSttEngine(
                     }
 
                     override fun onBeginningOfSpeech() {
+                        if (sessionId != sessionGeneration.get()) {
+                            VoxDebugLog.d(TAG, "drop late result kind=onBeginningOfSpeech session=$sessionId")
+                            return
+                        }
                         beginningOfSpeech = true
                         VoxDebugLog.i(TAG, "onBeginningOfSpeech component=$resolvedComponent")
                     }
@@ -134,6 +143,10 @@ class AndroidSpeechRecognizerSttEngine(
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                     override fun onEndOfSpeech() {
+                        if (sessionId != sessionGeneration.get()) {
+                            VoxDebugLog.d(TAG, "drop late result kind=onEndOfSpeech session=$sessionId")
+                            return
+                        }
                         endOfSpeech = true
                         VoxDebugLog.i(TAG, "onEndOfSpeech component=$resolvedComponent")
                         listener.onListeningStopped()
@@ -141,6 +154,7 @@ class AndroidSpeechRecognizerSttEngine(
 
                     override fun onError(error: Int) {
                         if (sessionId != sessionGeneration.get()) {
+                            VoxDebugLog.d(TAG, "drop late result kind=onError session=$sessionId")
                             if (cont.isActive) cont.resume(Unit)
                             return
                         }
@@ -192,6 +206,11 @@ class AndroidSpeechRecognizerSttEngine(
                     }
 
                     override fun onResults(results: Bundle?) {
+                        if (sessionId != sessionGeneration.get()) {
+                            VoxDebugLog.d(TAG, "drop late result kind=onResults session=$sessionId")
+                            if (cont.isActive) cont.resume(Unit)
+                            return
+                        }
                         listening = false
                         audioFocusController.abandon()
                         val text = results
@@ -214,9 +233,14 @@ class AndroidSpeechRecognizerSttEngine(
                             listener.onError("Пустой результат распознавания")
                         }
                         listener.onListeningStopped()
+                        if (cont.isActive) cont.resume(Unit)
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
+                        if (sessionId != sessionGeneration.get()) {
+                            VoxDebugLog.d(TAG, "drop late result kind=onPartialResults session=$sessionId")
+                            return
+                        }
                         val text = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                             ?.firstOrNull()
@@ -330,16 +354,20 @@ class AndroidSpeechRecognizerSttEngine(
 
     override fun stopListening() {
         mainHandler.post {
+            // Invalidate session so late onResults/onPartialResults are dropped.
+            sessionGeneration.incrementAndGet()
             if (!listening && recognizer == null) {
-                VoxDebugLog.d(TAG, "stopListening skipped (not listening)")
+                VoxDebugLog.d(TAG, "stop reason=stopListening skipped (not listening)")
                 return@post
             }
             listening = false
             // Prefer cancel over stopListening so the service fully releases.
             runCatching { recognizer?.cancel() }
             audioFocusController.abandon()
-            activeListener?.onListeningStopped()
-            VoxDebugLog.d(TAG, "stopListening")
+            val previous = activeListener
+            activeListener = null
+            previous?.onListeningStopped()
+            VoxDebugLog.i(TAG, "stop reason=stopListening")
         }
     }
 
@@ -350,7 +378,7 @@ class AndroidSpeechRecognizerSttEngine(
             hardResetRecognizer(recordDestroyTime = true, reason = "destroy")
             audioFocusController.abandon()
             activeListener = null
-            VoxDebugLog.d(TAG, "destroy")
+            VoxDebugLog.i(TAG, "destroy")
         }
     }
 
