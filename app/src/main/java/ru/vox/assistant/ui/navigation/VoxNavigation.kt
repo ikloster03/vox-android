@@ -6,6 +6,7 @@ package ru.vox.assistant.ui.navigation
  */
 object VoxNavigation {
     const val CHAT = "chat"
+    const val PLAN = "plan"
     const val SETTINGS = "settings"
     const val PERMISSIONS = "permissions"
     const val MODELS = "models"
@@ -13,7 +14,7 @@ object VoxNavigation {
     const val TEST = "test"
 
     /** Root bottom-bar tabs only (Telegram-style pill). */
-    val rootTabs: List<String> = listOf(CHAT, SETTINGS)
+    val rootTabs: List<String> = listOf(CHAT, PLAN, SETTINGS)
 
     /** Nested screens opened from the Settings hub. */
     val settingsHubDestinations: List<String> = listOf(
@@ -29,11 +30,12 @@ object VoxNavigation {
     fun isNestedSettingsRoute(route: String?): Boolean =
         route != null && route in settingsHubDestinations
 
-    /** Floating bottom pill is shown only on Chat and Settings hub. */
+    /** Floating bottom pill is shown only on Chat, Plan, and Settings hub. */
     fun showsBottomBar(route: String?): Boolean = isRootTab(route)
 
     fun titleResFor(route: String): Int? = when (route) {
         CHAT -> ru.vox.assistant.R.string.nav_chat
+        PLAN -> ru.vox.assistant.R.string.nav_plan
         SETTINGS -> ru.vox.assistant.R.string.nav_settings
         PERMISSIONS -> ru.vox.assistant.R.string.settings_permissions
         MODELS -> ru.vox.assistant.R.string.nav_models

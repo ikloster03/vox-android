@@ -97,6 +97,7 @@ object AppLauncher {
             )
         }
         return try {
+            ru.vox.feature.a11y.VoxActionMarker.markVoxAction(durationMs = 1200L)
             context.startActivity(intent)
             VoxDebugLog.i(TAG, "open_app → $packageName ($how) display='$displayName'")
             LaunchResult(true, OpenAppMessages.opened(displayName), packageName)

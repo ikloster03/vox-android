@@ -28,6 +28,7 @@ class VoxAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val distiller = ScreenDistiller()
     private var debounceRunnable: Runnable? = null
+    private var highlightOverlay: ActionHighlightOverlay? = null
 
     @Volatile
     var lastDistilledJson: String = "[]"
@@ -40,6 +41,7 @@ class VoxAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         VoxDebugLog.i(TAG, "onServiceConnected")
+        ensureOverlay()
         TalkBackBridge.announce(this, "Сервис доступности Vox подключён")
     }
 
@@ -50,6 +52,7 @@ class VoxAccessibilityService : AccessibilityService() {
             // Ignore overlay / own-UI events so we don't overwrite the underlying app snapshot.
             return
         }
+        maybeAutoPauseOnUserIntervention(event.eventType, eventPackage)
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
@@ -61,9 +64,53 @@ class VoxAccessibilityService : AccessibilityService() {
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
     }
 
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        tearDownOverlay()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        tearDownOverlay()
         if (instance === this) instance = null
         super.onDestroy()
+    }
+
+    /** Update highlight overlay from the action tracker (main-thread safe). */
+    fun updateHighlight(state: OverlayHighlightState) {
+        ensureOverlay()
+        highlightOverlay?.render(state)
+    }
+
+    fun hideHighlightSoon() {
+        highlightOverlay?.hideSoon()
+    }
+
+    private fun ensureOverlay() {
+        if (highlightOverlay == null) {
+            highlightOverlay = ActionHighlightOverlay(this)
+        }
+    }
+
+    private fun tearDownOverlay() {
+        highlightOverlay?.detach()
+        highlightOverlay = null
+    }
+
+    private fun maybeAutoPauseOnUserIntervention(eventType: Int, eventPackage: String?) {
+        val shouldPause = UserInterventionPolicy.shouldAutoPause(
+            executionActive = ActionAutomationHooks.isExecutionRunning(),
+            ownActionActive = VoxActionMarker.isOwnActionActive(),
+            eventType = eventType,
+            eventPackage = eventPackage,
+            ownPackage = this.packageName ?: OWN_PACKAGE,
+        )
+        if (shouldPause) {
+            VoxDebugLog.i(
+                TAG,
+                "user intervention → auto-pause type=$eventType pkg=${eventPackage ?: "?"}",
+            )
+            ActionAutomationHooks.onUserIntervention()
+        }
     }
 
     private fun scheduleDistill() {
@@ -106,6 +153,7 @@ class VoxAccessibilityService : AccessibilityService() {
         fallbackRight: Int? = null,
         fallbackBottom: Int? = null,
     ): Boolean {
+        VoxActionMarker.markVoxAction()
         val node = findNodeByDistilledId(nodeId)
         if (node != null) {
             return try {
@@ -133,6 +181,7 @@ class VoxAccessibilityService : AccessibilityService() {
 
     /** Direct center-tap by screen bounds (Send retry / rematch miss). */
     fun performGestureTapAt(left: Int, top: Int, right: Int, bottom: Int): Boolean {
+        VoxActionMarker.markVoxAction()
         if (!SemanticClickHelper.isValidTapBounds(left, top, right, bottom)) {
             VoxDebugLog.w(TAG, "gesture tap skipped — invalid bounds [$left,$top,$right,$bottom]")
             return false
@@ -191,10 +240,13 @@ class VoxAccessibilityService : AccessibilityService() {
         return gestured
     }
 
-    private fun tryActionClick(node: AccessibilityNodeInfo): Boolean =
-        runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+    private fun tryActionClick(node: AccessibilityNodeInfo): Boolean {
+        VoxActionMarker.markVoxAction()
+        return runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+    }
 
     private fun dispatchTapGesture(x: Float, y: Float): Boolean {
+        VoxActionMarker.markVoxAction()
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(
             path,
@@ -228,6 +280,7 @@ class VoxAccessibilityService : AccessibilityService() {
     }
 
     fun performSetText(nodeId: Int, text: String): Boolean {
+        VoxActionMarker.markVoxAction()
         val node = findNodeByDistilledId(nodeId) ?: return false
         return try {
             val args = Bundle().apply {
@@ -240,6 +293,7 @@ class VoxAccessibilityService : AccessibilityService() {
     }
 
     fun performScrollForward(nodeId: Int): Boolean {
+        VoxActionMarker.markVoxAction()
         val node = findNodeByDistilledId(nodeId) ?: return false
         return try {
             node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
@@ -292,6 +346,7 @@ class VoxAccessibilityService : AccessibilityService() {
 
     /** Global Back — used by [AppNavigationRecovery] and `ui_action navigate_back`. */
     fun performGlobalBack(): Boolean {
+        VoxActionMarker.markVoxAction()
         val ok = performGlobalAction(GLOBAL_ACTION_BACK)
         VoxDebugLog.i(AppNavigationRecovery.LOG_TAG, "global_back → $ok")
         return ok
@@ -299,6 +354,7 @@ class VoxAccessibilityService : AccessibilityService() {
 
     /** Global Home — prelude to clean app relaunch. */
     fun performGlobalHome(): Boolean {
+        VoxActionMarker.markVoxAction()
         val ok = performGlobalAction(GLOBAL_ACTION_HOME)
         VoxDebugLog.i(AppNavigationRecovery.LOG_TAG, "global_home → $ok")
         return ok

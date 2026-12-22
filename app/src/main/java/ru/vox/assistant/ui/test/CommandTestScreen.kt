@@ -43,6 +43,7 @@ import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.LlmFactory
+import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
 import ru.vox.assistant.device.NotesCreator
@@ -162,6 +163,47 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             createNote = { title, body ->
                 val result = NotesCreator.create(context, title, body)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            listPlanTasks = {
+                AssistRuntime.actionTransparency?.listPlanTasks()
+                    ?: ToolResult.Ok(app.planRepository.formatListForTool())
+            },
+            addPlanTask = { title, details, note ->
+                AssistRuntime.actionTransparency?.addPlanTask(title, details, note)
+                    ?: run {
+                        val task = app.planRepository.add(title, details, note)
+                        ToolResult.Ok("Добавил задачу в план: ${task.title}")
+                    }
+            },
+            editPlanTask = { idOrTitle, title, details, note ->
+                AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
+                    ?: run {
+                        val updated = app.planRepository.edit(idOrTitle, title, details, note)
+                            ?: return@defaultRegistry ToolResult.Err("Задача не найдена: $idOrTitle")
+                        ToolResult.Ok("Обновил задачу «${updated.title}»")
+                    }
+            },
+            deletePlanTask = { idOrTitle ->
+                AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
+                    ?: run {
+                        if (app.planRepository.delete(idOrTitle)) {
+                            ToolResult.Ok("Удалил задачу: $idOrTitle")
+                        } else {
+                            ToolResult.Err("Задача не найдена: $idOrTitle")
+                        }
+                    }
+            },
+            pauseCurrentTask = {
+                AssistRuntime.actionTransparency?.pauseCurrentTask(cancel = false)
+                    ?: ToolResult.Ok("Поставил текущую задачу на паузу.")
+            },
+            getLastAction = {
+                AssistRuntime.actionTransparency?.getLastAction()
+                    ?: ToolResult.Ok("Последний шаг неизвестен.")
+            },
+            resumePlanTask = { idOrTitle ->
+                AssistRuntime.actionTransparency?.resumePlanTask(idOrTitle)
+                    ?: ToolResult.Err("План недоступен.")
             },
         )
         return AgentOrchestrator(

@@ -58,6 +58,26 @@ object ToolCallFormatter {
                     else -> "Создать заметку"
                 }
             }
+            BuiltinTools.LIST_PLAN_TASKS -> "Показать задачи в плане"
+            BuiltinTools.ADD_PLAN_TASK -> {
+                val title = args["title"].orEmpty().ifBlank { "задача" }
+                "Добавить в план: $title"
+            }
+            BuiltinTools.EDIT_PLAN_TASK -> {
+                val who = firstArg(args, "id_or_title", "id", "title").ifBlank { "задача" }
+                "Изменить задачу в плане: $who"
+            }
+            BuiltinTools.DELETE_PLAN_TASK -> {
+                val who = firstArg(args, "id_or_title", "id", "title", "query").ifBlank { "задача" }
+                "Удалить задачу из плана: $who"
+            }
+            BuiltinTools.PAUSE_CURRENT_TASK -> "Поставить текущую задачу на паузу"
+            BuiltinTools.GET_LAST_ACTION -> "Сообщить последний шаг"
+            BuiltinTools.RESUME_PLAN_TASK -> {
+                val who = firstArg(args, "id_or_title", "id", "title")
+                if (who.isBlank()) "Продолжить запаузенную задачу"
+                else "Продолжить задачу: $who"
+            }
             else -> sanitizeFallback(toolName, args, argsJson)
         }.trim().ifBlank { "Выполнить действие" }
     }

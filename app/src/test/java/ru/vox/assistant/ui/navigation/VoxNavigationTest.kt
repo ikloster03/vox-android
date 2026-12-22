@@ -8,15 +8,15 @@ import org.junit.Test
 class VoxNavigationTest {
 
     @Test
-    fun rootTabs_areExactlyChatAndSettings() {
+    fun rootTabs_areExactlyChatPlanAndSettings() {
         assertEquals(
-            listOf(VoxNavigation.CHAT, VoxNavigation.SETTINGS),
+            listOf(VoxNavigation.CHAT, VoxNavigation.PLAN, VoxNavigation.SETTINGS),
             VoxNavigation.rootTabs,
         )
-        assertEquals(2, VoxNavigation.rootTabs.size)
-        assertEquals(2, VoxBottomTabs.size)
+        assertEquals(3, VoxNavigation.rootTabs.size)
+        assertEquals(3, VoxBottomTabs.size)
         assertEquals(
-            listOf(VoxNavigation.CHAT, VoxNavigation.SETTINGS),
+            listOf(VoxNavigation.CHAT, VoxNavigation.PLAN, VoxNavigation.SETTINGS),
             VoxBottomTabs.map { it.route },
         )
     }
@@ -38,6 +38,7 @@ class VoxNavigationTest {
     @Test
     fun showsBottomBar_onlyOnRootTabs() {
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.CHAT))
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.PLAN))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PERMISSIONS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.MODELS))
@@ -53,8 +54,15 @@ class VoxNavigationTest {
             VoxNavigation.showsBottomBar(VoxNavigation.CHAT),
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = false),
         )
+        assertEquals(
+            VoxNavigation.showsBottomBar(VoxNavigation.PLAN),
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = false),
+        )
         assertFalse(
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = true),
+        )
+        assertFalse(
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = true),
         )
     }
 
@@ -65,6 +73,7 @@ class VoxNavigationTest {
             assertFalse(VoxNavigation.isRootTab(route))
         }
         assertTrue(VoxNavigation.isRootTab(VoxNavigation.CHAT))
+        assertTrue(VoxNavigation.isRootTab(VoxNavigation.PLAN))
         assertTrue(VoxNavigation.isRootTab(VoxNavigation.SETTINGS))
     }
 
@@ -72,6 +81,7 @@ class VoxNavigationTest {
     fun titleResFor_coversAllDestinations() {
         listOf(
             VoxNavigation.CHAT,
+            VoxNavigation.PLAN,
             VoxNavigation.SETTINGS,
             VoxNavigation.PERMISSIONS,
             VoxNavigation.MODELS,

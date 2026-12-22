@@ -38,10 +38,16 @@ class VoxBottomBarStyleTest {
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = false),
         )
         assertTrue(
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = false),
+        )
+        assertTrue(
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.SETTINGS, imeVisible = false),
         )
         assertFalse(
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = true),
+        )
+        assertFalse(
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = true),
         )
         assertFalse(
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.SETTINGS, imeVisible = true),

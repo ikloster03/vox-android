@@ -34,6 +34,9 @@ object AssistRuntime {
     @Volatile
     var agentSession: AgentSessionController? = null
 
+    @Volatile
+    var actionTransparency: ActionTransparencyCoordinator? = null
+
     interface Host {
         fun createStt(context: Context): SttEngine
         fun createLlm(context: Context): LlmProvider
@@ -120,6 +123,7 @@ class DefaultAssistRuntimeHost(
         val memory = chatMemory()
         val registry = BuiltinTools.defaultRegistry(
             openApp = { pkg ->
+                AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.OPEN_APP, """{"package":"$pkg"}""")
                 val result = AppLauncher.open(appContext, pkg)
                 if (result.ok) {
                     // Give the target activity time to publish a11y nodes (weather/WebView apps are slow).
@@ -130,10 +134,15 @@ class DefaultAssistRuntimeHost(
                 }
             },
             sendTelegram = { chat, text ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                    """{"chat":"$chat","text":"$text"}""",
+                )
                 val result = telegram.sendMessage(chat, text)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             uiAction = { args ->
+                AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.UI_ACTION, args)
                 val service = VoxAccessibilityService.instance
                     ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
@@ -204,6 +213,34 @@ class DefaultAssistRuntimeHost(
             createNote = { title, body ->
                 val result = NotesCreator.create(appContext, title, body)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            listPlanTasks = {
+                AssistRuntime.actionTransparency?.listPlanTasks()
+                    ?: ToolResult.Ok("План недоступен.")
+            },
+            addPlanTask = { title, details, note ->
+                AssistRuntime.actionTransparency?.addPlanTask(title, details, note)
+                    ?: ToolResult.Err("План недоступен.")
+            },
+            editPlanTask = { idOrTitle, title, details, note ->
+                AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
+                    ?: ToolResult.Err("План недоступен.")
+            },
+            deletePlanTask = { idOrTitle ->
+                AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
+                    ?: ToolResult.Err("План недоступен.")
+            },
+            pauseCurrentTask = {
+                AssistRuntime.actionTransparency?.pauseCurrentTask(cancel = true)
+                    ?: ToolResult.Err("План недоступен.")
+            },
+            getLastAction = {
+                AssistRuntime.actionTransparency?.getLastAction()
+                    ?: ToolResult.Ok("Последний шаг неизвестен.")
+            },
+            resumePlanTask = { idOrTitle ->
+                AssistRuntime.actionTransparency?.resumePlanTask(idOrTitle)
+                    ?: ToolResult.Err("План недоступен.")
             },
         )
         return AgentOrchestrator(
