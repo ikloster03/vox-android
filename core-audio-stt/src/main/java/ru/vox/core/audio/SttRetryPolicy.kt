@@ -32,14 +32,16 @@ object SttRetryPolicy {
 
     /**
      * Errors that frequently indicate a bad / incomplete RecognitionService for the
-     * requested language (notably AiAi on HyperOS for ru-RU) rather than user silence.
-     * Prefer rotating to the next ranked external service.
+     * requested language (notably AiAi on HyperOS for ru-RU) rather than user silence,
+     * or a service that cannot use the mic (`ERROR_INSUFFICIENT_PERMISSIONS`).
+     * Prefer rotating to the next ranked external service — do not burn same-service retries.
      */
     fun isServiceRotationError(errorCode: Int): Boolean =
         errorCode == SpeechRecognizer.ERROR_NO_MATCH ||
             errorCode == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
             errorCode == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
-            errorCode == SpeechRecognizer.ERROR_SERVER
+            errorCode == SpeechRecognizer.ERROR_SERVER ||
+            errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
 
     /**
      * @param attempt zero-based retry attempt that is about to run

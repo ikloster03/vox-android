@@ -23,8 +23,26 @@ class SttRetryPolicyTest {
         assertTrue(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED))
         assertTrue(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE))
         assertTrue(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_SERVER))
+        assertTrue(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS))
         assertFalse(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
         assertFalse(SttRetryPolicy.isServiceRotationError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY))
+    }
+
+    @Test
+    fun insufficientPermissionsRotatesWithoutSameServiceRetry() {
+        assertFalse(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, retryCount = 0))
+        assertTrue(
+            SttRetryPolicy.shouldRotateService(
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                remainingAlternatives = 2,
+            ),
+        )
+        assertFalse(
+            SttRetryPolicy.shouldRotateService(
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+                remainingAlternatives = 0,
+            ),
+        )
     }
 
     @Test

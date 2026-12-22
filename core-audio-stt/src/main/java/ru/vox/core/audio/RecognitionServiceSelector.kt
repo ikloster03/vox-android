@@ -41,6 +41,15 @@ object RecognitionServiceSelector {
     )
 
     /**
+     * Packages that expose [android.speech.RecognitionService] but are not general
+     * speech recognizers (e.g. Home Assistant Companion). Skipped in auto ranking
+     * unless the user explicitly pins them.
+     */
+    private val NON_STT_PACKAGE_PREFIXES = listOf(
+        "io.homeassistant.companion",
+    )
+
+    /**
      * @param ownPackage host app package (e.g. `ru.vox.assistant`) — always excluded
      * @param candidates discovered RecognitionService implementations
      * @param preferredComponentFlattened optional `package/class` pin from settings; blank = auto
@@ -54,7 +63,7 @@ object RecognitionServiceSelector {
 
     /**
      * Ordered external candidates for binding and service-rotation fallback.
-     * Own package is never included.
+     * Own package is never included. Auto mode also drops known non-STT packages.
      */
     fun rank(
         ownPackage: String,
@@ -66,20 +75,25 @@ object RecognitionServiceSelector {
         }
         if (external.isEmpty()) return emptyList()
 
-        val preferred = preferredComponentFlattened
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { pin ->
-                external.firstOrNull { it.componentFlattened.equals(pin, ignoreCase = true) }
-                    ?: external.firstOrNull {
-                        it.packageName.equals(pin, ignoreCase = true)
-                    }
-            }
+        val preferredPin = preferredComponentFlattened?.trim()?.takeIf { it.isNotEmpty() }
+        val preferred = preferredPin?.let { pin ->
+            external.firstOrNull { it.componentFlattened.equals(pin, ignoreCase = true) }
+                ?: external.firstOrNull {
+                    it.packageName.equals(pin, ignoreCase = true)
+                }
+        }
+
+        val pool = external.filter { candidate ->
+            val isPinnedPreferred = preferred != null &&
+                candidate.componentFlattened.equals(preferred.componentFlattened, ignoreCase = true)
+            isPinnedPreferred || !isLikelyNonSttPackage(candidate.packageName)
+        }
+        if (pool.isEmpty()) return emptyList()
 
         val remaining = if (preferred != null) {
-            external.filterNot { it.componentFlattened.equals(preferred.componentFlattened, ignoreCase = true) }
+            pool.filterNot { it.componentFlattened.equals(preferred.componentFlattened, ignoreCase = true) }
         } else {
-            external
+            pool
         }
 
         val ordered = LinkedHashSet<ServiceCandidate>()
@@ -96,6 +110,9 @@ object RecognitionServiceSelector {
         remaining.forEach { ordered.add(it) }
         return ordered.toList()
     }
+
+    fun isLikelyNonSttPackage(packageName: String): Boolean =
+        NON_STT_PACKAGE_PREFIXES.any { packageName.startsWith(it, ignoreCase = true) }
 
     fun isOwnPackage(ownPackage: String, candidate: ServiceCandidate): Boolean =
         candidate.packageName.equals(ownPackage, ignoreCase = true)

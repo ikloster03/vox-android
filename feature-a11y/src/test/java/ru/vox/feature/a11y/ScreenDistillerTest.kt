@@ -112,4 +112,37 @@ class ScreenDistillerTest {
         assertTrue(json.contains("search_field"))
         assertFalse(json.contains("\n"))
     }
+
+    @Test
+    fun preservesBoundsForGeometricClickFallback() {
+        val nodes = distiller.distillFromSnapshots(
+            listOf(
+                ScreenDistiller.NodeSnapshot(
+                    text = "Привет! Как дела?",
+                    className = "android.widget.EditText",
+                    isEditable = true,
+                    left = 40,
+                    top = 2200,
+                    right = 900,
+                    bottom = 2320,
+                ),
+                ScreenDistiller.NodeSnapshot(
+                    contentDescription = "Отправить",
+                    className = "android.widget.ImageView",
+                    isClickable = true,
+                    left = 920,
+                    top = 2210,
+                    right = 1040,
+                    bottom = 2310,
+                ),
+            ),
+        )
+        assertEquals(2, nodes.size)
+        assertEquals(40, nodes[0].left)
+        assertEquals(2320, nodes[0].bottom)
+        assertEquals(920, nodes[1].left)
+        assertEquals(1040, nodes[1].right)
+        val match = TelegramSendButtonFinder.find(TelegramSendButtonFinder.fromDistilled(nodes))
+        assertEquals(2, match!!.nodeId)
+    }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.delay
+import ru.vox.core.debug.VoxDebugLog
 
 /**
  * High-level Telegram automation using semantic a11y actions
@@ -124,16 +125,18 @@ class TelegramAdapter(
                 "$MSG_OPENED_CONTINUE Не удалось вставить текст в поле сообщения.",
             )
         }
-        delay(200)
 
-        val sendNode = findNodeIdContaining(service, listOf("отправить", "send"))
-            ?: findClickableNearSend(service)
+        val sendMatch = findSendButtonWithPolling(service)
             ?: return Result(
                 false,
                 "$MSG_OPENED_CONTINUE Кнопка Отправить не найдена. $MSG_SEND_NOT_CONFIRMED",
             )
 
-        if (!service.performSemanticClick(sendNode)) {
+        if (!service.performSemanticClick(sendMatch.nodeId)) {
+            VoxDebugLog.w(
+                TAG,
+                "sendButton click failed id=${sendMatch.nodeId} method=${sendMatch.method.name.lowercase()}",
+            )
             return Result(false, "$MSG_OPENED_CONTINUE Не удалось нажать Отправить.")
         }
         delay(350)
@@ -232,17 +235,44 @@ class TelegramAdapter(
         }?.id
     }
 
-    private fun findClickableNearSend(service: VoxAccessibilityService): Int? {
-        return liveNodes(service).lastOrNull { node ->
-            node.clickable && (
-                node.viewId?.contains("send", ignoreCase = true) == true ||
-                    node.desc?.contains("send", ignoreCase = true) == true ||
-                    node.desc?.contains("отправить", ignoreCase = true) == true
+    /**
+     * Telegram animates mic → Send after SET_TEXT; poll until the control appears
+     * (label / viewId / geometric fallback beside the composer).
+     */
+    private suspend fun findSendButtonWithPolling(
+        service: VoxAccessibilityService,
+    ): TelegramSendButtonFinder.Match? {
+        val deadline = android.os.SystemClock.elapsedRealtime() + TelegramSendButtonFinder.POLL_TIMEOUT_MS
+        var attempt = 0
+        var lastViews: List<TelegramSendButtonFinder.NodeView> = emptyList()
+        while (true) {
+            attempt++
+            val views = TelegramSendButtonFinder.fromDistilled(liveNodes(service))
+            lastViews = views
+            val match = TelegramSendButtonFinder.find(views)
+            if (match != null) {
+                VoxDebugLog.i(
+                    TAG,
+                    "sendButton matched id=${match.nodeId} method=${match.method.name.lowercase()} " +
+                        "attempt=$attempt",
                 )
-        }?.id
+                return match
+            }
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now >= deadline) break
+            delay(TelegramSendButtonFinder.POLL_INTERVAL_MS)
+        }
+        VoxDebugLog.w(
+            TAG,
+            "sendButton not found after ${TelegramSendButtonFinder.POLL_TIMEOUT_MS}ms " +
+                "attempts=$attempt row=${TelegramSendButtonFinder.rowDiagnostics(lastViews)}",
+        )
+        return null
     }
 
     companion object {
+        private const val TAG = "Telegram"
+
         const val TELEGRAM_PACKAGE = "org.telegram.messenger"
         const val TELEGRAM_WEB_PACKAGE = "org.telegram.messenger.web"
         const val TELEGRAM_X_PACKAGE = "org.thunderdog.challegram"
