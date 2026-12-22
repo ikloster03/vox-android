@@ -28,6 +28,7 @@ class ActionMemoryStoreTest {
                 title = "Написать маме",
                 packageName = "org.telegram.messenger",
                 appLabel = "Telegram",
+                intentKey = "напиши {recipient} {text}",
                 enabled = true,
                 steps = listOf(
                     ActionRecipeStep(
@@ -41,6 +42,9 @@ class ActionMemoryStoreTest {
                         ),
                     ),
                 ),
+                slots = listOf(ActionRecipeSlot(name = "text", example = "привет")),
+                successCount = 2,
+                appVersionCode = 99L,
                 createdAt = 10L,
                 updatedAt = 10L,
             ),
@@ -54,9 +58,43 @@ class ActionMemoryStoreTest {
         assertNotNull(found)
         assertEquals("Написать маме", found!!.title)
         assertEquals("Telegram", found.appLabel)
+        assertEquals("напиши {recipient} {text}", found.intentKey)
         assertEquals(1, found.steps.size)
         assertEquals("chat", found.steps.single().selector.viewId)
+        assertEquals(1, found.slots.size)
+        assertEquals(2, found.successCount)
+        assertEquals(99L, found.appVersionCode)
         assertTrue(found.enabled)
+    }
+
+    @Test
+    fun legacyJson_withoutNewFields_loadsWithDefaults() {
+        val file = File(tmp.root, ActionMemoryStore.FILE_NAME)
+        file.writeText(
+            """
+            {
+              "recipes": [
+                {
+                  "id": "legacy",
+                  "title": "Старый",
+                  "packageName": "com.example",
+                  "appLabel": "Example",
+                  "enabled": true,
+                  "steps": [],
+                  "createdAt": 1,
+                  "updatedAt": 1
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val loaded = ActionMemoryStore(file).findById("legacy")
+        assertNotNull(loaded)
+        assertEquals("", loaded!!.intentKey)
+        assertEquals(0, loaded.successCount)
+        assertEquals(0, loaded.failCount)
+        assertEquals(0L, loaded.appVersionCode)
+        assertTrue(loaded.slots.isEmpty())
     }
 
     @Test
@@ -88,5 +126,62 @@ class ActionMemoryStoreTest {
         assertTrue(s.deleteById("1"))
         assertFalse(s.deleteById("1"))
         assertEquals(listOf("2"), s.list().map { it.id })
+    }
+
+    @Test
+    fun recordFailure_disablesAtThree() {
+        val s = store()
+        s.upsert(ActionRecipe(id = "f", title = "Flaky", enabled = true, failCount = 0))
+        assertTrue(s.recordFailure("f")!!.enabled)
+        assertEquals(1, s.findById("f")!!.failCount)
+        assertTrue(s.recordFailure("f")!!.enabled)
+        val third = s.recordFailure("f")!!
+        assertEquals(3, third.failCount)
+        assertFalse(third.enabled)
+    }
+
+    @Test
+    fun recordSuccess_and_heal_resetFailCount() {
+        val s = store()
+        s.upsert(
+            ActionRecipe(
+                id = "h",
+                title = "Heal me",
+                enabled = false,
+                failCount = 3,
+                successCount = 1,
+                steps = emptyList(),
+            ),
+        )
+        val ok = s.recordSuccess("h")!!
+        assertEquals(0, ok.failCount)
+        assertEquals(2, ok.successCount)
+        assertTrue(ok.enabled)
+
+        s.recordFailure("h")
+        val healed = s.heal(
+            id = "h",
+            steps = listOf(
+                ActionRecipeStep(ordinal = 0, actionType = "click", humanLabel = "Кнопка"),
+            ),
+            slots = listOf(ActionRecipeSlot(name = "text", example = "hi")),
+            intentKey = "скажи {text}",
+            packageName = "com.app",
+            appLabel = "App",
+            appVersionCode = 7L,
+        )!!
+        assertEquals(0, healed.failCount)
+        assertEquals(1, healed.steps.size)
+        assertEquals(7L, healed.appVersionCode)
+        assertTrue(healed.enabled)
+    }
+
+    @Test
+    fun manualReenable_clearsFailCount() {
+        val s = store()
+        s.upsert(ActionRecipe(id = "m", title = "M", enabled = false, failCount = 3))
+        val enabled = s.setEnabled("m", true)!!
+        assertTrue(enabled.enabled)
+        assertEquals(0, enabled.failCount)
     }
 }

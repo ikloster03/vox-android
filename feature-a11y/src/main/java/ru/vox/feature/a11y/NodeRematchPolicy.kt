@@ -86,4 +86,77 @@ object NodeRematchPolicy {
         return sameRole &&
             boundsMatch(liveLeft, liveTop, liveRight, liveBottom, target)
     }
+
+    /**
+     * Finds the first live distilled node that rematches [target].
+     * Prefers exact label matches over soft bounds matches by scanning in order.
+     */
+    fun findBestMatch(
+        liveNodes: List<ScreenDistiller.DistilledNode>,
+        target: ScreenDistiller.DistilledNode,
+    ): ScreenDistiller.DistilledNode? {
+        var soft: ScreenDistiller.DistilledNode? = null
+        for (live in liveNodes) {
+            val left = live.left ?: continue
+            val top = live.top ?: continue
+            val right = live.right ?: continue
+            val bottom = live.bottom ?: continue
+            if (
+                labelsMatch(
+                    liveSpoken = live.text,
+                    liveContentDescription = live.desc,
+                    liveClassSimple = live.cls,
+                    liveViewIdSimple = live.viewId,
+                    liveClickable = live.clickable,
+                    liveEditable = live.editable,
+                    target = target,
+                )
+            ) {
+                return live
+            }
+            if (
+                matches(
+                    liveSpoken = live.text,
+                    liveContentDescription = live.desc,
+                    liveClassSimple = live.cls,
+                    liveViewIdSimple = live.viewId,
+                    liveClickable = live.clickable,
+                    liveEditable = live.editable,
+                    liveLeft = left,
+                    liveTop = top,
+                    liveRight = right,
+                    liveBottom = bottom,
+                    target = target,
+                )
+            ) {
+                if (soft == null) soft = live
+            }
+        }
+        // Soft match may succeed even when live bounds are missing — retry without geometry gate.
+        if (soft != null) return soft
+        for (live in liveNodes) {
+            val left = live.left ?: 0
+            val top = live.top ?: 0
+            val right = live.right ?: 0
+            val bottom = live.bottom ?: 0
+            if (
+                matches(
+                    liveSpoken = live.text,
+                    liveContentDescription = live.desc,
+                    liveClassSimple = live.cls,
+                    liveViewIdSimple = live.viewId,
+                    liveClickable = live.clickable,
+                    liveEditable = live.editable,
+                    liveLeft = left,
+                    liveTop = top,
+                    liveRight = right,
+                    liveBottom = bottom,
+                    target = target,
+                )
+            ) {
+                return live
+            }
+        }
+        return null
+    }
 }
