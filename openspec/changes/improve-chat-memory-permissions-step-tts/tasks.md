@@ -48,4 +48,4 @@
 
 - [x] 8.1 `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] 8.2 `./gradlew releaseE2eSmokeTest` ×2
-- [ ] 8.3 Open PR to `main` (do not merge)
+- [x] 8.3 Open PR to `main` (do not merge)
