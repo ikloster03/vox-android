@@ -46,13 +46,14 @@ class VoxVoiceInteractionSession(
     }
 
     override fun onHide() {
-        VoxDebugLog.i(TAG, "onHide")
+        // Overlay owns STT; session must still drop exclusive audio focus immediately.
+        VoxDebugLog.i(TAG, "onHide STT: stop reason=voice-session-hide")
         audioFocusController.abandon()
         super.onHide()
     }
 
     override fun onDestroy() {
-        VoxDebugLog.i(TAG, "onDestroy")
+        VoxDebugLog.i(TAG, "onDestroy STT: stop reason=voice-session-destroy")
         audioFocusController.abandon()
         runCatching { toneGenerator?.release() }
         toneGenerator = null

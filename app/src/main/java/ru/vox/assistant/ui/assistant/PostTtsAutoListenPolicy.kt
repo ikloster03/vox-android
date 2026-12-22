@@ -3,8 +3,11 @@ package ru.vox.assistant.ui.assistant
 import ru.vox.core.agent.VoiceConfirmationMatcher
 
 /**
- * Pure policy for auto-starting STT after TTS finishes (and for quiet NO_MATCH handling).
+ * Pure policy for STT after TTS (confirmation-only auto-listen) and quiet NO_MATCH handling.
  * Kept Android-UI-free for unit tests.
+ *
+ * Final task replies never auto-start the mic — ambient speech must not become a new task.
+ * Confirmation prompts may auto-listen once while [awaitingConfirmation] is true.
  */
 object PostTtsAutoListenPolicy {
 
@@ -45,9 +48,9 @@ object PostTtsAutoListenPolicy {
     }
 
     /**
-     * Auto-listen only when the overlay is in voice mode, the agent is idle,
-     * and [speakDoneSeq] matches the utterance we just finished speaking,
-     * and that utterance was not barge-in interrupted.
+     * Auto-listen only for an active confirmation prompt: voice mode, agent idle,
+     * [awaitingConfirmation], matching [speakDoneSeq], and not barge-in interrupted.
+     * Final replies (`awaitingConfirmation=false`) never auto-start STT.
      */
     fun shouldAutoListen(
         textMode: Boolean,
@@ -55,8 +58,10 @@ object PostTtsAutoListenPolicy {
         speakDoneSeq: Long,
         expectedSpeakSeq: Long,
         interruptedSpeakSeq: Long = 0L,
+        awaitingConfirmation: Boolean = false,
     ): Boolean =
-        !textMode &&
+        awaitingConfirmation &&
+            !textMode &&
             !busy &&
             expectedSpeakSeq > 0L &&
             speakDoneSeq > 0L &&
