@@ -31,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,7 +48,7 @@ import ru.vox.core.llm.OpenAiCompatibleProvider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LlmSettingsScreen() {
+fun LlmSettingsScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val store = remember { (context.applicationContext as VoxApp).settingsStore }
     val initial = remember { store.loadConfig() }
@@ -77,20 +76,13 @@ fun LlmSettingsScreen() {
     )
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = stringResource(R.string.llm_title),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading(); contentDescription = "Настройки провайдера LLM" },
-        )
-
         val providerLabel = kindLabel(kind)
         ExposedDropdownMenuBox(
             expanded = expanded,

@@ -59,7 +59,7 @@ import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.VoxAccessibilityService
 
 @Composable
-fun CommandTestScreen() {
+fun CommandTestScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val app = context.applicationContext as VoxApp
@@ -191,20 +191,13 @@ fun CommandTestScreen() {
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = stringResource(R.string.test_title),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading(); contentDescription = "Экран теста команд" },
-        )
-
         OutlinedTextField(
             value = input,
             onValueChange = { input = it },

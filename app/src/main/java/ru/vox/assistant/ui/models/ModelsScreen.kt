@@ -58,7 +58,7 @@ import ru.vox.core.audio.RecognitionServiceSelector
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ModelsScreen() {
+fun ModelsScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val manager = remember { app.modelDownloadManager }
@@ -108,23 +108,13 @@ fun ModelsScreen() {
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = stringResource(R.string.models_title),
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics {
-                heading()
-                contentDescription = "Экран загрузки моделей"
-            },
-        )
-
         val modelsNote = stringResource(R.string.models_note)
         Text(
             text = modelsNote,

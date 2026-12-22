@@ -1,0 +1,74 @@
+package ru.vox.assistant.ui.navigation
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VoxNavigationTest {
+
+    @Test
+    fun rootTabs_areExactlyChatAndSettings() {
+        assertEquals(
+            listOf(VoxNavigation.CHAT, VoxNavigation.SETTINGS),
+            VoxNavigation.rootTabs,
+        )
+        assertEquals(2, VoxNavigation.rootTabs.size)
+        assertEquals(2, VoxBottomTabs.size)
+        assertEquals(
+            listOf(VoxNavigation.CHAT, VoxNavigation.SETTINGS),
+            VoxBottomTabs.map { it.route },
+        )
+    }
+
+    @Test
+    fun settingsHub_exposesFourNestedDestinations() {
+        assertEquals(
+            listOf(
+                VoxNavigation.PERMISSIONS,
+                VoxNavigation.MODELS,
+                VoxNavigation.LLM,
+                VoxNavigation.TEST,
+            ),
+            VoxNavigation.settingsHubDestinations,
+        )
+        assertEquals(4, VoxNavigation.settingsHubDestinations.size)
+    }
+
+    @Test
+    fun showsBottomBar_onlyOnRootTabs() {
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.CHAT))
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PERMISSIONS))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.MODELS))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.LLM))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.TEST))
+        assertFalse(VoxNavigation.showsBottomBar(null))
+        assertFalse(VoxNavigation.showsBottomBar("unknown"))
+    }
+
+    @Test
+    fun nestedSettingsRoutes_matchHubDestinations() {
+        VoxNavigation.settingsHubDestinations.forEach { route ->
+            assertTrue(VoxNavigation.isNestedSettingsRoute(route))
+            assertFalse(VoxNavigation.isRootTab(route))
+        }
+        assertTrue(VoxNavigation.isRootTab(VoxNavigation.CHAT))
+        assertTrue(VoxNavigation.isRootTab(VoxNavigation.SETTINGS))
+    }
+
+    @Test
+    fun titleResFor_coversAllDestinations() {
+        listOf(
+            VoxNavigation.CHAT,
+            VoxNavigation.SETTINGS,
+            VoxNavigation.PERMISSIONS,
+            VoxNavigation.MODELS,
+            VoxNavigation.LLM,
+            VoxNavigation.TEST,
+        ).forEach { route ->
+            assertTrue(VoxNavigation.titleResFor(route) != null)
+        }
+        assertEquals(null, VoxNavigation.titleResFor("missing"))
+    }
+}
