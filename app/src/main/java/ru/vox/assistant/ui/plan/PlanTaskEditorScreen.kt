@@ -1,0 +1,217 @@
+package ru.vox.assistant.ui.plan
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import ru.vox.assistant.R
+import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.PlanTask
+import ru.vox.assistant.data.PlanTaskStatus
+import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.components.VoxCompactListStyle
+import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
+import ru.vox.assistant.ui.navigation.VoxNavigation
+
+@Composable
+fun PlanTaskEditorScreen(
+    taskId: String?,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val app = context.applicationContext as VoxApp
+    val plan = remember { app.planRepository }
+    val tasks by plan.tasks.collectAsState()
+    val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
+    val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
+
+    val isCreate = taskId.isNullOrBlank() || taskId == VoxNavigation.NEW_ITEM_ID
+    val existing: PlanTask? = if (isCreate) null else tasks.firstOrNull { it.id == taskId }
+
+    var fieldTitle by remember(existing?.id) {
+        mutableStateOf(existing?.title.orEmpty())
+    }
+    var fieldDetails by remember(existing?.id) {
+        mutableStateOf(existing?.details.orEmpty())
+    }
+    var fieldNote by remember(existing?.id) {
+        mutableStateOf(existing?.scheduledNote.orEmpty())
+    }
+    var pendingDelete by remember { mutableStateOf(false) }
+
+    val screenTitle = if (isCreate) {
+        stringResource(R.string.plan_dialog_add_title)
+    } else {
+        stringResource(R.string.plan_dialog_edit_title)
+    }
+
+    SettingsSubScreenScaffold(
+        title = screenTitle,
+        onBack = onBack,
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!isCreate && existing != null) {
+                Text(
+                    text = PlanListFormatting.subtitle(existing),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Статус: ${PlanListFormatting.subtitle(existing)}"
+                    },
+                )
+                existing.lastCompletedStep?.takeIf { it.isNotBlank() }?.let { step ->
+                    Text(
+                        text = stringResource(R.string.plan_last_step, step),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = fieldTitle,
+                onValueChange = { fieldTitle = it },
+                label = { Text(stringResource(R.string.plan_field_title)) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = "Название задачи" },
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = fieldDetails,
+                onValueChange = { fieldDetails = it },
+                label = { Text(stringResource(R.string.plan_field_details)) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = "Описание или инструкция задачи" },
+                minLines = 4,
+            )
+            OutlinedTextField(
+                value = fieldNote,
+                onValueChange = { fieldNote = it },
+                label = { Text(stringResource(R.string.plan_field_note)) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { contentDescription = "Пометка времени задачи" },
+                singleLine = true,
+            )
+
+            Button(
+                onClick = {
+                    if (fieldTitle.isBlank() && fieldDetails.isBlank()) return@Button
+                    val title = fieldTitle.ifBlank { fieldDetails.take(48) }
+                    val details = fieldDetails.ifBlank { fieldTitle }
+                    val note = fieldNote.trim().ifBlank { null }
+                    if (isCreate) {
+                        plan.add(title = title, details = details, scheduledNote = note)
+                    } else if (existing != null) {
+                        plan.edit(
+                            idOrTitle = existing.id,
+                            title = title,
+                            details = details,
+                            scheduledNote = note,
+                        )
+                    }
+                    onBack()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Сохранить задачу" },
+            ) {
+                Text(stringResource(R.string.plan_save))
+            }
+
+            if (!isCreate && existing != null) {
+                val canResume = existing.status == PlanTaskStatus.PAUSED ||
+                    existing.status == PlanTaskStatus.PLANNED
+                val canStop = existing.status == PlanTaskStatus.IN_PROGRESS
+                if (canResume) {
+                    Button(
+                        onClick = {
+                            val resume = transparency.prepareUiResume(existing)
+                            agentSession.submit(resume.agentText, planTaskId = resume.planTaskId)
+                            onBack()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = "Продолжить задачу ${existing.title}"
+                            },
+                    ) {
+                        Text(stringResource(R.string.plan_resume))
+                    }
+                } else if (canStop) {
+                    Button(
+                        onClick = {
+                            transparency.pauseCurrentTask(cancel = true)
+                            onBack()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = "Остановить задачу ${existing.title}"
+                            },
+                    ) {
+                        Text(stringResource(R.string.plan_pause))
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { pendingDelete = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = "Удалить задачу ${existing.title}"
+                        },
+                ) {
+                    Text(stringResource(R.string.plan_delete))
+                }
+            }
+        }
+    }
+
+    if (pendingDelete && existing != null) {
+        PlanDeleteConfirmDialog(
+            task = existing,
+            onDismiss = { pendingDelete = false },
+            onConfirm = {
+                transparency.deletePlanTaskFromUi(existing.id)
+                pendingDelete = false
+                onBack()
+            },
+        )
+    }
+}

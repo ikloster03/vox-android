@@ -14,6 +14,13 @@ object VoxNavigation {
     const val LLM = "llm"
     const val TEST = "test"
 
+    const val PLAN_COMPLETED = "plan_completed"
+    const val PLAN_TASK = "plan_task/{taskId}"
+    const val MEMORY_FACT = "memory_fact/{factId}"
+    const val NEW_ITEM_ID = "new"
+    const val TASK_ID_ARG = "taskId"
+    const val FACT_ID_ARG = "factId"
+
     /** Root bottom-bar tabs only (Telegram-style pill). */
     val rootTabs: List<String> = listOf(CHAT, PLAN, MEMORY, SETTINGS)
 
@@ -25,24 +32,46 @@ object VoxNavigation {
         TEST,
     )
 
+    /** Nested Plan / Memory destinations (hide floating pill). */
+    val planMemoryNestedDestinations: List<String> = listOf(
+        PLAN_COMPLETED,
+        PLAN_TASK,
+        MEMORY_FACT,
+    )
+
+    fun planTaskRoute(taskId: String = NEW_ITEM_ID): String = "plan_task/$taskId"
+
+    fun memoryFactRoute(factId: String = NEW_ITEM_ID): String = "memory_fact/$factId"
+
     fun isRootTab(route: String?): Boolean =
         route != null && route in rootTabs
 
     fun isNestedSettingsRoute(route: String?): Boolean =
         route != null && route in settingsHubDestinations
 
+    fun isNestedPlanMemoryRoute(route: String?): Boolean {
+        if (route == null) return false
+        if (route == PLAN_COMPLETED) return true
+        if (route.startsWith("plan_task/")) return true
+        if (route.startsWith("memory_fact/")) return true
+        return false
+    }
+
     /** Floating bottom pill is shown only on Chat, Plan, Memory, and Settings hub. */
     fun showsBottomBar(route: String?): Boolean = isRootTab(route)
 
-    fun titleResFor(route: String): Int? = when (route) {
-        CHAT -> ru.vox.assistant.R.string.nav_chat
-        PLAN -> ru.vox.assistant.R.string.nav_plan
-        MEMORY -> ru.vox.assistant.R.string.nav_memory
-        SETTINGS -> ru.vox.assistant.R.string.nav_settings
-        PERMISSIONS -> ru.vox.assistant.R.string.settings_permissions
-        MODELS -> ru.vox.assistant.R.string.nav_models
-        LLM -> ru.vox.assistant.R.string.nav_llm
-        TEST -> ru.vox.assistant.R.string.nav_test
+    fun titleResFor(route: String): Int? = when {
+        route == CHAT -> ru.vox.assistant.R.string.nav_chat
+        route == PLAN -> ru.vox.assistant.R.string.nav_plan
+        route == MEMORY -> ru.vox.assistant.R.string.nav_memory
+        route == SETTINGS -> ru.vox.assistant.R.string.nav_settings
+        route == PERMISSIONS -> ru.vox.assistant.R.string.settings_permissions
+        route == MODELS -> ru.vox.assistant.R.string.nav_models
+        route == LLM -> ru.vox.assistant.R.string.nav_llm
+        route == TEST -> ru.vox.assistant.R.string.nav_test
+        route == PLAN_COMPLETED -> ru.vox.assistant.R.string.plan_section_done
+        route.startsWith("plan_task/") -> ru.vox.assistant.R.string.plan_dialog_edit_title
+        route.startsWith("memory_fact/") -> ru.vox.assistant.R.string.memory_dialog_edit_title
         else -> null
     }
 }

@@ -627,6 +627,18 @@ class ReleaseE2eSmokeTest {
             assertTrue(VoxNavigation.isNestedSettingsRoute(nested))
             assertNotNull(VoxNavigation.titleResFor(nested))
         }
+        listOf(
+            VoxNavigation.PLAN_COMPLETED,
+            VoxNavigation.planTaskRoute(VoxNavigation.NEW_ITEM_ID),
+            VoxNavigation.memoryFactRoute("fact-1"),
+        ).forEach { nested ->
+            assertFalse(
+                "Bottom pill must hide on nested Plan/Memory route: $nested",
+                VoxNavigation.showsBottomBar(nested),
+            )
+            assertTrue(VoxNavigation.isNestedPlanMemoryRoute(nested))
+            assertNotNull(VoxNavigation.titleResFor(nested))
+        }
     }
 
     @Test

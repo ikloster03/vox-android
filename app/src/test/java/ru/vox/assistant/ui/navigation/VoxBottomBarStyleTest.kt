@@ -77,6 +77,18 @@ class VoxBottomBarStyleTest {
                 VoxBottomBarStyle.shouldShowFloatingBar(nested, imeVisible = true),
             )
         }
+        listOf(
+            VoxNavigation.PLAN_COMPLETED,
+            VoxNavigation.planTaskRoute("abc"),
+            VoxNavigation.memoryFactRoute("abc"),
+        ).forEach { nested ->
+            assertFalse(
+                VoxBottomBarStyle.shouldShowFloatingBar(nested, imeVisible = false),
+            )
+            assertFalse(
+                VoxBottomBarStyle.shouldShowFloatingBar(nested, imeVisible = true),
+            )
+        }
         assertFalse(VoxBottomBarStyle.shouldShowFloatingBar(null, imeVisible = false))
         assertFalse(VoxBottomBarStyle.shouldShowFloatingBar(null, imeVisible = true))
     }

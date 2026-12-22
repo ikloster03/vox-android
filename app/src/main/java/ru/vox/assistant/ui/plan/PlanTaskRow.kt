@@ -1,0 +1,57 @@
+package ru.vox.assistant.ui.plan
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import ru.vox.assistant.data.PlanTask
+import ru.vox.assistant.data.PlanTaskStatus
+import ru.vox.assistant.ui.components.CompactActionIconButton
+import ru.vox.assistant.ui.components.CompactDeleteIconButton
+import ru.vox.assistant.ui.components.CompactListRow
+
+@Composable
+fun PlanTaskRow(
+    task: PlanTask,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    onResume: (() -> Unit)? = null,
+    onStop: (() -> Unit)? = null,
+) {
+    val showResume = onResume != null &&
+        (task.status == PlanTaskStatus.PAUSED || task.status == PlanTaskStatus.PLANNED)
+    val showStop = onStop != null && task.status == PlanTaskStatus.IN_PROGRESS
+
+    CompactListRow(
+        title = task.title,
+        subtitle = PlanListFormatting.subtitle(task),
+        onClick = onOpen,
+        rowContentDescription = PlanListFormatting.rowContentDescription(task),
+        modifier = modifier,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (showResume) {
+                    CompactActionIconButton(
+                        icon = Icons.Rounded.PlayArrow,
+                        contentDescription = "Продолжить задачу ${task.title}",
+                        onClick = onResume!!,
+                    )
+                } else if (showStop) {
+                    CompactActionIconButton(
+                        icon = Icons.Rounded.Stop,
+                        contentDescription = "Остановить задачу ${task.title}",
+                        onClick = onStop!!,
+                    )
+                }
+                CompactDeleteIconButton(
+                    itemLabel = "задачу ${task.title}",
+                    onClick = onDelete,
+                )
+            }
+        },
+    )
+}
