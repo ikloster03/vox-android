@@ -27,14 +27,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,7 +65,6 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.ChatTurn
-import ru.vox.assistant.data.MemoryFact
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.core.audio.SttListener
 
@@ -88,14 +85,12 @@ fun ChatScreen() {
     val memory = remember { app.chatMemoryStore }
 
     val turns by memory.messages.collectAsState()
-    val facts by memory.facts.collectAsState()
     val agentState by agentSession.state.collectAsState()
 
     var input by remember { mutableStateOf("") }
-    var memoryExpanded by remember { mutableStateOf(false) }
-    var newFact by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
+    var pendingClearChat by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val stt = remember(host) { host?.createStt(context) }
@@ -206,33 +201,12 @@ fun ChatScreen() {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(ChatLayoutMetrics.COMPOSER_GAP_DP.dp),
     ) {
         ChatHeaderCapsule(
             status = headerStatus,
-            memoryExpanded = memoryExpanded,
-            onToggleMemory = { memoryExpanded = !memoryExpanded },
+            onClearChat = { pendingClearChat = true },
         )
-
-        if (memoryExpanded) {
-            MemorySection(
-                facts = facts,
-                newFact = newFact,
-                onNewFactChange = { newFact = it },
-                onAdd = {
-                    val text = newFact.trim()
-                    if (text.isNotEmpty()) {
-                        memory.addFact(text)
-                        newFact = ""
-                    }
-                },
-                onDelete = { memory.deleteFactById(it) },
-                onClearChat = {
-                    memory.clearChat()
-                    status = "Чат очищен"
-                },
-            )
-        }
 
         LazyColumn(
             state = listState,
@@ -240,7 +214,10 @@ fun ChatScreen() {
                 .weight(1f)
                 .fillMaxWidth()
                 .semantics { contentDescription = "История чата" },
-            contentPadding = PaddingValues(vertical = 4.dp),
+            contentPadding = PaddingValues(
+                top = ChatLayoutMetrics.LIST_TOP_PADDING_DP.dp,
+                bottom = ChatLayoutMetrics.LIST_BOTTOM_PADDING_DP.dp,
+            ),
         ) {
             if (turns.isEmpty()) {
                 item(key = "empty") {
@@ -271,7 +248,7 @@ fun ChatScreen() {
                         )
                     }
                     is ChatTimeline.Item.Message -> {
-                        val topPad = if (item.isFirstInGroup) 8.dp else 2.dp
+                        val topPad = ChatLayoutMetrics.topPaddingForMessage(item.isFirstInGroup).dp
                         ChatBubble(
                             turn = item.turn,
                             isLastInGroup = item.isLastInGroup,
@@ -309,13 +286,44 @@ fun ChatScreen() {
             onMic = { startVoice() },
         )
     }
+
+    if (pendingClearChat) {
+        AlertDialog(
+            onDismissRequest = { pendingClearChat = false },
+            title = { Text(stringResource(R.string.chat_clear_confirm_title)) },
+            text = { Text(stringResource(R.string.chat_clear_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        memory.clearChat()
+                        status = "Чат очищен"
+                        pendingClearChat = false
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Подтвердить очистку чата"
+                    },
+                ) {
+                    Text(stringResource(R.string.chat_clear_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingClearChat = false },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Отменить очистку чата"
+                    },
+                ) {
+                    Text(stringResource(R.string.memory_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun ChatHeaderCapsule(
     status: String,
-    memoryExpanded: Boolean,
-    onToggleMemory: () -> Unit,
+    onClearChat: () -> Unit,
 ) {
     val title = stringResource(R.string.chat_title)
     Surface(
@@ -365,30 +373,21 @@ private fun ChatHeaderCapsule(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            val memoryLabel = if (memoryExpanded) {
-                stringResource(R.string.chat_memory_hide)
-            } else {
-                stringResource(R.string.chat_memory_show)
-            }
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onToggleMemory)
+                    .clickable(onClick = onClearChat)
                     .semantics {
                         role = Role.Button
-                        contentDescription = memoryLabel
+                        contentDescription = "Очистить чат"
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Memory,
+                    imageVector = Icons.Rounded.DeleteSweep,
                     contentDescription = null,
-                    tint = if (memoryExpanded) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -606,88 +605,6 @@ private fun ChatComposer(
                 tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(22.dp),
             )
-        }
-    }
-}
-
-@Composable
-private fun MemorySection(
-    facts: List<MemoryFact>,
-    newFact: String,
-    onNewFactChange: (String) -> Unit,
-    onAdd: () -> Unit,
-    onDelete: (String) -> Unit,
-    onClearChat: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { contentDescription = "Секция памяти" },
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.chat_memory_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() },
-            )
-            if (facts.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.chat_memory_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                facts.forEach { fact ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = fact.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = { onDelete(fact.id) },
-                            modifier = Modifier.semantics {
-                                contentDescription = "Удалить факт: ${fact.text}"
-                            },
-                        ) {
-                            Text(stringResource(R.string.chat_memory_delete))
-                        }
-                    }
-                }
-            }
-            OutlinedTextField(
-                value = newFact,
-                onValueChange = onNewFactChange,
-                label = { Text(stringResource(R.string.chat_memory_add_hint)) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Поле нового факта памяти" },
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onAdd,
-                    modifier = Modifier.semantics { contentDescription = "Добавить факт в память" },
-                ) {
-                    Text(stringResource(R.string.chat_memory_add))
-                }
-                OutlinedButton(
-                    onClick = onClearChat,
-                    modifier = Modifier.semantics { contentDescription = "Очистить чат" },
-                ) {
-                    Text(stringResource(R.string.chat_clear))
-                }
-            }
         }
     }
 }

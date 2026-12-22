@@ -33,6 +33,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import ru.vox.assistant.ui.chat.ChatScreen
+import ru.vox.assistant.ui.memory.MemoryScreen
 import ru.vox.assistant.ui.models.ModelsScreen
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.TelegramBottomBar
@@ -120,6 +121,9 @@ internal fun VoxRoot(startInTest: Boolean) {
                 }
                 composable(VoxNavigation.PLAN) {
                     PlanScreen()
+                }
+                composable(VoxNavigation.MEMORY) {
+                    MemoryScreen()
                 }
                 composable(VoxNavigation.SETTINGS) {
                     SettingsHubScreen(onOpenDestination = ::navigateFromSettingsHub)

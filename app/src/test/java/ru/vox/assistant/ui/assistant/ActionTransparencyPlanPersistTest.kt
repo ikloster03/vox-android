@@ -1,0 +1,86 @@
+package ru.vox.assistant.ui.assistant
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import ru.vox.assistant.data.PlanRepository
+import ru.vox.assistant.data.PlanTaskStatus
+
+class ActionTransparencyPlanPersistTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var repo: PlanRepository
+    private lateinit var spoken: MutableList<String>
+    private lateinit var coord: ActionTransparencyCoordinator
+
+    @Before
+    fun setUp() {
+        val file = File(tmp.root, PlanRepository.FILE_NAME)
+        repo = PlanRepository(file)
+        spoken = mutableListOf()
+        coord = ActionTransparencyCoordinator(
+            planRepository = repo,
+            speakStep = { spoken += it },
+            cancelAgent = {},
+        )
+    }
+
+    @Test
+    fun beginUserTask_persistsInProgressImmediately() {
+        coord.beginUserTask("Отправь заметку маме")
+        assertTrue(coord.tracker.isRunning())
+        val tasks = repo.list()
+        assertEquals(1, tasks.size)
+        assertEquals(PlanTaskStatus.IN_PROGRESS, tasks.single().status)
+        assertTrue(tasks.single().details.contains("заметку"))
+    }
+
+    @Test
+    fun interruptActiveRun_persistsPausedWithLastStep() {
+        coord.beginUserTask("Создай заметку о встрече")
+        coord.noteToolStep("create_note", """{"title":"Встреча","body":"завтра"}""")
+        coord.interruptActiveRun(reason = "cancellation")
+        val paused = repo.list().filter { it.status == PlanTaskStatus.PAUSED }
+        assertEquals(1, paused.size)
+        assertTrue(paused.single().details.contains("заметку"))
+        assertTrue(!paused.single().lastCompletedStep.isNullOrBlank())
+    }
+
+    @Test
+    fun onAgentTurnFinishedError_persistsPaused() {
+        coord.beginUserTask("Открой заметки")
+        coord.onAgentTurnFinished(success = false)
+        assertTrue(repo.list().any { it.status == PlanTaskStatus.PAUSED })
+    }
+
+    @Test
+    fun beginUserTask_whilePaused_startsFreshRun() {
+        coord.beginUserTask("Первая задача")
+        coord.interruptActiveRun(reason = "user")
+        assertTrue(coord.tracker.isPaused() || !coord.tracker.isRunning())
+        coord.beginUserTask("Вторая задача про заметку")
+        assertTrue(coord.tracker.isRunning())
+        assertEquals(
+            "Вторая задача про заметку",
+            coord.tracker.snapshot.value.instruction,
+        )
+        assertTrue(repo.list().any { it.details.contains("Вторая") && it.status == PlanTaskStatus.IN_PROGRESS })
+        assertTrue(repo.list().any { it.details.contains("Первая") && it.status == PlanTaskStatus.PAUSED })
+    }
+
+    @Test
+    fun noteToolStep_speaksHumanPhrase() {
+        coord.beginUserTask("Сделай заметку")
+        spoken.clear()
+        coord.noteToolStep("create_note", """{"title":"x","body":"hello"}""")
+        assertTrue(spoken.isNotEmpty())
+        assertTrue(spoken.any { !it.contains("create_note") })
+        assertTrue(spoken.any { !it.contains("pkg=") })
+    }
+}

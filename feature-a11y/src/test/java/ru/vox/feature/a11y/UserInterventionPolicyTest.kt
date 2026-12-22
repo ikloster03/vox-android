@@ -70,4 +70,32 @@ class UserInterventionPolicyTest {
         assertTrue(UserInterventionPolicy.isUserInteractionEventType(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED))
         assertFalse(UserInterventionPolicy.isUserInteractionEventType(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED))
     }
+
+    @Test
+    fun systemuiAndWindowContentChange_neverAutoPause() {
+        assertFalse(
+            UserInterventionPolicy.shouldAutoPause(
+                executionActive = true,
+                ownActionActive = false,
+                eventType = AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+                eventPackage = "com.android.systemui",
+            ),
+        )
+        assertFalse(
+            UserInterventionPolicy.shouldAutoPause(
+                executionActive = true,
+                ownActionActive = false,
+                eventType = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                eventPackage = "com.android.systemui",
+            ),
+        )
+        assertFalse(
+            UserInterventionPolicy.shouldAutoPause(
+                executionActive = true,
+                ownActionActive = false,
+                eventType = AccessibilityEvent.TYPE_VIEW_CLICKED,
+                eventPackage = "com.android.systemui",
+            ),
+        )
+    }
 }
