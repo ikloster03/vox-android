@@ -37,4 +37,4 @@
 
 - [x] 6.1 `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] 6.2 `./gradlew releaseE2eSmokeTest` ×2
-- [ ] 6.3 Conventional commit + PR to `main` (do not merge)
+- [x] 6.3 Conventional commit + PR to `main` (do not merge)
