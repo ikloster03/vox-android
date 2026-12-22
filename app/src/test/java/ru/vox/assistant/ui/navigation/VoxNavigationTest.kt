@@ -49,6 +49,24 @@ class VoxNavigationTest {
     }
 
     @Test
+    fun floatingBarPolicy_combinesRouteAndIme() {
+        assertEquals(
+            VoxNavigation.showsBottomBar(VoxNavigation.CHAT),
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = false),
+        )
+        assertEquals(
+            VoxNavigation.showsBottomBar(VoxNavigation.PLAN),
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = false),
+        )
+        assertFalse(
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = true),
+        )
+        assertFalse(
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = true),
+        )
+    }
+
+    @Test
     fun nestedSettingsRoutes_matchHubDestinations() {
         VoxNavigation.settingsHubDestinations.forEach { route ->
             assertTrue(VoxNavigation.isNestedSettingsRoute(route))

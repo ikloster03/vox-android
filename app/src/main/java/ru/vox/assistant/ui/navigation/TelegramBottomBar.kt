@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -46,14 +46,10 @@ import androidx.compose.ui.unit.sp
 import ru.vox.assistant.R
 
 /** Approximate height reserved under root content so the floating pill does not cover UI. */
-val VoxBottomBarContentGap = 88.dp
+val VoxBottomBarContentGap = VoxBottomBarStyle.CONTENT_GAP_DP.dp
 
 private val PillShape = RoundedCornerShape(percent = 50)
-private val TelegramAccent = Color(0xFF4EA4F6)
-private val PillBackgroundDark = Color(0xE61E2C3A)
-private val PillBorderDark = Color(0x33FFFFFF)
-private val SelectedPillTintDark = Color(0xFF2B3E50)
-private val UnselectedContentDark = Color(0xFFE8EEF4)
+private val TabShape = RoundedCornerShape(percent = 50)
 private val BadgeBackground = Color(0xFFE53935)
 
 data class BottomTab(
@@ -75,43 +71,52 @@ fun TelegramBottomBar(
     modifier: Modifier = Modifier,
     planBadgeCount: Int = 0,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val pillColor = scheme.surfaceContainerHigh
+    val borderColor = scheme.outlineVariant.copy(alpha = VoxBottomBarStyle.BORDER_ALPHA)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 28.dp, vertical = 10.dp),
+            .padding(horizontal = VoxBottomBarStyle.HORIZONTAL_PADDING_DP.dp)
+            .padding(bottom = VoxBottomBarStyle.OUTER_BOTTOM_PADDING_DP.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             shape = PillShape,
-            color = PillBackgroundDark,
-            shadowElevation = 10.dp,
+            color = pillColor,
+            shadowElevation = 8.dp,
             tonalElevation = 0.dp,
-            border = BorderStroke(1.dp, PillBorderDark),
+            border = BorderStroke(1.dp, borderColor),
             modifier = Modifier
-                .widthIn(max = 360.dp)
                 .fillMaxWidth()
                 .semantics {
                     contentDescription = "Нижнее меню"
                 },
         ) {
             Row(
+                // Height includes inner padding so the capsule stays ~58–62.dp tall.
                 modifier = Modifier
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-                    .height(64.dp),
+                    .height(VoxBottomBarStyle.HEIGHT_DP.dp)
+                    .padding(VoxBottomBarStyle.INNER_PADDING_DP.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 VoxBottomTabs.forEach { tab ->
                     val selected = currentRoute == tab.route
                     val badge = if (tab.route == VoxNavigation.PLAN) planBadgeCount else 0
-                    BottomTabItem(
-                        tab = tab,
-                        selected = selected,
-                        badgeCount = badge,
-                        onClick = { onTabSelected(tab.route) },
+                    Box(
                         modifier = Modifier.weight(1f),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BottomTabItem(
+                            tab = tab,
+                            selected = selected,
+                            badgeCount = badge,
+                            onClick = { onTabSelected(tab.route) },
+                        )
+                    }
                 }
             }
         }
@@ -126,50 +131,54 @@ private fun BottomTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val label = stringResource(tab.labelRes)
-    val contentColor = if (selected) TelegramAccent else UnselectedContentDark
+    val contentColor = if (selected) scheme.primary else scheme.onSurfaceVariant
+    val selectedFill = if (selected) {
+        scheme.primary.copy(alpha = VoxBottomBarStyle.SELECTED_SCRIM_ALPHA)
+    } else {
+        scheme.primary.copy(alpha = 0f)
+    }
     val interaction = remember { MutableInteractionSource() }
     val a11yLabel = if (badgeCount > 0) "$label, $badgeCount" else label
 
     Column(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = VoxBottomBarStyle.MIN_TOUCH_TARGET_DP.dp)
             .semantics(mergeDescendants = true) {
                 role = Role.Tab
                 this.selected = selected
                 contentDescription = a11yLabel
             }
+            // Clip BEFORE clickable so ripple + selected fill stay pill-shaped.
+            .clip(TabShape)
+            .background(selectedFill)
             .clickable(
                 interactionSource = interaction,
-                indication = ripple(bounded = true, color = TelegramAccent),
+                indication = ripple(bounded = true, color = scheme.primary),
                 role = Role.Tab,
                 onClick = onClick,
             )
-            .padding(horizontal = 2.dp, vertical = 2.dp),
+            .padding(
+                horizontal = 12.dp,
+                vertical = VoxBottomBarStyle.INNER_PADDING_DP.dp,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(width = 56.dp, height = 32.dp)
-                .background(
-                    color = if (selected) SelectedPillTintDark else Color.Transparent,
-                    shape = CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = tab.icon,
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(VoxBottomBarStyle.ICON_SIZE_DP.dp),
             )
             if (badgeCount > 0) {
                 val badgeText = if (badgeCount > 99) "99+" else badgeCount.toString()
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 4.dp, y = (-2).dp)
+                        .offset(x = 6.dp, y = (-4).dp)
                         .background(BadgeBackground, CircleShape)
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                     contentAlignment = Alignment.Center,
@@ -183,13 +192,15 @@ private fun BottomTabItem(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(VoxBottomBarStyle.ICON_LABEL_GAP_DP.dp))
         Text(
             text = label,
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Clip,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = VoxBottomBarStyle.LABEL_SP.sp,
+            ),
         )
     }
 }
