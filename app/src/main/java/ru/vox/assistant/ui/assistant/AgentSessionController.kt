@@ -218,23 +218,26 @@ class AgentSessionController(
                     completedSeq = seq.incrementAndGet(),
                 )
             } else {
-                val reply = ru.vox.core.agent.AssistantMetaTags.strip(
+                val rawReply = ru.vox.core.agent.AssistantMetaTags.strip(
                     result.error
                         ?: result.assistantText
                         ?: "Готово.",
                 )
+                // Keep full technical context in history for the next ReAct turn / debugging;
+                // speak and show a short human summary without ScreenFailureContext dumps.
+                val spoken = ru.vox.core.agent.UserFacingSpeechSanitizer.forSpeech(rawReply)
                 host.recordTurn(
                     role = ChatMemoryStore.ROLE_ASSISTANT,
-                    text = reply,
+                    text = rawReply,
                     toolSummary = result.toolSummary,
                     toolsUsed = result.toolsUsed,
                 )
-                emitSpeak(reply, UTTERANCE_ASSIST)
+                emitSpeak(spoken, UTTERANCE_ASSIST)
                 _state.value = _state.value.copy(
                     busy = false,
                     awaitingConfirmation = false,
                     confirmationSummary = null,
-                    responseText = reply,
+                    responseText = spoken,
                     statusLine = "Готово",
                     completedSeq = seq.incrementAndGet(),
                 )
@@ -258,17 +261,19 @@ class AgentSessionController(
 
     private fun emitSpeak(text: String, utteranceId: String) {
         if (text.isBlank()) return
+        val sanitized = ru.vox.core.agent.UserFacingSpeechSanitizer.forSpeech(text)
+        if (sanitized.isBlank()) return
         ttsFallbackJob?.cancel()
         val next = seq.incrementAndGet()
         _state.value = _state.value.copy(
             speakSeq = next,
-            speakText = text,
+            speakText = sanitized,
             speakUtteranceId = utteranceId,
             // Reset done marker so overlay waits for this utterance.
             speakDoneSeq = 0L,
         )
         if (ttsReady) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
+            tts?.speak(sanitized, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
         } else {
             // TTS may still be initializing; retry shortly, then fall back to "done".
             appScope.launch {
@@ -276,7 +281,7 @@ class AgentSessionController(
                 if (_state.value.speakSeq != next) return@launch
                 if (next <= _state.value.interruptedSpeakSeq) return@launch
                 if (ttsReady) {
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
+                    tts?.speak(sanitized, TextToSpeech.QUEUE_FLUSH, Bundle(), utteranceId)
                 } else {
                     VoxDebugLog.w(TAG, "TTS not ready — fallback speakDone")
                     markSpeakDone(utteranceId)
@@ -287,7 +292,7 @@ class AgentSessionController(
         // Safe timeout if TTS never fires onDone (engine bug / disabled).
         // Never fire while TTS is still speaking — poll until idle or absolute max.
         ttsFallbackJob = appScope.launch {
-            val timeout = PostTtsAutoListenPolicy.fallbackTimeoutMs(text.length)
+            val timeout = PostTtsAutoListenPolicy.fallbackTimeoutMs(sanitized.length)
             kotlinx.coroutines.delay(timeout)
             var waited = timeout
             while (

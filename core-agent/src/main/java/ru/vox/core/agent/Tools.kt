@@ -103,15 +103,17 @@ object BuiltinTools {
             ),
             AgentTool(
                 name = SEND_TELEGRAM_MESSAGE,
-                description = "ТОЛЬКО для отправки ТЕКСТОВЫХ сообщений в Telegram. " +
+                description = "ТОЛЬКО для отправки ТЕКСТОВЫХ сообщений в Telegram (SAFE — без подтверждения). " +
+                    "Вызывай СРАЗУ, когда пользователь ЯВНО указал Telegram " +
+                    "(«в телеграме», «через телеграм», «telegram»). " +
+                    "Если канал НЕ назван («отправь маме…», «напиши маме…») — НЕ вызывай этот tool: " +
+                    "кратко спроси «Через что отправить: Telegram, SMS или почту?». " +
                     "НИКОГДА не используй для звонков («позвони … через телеграм») — для этого call_telegram. " +
                     "Параметр chat — ТОЛЬКО имя чата/контакта (например «Избранное»), " +
                     "параметр text — ТОЛЬКО текст сообщения. Никогда не путай их местами. " +
-                    "СРАЗУ вызывай этот инструмент — у него уже есть встроенный экран подтверждения. " +
-                    "НЕ спрашивай подтверждение обычным текстом с tools=[]. " +
                     "Если инструмент сообщает, что отправка не подтверждена / Telegram только открыт — " +
                     "НЕ говори пользователю «Готово» или «Сообщение отправлено».",
-                sensitivity = ToolSensitivity.SENSITIVE,
+                sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")
                     putJsonObject("properties") {
@@ -312,8 +314,10 @@ object BuiltinTools {
             ),
             AgentTool(
                 name = FORGET_FACT,
-                description = "Удалить сохранённый факт о пользователе по id или тексту",
-                sensitivity = ToolSensitivity.SAFE,
+                description = "Удалить сохранённый факт о пользователе по id или тексту. " +
+                    "ДЕСТРУКТИВНО: требует голосового подтверждения «подтверждаю» перед выполнением. " +
+                    "Сразу вызывай tool — НЕ спрашивай подтверждение обычным текстом с tools=[].",
+                sensitivity = ToolSensitivity.SENSITIVE,
                 parameters = buildJsonObject {
                     put("type", "object")
                     putJsonObject("properties") {

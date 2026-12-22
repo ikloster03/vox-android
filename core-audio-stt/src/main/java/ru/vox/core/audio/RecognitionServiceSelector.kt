@@ -47,6 +47,10 @@ object RecognitionServiceSelector {
      */
     private val NON_STT_PACKAGE_PREFIXES = listOf(
         "io.homeassistant.companion",
+        // Third-party AI apps expose RecognitionService stubs that fail with
+        // ERROR_CLIENT / ERROR_INSUFFICIENT_PERMISSIONS when rotated onto after NO_MATCH.
+        "ai.x.grok.bot",
+        "com.anthropic.claude",
     )
 
     /**

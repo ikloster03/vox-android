@@ -104,7 +104,7 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    fun sensitiveToolRequiresThenExecutesOnConfirm() = runBlocking {
+    fun explicitTelegramSend_runsWithoutConfirmation() = runBlocking {
         var sent: Pair<String, String>? = null
         val registry = BuiltinTools.defaultRegistry(
             sendTelegram = { chat, text ->
@@ -129,21 +129,55 @@ class AgentOrchestratorTest {
                     ),
                 ),
             ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Отправил маме.")),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry)
+            .handleUserText("отправь маме в телеграм что я дома")
+        assertFalse(result.awaitingConfirmation)
+        assertEquals("Мама" to "Я дома", sent)
+        assertEquals("Отправил маме.", result.assistantText)
+    }
+
+    @Test
+    fun forgetFact_requiresThenExecutesOnConfirm() = runBlocking {
+        var forgotten: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            forgetFact = { query ->
+                forgotten = query
+                ToolResult.Ok("forgot:$query")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.FORGET_FACT,
+                                    arguments = """{"query":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
         )
         val orchestrator = AgentOrchestrator(llm, registry)
 
-        val pending = orchestrator.handleUserText("напиши маме что я дома")
+        val pending = orchestrator.handleUserText("забудь факт про жену")
         assertTrue(pending.awaitingConfirmation)
-        assertTrue(pending.confirmationSummary!!.contains("Telegram"))
-        assertTrue(pending.confirmationSummary!!.contains("Мама"))
-        assertFalse(pending.confirmationSummary!!.contains("send_telegram_message"))
-        assertFalse(pending.confirmationSummary!!.contains("{"))
+        assertNotNull(pending.confirmationSummary)
+        assertFalse(pending.confirmationSummary!!.contains("forget_fact"))
         assertTrue(pending.assistantText!!.startsWith("Подтвердите действие:"))
-        assertFalse(pending.assistantText!!.contains("send_telegram_message"))
 
         val confirmed = orchestrator.handleUserText("подтверждаю")
-        assertEquals("Готово: sent", confirmed.assistantText)
-        assertEquals("Мама" to "Я дома", sent)
+        assertEquals("Готово: forgot:жена", confirmed.assistantText)
+        assertEquals("жена", forgotten)
     }
 
     @Test
@@ -614,7 +648,7 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    fun confirmedIncompleteTelegramSendDoesNotPrefixGotovo() = runBlocking {
+    fun incompleteTelegramSendDoesNotPrefixGotovo() = runBlocking {
         val registry = BuiltinTools.defaultRegistry(
             sendTelegram = { _, _ ->
                 ToolResult.Ok(
@@ -639,14 +673,22 @@ class AgentOrchestratorTest {
                     ),
                 ),
             ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content =
+                            "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                    ),
+                ),
+            ),
         )
         val orchestrator = AgentOrchestrator(llm, registry)
-        val pending = orchestrator.handleUserText("напиши жене в телеграм привет")
-        assertTrue(pending.awaitingConfirmation)
-        val confirmed = orchestrator.handleUserText("подтверждаю")
-        assertFalse(confirmed.assistantText!!.startsWith("Готово:"))
-        assertTrue(confirmed.assistantText!!.contains("продолжаю через экран"))
-        assertFalse(confirmed.assistantText!!.contains("Сообщение отправлено"))
+        val result = orchestrator.handleUserText("напиши жене в телеграм привет")
+        assertFalse(result.awaitingConfirmation)
+        assertFalse(result.assistantText!!.startsWith("Готово:"))
+        assertTrue(result.assistantText!!.contains("продолжаю через экран"))
+        assertFalse(result.assistantText!!.contains("Сообщение отправлено"))
     }
 
     @Test
@@ -657,11 +699,17 @@ class AgentOrchestratorTest {
         val callPhone = registry.get(BuiltinTools.CALL_CONTACT)!!
         assertTrue(send.description.contains("ТОЛЬКО для отправки ТЕКСТОВЫХ"))
         assertTrue(send.description.contains("НИКОГДА не используй для звонков"))
+        assertTrue(send.description.contains("без подтверждения") || send.sensitivity == ToolSensitivity.SAFE)
+        assertEquals(ToolSensitivity.SAFE, send.sensitivity)
+        assertEquals(ToolSensitivity.SENSITIVE, registry.get(BuiltinTools.FORGET_FACT)!!.sensitivity)
         assertTrue(callTg.description.contains("Голосовой звонок через Telegram"))
         assertTrue(callTg.description.contains("НИКОГДА не подменяй на send_telegram_message"))
         assertTrue(callPhone.description.contains("СОТОВОЙ СВЯЗИ"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("call_telegram"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА send_telegram_message"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("Через что отправить"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("forget_fact"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("Контекст экрана"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("get_weather"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("get_current_time"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("navigate_back"))

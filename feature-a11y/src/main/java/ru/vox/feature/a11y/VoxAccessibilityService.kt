@@ -95,25 +95,66 @@ class VoxAccessibilityService : AccessibilityService() {
         mainHandler.postDelayed(runnable, DEBOUNCE_MS)
     }
 
-    fun performSemanticClick(nodeId: Int): Boolean {
-        val node = findNodeByDistilledId(nodeId) ?: return false
-        return try {
-            clickWithFallbacks(node)
-        } finally {
-            node.recycle()
+    /**
+     * Semantic click by distilled [nodeId]. When rematch misses but [fallback*] bounds
+     * are valid, falls back to a coordinate [dispatchGesture] tap (Telegram Send).
+     */
+    fun performSemanticClick(
+        nodeId: Int,
+        fallbackLeft: Int? = null,
+        fallbackTop: Int? = null,
+        fallbackRight: Int? = null,
+        fallbackBottom: Int? = null,
+    ): Boolean {
+        val node = findNodeByDistilledId(nodeId)
+        if (node != null) {
+            return try {
+                clickWithFallbacks(node)
+            } finally {
+                node.recycle()
+            }
         }
+        if (
+            fallbackLeft != null && fallbackTop != null &&
+            fallbackRight != null && fallbackBottom != null &&
+            SemanticClickHelper.isValidTapBounds(
+                fallbackLeft,
+                fallbackTop,
+                fallbackRight,
+                fallbackBottom,
+            )
+        ) {
+            VoxDebugLog.w(TAG, "click rematch miss id=$nodeId — gesture by distilled bounds")
+            return performGestureTapAt(fallbackLeft, fallbackTop, fallbackRight, fallbackBottom)
+        }
+        VoxDebugLog.w(TAG, "click rematch miss id=$nodeId — no valid fallback bounds")
+        return false
+    }
+
+    /** Direct center-tap by screen bounds (Send retry / rematch miss). */
+    fun performGestureTapAt(left: Int, top: Int, right: Int, bottom: Int): Boolean {
+        if (!SemanticClickHelper.isValidTapBounds(left, top, right, bottom)) {
+            VoxDebugLog.w(TAG, "gesture tap skipped — invalid bounds [$left,$top,$right,$bottom]")
+            return false
+        }
+        val x = SemanticClickHelper.tapCenterX(left, right)
+        val y = SemanticClickHelper.tapCenterY(top, bottom)
+        val gestured = dispatchTapGesture(x, y)
+        VoxDebugLog.i(TAG, "click ACTION_CLICK=false → gesture tap ($x,$y) → $gestured")
+        return gestured
     }
 
     /**
      * 1) ACTION_CLICK on the node
      * 2) walk clickable parents (skip RecyclerView / ListView)
-     * 3) short gesture tap at the center of [boundsInScreen]
+     * 3) short gesture tap at the center of [boundsInScreen] when ACTION_CLICK failed
      */
     private fun clickWithFallbacks(start: AccessibilityNodeInfo): Boolean {
         if (tryActionClick(start)) {
             VoxDebugLog.d(TAG, "click ACTION_CLICK ok")
             return true
         }
+        VoxDebugLog.d(TAG, "click ACTION_CLICK=false — trying parents / gesture")
 
         var parent = start.parent
         var depth = 0
@@ -146,7 +187,7 @@ class VoxAccessibilityService : AccessibilityService() {
         val x = SemanticClickHelper.tapCenterX(bounds.left, bounds.right)
         val y = SemanticClickHelper.tapCenterY(bounds.top, bounds.bottom)
         val gestured = dispatchTapGesture(x, y)
-        VoxDebugLog.i(TAG, "click gesture tap ($x,$y) → $gestured")
+        VoxDebugLog.i(TAG, "click ACTION_CLICK=false → gesture tap ($x,$y) → $gestured")
         return gestured
     }
 
@@ -361,15 +402,25 @@ class VoxAccessibilityService : AccessibilityService() {
         val snap = ScreenDistiller.NodeSnapshot.from(node)
         val cls = snap.className?.substringAfterLast('.')
         val viewId = snap.viewIdResourceName?.substringAfterLast('/')
-        val matches =
-            snap.text == target.text &&
-                snap.contentDescription == target.desc &&
-                cls == target.cls &&
-                viewId == target.viewId &&
-                snap.isClickable == target.clickable &&
-                snap.isEditable == target.editable
-
-        if (matches) return node
+        // DistilledNode.text is spokenText() (may be contentDescription when text is empty).
+        // Comparing raw snap.text would miss Telegram mic/Send and similar controls.
+        if (
+            NodeRematchPolicy.matches(
+                liveSpoken = snap.spokenText()?.take(120)?.ifBlank { null },
+                liveContentDescription = snap.contentDescription?.take(120)?.ifBlank { null },
+                liveClassSimple = cls,
+                liveViewIdSimple = viewId,
+                liveClickable = snap.isClickable,
+                liveEditable = snap.isEditable,
+                liveLeft = snap.left,
+                liveTop = snap.top,
+                liveRight = snap.right,
+                liveBottom = snap.bottom,
+                target = target,
+            )
+        ) {
+            return node
+        }
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue

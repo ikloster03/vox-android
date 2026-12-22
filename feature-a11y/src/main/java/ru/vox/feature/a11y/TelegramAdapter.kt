@@ -262,25 +262,78 @@ class TelegramAdapter(
                 "$MSG_OPENED_CONTINUE Кнопка Отправить не найдена. $MSG_SEND_NOT_CONFIRMED",
             )
 
-        if (!service.performSemanticClick(sendMatch.nodeId)) {
+        val clicked = clickSendButton(service, sendMatch)
+        if (!clicked) {
             VoxDebugLog.w(
                 TAG,
                 "sendButton click failed id=${sendMatch.nodeId} method=${sendMatch.method.name.lowercase()}",
             )
             return Result(false, "$MSG_OPENED_CONTINUE Не удалось нажать Отправить.")
         }
-        delay(350)
+        delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
 
         if (messageFieldStillContains(service, messageText)) {
-            return Result(
-                false,
-                "$MSG_OPENED_CONTINUE Нажата кнопка Отправить, но текст остался в поле ввода. " +
-                    MSG_SEND_NOT_CONFIRMED,
-            )
+            if (
+                TelegramSendClickPolicy.shouldRetryGestureTap(
+                    composerStillHasText = true,
+                    gestureRetriesAlready = 0,
+                ) &&
+                sendMatch.hasBounds
+            ) {
+                VoxDebugLog.i(
+                    TAG,
+                    "sendButton composer still has text — gesture retry " +
+                        "id=${sendMatch.nodeId} bounds=" +
+                        "[${sendMatch.left},${sendMatch.top},${sendMatch.right},${sendMatch.bottom}]",
+                )
+                service.performGestureTapAt(
+                    sendMatch.left,
+                    sendMatch.top,
+                    sendMatch.right,
+                    sendMatch.bottom,
+                )
+                delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
+            }
+            if (messageFieldStillContains(service, messageText)) {
+                return Result(
+                    false,
+                    "$MSG_OPENED_CONTINUE Нажата кнопка Отправить, но текст остался в поле ввода. " +
+                        MSG_SEND_NOT_CONFIRMED,
+                )
+            }
         }
 
         TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
         return Result(true, MSG_SEND_VERIFIED)
+    }
+
+    private fun clickSendButton(
+        service: VoxAccessibilityService,
+        sendMatch: TelegramSendButtonFinder.Match,
+    ): Boolean {
+        val ok = service.performSemanticClick(
+            nodeId = sendMatch.nodeId,
+            fallbackLeft = sendMatch.left.takeIf { sendMatch.hasBounds },
+            fallbackTop = sendMatch.top.takeIf { sendMatch.hasBounds },
+            fallbackRight = sendMatch.right.takeIf { sendMatch.hasBounds },
+            fallbackBottom = sendMatch.bottom.takeIf { sendMatch.hasBounds },
+        )
+        if (ok) return true
+        // Last resort: direct gesture even when rematch + semantic click both failed.
+        if (sendMatch.hasBounds) {
+            VoxDebugLog.i(
+                TAG,
+                "sendButton semantic click failed — direct gesture " +
+                    "id=${sendMatch.nodeId} method=${sendMatch.method.name.lowercase()}",
+            )
+            return service.performGestureTapAt(
+                sendMatch.left,
+                sendMatch.top,
+                sendMatch.right,
+                sendMatch.bottom,
+            )
+        }
+        return false
     }
 
     private fun failureWithContext(

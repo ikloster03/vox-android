@@ -17,11 +17,11 @@ class ConfirmationGuardTest {
     )
 
     private val sensitiveTool = AgentTool(
-        name = "send_telegram_message",
-        description = "send",
+        name = "forget_fact",
+        description = "delete fact",
         sensitivity = ToolSensitivity.SENSITIVE,
         parameters = buildJsonObject { },
-        execute = { _, _ -> ToolResult.Ok("sent") },
+        execute = { _, _ -> ToolResult.Ok("forgotten") },
     )
 
     @Test
@@ -41,7 +41,19 @@ class ConfirmationGuardTest {
             "send",
         )
         assertEquals(ConfirmationGuard.Decision.AWAIT_CONFIRMATION, decision)
-        assertEquals("send_telegram_message", guard.pending?.toolName)
+        assertEquals("forget_fact", guard.pending?.toolName)
+    }
+
+    @Test
+    fun sendTelegramMessage_builtinIsSafe() {
+        val send = BuiltinTools.defaultRegistry().get(BuiltinTools.SEND_TELEGRAM_MESSAGE)!!
+        assertEquals(ToolSensitivity.SAFE, send.sensitivity)
+        val guard = ConfirmationGuard()
+        assertEquals(
+            ConfirmationGuard.Decision.ALLOW,
+            guard.beforeExecute(send, """{"chat":"Мама","text":"Привет"}""", "send"),
+        )
+        assertNull(guard.pending)
     }
 
     @Test

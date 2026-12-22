@@ -87,11 +87,11 @@ class ReleaseE2eSmokeTest {
     }
 
     // -------------------------------------------------------------------------
-    // 2. Dangerous action confirmation (send_telegram_message)
+    // 2. Explicit Telegram send (no confirmation) + honest incomplete result
     // -------------------------------------------------------------------------
 
     @Test
-    fun telegramSend_requiresConfirmation_thenHonestResult() = runBlocking {
+    fun telegramSend_explicitChannel_runsWithoutConfirmation_honestResult() = runBlocking {
         val sent = AtomicReference<Pair<String, String>?>(null)
         val registry = BuiltinTools.defaultRegistry(
             sendTelegram = { chat, text ->
@@ -116,21 +116,57 @@ class ReleaseE2eSmokeTest {
                     ),
                 ),
             ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content =
+                            "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                    ),
+                ),
+            ),
         )
         val orch = AgentOrchestrator(llm, registry)
-        val pending = orch.handleUserText("напиши маме что я дома")
-        assertTrue(pending.awaitingConfirmation)
-        assertNotNull(pending.confirmationSummary)
-        assertTrue(pending.confirmationSummary!!.contains("Мама"))
-        assertFalse(pending.confirmationSummary!!.contains("send_telegram_message"))
-        assertEquals(null, sent.get())
-
-        val confirmed = orch.handleUserText("подтверждаю")
+        val result = orch.handleUserText("отправь маме в телеграм что я дома")
+        assertFalse(result.awaitingConfirmation)
         assertEquals("Мама" to "Я дома", sent.get())
+        assertFalse(result.assistantText!!.contains("Сообщение отправлено"))
+        assertFalse(result.assistantText!!.startsWith("Готово:"))
+        assertTrue(result.assistantText!!.contains("продолжаю через экран"))
+    }
+
+    @Test
+    fun forgetFact_requiresConfirmation() = runBlocking {
+        val forgotten = AtomicReference<String?>(null)
+        val registry = BuiltinTools.defaultRegistry(
+            forgetFact = { query ->
+                forgotten.set(query)
+                ToolResult.Ok("ok")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall(
+                                "f1",
+                                BuiltinTools.FORGET_FACT,
+                                """{"query":"жена"}""",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orch = AgentOrchestrator(llm, registry)
+        val pending = orch.handleUserText("забудь факт про жену")
+        assertTrue(pending.awaitingConfirmation)
+        assertEquals(null, forgotten.get())
+        val confirmed = orch.handleUserText("подтверждаю")
+        assertEquals("жена", forgotten.get())
         assertFalse(confirmed.awaitingConfirmation)
-        assertFalse(confirmed.assistantText!!.contains("Сообщение отправлено"))
-        assertFalse(confirmed.assistantText!!.startsWith("Готово:"))
-        assertTrue(confirmed.assistantText!!.contains("продолжаю через экран"))
     }
 
     // -------------------------------------------------------------------------
