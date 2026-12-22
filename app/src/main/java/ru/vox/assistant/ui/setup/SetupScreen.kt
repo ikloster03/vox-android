@@ -44,7 +44,7 @@ import ru.vox.assistant.R
 import ru.vox.feature.a11y.VoxAccessibilityService
 
 @Composable
-fun SetupScreen() {
+fun SetupScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var micGranted by remember { mutableStateOf(hasMicPermission(context)) }
@@ -78,19 +78,13 @@ fun SetupScreen() {
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            text = "Vox",
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semantics { heading(); contentDescription = "Vox — голосовой ассистент" },
-        )
         Text(
             text = stringResource(R.string.setup_title),
             style = MaterialTheme.typography.headlineMedium,

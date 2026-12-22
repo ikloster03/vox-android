@@ -2,10 +2,18 @@
 <resources>
     <string name="app_name">Vox</string>
     <string name="nav_chat">Чат</string>
+    <string name="nav_settings">Настройки</string>
     <string name="nav_setup">Настройка</string>
     <string name="nav_llm">LLM</string>
     <string name="nav_models">Модели</string>
     <string name="nav_test">Тест</string>
+    <string name="action_back">Назад</string>
+    <string name="settings_hub_hint">Разрешения, модели, провайдер LLM и тестовые команды</string>
+    <string name="settings_permissions">Разрешения</string>
+    <string name="settings_permissions_hint">Ассистент, спецвозможности, микрофон и доступ</string>
+    <string name="settings_models_hint">Загрузка и выбор моделей STT / LLM</string>
+    <string name="settings_llm_hint">Провайдер, ключ API и проверка соединения</string>
+    <string name="settings_test_hint">Текстовые и голосовые команды, логи</string>
     <string name="chat_title">Чат</string>
     <string name="chat_empty">Пока нет сообщений. Напишите или скажите команду — история сохранится и здесь, и из цифрового ассистента.</string>
     <string name="chat_input_hint">Сообщение</string>

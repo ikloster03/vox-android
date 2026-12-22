@@ -30,6 +30,8 @@ import ru.vox.feature.a11y.AppNavigationRecovery
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.ScreenFailureContext
 import ru.vox.feature.a11y.SemanticClickHelper
+import ru.vox.assistant.ui.navigation.VoxBottomTabs
+import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.feature.a11y.TelegramAdapter
 
 /**
@@ -583,6 +585,38 @@ class ReleaseE2eSmokeTest {
         assertTrue(context.contains("pkg=org.telegram.messenger.web"))
         assertTrue(context.contains("recovery=["))
         assertFalse(context.contains(TelegramAdapter.FORBIDDEN_FAKE_SUCCESS))
+    }
+
+    // -------------------------------------------------------------------------
+    // App UI: Telegram-style 2-tab bottom nav + Settings hub
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun appNavigation_twoRootTabs_andSettingsHubWithBackVisibility() {
+        assertEquals(
+            listOf(VoxNavigation.CHAT, VoxNavigation.SETTINGS),
+            VoxNavigation.rootTabs,
+        )
+        assertEquals(2, VoxBottomTabs.size)
+        assertEquals(
+            listOf(
+                VoxNavigation.PERMISSIONS,
+                VoxNavigation.MODELS,
+                VoxNavigation.LLM,
+                VoxNavigation.TEST,
+            ),
+            VoxNavigation.settingsHubDestinations,
+        )
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.CHAT))
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
+        VoxNavigation.settingsHubDestinations.forEach { nested ->
+            assertFalse(
+                "Bottom pill must hide on nested Settings route: $nested",
+                VoxNavigation.showsBottomBar(nested),
+            )
+            assertTrue(VoxNavigation.isNestedSettingsRoute(nested))
+            assertNotNull(VoxNavigation.titleResFor(nested))
+        }
     }
 
     // --- helpers -------------------------------------------------------------
