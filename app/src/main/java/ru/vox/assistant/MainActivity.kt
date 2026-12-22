@@ -4,9 +4,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
@@ -26,6 +34,7 @@ import ru.vox.assistant.ui.models.ModelsScreen
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.TelegramBottomBar
 import ru.vox.assistant.ui.navigation.VoxBottomBarContentGap
+import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
 import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
@@ -45,12 +54,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VoxRoot(startInTest: Boolean) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
-    val showBottomBar = VoxNavigation.showsBottomBar(current)
+    val imeVisible = WindowInsets.isImeVisible
+    val showBottomBar = VoxBottomBarStyle.shouldShowFloatingBar(current, imeVisible)
 
     fun navigateRootTab(route: String) {
         navController.navigate(route) {
@@ -75,7 +86,7 @@ internal fun VoxRoot(startInTest: Boolean) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            // Status bar only — bottom inset comes from the floating pill / nested TopAppBar.
+            // Status bar only — bottom inset: floating pill (nav bars) or imePadding when IME open.
             contentWindowInsets = WindowInsets.statusBars,
         ) { scaffoldPadding ->
             NavHost(
@@ -87,7 +98,10 @@ internal fun VoxRoot(startInTest: Boolean) {
                 },
                 modifier = Modifier
                     .padding(scaffoldPadding)
+                    // Reserve space for the pill only while it is visible; drop gap when IME opens.
                     .padding(bottom = if (showBottomBar) VoxBottomBarContentGap else 0.dp)
+                    // Lift content above the keyboard; when IME is closed this is a no-op (no double nav inset).
+                    .imePadding()
                     .fillMaxSize(),
             ) {
                 composable(VoxNavigation.CHAT) {
@@ -131,11 +145,15 @@ internal fun VoxRoot(startInTest: Boolean) {
             }
         }
 
-        if (showBottomBar) {
+        AnimatedVisibility(
+            visible = showBottomBar,
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
             TelegramBottomBar(
                 currentRoute = current,
                 onTabSelected = ::navigateRootTab,
-                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }

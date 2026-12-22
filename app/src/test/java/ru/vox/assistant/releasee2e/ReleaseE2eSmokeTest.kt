@@ -30,6 +30,7 @@ import ru.vox.feature.a11y.AppNavigationRecovery
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.ScreenFailureContext
 import ru.vox.feature.a11y.SemanticClickHelper
+import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
 import ru.vox.assistant.ui.navigation.VoxBottomTabs
 import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.feature.a11y.TelegramAdapter
@@ -617,6 +618,25 @@ class ReleaseE2eSmokeTest {
             assertTrue(VoxNavigation.isNestedSettingsRoute(nested))
             assertNotNull(VoxNavigation.titleResFor(nested))
         }
+    }
+
+    @Test
+    fun appNavigation_bottomBarChromeAndImeHideContract() {
+        assertTrue(VoxBottomBarStyle.HEIGHT_DP in 58..62)
+        assertEquals(16, VoxBottomBarStyle.HORIZONTAL_PADDING_DP)
+        assertTrue(VoxBottomBarStyle.ICON_SIZE_DP in 22..24)
+        assertTrue(VoxBottomBarStyle.LABEL_SP in 11..12)
+        assertTrue(VoxBottomBarStyle.MIN_TOUCH_TARGET_DP >= 48)
+        assertTrue(
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = false),
+        )
+        assertFalse(
+            "Floating pill must hide while IME is visible on Chat",
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = true),
+        )
+        assertFalse(
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PERMISSIONS, imeVisible = false),
+        )
     }
 
     // --- helpers -------------------------------------------------------------
