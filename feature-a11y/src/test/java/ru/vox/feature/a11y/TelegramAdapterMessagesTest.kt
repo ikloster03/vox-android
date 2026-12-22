@@ -37,4 +37,17 @@ class TelegramAdapterMessagesTest {
         assertTrue(TelegramAdapter.TELEGRAM_PACKAGES.contains(TelegramAdapter.TELEGRAM_WEB_PACKAGE))
         assertTrue(TelegramAdapter.TELEGRAM_PACKAGES.contains(TelegramAdapter.TELEGRAM_PACKAGE))
     }
+
+    @Test
+    fun sendButtonPollWindowCoversTelegramMicToSendAnimation() {
+        // Adapter delegates discovery to TelegramSendButtonFinder with a ~1.4s poll.
+        assertTrue(TelegramSendButtonFinder.POLL_TIMEOUT_MS >= 1200L)
+        assertTrue(TelegramSendButtonFinder.POLL_INTERVAL_MS <= 200L)
+        assertTrue(
+            TelegramSendButtonFinder.looksLikeSendLabel("Отправить"),
+        )
+        assertTrue(
+            TelegramSendButtonFinder.looksLikeSendLabel("Send"),
+        )
+    }
 }

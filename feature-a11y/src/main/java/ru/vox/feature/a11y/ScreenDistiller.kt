@@ -1,5 +1,6 @@
 package ru.vox.feature.a11y
 
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -8,6 +9,8 @@ import kotlinx.serialization.json.Json
 /**
  * Compresses an [AccessibilityNodeInfo] tree into a compact numbered JSON list
  * of visible interactive / text nodes suitable for small LLMs.
+ *
+ * Optional screen bounds support geometric UI fallbacks (e.g. Telegram Send).
  */
 class ScreenDistiller(
     private val maxNodes: Int = 80,
@@ -30,6 +33,10 @@ class ScreenDistiller(
         val scrollable: Boolean = false,
         val checked: Boolean? = null,
         val packageName: String? = null,
+        val left: Int? = null,
+        val top: Int? = null,
+        val right: Int? = null,
+        val bottom: Int? = null,
     )
 
     fun distill(root: AccessibilityNodeInfo?): String = encode(distillNodes(root))
@@ -59,6 +66,7 @@ class ScreenDistiller(
 
     private fun toDistilled(id: Int, snap: NodeSnapshot): DistilledNode {
         val spoken = snap.spokenText()
+        val hasBounds = snap.right > snap.left && snap.bottom > snap.top
         return DistilledNode(
             id = id,
             text = spoken?.take(maxTextLength)?.ifBlank { null },
@@ -70,6 +78,10 @@ class ScreenDistiller(
             scrollable = snap.isScrollable,
             checked = snap.isCheckable.takeIf { it }?.let { snap.isChecked },
             packageName = snap.packageName,
+            left = snap.left.takeIf { hasBounds },
+            top = snap.top.takeIf { hasBounds },
+            right = snap.right.takeIf { hasBounds },
+            bottom = snap.bottom.takeIf { hasBounds },
         )
     }
 
@@ -106,6 +118,10 @@ class ScreenDistiller(
         val isCheckable: Boolean = false,
         val isChecked: Boolean = false,
         val isVisibleToUser: Boolean = true,
+        val left: Int = 0,
+        val top: Int = 0,
+        val right: Int = 0,
+        val bottom: Int = 0,
     ) {
         fun spokenText(): String? {
             val parts = listOfNotNull(
@@ -125,30 +141,38 @@ class ScreenDistiller(
         }
 
         companion object {
-            fun from(node: AccessibilityNodeInfo): NodeSnapshot = NodeSnapshot(
-                text = node.text?.toString(),
-                contentDescription = node.contentDescription?.toString(),
-                hintText = node.hintText?.toString(),
-                stateDescription = if (android.os.Build.VERSION.SDK_INT >= 30) {
-                    node.stateDescription?.toString()
-                } else {
-                    null
-                },
-                paneTitle = if (android.os.Build.VERSION.SDK_INT >= 28) {
-                    node.paneTitle?.toString()
-                } else {
-                    null
-                },
-                className = node.className?.toString(),
-                viewIdResourceName = node.viewIdResourceName,
-                packageName = node.packageName?.toString(),
-                isClickable = node.isClickable,
-                isEditable = node.isEditable,
-                isScrollable = node.isScrollable,
-                isCheckable = node.isCheckable,
-                isChecked = node.isChecked,
-                isVisibleToUser = node.isVisibleToUser,
-            )
+            fun from(node: AccessibilityNodeInfo): NodeSnapshot {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                return NodeSnapshot(
+                    text = node.text?.toString(),
+                    contentDescription = node.contentDescription?.toString(),
+                    hintText = node.hintText?.toString(),
+                    stateDescription = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        node.stateDescription?.toString()
+                    } else {
+                        null
+                    },
+                    paneTitle = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        node.paneTitle?.toString()
+                    } else {
+                        null
+                    },
+                    className = node.className?.toString(),
+                    viewIdResourceName = node.viewIdResourceName,
+                    packageName = node.packageName?.toString(),
+                    isClickable = node.isClickable,
+                    isEditable = node.isEditable,
+                    isScrollable = node.isScrollable,
+                    isCheckable = node.isCheckable,
+                    isChecked = node.isChecked,
+                    isVisibleToUser = node.isVisibleToUser,
+                    left = bounds.left,
+                    top = bounds.top,
+                    right = bounds.right,
+                    bottom = bounds.bottom,
+                )
+            }
         }
     }
 }

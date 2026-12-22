@@ -165,4 +165,29 @@ class RecognitionServiceSelectorTest {
             RecognitionServiceSelector.friendlyLabelForPackage("com.google.android.as"),
         )
     }
+
+    @Test
+    fun autoRankExcludesHomeAssistantCompanion() {
+        val ha = c("io.homeassistant.companion.android.minimal", "HaRecognitionService")
+        val google = c("com.google.android.tts", "GoogleRecognitionService")
+        assertTrue(RecognitionServiceSelector.isLikelyNonSttPackage(ha.packageName))
+        val ranked = RecognitionServiceSelector.rank(
+            ownPackage = own,
+            candidates = listOf(ha, google, c(own, "VoxRecognitionService")),
+        )
+        assertEquals(listOf(google), ranked)
+    }
+
+    @Test
+    fun pinnedHomeAssistantStillSelectable() {
+        val ha = c("io.homeassistant.companion.android.minimal", "HaRecognitionService")
+        val google = c("com.google.android.tts", "GoogleRecognitionService")
+        val ranked = RecognitionServiceSelector.rank(
+            ownPackage = own,
+            candidates = listOf(ha, google),
+            preferredComponentFlattened = ha.componentFlattened,
+        )
+        assertEquals(ha, ranked.first())
+        assertTrue(ranked.contains(google))
+    }
 }
