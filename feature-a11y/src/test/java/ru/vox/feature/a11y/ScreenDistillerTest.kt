@@ -194,6 +194,84 @@ class ScreenDistillerTest {
     }
 
     @Test
+    fun miuiSlidingButtonAlarmRowsGetDistinctRowViaListItemKey() {
+        val snapshots = listOf(
+            ScreenDistiller.NodeSnapshot(
+                text = "12:00",
+                className = "android.widget.TextView",
+                left = 40,
+                top = 1320,
+                right = 200,
+                bottom = 1400,
+                listItemKey = "alarm-12",
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "По будням | мит",
+                className = "android.widget.TextView",
+                left = 220,
+                top = 1330,
+                right = 900,
+                bottom = 1390,
+                listItemKey = "alarm-12",
+            ),
+            ScreenDistiller.NodeSnapshot(
+                contentDescription = "Будильник",
+                className = "miuix.slidingwidget.widget.SlidingButton",
+                isClickable = true,
+                isCheckable = true,
+                isChecked = true,
+                left = 981,
+                top = 1321,
+                right = 1133,
+                bottom = 1420,
+                listItemKey = "alarm-12",
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "16:30",
+                className = "android.widget.TextView",
+                left = 40,
+                top = 1500,
+                right = 200,
+                bottom = 1580,
+                listItemKey = "alarm-1630",
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "Однократно",
+                className = "android.widget.TextView",
+                left = 220,
+                top = 1510,
+                right = 900,
+                bottom = 1570,
+                listItemKey = "alarm-1630",
+            ),
+            ScreenDistiller.NodeSnapshot(
+                contentDescription = "Будильник",
+                className = "miuix.slidingwidget.widget.SlidingButton",
+                isClickable = true,
+                isCheckable = true,
+                isChecked = true,
+                left = 981,
+                top = 1501,
+                right = 1133,
+                bottom = 1600,
+                listItemKey = "alarm-1630",
+            ),
+        )
+        val nodes = distiller.distillFromSnapshots(snapshots)
+        val toggle1200 = nodes.first { it.top == 1321 }
+        val toggle1630 = nodes.first { it.top == 1501 }
+        assertEquals(true, toggle1200.checked)
+        assertEquals(true, toggle1630.checked)
+        assertEquals("SlidingButton", toggle1200.cls)
+        assertTrue(toggle1200.row!!.contains("12:00"))
+        assertTrue(toggle1200.row!!.contains("мит") || toggle1200.row!!.contains("будням"))
+        assertFalse(toggle1200.row!!.contains("16:30"))
+        assertTrue(toggle1630.row!!.contains("16:30"))
+        assertTrue(toggle1630.row!!.contains("Однократно"))
+        assertFalse(toggle1630.row!!.contains("12:00"))
+    }
+
+    @Test
     fun largestScrollableNodeIdPrefersBiggestArea() {
         val nodes = listOf(
             ScreenDistiller.DistilledNode(

@@ -14,7 +14,8 @@ import kotlin.math.max
  *
  * Optional screen bounds support geometric UI fallbacks (e.g. Telegram Send).
  * Ambiguous list controls (switches with shared On/Off labels) get a compact
- * `"row"` string from horizontal neighbors so the agent can target the right row.
+ * `"row"` string from the list-item container (preferred) or a tight horizontal
+ * neighbor band so the agent can target the right row.
  */
 class ScreenDistiller(
     private val maxNodes: Int = 80,
@@ -42,8 +43,13 @@ class ScreenDistiller(
         val top: Int? = null,
         val right: Int? = null,
         val bottom: Int? = null,
-        /** Neighboring texts on the same horizontal row (list disambiguation). */
+        /** Neighboring texts on the same list row (list disambiguation). */
         val row: String? = null,
+    )
+
+    private data class WorkingNode(
+        val node: DistilledNode,
+        val listItemKey: String?,
     )
 
     fun distill(root: AccessibilityNodeInfo?): String = encode(distillNodes(root))
@@ -52,8 +58,8 @@ class ScreenDistiller(
 
     fun distillNodes(root: AccessibilityNodeInfo?): List<DistilledNode> {
         if (root == null) return emptyList()
-        val result = mutableListOf<DistilledNode>()
-        walk(root, result)
+        val result = mutableListOf<WorkingNode>()
+        walk(root, result, listItemKey = null, parentIsList = false)
         return enrichWithRowContext(result)
     }
 
@@ -66,7 +72,10 @@ class ScreenDistiller(
             .filter { it.isRelevant() }
             .take(maxNodes)
             .mapIndexed { index, snap ->
-                toDistilled(index + 1, snap)
+                WorkingNode(
+                    node = toDistilled(index + 1, snap),
+                    listItemKey = snap.listItemKey,
+                )
             }
             .toList()
         return enrichWithRowContext(base)
@@ -93,62 +102,119 @@ class ScreenDistiller(
         )
     }
 
-    private fun walk(node: AccessibilityNodeInfo, out: MutableList<DistilledNode>) {
+    private fun walk(
+        node: AccessibilityNodeInfo,
+        out: MutableList<WorkingNode>,
+        listItemKey: String?,
+        parentIsList: Boolean,
+    ) {
         if (out.size >= maxNodes) return
         val snap = NodeSnapshot.from(node)
+        val cls = snap.className
+        val thisIsList = isListContainerClass(cls)
+        val itemKeyForSelf = when {
+            parentIsList -> listItemKeyFor(node, snap)
+            else -> listItemKey
+        }
         if (snap.isRelevant()) {
-            out += toDistilled(out.size + 1, snap)
+            out += WorkingNode(
+                node = toDistilled(out.size + 1, snap),
+                listItemKey = itemKeyForSelf,
+            )
         }
         for (i in 0 until node.childCount) {
             if (out.size >= maxNodes) return
             val child = node.getChild(i) ?: continue
             try {
-                walk(child, out)
+                val childKey = when {
+                    thisIsList -> listItemKeyFor(child, NodeSnapshot.from(child))
+                    else -> itemKeyForSelf
+                }
+                walk(
+                    node = child,
+                    out = out,
+                    listItemKey = childKey,
+                    parentIsList = thisIsList,
+                )
             } finally {
                 child.recycle()
             }
         }
     }
 
+    private fun listItemKeyFor(node: AccessibilityNodeInfo, snap: NodeSnapshot): String {
+        val viewId = snap.viewIdResourceName?.takeIf { it.isNotBlank() }
+        if (viewId != null) return "vid:$viewId@${snap.top}:${snap.left}"
+        return "b:${snap.left},${snap.top},${snap.right},${snap.bottom}"
+    }
+
     internal fun enrichWithRowContext(nodes: List<DistilledNode>): List<DistilledNode> {
-        if (nodes.isEmpty()) return nodes
-        return nodes.map { node ->
-            if (!needsRowContext(node, nodes)) {
+        val working = nodes.map { WorkingNode(it, listItemKey = null) }
+        return enrichWithRowContext(working)
+    }
+
+    private fun enrichWithRowContext(nodes: List<WorkingNode>): List<DistilledNode> {
+        if (nodes.isEmpty()) return emptyList()
+        val distilled = nodes.map { it.node }
+        return nodes.map { working ->
+            val node = working.node
+            if (!needsRowContext(node, distilled)) {
                 node
             } else {
-                val row = computeRow(node, nodes)
+                val row = computeRow(working, nodes)
                 if (row.isNullOrBlank()) node else node.copy(row = row)
             }
         }
     }
 
     private fun needsRowContext(node: DistilledNode, all: List<DistilledNode>): Boolean {
-        // Checkable compound buttons (Switch / CheckBox / ToggleButton, …).
         if (node.checked != null) return true
+        if (isToggleClass(node.cls)) return true
         if (!node.clickable || node.editable) return false
         val label = controlLabel(node)
         if (label.isEmpty()) return true
         if (isGenericControlLabel(label)) return true
         val sameLabelCount = all.count { peer ->
-            (peer.clickable || peer.checked != null) &&
+            (peer.clickable || peer.checked != null || isToggleClass(peer.cls)) &&
                 controlLabel(peer).equals(label, ignoreCase = true)
         }
         return sameLabelCount >= 2
     }
 
-    private fun computeRow(node: DistilledNode, all: List<DistilledNode>): String? {
-        val top = node.top ?: return null
-        val bottom = node.bottom ?: return null
-        if (bottom <= top) return null
+    private fun computeRow(working: WorkingNode, all: List<WorkingNode>): String? {
+        val node = working.node
+        val key = working.listItemKey
+        val peers: List<DistilledNode> = if (!key.isNullOrBlank()) {
+            all.asSequence()
+                .filter { it.listItemKey == key && it.node.id != node.id }
+                .map { it.node }
+                .toList()
+        } else {
+            yBandPeers(node, all.map { it.node })
+        }
+        return formatRowParts(node, peers)
+    }
+
+    private fun yBandPeers(node: DistilledNode, all: List<DistilledNode>): List<DistilledNode> {
+        val top = node.top ?: return emptyList()
+        val bottom = node.bottom ?: return emptyList()
+        if (bottom <= top) return emptyList()
         val height = bottom - top
-        val tol = max(12, height / 2)
+        // Tight band: avoid bleeding into adjacent alarm rows.
+        val tol = max(8, height / 3)
+        val nodeMid = (top + bottom) / 2
+        return all.asSequence()
+            .filter { it.id != node.id }
+            .filter { peer -> verticallyOverlaps(top, bottom, nodeMid, peer, tol) }
+            .toList()
+    }
+
+    private fun formatRowParts(node: DistilledNode, peers: List<DistilledNode>): String? {
         val ownParts = listOfNotNull(node.text, node.desc)
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .toSet()
-        val parts = all.asSequence()
-            .filter { it.id != node.id }
-            .filter { peer -> verticallyOverlaps(top, bottom, peer, tol) }
+        val parts = peers.asSequence()
             .mapNotNull { peer ->
                 peer.text?.takeIf { it.isNotBlank() }
                     ?: peer.desc?.takeIf { it.isNotBlank() }
@@ -166,17 +232,16 @@ class ScreenDistiller(
     private fun verticallyOverlaps(
         top: Int,
         bottom: Int,
+        nodeMid: Int,
         peer: DistilledNode,
         tol: Int,
     ): Boolean {
         val pt = peer.top ?: return false
         val pb = peer.bottom ?: return false
         if (pb <= pt) return false
-        // Same horizontal band: intervals overlap with tolerance.
         if (pt >= bottom + tol || pb <= top - tol) return false
-        val nodeMid = (top + bottom) / 2
         val peerMid = (pt + pb) / 2
-        return abs(nodeMid - peerMid) <= max(tol, (bottom - top))
+        return abs(nodeMid - peerMid) <= max(tol, (bottom - top) / 2)
     }
 
     private fun controlLabel(node: DistilledNode): String =
@@ -202,6 +267,8 @@ class ScreenDistiller(
         val top: Int = 0,
         val right: Int = 0,
         val bottom: Int = 0,
+        /** Test/helper: shared key for nodes in the same list item container. */
+        val listItemKey: String? = null,
     ) {
         fun spokenText(): String? {
             val parts = listOfNotNull(
@@ -217,6 +284,7 @@ class ScreenDistiller(
         fun isRelevant(): Boolean {
             if (!isVisibleToUser) return false
             if (isClickable || isEditable || isScrollable || isCheckable) return true
+            if (isToggleClass(className?.substringAfterLast('.'))) return true
             return !spokenText().isNullOrBlank() || !contentDescription.isNullOrBlank()
         }
 
@@ -260,16 +328,48 @@ class ScreenDistiller(
         private val GENERIC_CONTROL_LABELS = setOf(
             "включено", "выключено", "вкл", "выкл",
             "on", "off", "enabled", "disabled",
+            "будильник", "alarm", "alarms",
             "удалить", "delete", "remove",
             "редактировать", "edit",
             "ещё", "more", "меню", "menu",
             "options", "overflow",
         )
 
+        private val TOGGLE_CLASS_SUFFIXES = setOf(
+            "Switch",
+            "CheckBox",
+            "ToggleButton",
+            "CompoundButton",
+            "SlidingButton",
+            "SwitchCompat",
+        )
+
+        private val LIST_CONTAINER_SUFFIXES = setOf(
+            "RecyclerView",
+            "ListView",
+            "AbsListView",
+        )
+
         fun isGenericControlLabel(label: String): Boolean {
             val n = label.trim().lowercase()
             if (n.isEmpty()) return true
             return n in GENERIC_CONTROL_LABELS
+        }
+
+        fun isToggleClass(cls: String?): Boolean {
+            val simple = cls?.substringAfterLast('.')?.trim().orEmpty()
+            if (simple.isEmpty()) return false
+            return simple in TOGGLE_CLASS_SUFFIXES ||
+                simple.endsWith("Switch") ||
+                simple.endsWith("CheckBox") ||
+                simple.endsWith("ToggleButton") ||
+                simple.endsWith("SlidingButton")
+        }
+
+        fun isListContainerClass(className: String?): Boolean {
+            val simple = className?.substringAfterLast('.')?.trim().orEmpty()
+            if (simple.isEmpty()) return false
+            return simple in LIST_CONTAINER_SUFFIXES
         }
 
         /**

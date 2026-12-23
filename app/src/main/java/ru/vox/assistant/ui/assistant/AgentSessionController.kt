@@ -335,6 +335,7 @@ class AgentSessionController(
                         val outcome = actionRecipeReplayer.replay(
                             recipe = match.recipe,
                             slotValues = match.slots,
+                            userQueryHint = text,
                         )
                     ) {
                         is ActionRecipeReplayer.Outcome.Success -> {
@@ -366,7 +367,11 @@ class AgentSessionController(
                                 reason = outcome.reason,
                             )
                             // Re-open recorder for LLM heal with the same recipe id.
-                            actionRecipeRecorder?.begin(text, healRecipeId = match.recipe.id)
+                            actionRecipeRecorder?.begin(
+                                userQuery = text,
+                                healRecipeId = match.recipe.id,
+                                healingAfterReplayFailure = true,
+                            )
                             VoxDebugLog.i(
                                 TAG,
                                 "ActionMemory fallback → LLM reason=${outcome.reason}",

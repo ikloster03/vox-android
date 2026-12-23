@@ -36,6 +36,7 @@ class ActionRecipeReplayer(
         recipe: ActionRecipe,
         slotValues: Map<String, String>,
         nowMs: Long = System.currentTimeMillis(),
+        userQueryHint: String? = null,
     ): Outcome {
         VoxDebugLog.i(LOG_TAG, "replay id=${recipe.id} steps=${recipe.steps.size}")
         val completed = mutableListOf<ActionRecipeStep>()
@@ -97,8 +98,28 @@ class ActionRecipeReplayer(
                             nowMs,
                         )
                     }
-                    val target = ActionNodeSelectorFactory.toDistilledTarget(step.selector)
-                    val matched = NodeRematchBridge.find(device.currentNodes(), target)
+                    val liveNodes = device.currentNodes()
+                    val matched = if (step.actionType.equals("click", ignoreCase = true)) {
+                        val resolved = ActionRecipeRowGuard.resolveClickTarget(
+                            step = step,
+                            liveNodes = liveNodes,
+                            slotValues = slotValues,
+                            userQueryHint = userQueryHint,
+                        )
+                        if (resolved.abortReason != null) {
+                            return fallback(
+                                recipe,
+                                completed,
+                                resolved.abortReason,
+                                step.ordinal,
+                                nowMs,
+                            )
+                        }
+                        resolved.node
+                    } else {
+                        val target = ActionNodeSelectorFactory.toDistilledTarget(step.selector)
+                        NodeRematchBridge.find(liveNodes, target)
+                    }
                     if (matched == null) {
                         // Version mismatch strengthens fallback reason.
                         val reason = if (
@@ -113,6 +134,12 @@ class ActionRecipeReplayer(
                             "node_not_found"
                         }
                         return fallback(recipe, completed, reason, step.ordinal, nowMs)
+                    }
+                    if (!matched.row.isNullOrBlank()) {
+                        VoxDebugLog.i(
+                            LOG_TAG,
+                            "target row=${matched.row} id=${matched.id} type=${step.actionType}",
+                        )
                     }
                     when (step.actionType.lowercase()) {
                         "click" -> device.performClick(

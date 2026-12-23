@@ -71,4 +71,58 @@ class NodeRematchPolicyFindBestMatchTest {
         )
         assertNull(NodeRematchPolicy.findBestMatch(live, target))
     }
+
+    @Test
+    fun findBestMatch_duplicateAlarmLabelsPreferTargetBounds() {
+        val target1630 = ScreenDistiller.DistilledNode(
+            id = 6,
+            text = null,
+            desc = "Будильник",
+            cls = "SlidingButton",
+            clickable = true,
+            checked = true,
+            left = 981,
+            top = 1501,
+            right = 1133,
+            bottom = 1600,
+            row = "16:30, Однократно",
+        )
+        val live = listOf(
+            ScreenDistiller.DistilledNode(
+                id = 3,
+                desc = "Будильник",
+                cls = "SlidingButton",
+                clickable = true,
+                checked = true,
+                left = 981,
+                top = 1321,
+                right = 1133,
+                bottom = 1420,
+                row = "12:00, По будням | мит",
+            ),
+            ScreenDistiller.DistilledNode(
+                id = 6,
+                desc = "Будильник",
+                cls = "SlidingButton",
+                clickable = true,
+                checked = true,
+                left = 981,
+                top = 1501,
+                right = 1133,
+                bottom = 1600,
+                row = "16:30, Однократно",
+            ),
+        )
+        assertEquals(6, NodeRematchPolicy.findBestMatch(live, target1630)?.id)
+        assertNull(
+            NodeRematchPolicy.findBestMatch(
+                live,
+                target1630.copy(left = null, top = null, right = null, bottom = null, row = null),
+            ),
+        )
+        assertEquals(
+            6,
+            NodeRematchPolicy.findByRowContext(live, target1630, "16:30")?.id,
+        )
+    }
 }

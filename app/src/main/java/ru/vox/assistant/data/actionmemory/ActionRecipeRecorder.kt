@@ -27,6 +27,10 @@ class ActionRecipeRecorder(
         var interrupted: Boolean = false,
         var destructive: Boolean = false,
         var healRecipeId: String? = null,
+        /** True when this buffer was opened to heal after a mid-replay fallback. */
+        var healingAfterReplayFailure: Boolean = false,
+        var sawNavigateBack: Boolean = false,
+        var sawUnsafeAmbiguousClick: Boolean = false,
     )
 
     private val active = AtomicReference<Buffer?>(null)
@@ -34,6 +38,7 @@ class ActionRecipeRecorder(
     fun begin(
         userQuery: String,
         healRecipeId: String? = null,
+        healingAfterReplayFailure: Boolean = false,
     ) {
         val q = userQuery.trim()
         if (q.isEmpty()) return
@@ -42,9 +47,13 @@ class ActionRecipeRecorder(
                 userQuery = q,
                 destructive = ActionRecipeDestructivePolicy.isDestructiveQuery(q),
                 healRecipeId = healRecipeId,
+                healingAfterReplayFailure = healingAfterReplayFailure,
             ),
         )
-        VoxDebugLog.i(LOG_TAG, "begin query=${q.take(80)} heal=$healRecipeId")
+        VoxDebugLog.i(
+            LOG_TAG,
+            "begin query=${q.take(80)} heal=$healRecipeId afterFail=$healingAfterReplayFailure",
+        )
     }
 
     fun markInterrupted() {
@@ -123,6 +132,32 @@ class ActionRecipeRecorder(
             selector.packageName?.let { buf.packageName = it }
         }
 
+        if (act == "navigate_back" || act == "back") {
+            buf.sawNavigateBack = true
+        }
+
+        val rowContext = if (act == "click" && node != null) {
+            ActionNodeSelectorFactory.rowContextFor(node, buf.userQuery, buf.slots)
+        } else {
+            null
+        }
+        if (
+            act == "click" &&
+            node != null &&
+            ActionMemoryMigration.isAmbiguousToggleStep(
+                ActionRecipeStep(
+                    ordinal = 0,
+                    actionType = "click",
+                    humanLabel = "",
+                    selector = selector,
+                    rowContext = rowContext,
+                ),
+            ) &&
+            rowContext.isNullOrBlank()
+        ) {
+            buf.sawUnsafeAmbiguousClick = true
+        }
+
         val human = when (act) {
             "click" -> ActionStepSpeechFormatter.clickElement(
                 selector.staticText ?: selector.desc,
@@ -142,8 +177,12 @@ class ActionRecipeRecorder(
             selector = selector,
             slotName = detection.slotName,
             argValue = detection.literal,
+            rowContext = rowContext,
         )
-        VoxDebugLog.i(LOG_TAG, "step ui_action=$act slot=${detection.slotName}")
+        VoxDebugLog.i(
+            LOG_TAG,
+            "step ui_action=$act slot=${detection.slotName} row=${rowContext ?: "-"}",
+        )
     }
 
     fun onToolUsed(toolName: String) {
@@ -173,6 +212,18 @@ class ActionRecipeRecorder(
             VoxDebugLog.i(LOG_TAG, "skip persist — no UI steps")
             return null
         }
+        val unsafeHeal = buf.healingAfterReplayFailure &&
+            (buf.sawNavigateBack || buf.sawUnsafeAmbiguousClick)
+        if (unsafeHeal) {
+            val healId = buf.healRecipeId
+            VoxDebugLog.i(
+                LOG_TAG,
+                "skip heal — unsafe recovery back=${buf.sawNavigateBack} " +
+                    "ambiguous=${buf.sawUnsafeAmbiguousClick} id=$healId",
+            )
+            // Keep the failure streak; do not rewrite selectors from an unsafe path.
+            return null
+        }
         val slotValues = buf.slots.mapNotNull { slot ->
             val example = slot.example ?: return@mapNotNull null
             slot.name to example
@@ -182,6 +233,14 @@ class ActionRecipeRecorder(
         val title = humanTitle(buf.userQuery, buf.appLabel)
         val healId = buf.healRecipeId
         if (!healId.isNullOrBlank()) {
+            // Require rowContext on any ambiguous toggle steps before healing.
+            if (buf.steps.any { ActionMemoryMigration.isAmbiguousToggleStep(it) &&
+                    it.rowContext.isNullOrBlank()
+                }
+            ) {
+                VoxDebugLog.i(LOG_TAG, "skip heal — ambiguous toggle without rowContext id=$healId")
+                return null
+            }
             val healed = store.heal(
                 id = healId,
                 steps = buf.steps.toList(),
@@ -201,6 +260,13 @@ class ActionRecipeRecorder(
             it.intentKey.equals(intentKey, ignoreCase = true) &&
                 it.packageName.equals(buf.packageName, ignoreCase = true)
         }
+        if (buf.steps.any {
+                ActionMemoryMigration.isAmbiguousToggleStep(it) && it.rowContext.isNullOrBlank()
+            }
+        ) {
+            VoxDebugLog.i(LOG_TAG, "skip persist — ambiguous toggle without rowContext")
+            return null
+        }
         val recipe = ActionRecipe(
             id = existing?.id ?: UUID.randomUUID().toString(),
             title = existing?.title?.takeIf { it.isNotBlank() } ?: title,
@@ -213,6 +279,7 @@ class ActionRecipeRecorder(
             successCount = (existing?.successCount ?: 0) + 1,
             failCount = 0,
             appVersionCode = buf.appVersionCode,
+            schemaVersion = ActionRecipe.CURRENT_SCHEMA_VERSION,
             lastUsedAt = nowMs,
             createdAt = existing?.createdAt ?: nowMs,
             updatedAt = nowMs,

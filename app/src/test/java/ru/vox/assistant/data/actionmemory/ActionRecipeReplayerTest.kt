@@ -202,6 +202,149 @@ class ActionRecipeReplayerTest {
     }
 
     @Test
+    fun replay_ambiguousToggleWithoutRow_abortsBeforeAnyClick() = runBlocking {
+        val store = store()
+        store.upsert(
+            ActionRecipe(
+                id = "alarm",
+                title = "Отмени",
+                packageName = "com.android.deskclock",
+                intentKey = "отмени будильник на 16:30",
+                enabled = true,
+                appVersionCode = 1L,
+                steps = listOf(
+                    ActionRecipeStep(
+                        ordinal = 0,
+                        actionType = "click",
+                        humanLabel = "Включено",
+                        selector = ActionNodeSelector(
+                            desc = "Будильник",
+                            cls = "SlidingButton",
+                            clickable = true,
+                            checkable = true,
+                            bounds = "981,1501,1133,1600",
+                        ),
+                        rowContext = null,
+                    ),
+                ),
+            ),
+        )
+        val device = FakeDevice(
+            pkg = "com.android.deskclock",
+            version = 1L,
+            nodes = listOf(
+                ScreenDistiller.DistilledNode(
+                    id = 3,
+                    desc = "Будильник",
+                    cls = "SlidingButton",
+                    clickable = true,
+                    checked = true,
+                    left = 981,
+                    top = 1321,
+                    right = 1133,
+                    bottom = 1420,
+                    row = "12:00, По будням | мит",
+                    packageName = "com.android.deskclock",
+                ),
+                ScreenDistiller.DistilledNode(
+                    id = 6,
+                    desc = "Будильник",
+                    cls = "SlidingButton",
+                    clickable = true,
+                    checked = true,
+                    left = 981,
+                    top = 1501,
+                    right = 1133,
+                    bottom = 1600,
+                    row = "16:30, Однократно",
+                    packageName = "com.android.deskclock",
+                ),
+            ),
+        )
+        val outcome = ActionRecipeReplayer(device, store).replay(
+            recipe = store.findById("alarm")!!,
+            slotValues = emptyMap(),
+            userQueryHint = "отмени будильник",
+        )
+        assertTrue(outcome is ActionRecipeReplayer.Outcome.Fallback)
+        assertEquals(
+            "ambiguous_list_click_missing_row",
+            (outcome as ActionRecipeReplayer.Outcome.Fallback).reason,
+        )
+        assertTrue(device.clicks.isEmpty())
+    }
+
+    @Test
+    fun replay_rowContextUniquelyMatches1630() = runBlocking {
+        val store = store()
+        store.upsert(
+            ActionRecipe(
+                id = "alarm",
+                title = "Отмени",
+                packageName = "com.android.deskclock",
+                intentKey = "отмени будильник на {time}",
+                enabled = true,
+                appVersionCode = 1L,
+                slots = listOf(ActionRecipeSlot(name = "time", example = "16:30")),
+                steps = listOf(
+                    ActionRecipeStep(
+                        ordinal = 0,
+                        actionType = "click",
+                        humanLabel = "Будильник",
+                        selector = ActionNodeSelector(
+                            desc = "Будильник",
+                            cls = "SlidingButton",
+                            clickable = true,
+                            checkable = true,
+                            bounds = "981,1501,1133,1600",
+                        ),
+                        rowContext = "{time}",
+                    ),
+                ),
+            ),
+        )
+        val device = FakeDevice(
+            pkg = "com.android.deskclock",
+            version = 1L,
+            nodes = listOf(
+                ScreenDistiller.DistilledNode(
+                    id = 3,
+                    desc = "Будильник",
+                    cls = "SlidingButton",
+                    clickable = true,
+                    checked = true,
+                    left = 981,
+                    top = 1321,
+                    right = 1133,
+                    bottom = 1420,
+                    row = "12:00, По будням | мит",
+                    packageName = "com.android.deskclock",
+                ),
+                ScreenDistiller.DistilledNode(
+                    id = 6,
+                    desc = "Будильник",
+                    cls = "SlidingButton",
+                    clickable = true,
+                    checked = true,
+                    left = 981,
+                    top = 1501,
+                    right = 1133,
+                    bottom = 1600,
+                    row = "16:30, Однократно",
+                    packageName = "com.android.deskclock",
+                ),
+            ),
+        )
+        val outcome = ActionRecipeReplayer(device, store).replay(
+            recipe = store.findById("alarm")!!,
+            slotValues = mapOf("time" to "16:30"),
+            userQueryHint = "Отмени будильник на 16:30",
+        )
+        assertTrue(outcome is ActionRecipeReplayer.Outcome.Success)
+        assertEquals(listOf(6), device.clicks)
+    }
+
+    @Test
     fun threeFailures_disableRecipe_andHealRestores() = runBlocking {
         val store = store()
         store.upsert(sampleRecipe(failCount = 2))

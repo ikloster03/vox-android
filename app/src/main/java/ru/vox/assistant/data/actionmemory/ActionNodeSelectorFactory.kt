@@ -29,6 +29,7 @@ object ActionNodeSelectorFactory {
             clickable = node.clickable,
             editable = node.editable,
             scrollable = node.scrollable,
+            checkable = node.checked?.let { true },
             bounds = boundsString(node.left, node.top, node.right, node.bottom),
         )
     }
@@ -44,6 +45,7 @@ object ActionNodeSelectorFactory {
             clickable = selector.clickable ?: false,
             editable = selector.editable ?: false,
             scrollable = selector.scrollable ?: false,
+            checked = selector.checkable?.let { false },
             packageName = selector.packageName,
             left = bounds?.get(0),
             top = bounds?.get(1),
@@ -51,6 +53,43 @@ object ActionNodeSelectorFactory {
             bottom = bounds?.get(3),
         )
     }
+
+    /**
+     * Builds a stable rowContext for list/toggle clicks (literal tokens and/or `{time}`).
+     */
+    fun rowContextFor(
+        node: ScreenDistiller.DistilledNode,
+        userQuery: String,
+        slots: List<ru.vox.assistant.data.ActionRecipeSlot>,
+    ): String? {
+        val raw = node.row?.trim()?.takeIf { it.isNotEmpty() }
+        val needs = node.checked != null ||
+            ScreenDistiller.isToggleClass(node.cls) ||
+            (!raw.isNullOrBlank()) ||
+            ScreenDistiller.isGenericControlLabel(
+                (node.text ?: node.desc).orEmpty(),
+            )
+        if (!needs) return null
+        val source = raw ?: return null
+        var result = source
+        for (slot in slots) {
+            val example = slot.example?.trim().orEmpty()
+            if (example.isEmpty()) continue
+            if (result.contains(example, ignoreCase = true)) {
+                result = result.replace(example, "{${slot.name}}", ignoreCase = true)
+            }
+        }
+        // Prefer clock times from the user query when present in the row.
+        val timeInQuery = TIME_IN_TEXT.find(userQuery)?.value
+        if (timeInQuery != null && source.contains(timeInQuery, ignoreCase = true)) {
+            if (!result.contains("{time}")) {
+                result = result.replace(timeInQuery, "{time}", ignoreCase = true)
+            }
+        }
+        return result.take(80).ifBlank { source.take(80) }
+    }
+
+    private val TIME_IN_TEXT = Regex("""\b([01]?\d|2[0-3]):([0-5]\d)\b""")
 
     fun boundsString(left: Int?, top: Int?, right: Int?, bottom: Int?): String? {
         if (left == null || top == null || right == null || bottom == null) return null
