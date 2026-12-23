@@ -12,23 +12,34 @@ object ActionSlotParameterizer {
         val slots: List<ActionRecipeSlot>,
     )
 
+    private val TIME_HH_MM = Regex("""(?<![:\d])([01]?\d|2[0-3]):([0-5]\d)(?![:\d])""")
+    private val PURE_DIGITS = Regex("""^\d{1,6}$""")
+
     fun detect(
         action: String,
         argText: String?,
         userQuery: String,
         existingSlots: List<ActionRecipeSlot> = emptyList(),
     ): Detection {
-        val value = argText?.trim().orEmpty()
-        if (value.isEmpty()) {
+        val raw = argText?.trim().orEmpty()
+        if (raw.isEmpty()) {
             return Detection(slotName = null, literal = null, slots = existingSlots)
         }
         val query = userQuery.trim()
-        if (query.isEmpty() || !containsAsFragment(query, value)) {
-            return Detection(slotName = null, literal = value, slots = existingSlots)
+        if (query.isEmpty()) {
+            return Detection(slotName = null, literal = raw, slots = existingSlots)
+        }
+
+        // Prefer full HH:MM from the query when arg is a numeric hour fragment ("16" ⊂ "16:30").
+        val timeFromQuery = expandToTimeInQuery(raw, query)
+        val value = timeFromQuery ?: raw
+        if (timeFromQuery == null && !containsAsFragment(query, value)) {
+            return Detection(slotName = null, literal = raw, slots = existingSlots)
         }
 
         val name = when {
-            action.equals("set_text", ignoreCase = true) && looksLikeDuration(value) -> "duration"
+            looksLikeTime(value) -> "time"
+            looksLikeDuration(value) -> "duration"
             action.equals("set_text", ignoreCase = true) && looksLikeQuery(value, query) -> "query"
             action.equals("set_text", ignoreCase = true) -> "text"
             looksLikeRecipient(value) -> "recipient"
@@ -41,6 +52,7 @@ object ActionSlotParameterizer {
 
     fun buildIntentKey(userQuery: String, slotValues: Map<String, String>): String {
         var template = normalizeSpaces(userQuery.lowercase())
+        // Longest first so "16:30" wins over "16".
         val ordered = slotValues.entries
             .filter { it.value.isNotBlank() }
             .sortedByDescending { it.value.length }
@@ -49,6 +61,9 @@ object ActionSlotParameterizer {
             if (needle.isEmpty()) continue
             template = template.replace(needle, "{$name}")
         }
+        // If a time slot exists but only a numeric fragment was replaced incorrectly,
+        // normalize leftover `:MM` after `{time}` — should not happen when value is full HH:MM.
+        template = template.replace(Regex("""\{time\}:\d{2}"""), "{time}")
         return template.trim()
     }
 
@@ -89,7 +104,12 @@ object ActionSlotParameterizer {
                 if (end < 0) return null
                 val name = key.substring(i + 1, end).trim()
                 if (name.isEmpty()) return null
-                sb.append("(?<").append(name).append(">.+?)")
+                // Time slots prefer HH:MM; others stay non-greedy .+?
+                if (name == "time") {
+                    sb.append("(?<").append(name).append(""">(?:[01]?\d|2[0-3]):[0-5]\d)""")
+                } else {
+                    sb.append("(?<").append(name).append(">.+?)")
+                }
                 i = end + 1
             } else {
                 val next = key.indexOf('{', i).let { if (it < 0) key.length else it }
@@ -129,8 +149,31 @@ object ActionSlotParameterizer {
         return q.contains(v)
     }
 
+    private fun looksLikeTime(value: String): Boolean =
+        TIME_HH_MM.containsMatchIn(value.trim())
+
+    /**
+     * If [value] is a bare hour (e.g. "16") that appears as the hour of `HH:MM` in [query],
+     * return the full time string from the query.
+     */
+    private fun expandToTimeInQuery(value: String, query: String): String? {
+        val trimmed = value.trim()
+        if (looksLikeTime(trimmed)) return TIME_HH_MM.find(trimmed)?.value
+        if (!PURE_DIGITS.matches(trimmed)) return null
+        val q = normalizeSpaces(query)
+        for (m in TIME_HH_MM.findAll(q)) {
+            val hour = m.groupValues[1]
+            if (hour == trimmed || hour.trimStart('0').ifEmpty { "0" } ==
+                trimmed.trimStart('0').ifEmpty { "0" }
+            ) {
+                return m.value
+            }
+        }
+        return null
+    }
+
     private fun looksLikeDuration(value: String): Boolean =
-        Regex("""(?i)^\d+\s*(мин|минут|минуты|сек|секунд|ч|час|часа|часов)?$""")
+        Regex("""(?i)^\d+\s*(мин|минут|минуты|сек|секунд|ч|час|часа|часов|minutes?|secs?|hours?)?$""")
             .containsMatchIn(value.trim())
 
     private fun looksLikeQuery(value: String, userQuery: String): Boolean {
@@ -141,7 +184,12 @@ object ActionSlotParameterizer {
     private fun looksLikeRecipient(value: String): Boolean {
         val trimmed = value.trim()
         if (trimmed.length !in 2..40) return false
+        // Digits, times, and durations are never contact/recipient names.
+        if (PURE_DIGITS.matches(trimmed)) return false
+        if (looksLikeTime(trimmed)) return false
+        if (looksLikeDuration(trimmed)) return false
         if (trimmed.any { it.isDigit() } && trimmed.length > 6) return false
+        if (trimmed.any { it.isDigit() }) return false
         return trimmed.split(Regex("\\s+")).size <= 3
     }
 

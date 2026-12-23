@@ -416,18 +416,36 @@ class AgentOrchestrator(
     private fun fallbackFromTools(outputs: List<String>): String? {
         if (outputs.isEmpty()) return null
         // Prefer short human-readable tool outputs; avoid dumping large JSON trees
-        // and never surface raw «click 27» / similar command dumps to the user.
+        // and never surface raw «click 27» / step-TTS / `error: …` glue to the user.
         val readable = outputs
             .filterNot { looksLikeRawJsonDump(it) }
+            .filterNot { PseudoToolNarration.isTechnicalToolNoise(it) }
             .map { PseudoToolNarration.humanizeToolOutput(it, agentLocale) }
             .filter { it.isNotBlank() }
         if (readable.isEmpty()) return AgentUserCopy.done(agentLocale)
         val joined = readable.joinToString("\n")
-        return if (PseudoToolNarration.looksLikePseudoExecution(joined)) {
+        return if (
+            PseudoToolNarration.looksLikePseudoExecution(joined) ||
+            PseudoToolNarration.looksLikeRawStepDump(joined) ||
+            looksLikeMultiStepToolNarration(readable)
+        ) {
             PseudoToolNarration.humanSummary(joined, agentLocale)
         } else {
             joined
         }
+    }
+
+    /** Several step-TTS / open_app lines glued together are not a final user reply. */
+    private fun looksLikeMultiStepToolNarration(lines: List<String>): Boolean {
+        if (lines.size < 2) return false
+        val stepish = lines.count { line ->
+            PseudoToolNarration.looksLikeRawStepDump(line) ||
+                Regex("""(?i)^(?:Открыто|Opened)\s*:""").containsMatchIn(line) ||
+                Regex(
+                    """(?i)^(?:Прокручиваю|Scrolling|Нажимаю|Tapping|Ввожу|Entering|Возвращаюсь|Going)""",
+                ).containsMatchIn(line)
+        }
+        return stepish >= 2
     }
 
     private fun looksLikeRawJsonDump(text: String): Boolean {
@@ -525,6 +543,11 @@ class AgentOrchestrator(
                 "ОБЯЗАТЕЛЬНО нажми подтверждение (✓ / Сохранить / ОК / Готово) через ui_action, " +
                 "затем read_screen и убедись, что нужное время есть в списке будильников и переключатель включён " +
                 "(прокрути список при необходимости). Если подтвердить/найти не удалось — честно скажи, на каком шаге остановились. " +
+                "СПИСКИ (будильники, настройки, задачи, сообщения): перед кликом по Switch/кнопке с повторяющейся " +
+                "меткой («Включено»/«Выключено»/On/Off/Удалить/…) ОБЯЗАТЕЛЬНО сверь поле row и координаты top..bottom, " +
+                "чтобы нажать элемент НУЖНОЙ строки (например row с «16:30», а не «11:30»). " +
+                "После клика снова read_screen и проверь, что изменилось состояние именно этой строки. " +
+                "ui_action scroll / scroll_up / scroll_down можно без node — выберется крупнейший scrollable-контейнер. " +
                 "Таймер: «поставь таймер на 5 минут» — ОБЯЗАТЕЛЬНО set_timer (length_seconds). " +
                 "Те же правила проверки: при UI_CONFIRMATION_REQUIRED нажми Старт/✓, затем read_screen; " +
                 "не рапортуй «таймер поставлен» без проверки. " +

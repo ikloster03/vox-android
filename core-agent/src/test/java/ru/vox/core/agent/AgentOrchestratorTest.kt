@@ -723,15 +723,106 @@ class AgentOrchestratorTest {
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("Новый будильник"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА не говори «будильник поставлен»"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("click 27"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("поле row"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("scroll_up"))
         assertTrue(AgentSystemPrompts.EN.contains("set_alarm"))
         assertTrue(AgentSystemPrompts.EN.contains("UI_CONFIRMATION_REQUIRED"))
         assertTrue(AgentSystemPrompts.EN.contains("New alarm"))
         assertTrue(AgentSystemPrompts.EN.contains("NEVER say the alarm is set"))
         assertTrue(AgentSystemPrompts.EN.contains("click 27"))
+        assertTrue(AgentSystemPrompts.EN.contains("row field"))
+        assertTrue(AgentSystemPrompts.EN.contains("scroll_up"))
         assertNotNull(registry.get(BuiltinTools.SET_ALARM))
         assertNotNull(registry.get(BuiltinTools.SET_TIMER))
         assertEquals(ToolSensitivity.SAFE, registry.get(BuiltinTools.SET_ALARM)!!.sensitivity)
         assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("navigate_back"))
+        assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("scrollable"))
+    }
+
+    @Test
+    fun fallbackFromToolsDoesNotExposeErrorNodeRequiredOrStepGlue() = runBlocking {
+        var scrollArgs: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            openApp = { ToolResult.Ok("Открыто: Часы") },
+            uiAction = { args ->
+                scrollArgs = args
+                if (args.contains("scroll") && !args.contains("\"node\"")) {
+                    ToolResult.Err("node required")
+                } else if (args.contains("click")) {
+                    ToolResult.Ok("Нажимаю Включено")
+                } else {
+                    ToolResult.Ok("Прокручиваю экран")
+                }
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.OPEN_APP,
+                                    arguments = """{"package":"com.android.deskclock"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.UI_ACTION,
+                                    arguments = """{"action":"scroll"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "3",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.UI_ACTION,
+                                    arguments = """{"action":"click","node":12}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            // Empty final content → fallbackFromTools
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(role = "assistant", content = "   "),
+                ),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry, maxReactSteps = 8)
+            .handleUserText("Отмени будильник на 16:30")
+        assertNotNull(scrollArgs)
+        assertFalse(result.assistantText!!.contains("error: node required"))
+        assertFalse(result.assistantText!!.contains("Прокручиваю экран"))
+        assertFalse(result.assistantText!!.contains("Нажимаю Включено"))
+        assertTrue(
+            result.assistantText!!.contains("Часы") ||
+                result.assistantText!!.contains("шаги") ||
+                result.assistantText!!.contains("устройстве") ||
+                result.assistantText == AgentUserCopy.done(AgentLocale.RU),
+        )
     }
 
     @Test

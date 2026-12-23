@@ -198,7 +198,9 @@ object BuiltinTools {
             AgentTool(
                 name = UI_ACTION,
                 description = "Выполнить семантическое действие на элементе экрана " +
-                    "(click/set_text/scroll/navigate_back). " +
+                    "(click/set_text/scroll/scroll_up/scroll_down/navigate_back). " +
+                    "Для scroll / scroll_up / scroll_down параметр node опционален: " +
+                    "если не указан, выбирается крупнейший scrollable-контейнер на экране. " +
                     "navigate_back (или back) — системная кнопка «Назад» (закрыть диалог/модальное окно). " +
                     "Если инструмент или send_telegram_message сообщает о неожиданном окне — " +
                     "сначала read_screen, затем navigate_back / клик «Закрыть»/«Отмена», " +
@@ -211,11 +213,23 @@ object BuiltinTools {
                             put("type", "string")
                             put(
                                 "description",
-                                "click | set_text | scroll | navigate_back (alias: back)",
+                                "click | set_text | scroll | scroll_up | scroll_down | " +
+                                    "navigate_back (alias: back)",
                             )
                         }
                         putJsonObject("node") {
                             put("type", "integer")
+                            put(
+                                "description",
+                                "Distilled node id. Optional for scroll* — largest scrollable used.",
+                            )
+                        }
+                        putJsonObject("direction") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Optional scroll direction: down|up|forward|backward",
+                            )
                         }
                         putJsonObject("text") {
                             put("type", "string")

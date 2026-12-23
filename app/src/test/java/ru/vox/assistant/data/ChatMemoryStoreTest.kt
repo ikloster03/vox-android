@@ -131,6 +131,21 @@ class ChatMemoryStoreTest {
     }
 
     @Test
+    fun appendTurnSanitizesErrorNodeRequiredStepGlue() {
+        val s = store()
+        s.appendTurn("user", "Отмени будильник на 16:30")
+        s.appendTurn(
+            "assistant",
+            "Открыто: Часы error: node required Прокручиваю экран Нажимаю Включено Нажимаю Отключен насовсем",
+        )
+        val stored = s.messages.value.last().text
+        assertFalse(stored.contains("error: node required"))
+        assertFalse(stored.contains("Прокручиваю экран"))
+        assertFalse(stored.contains("Нажимаю Включено"))
+        assertTrue(stored.contains("Часы") || stored.contains("шаги") || stored.contains("устройстве"))
+    }
+
+    @Test
     fun loadsPoisonedHistorySanitizedForLlmWithoutClearingChat() {
         val dir = tmp.newFolder("poison")
         val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)

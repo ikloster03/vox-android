@@ -35,6 +35,7 @@ import ru.vox.core.audio.SttEngine
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
+import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.VoxAccessibilityService
 
@@ -205,19 +206,31 @@ class DefaultAssistRuntimeHost(
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
                 val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
-                val matchedNode = node?.let { id ->
-                    service.currentDistilledNodes().firstOrNull { it.id == id }
+                val direction = Regex("\"direction\"\\s*:\\s*\"(\\w+)\"")
+                    .find(args)?.groupValues?.get(1)
+                val distilled = service.currentDistilledNodes()
+                val scrollBackward = isScrollBackward(action, direction)
+                val isScrollAction = isScrollAction(action, direction)
+                val resolvedNodeId = node
+                    ?: if (isScrollAction) {
+                        ScreenDistiller.largestScrollableNodeId(distilled)
+                    } else {
+                        null
+                    }
+                val matchedNode = resolvedNodeId?.let { id ->
+                    distilled.firstOrNull { it.id == id }
                 }
                 val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
                     ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
                 val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
-                val spoken = when (action) {
-                    "click", "tap", "tap_node" ->
+                val spoken = when {
+                    action in setOf("click", "tap", "tap_node") ->
                         ActionStepSpeechFormatter.clickElement(nodeLabel, agentLocale)
-                    "set_text", "input_text", "type" ->
+                    action in setOf("set_text", "input_text", "type") ->
                         ActionStepSpeechFormatter.enterText(text, agentLocale)
-                    "scroll" -> ActionStepSpeechFormatter.scroll(agentLocale)
-                    "navigate_back", "back" -> ActionStepSpeechFormatter.goBack(agentLocale)
+                    isScrollAction -> ActionStepSpeechFormatter.scroll(agentLocale)
+                    action in setOf("navigate_back", "back") ->
+                        ActionStepSpeechFormatter.goBack(agentLocale)
                     else -> null
                 }
                 val argsForSpeech = if (nodeLabel != null) {
@@ -259,22 +272,33 @@ class DefaultAssistRuntimeHost(
                             ToolResult.Err("set_text failed")
                         }
                     }
-                    "scroll" -> {
-                        val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performScrollForward(id)) {
-                            ToolResult.Ok(spoken ?: ActionStepSpeechFormatter.scroll(agentLocale))
-                        } else {
-                            ToolResult.Err("scroll failed")
+                    else -> {
+                        if (isScrollAction) {
+                            val id = resolvedNodeId
+                                ?: return@defaultRegistry ToolResult.Err("scroll failed: no scrollable node")
+                            val ok = if (scrollBackward) {
+                                service.performScrollBackward(id)
+                            } else {
+                                service.performScrollForward(id)
+                            }
+                            if (ok) {
+                                ToolResult.Ok(spoken ?: ActionStepSpeechFormatter.scroll(agentLocale))
+                            } else {
+                                ToolResult.Err("scroll failed")
+                            }
+                        } else when (action) {
+                            "navigate_back", "back" -> {
+                                if (service.performGlobalBack()) {
+                                    ToolResult.Ok(
+                                        spoken ?: ActionStepSpeechFormatter.goBack(agentLocale),
+                                    )
+                                } else {
+                                    ToolResult.Err("navigate_back failed")
+                                }
+                            }
+                            else -> ToolResult.Err("Unknown action: $action")
                         }
                     }
-                    "navigate_back", "back" -> {
-                        if (service.performGlobalBack()) {
-                            ToolResult.Ok(spoken ?: ActionStepSpeechFormatter.goBack(agentLocale))
-                        } else {
-                            ToolResult.Err("navigate_back failed")
-                        }
-                    }
-                    else -> ToolResult.Err("Unknown action: $action")
                 }
                 AssistRuntime.actionRecipeRecorder?.onUiAction(
                     action = action.orEmpty(),
@@ -566,4 +590,20 @@ class DefaultAssistRuntimeHost(
 
     override fun currentScreenJson(): String? =
         VoxAccessibilityService.instance?.currentScreenJson()
+}
+
+internal fun isScrollAction(action: String?, direction: String?): Boolean {
+    val a = action?.lowercase().orEmpty()
+    if (a in setOf("scroll", "scroll_down", "scroll_up", "scroll_forward", "scroll_backward")) {
+        return true
+    }
+    val d = direction?.lowercase().orEmpty()
+    return d in setOf("down", "up", "forward", "backward", "scroll")
+}
+
+internal fun isScrollBackward(action: String?, direction: String?): Boolean {
+    val a = action?.lowercase().orEmpty()
+    if (a in setOf("scroll_up", "scroll_backward")) return true
+    val d = direction?.lowercase().orEmpty()
+    return d in setOf("up", "backward")
 }

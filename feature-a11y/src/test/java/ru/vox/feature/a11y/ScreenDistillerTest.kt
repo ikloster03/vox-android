@@ -114,6 +114,117 @@ class ScreenDistillerTest {
     }
 
     @Test
+    fun alarmListSwitchesGetDistinctRowContext() {
+        val snapshots = listOf(
+            ScreenDistiller.NodeSnapshot(
+                text = "11:30",
+                className = "android.widget.TextView",
+                left = 40,
+                top = 200,
+                right = 200,
+                bottom = 280,
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "сб | настольный теннис",
+                className = "android.widget.TextView",
+                left = 220,
+                top = 210,
+                right = 700,
+                bottom = 270,
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "Включено",
+                className = "android.widget.Switch",
+                isClickable = true,
+                isCheckable = true,
+                isChecked = true,
+                left = 720,
+                top = 200,
+                right = 900,
+                bottom = 280,
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "16:30",
+                className = "android.widget.TextView",
+                left = 40,
+                top = 320,
+                right = 200,
+                bottom = 400,
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "Однократно",
+                className = "android.widget.TextView",
+                left = 220,
+                top = 330,
+                right = 700,
+                bottom = 390,
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "Включено",
+                className = "android.widget.Switch",
+                isClickable = true,
+                isCheckable = true,
+                isChecked = true,
+                left = 720,
+                top = 320,
+                right = 900,
+                bottom = 400,
+            ),
+            ScreenDistiller.NodeSnapshot(
+                text = "Отправить",
+                className = "android.widget.Button",
+                isClickable = true,
+                left = 40,
+                top = 500,
+                right = 300,
+                bottom = 580,
+            ),
+        )
+        val nodes = distiller.distillFromSnapshots(snapshots)
+        val switch1130 = nodes.first { it.checked == true && it.top == 200 }
+        val switch1630 = nodes.first { it.checked == true && it.top == 320 }
+        assertTrue(switch1130.row!!.contains("11:30"))
+        assertTrue(switch1130.row!!.contains("настольный теннис") || switch1130.row!!.contains("сб"))
+        assertFalse(switch1130.row!!.contains("16:30"))
+        assertTrue(switch1630.row!!.contains("16:30"))
+        assertTrue(switch1630.row!!.contains("Однократно"))
+        assertFalse(switch1630.row!!.contains("11:30"))
+        val send = nodes.first { it.text == "Отправить" }
+        assertEquals(null, send.row)
+    }
+
+    @Test
+    fun largestScrollableNodeIdPrefersBiggestArea() {
+        val nodes = listOf(
+            ScreenDistiller.DistilledNode(
+                id = 1,
+                scrollable = true,
+                left = 0,
+                top = 0,
+                right = 100,
+                bottom = 100,
+            ),
+            ScreenDistiller.DistilledNode(
+                id = 2,
+                scrollable = true,
+                left = 0,
+                top = 0,
+                right = 800,
+                bottom = 1200,
+            ),
+            ScreenDistiller.DistilledNode(
+                id = 3,
+                scrollable = false,
+                left = 0,
+                top = 0,
+                right = 2000,
+                bottom = 2000,
+            ),
+        )
+        assertEquals(2, ScreenDistiller.largestScrollableNodeId(nodes))
+    }
+
+    @Test
     fun preservesBoundsForGeometricClickFallback() {
         val nodes = distiller.distillFromSnapshots(
             listOf(

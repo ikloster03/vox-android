@@ -379,6 +379,16 @@ class VoxAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun performScrollBackward(nodeId: Int): Boolean {
+        VoxActionMarker.markVoxAction()
+        val node = findNodeByDistilledId(nodeId) ?: return false
+        return try {
+            node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        } finally {
+            node.recycle()
+        }
+    }
+
     fun currentScreenJson(): String {
         val selected = preferredRootSelection()
         if (selected == null) {
