@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import kotlinx.coroutines.delay
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.appfunctions.AppFunctionsAgentSupport
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
@@ -25,6 +26,7 @@ import ru.vox.assistant.mcp.McpToolBridge
 import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.core.agent.AgentOrchestrator
+import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
@@ -536,9 +538,15 @@ class DefaultAssistRuntimeHost(
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
         )
+        val appFunctionTools = AppFunctionsTools.tools(
+            listAppFunctions = { AppFunctionsAgentSupport.list(appContext, systemPrefs) },
+            executeAppFunction = { pkg, functionId, params ->
+                AppFunctionsAgentSupport.execute(appContext, systemPrefs, pkg, functionId, params)
+            },
+        )
         val mcpExecutor = McpToolExecutor(app.mcpServerStore)
         val mcpTools = McpToolBridge.buildTools(app.mcpServerStore.list(), mcpExecutor.invoker)
-        val merged = SystemApiTools.mergeRegistry(registry, systemApiTools, mcpTools)
+        val merged = SystemApiTools.mergeRegistry(registry, systemApiTools, appFunctionTools + mcpTools)
         return AgentOrchestrator(
             llm = llm,
             registry = merged,

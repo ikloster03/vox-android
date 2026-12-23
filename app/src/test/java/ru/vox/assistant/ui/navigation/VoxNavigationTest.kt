@@ -32,11 +32,12 @@ class VoxNavigationTest {
     }
 
     @Test
-    fun settingsHub_exposesEightNestedDestinations() {
+    fun settingsHub_exposesNineNestedDestinations() {
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
                 VoxNavigation.SYSTEM_APIS,
+                VoxNavigation.APP_FUNCTIONS,
                 VoxNavigation.MCP_SERVERS,
                 VoxNavigation.DEFAULT_APPS,
                 VoxNavigation.LANGUAGE,
@@ -46,7 +47,7 @@ class VoxNavigationTest {
             ),
             VoxNavigation.settingsHubDestinations,
         )
-        assertEquals(8, VoxNavigation.settingsHubDestinations.size)
+        assertEquals(9, VoxNavigation.settingsHubDestinations.size)
     }
 
     @Test
@@ -57,6 +58,7 @@ class VoxNavigationTest {
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PERMISSIONS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.SYSTEM_APIS))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.APP_FUNCTIONS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.MCP_SERVERS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.DEFAULT_APPS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.defaultAppPickerRoute("clocks")))
@@ -107,6 +109,7 @@ class VoxNavigationTest {
             VoxNavigation.SETTINGS,
             VoxNavigation.PERMISSIONS,
             VoxNavigation.SYSTEM_APIS,
+            VoxNavigation.APP_FUNCTIONS,
             VoxNavigation.MCP_SERVERS,
             VoxNavigation.DEFAULT_APPS,
             VoxNavigation.LANGUAGE,

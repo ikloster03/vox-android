@@ -18,6 +18,7 @@ object VoxNavigation {
     const val DEFAULT_APP_PICKER = "default_app_picker/{categoryId}"
     const val CATEGORY_ID_ARG = "categoryId"
     const val SYSTEM_APIS = "system_apis"
+    const val APP_FUNCTIONS = "app_functions"
     const val MCP_SERVERS = "mcp_servers"
     const val MCP_SERVER_EDIT = "mcp_server_edit/{serverId}"
     const val SERVER_ID_ARG = "serverId"
@@ -38,6 +39,7 @@ object VoxNavigation {
     val settingsHubDestinations: List<String> = listOf(
         PERMISSIONS,
         SYSTEM_APIS,
+        APP_FUNCTIONS,
         MCP_SERVERS,
         DEFAULT_APPS,
         LANGUAGE,
@@ -94,6 +96,7 @@ object VoxNavigation {
         route == SETTINGS -> ru.vox.assistant.R.string.nav_settings
         route == PERMISSIONS -> ru.vox.assistant.R.string.settings_permissions
         route == SYSTEM_APIS -> ru.vox.assistant.R.string.settings_system_apis
+        route == APP_FUNCTIONS -> ru.vox.assistant.R.string.settings_app_functions
         route == MCP_SERVERS -> ru.vox.assistant.R.string.settings_mcp
         route == DEFAULT_APPS -> ru.vox.assistant.R.string.settings_default_apps
         route == LANGUAGE -> ru.vox.assistant.R.string.settings_language

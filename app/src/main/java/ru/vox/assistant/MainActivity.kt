@@ -57,6 +57,7 @@ import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.settings.McpServerEditorScreen
 import ru.vox.assistant.ui.settings.McpServersScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
+import ru.vox.assistant.ui.settings.AppFunctionsScreen
 import ru.vox.assistant.ui.settings.SystemApisScreen
 import ru.vox.assistant.ui.setup.SetupScreen
 import ru.vox.assistant.ui.test.CommandTestScreen
@@ -245,7 +246,20 @@ internal fun VoxRoot(startInTest: Boolean) {
                         title = stringResource(R.string.settings_system_apis),
                         onBack = ::navigateBackToSettings,
                     ) { padding ->
-                        SystemApisScreen(modifier = Modifier.padding(padding))
+                        SystemApisScreen(
+                            onOpenAppFunctions = {
+                                navController.navigate(VoxNavigation.APP_FUNCTIONS)
+                            },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(VoxNavigation.APP_FUNCTIONS) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_app_functions),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        AppFunctionsScreen(modifier = Modifier.padding(padding))
                     }
                 }
                 composable(VoxNavigation.MCP_SERVERS) {

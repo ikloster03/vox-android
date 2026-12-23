@@ -29,6 +29,7 @@ object SystemApiStatusResolver {
         SystemApiKind.SMS,
         SystemApiKind.CALENDAR,
         SystemApiKind.ACCESSIBILITY,
+        SystemApiKind.APP_FUNCTIONS,
         -> true
     }
 }

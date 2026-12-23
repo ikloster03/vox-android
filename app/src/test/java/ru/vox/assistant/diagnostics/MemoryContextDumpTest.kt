@@ -69,6 +69,13 @@ class MemoryContextDumpTest {
                         toolCount = 12,
                     ),
                 ),
+                appFunctions = MemoryContextDump.AppFunctionsDump(
+                    status = "unavailable",
+                    sdkInt = 35,
+                    managerAvailable = false,
+                    permissionGranted = false,
+                    packages = listOf("com.example.notes"),
+                ),
                 chatTurnCount = 42,
                 llmContextWindow = 20,
                 recentTurns = listOf(
@@ -103,6 +110,9 @@ class MemoryContextDumpTest {
         assertTrue(dump.contains("Singularity"))
         assertTrue(dump.contains("host=https://mcp.example.com"))
         assertTrue(dump.contains("tools=12"))
+        assertTrue(dump.contains("--- AppFunctions ---"))
+        assertTrue(dump.contains("status=unavailable"))
+        assertTrue(dump.contains("com.example.notes"))
         assertTrue(dump.contains("Stored turns: 42"))
         assertTrue(dump.contains("LLM context window: 20"))
         assertTrue(dump.contains("user: Поставь будильник на 16:30"))

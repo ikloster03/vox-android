@@ -41,6 +41,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.appfunctions.AppFunctionManagerBridge
+import ru.vox.assistant.appfunctions.AppFunctionsStatus
 import ru.vox.assistant.data.systemapi.SystemApiKind
 import ru.vox.assistant.data.systemapi.SystemApiStatus
 import ru.vox.assistant.data.systemapi.SystemApiStatusResolver
@@ -48,7 +50,10 @@ import ru.vox.assistant.ui.components.CompactListRow
 import ru.vox.feature.a11y.VoxAccessibilityService
 
 @Composable
-fun SystemApisScreen(modifier: Modifier = Modifier) {
+fun SystemApisScreen(
+    onOpenAppFunctions: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val prefs = app.systemApiPreferences
@@ -91,11 +96,16 @@ fun SystemApisScreen(modifier: Modifier = Modifier) {
             SystemApiKind.entries.forEachIndexed { index, kind ->
                 val enabled = enabledMap[kind] ?: true
                 val granted = isPermissionGranted(context, kind)
+                val unavailable = kind == SystemApiKind.APP_FUNCTIONS &&
+                    AppFunctionsStatus.isUnavailable(
+                        sdkInt = android.os.Build.VERSION.SDK_INT,
+                        managerAvailable = AppFunctionManagerBridge.isManagerAvailable(context),
+                    )
                 val status = SystemApiStatusResolver.resolve(
                     kind = kind,
                     enabled = enabled,
                     permissionGranted = granted,
-                    unavailable = false,
+                    unavailable = unavailable,
                 )
                 val title = titleFor(kind)
                 val statusLabel = statusLabel(status)
@@ -114,34 +124,38 @@ fun SystemApisScreen(modifier: Modifier = Modifier) {
                         title = title,
                         subtitle = statusLabel,
                         onClick = {
-                            when (status) {
-                                SystemApiStatus.NO_PERMISSION -> {
-                                    when (kind) {
-                                        SystemApiKind.ACCESSIBILITY ->
-                                            context.startActivity(
-                                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                            )
-                                        SystemApiKind.MEDIA, SystemApiKind.CLOCKS ->
-                                            openAppDetails(context)
-                                        else -> {
-                                            val perms = kind.runtimePermissions.toTypedArray()
-                                            if (perms.isNotEmpty()) {
-                                                permissionLauncher.launch(perms)
-                                            } else {
+                            if (kind == SystemApiKind.APP_FUNCTIONS) {
+                                onOpenAppFunctions()
+                            } else {
+                                when (status) {
+                                    SystemApiStatus.NO_PERMISSION -> {
+                                        when (kind) {
+                                            SystemApiKind.ACCESSIBILITY ->
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                                )
+                                            SystemApiKind.MEDIA, SystemApiKind.CLOCKS ->
                                                 openAppDetails(context)
+                                            else -> {
+                                                val perms = kind.runtimePermissions.toTypedArray()
+                                                if (perms.isNotEmpty()) {
+                                                    permissionLauncher.launch(perms)
+                                                } else {
+                                                    openAppDetails(context)
+                                                }
                                             }
                                         }
                                     }
+                                    SystemApiStatus.WORKING -> {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.system_api_check_ok, title),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    else -> Unit
                                 }
-                                SystemApiStatus.WORKING -> {
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(R.string.system_api_check_ok, title),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                                else -> Unit
                             }
                         },
                         rowContentDescription = a11y,
@@ -176,6 +190,7 @@ private fun titleFor(kind: SystemApiKind): String = stringResource(
         SystemApiKind.MEDIA -> R.string.system_api_media
         SystemApiKind.CLOCKS -> R.string.system_api_clocks
         SystemApiKind.ACCESSIBILITY -> R.string.system_api_accessibility
+        SystemApiKind.APP_FUNCTIONS -> R.string.system_api_app_functions
     },
 )
 
@@ -192,6 +207,8 @@ private fun statusLabel(status: SystemApiStatus): String = stringResource(
 private fun isPermissionGranted(context: Context, kind: SystemApiKind): Boolean = when (kind) {
     SystemApiKind.MEDIA, SystemApiKind.CLOCKS -> true
     SystemApiKind.ACCESSIBILITY -> isAccessibilityEnabled(context)
+    SystemApiKind.APP_FUNCTIONS ->
+        ru.vox.assistant.appfunctions.AppFunctionsCatalog.hasPermission(context)
     else -> kind.runtimePermissions.all { perm ->
         ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
     }

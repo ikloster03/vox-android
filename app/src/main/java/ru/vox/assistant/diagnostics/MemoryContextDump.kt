@@ -45,6 +45,14 @@ object MemoryContextDump {
         val toolCount: Int,
     )
 
+    data class AppFunctionsDump(
+        val status: String,
+        val sdkInt: Int,
+        val managerAvailable: Boolean,
+        val permissionGranted: Boolean,
+        val packages: List<String> = emptyList(),
+    )
+
     data class ChatTurnRow(
         val role: String,
         val text: String,
@@ -56,6 +64,7 @@ object MemoryContextDump {
         val defaultApps: List<DefaultAppRow> = emptyList(),
         val systemApis: List<SystemApiRow> = emptyList(),
         val mcpServers: List<McpServerRow> = emptyList(),
+        val appFunctions: AppFunctionsDump? = null,
         val chatTurnCount: Int = 0,
         val llmContextWindow: Int = 20,
         val recentTurns: List<ChatTurnRow> = emptyList(),
@@ -131,6 +140,27 @@ object MemoryContextDump {
                     "- ${safeText(server.name)} host=${server.host} " +
                         "status=${server.status} tools=${server.toolCount}",
                 )
+            }
+        }
+        appendLine()
+
+        appendLine("--- AppFunctions ---")
+        val appFn = snapshot.appFunctions
+        if (appFn == null) {
+            appendLine("(none)")
+        } else {
+            appendLine(
+                "status=${appFn.status} sdk=${appFn.sdkInt} " +
+                    "manager=${if (appFn.managerAvailable) "yes" else "no"} " +
+                    "permission=${if (appFn.permissionGranted) "yes" else "no"} " +
+                    "apps=${appFn.packages.size}",
+            )
+            if (appFn.packages.isEmpty()) {
+                appendLine("(no AppFunctionService packages)")
+            } else {
+                appFn.packages.forEach { pkg ->
+                    appendLine("- $pkg")
+                }
             }
         }
         appendLine()

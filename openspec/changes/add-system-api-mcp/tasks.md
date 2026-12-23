@@ -27,8 +27,15 @@
 - [x] System API gate / status / tool invoke with fakes
 - [x] McpServerStore secrets never in JSON/dump; McpHttpClient JSON-RPC + SSE + errors
 - [x] Dynamic MCP tools + prompt priority assertions
-- [x] Strings parity; nav hub destinations 8; Release E2E updates
+- [x] Strings parity; nav hub destinations 9; Release E2E updates
 
 ## 6. Verification
 - [x] `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] `./gradlew releaseE2eSmokeTest` ×2
+
+## 7. AppFunctions
+- [x] Manifest queries for `AppFunctionService` + `EXECUTE_APP_FUNCTIONS` (usable without grant)
+- [x] Catalog / reflection bridge / status (Unavailable / No permission / Working)
+- [x] Tools `list_app_functions` and `execute_app_function` + prompt + diagnostics
+- [x] Dedicated Settings page AppFunctions + hub item + System APIs row tap
+- [x] Strings EN/RU, unit tests, OpenSpec delta updates

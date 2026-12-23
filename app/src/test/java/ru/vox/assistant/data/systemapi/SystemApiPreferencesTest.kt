@@ -55,7 +55,16 @@ class SystemApiPreferencesTest {
     @Test
     fun ids_areStableAndRoundTrip() {
         assertEquals(
-            listOf("contacts", "calls", "sms", "calendar", "media", "clocks", "accessibility"),
+            listOf(
+                "contacts",
+                "calls",
+                "sms",
+                "calendar",
+                "media",
+                "clocks",
+                "accessibility",
+                "app_functions",
+            ),
             SystemApiKind.entries.map { it.id },
         )
         for (kind in SystemApiKind.entries) {

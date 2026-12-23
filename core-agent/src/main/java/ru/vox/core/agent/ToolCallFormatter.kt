@@ -146,6 +146,12 @@ object ToolCallFormatter {
                 if (level.isBlank()) "Установить громкость $stream"
                 else "Установить громкость $stream на $level%"
             }
+            AppFunctionsTools.LIST_APP_FUNCTIONS -> "Показать приложения с AppFunctions"
+            AppFunctionsTools.EXECUTE_APP_FUNCTION -> {
+                val fn = firstArg(args, "function_id", "functionId").ifBlank { "функция" }
+                val pkg = firstArg(args, "package_name", "package").ifBlank { "приложение" }
+                "Вызвать AppFunction $fn в $pkg"
+            }
             else -> when {
                 toolName.startsWith("mcp_") -> {
                     val short = toolName.removePrefix("mcp_").replace('_', ' ')

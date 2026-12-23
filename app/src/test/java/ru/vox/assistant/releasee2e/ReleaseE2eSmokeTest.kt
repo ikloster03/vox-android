@@ -641,6 +641,7 @@ class ReleaseE2eSmokeTest {
             listOf(
                 VoxNavigation.PERMISSIONS,
                 VoxNavigation.SYSTEM_APIS,
+                VoxNavigation.APP_FUNCTIONS,
                 VoxNavigation.MCP_SERVERS,
                 VoxNavigation.DEFAULT_APPS,
                 VoxNavigation.LANGUAGE,

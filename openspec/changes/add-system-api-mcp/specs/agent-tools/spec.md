@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Prefer System API And MCP Over UI Clicks
-When a working native System API tool or an enabled MCP tool can fulfill the user request (contacts, calls, SMS, calendar, media, remote task managers such as Singularity), the agent SHALL call that tool directly instead of driving the app UI via `open_app` / `read_screen` / `ui_action`.
+When a working native System API tool, AppFunctions tool, or an enabled MCP tool can fulfill the user request (contacts, calls, SMS, calendar, media, AppFunctions, remote task managers such as Singularity), the agent SHALL call that tool directly instead of driving the app UI via `open_app` / `read_screen` / `ui_action`.
 
 #### Scenario: Prompt documents API/MCP priority
 - **WHEN** the system prompt is built for RU or EN
-- **THEN** it instructs the model to prefer System API and MCP tools over UI clicks when available
+- **THEN** it instructs the model to prefer System API, AppFunctions (`list_app_functions`, `execute_app_function`), and MCP tools over UI clicks when available
 
 ### Requirement: send_sms Channel Policy
 `send_sms` SHALL be SAFE. The agent SHALL call it when the user explicitly asks to send SMS, or when SMS is the resolved default channel; otherwise it SHALL ask which channel to use when no default is set.

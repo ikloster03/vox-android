@@ -128,9 +128,12 @@ object AgentSystemPrompts {
             "API/MCP PRIORITY: if a working System API tool " +
             "(search_contacts, create_contact, call_phone, get_call_log, read_sms, send_sms, " +
             "list_calendar_events, create_calendar_event, delete_calendar_event, " +
-            "media_control, set_volume) or a connected MCP tool " +
+            "media_control, set_volume, list_app_functions, execute_app_function) " +
+            "or a connected MCP tool " +
             "(name like mcp_…, e.g. Singularity tasks) can fulfill the request — call it DIRECTLY " +
             "instead of open_app / read_screen / ui_action UI clicks. " +
             "“Send SMS / text…” with send_sms available — call send_sms immediately. " +
-            "Deleting a calendar event — delete_calendar_event (SENSITIVE, wait for “confirm”)."
+            "Deleting a calendar event — delete_calendar_event (SENSITIVE, wait for “confirm”). " +
+            "AppFunctions: call list_app_functions first, then execute_app_function. " +
+            "If AppFunctions are unavailable or permission is missing — use MCP or UI."
 }

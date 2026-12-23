@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import ru.vox.assistant.appfunctions.AppFunctionManagerBridge
+import ru.vox.assistant.appfunctions.AppFunctionsCatalog
+import ru.vox.assistant.appfunctions.AppFunctionsStatus
 import ru.vox.core.agent.ToolResult
 import ru.vox.feature.a11y.VoxAccessibilityService
 
@@ -17,7 +20,7 @@ object SystemApiToolGate {
             kind = kind,
             enabled = prefs.isEnabled(kind),
             permissionGranted = isGranted(context, kind),
-            unavailable = false,
+            unavailable = isUnavailable(context, kind),
         )
         val message = SystemApiPermissionGate.messageFor(kind, status) ?: return null
         return ToolResult.Err(message)
@@ -26,10 +29,18 @@ object SystemApiToolGate {
     fun isGranted(context: Context, kind: SystemApiKind): Boolean = when (kind) {
         SystemApiKind.MEDIA, SystemApiKind.CLOCKS -> true
         SystemApiKind.ACCESSIBILITY -> isAccessibilityEnabled(context)
+        SystemApiKind.APP_FUNCTIONS -> AppFunctionsCatalog.hasPermission(context)
         else -> kind.runtimePermissions.all { perm ->
             ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
         }
     }
+
+    fun isUnavailable(context: Context, kind: SystemApiKind): Boolean =
+        kind == SystemApiKind.APP_FUNCTIONS &&
+            AppFunctionsStatus.isUnavailable(
+                sdkInt = android.os.Build.VERSION.SDK_INT,
+                managerAvailable = AppFunctionManagerBridge.isManagerAvailable(context),
+            )
 
     private fun isAccessibilityEnabled(context: Context): Boolean {
         if (VoxAccessibilityService.instance != null) return true

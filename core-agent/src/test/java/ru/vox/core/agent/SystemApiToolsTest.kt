@@ -78,8 +78,12 @@ class SystemApiToolsTest {
     fun prompts_documentApiMcpPriority() {
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("ПРИОРИТЕТ API/MCP"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("search_contacts"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("list_app_functions"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("execute_app_function"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("mcp_"))
         assertTrue(AgentSystemPrompts.EN.contains("API/MCP PRIORITY"))
         assertTrue(AgentSystemPrompts.EN.contains("send_sms"))
+        assertTrue(AgentSystemPrompts.EN.contains("list_app_functions"))
+        assertTrue(AgentSystemPrompts.EN.contains("execute_app_function"))
     }
 }

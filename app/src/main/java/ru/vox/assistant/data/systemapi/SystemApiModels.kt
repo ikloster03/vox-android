@@ -38,6 +38,11 @@ enum class SystemApiKind(
     MEDIA("media", "Медиа и громкость", emptyList()),
     CLOCKS("clocks", "Часы", emptyList()),
     ACCESSIBILITY("accessibility", "Спец. возможности", emptyList()),
+    APP_FUNCTIONS(
+        "app_functions",
+        "AppFunctions",
+        listOf("android.permission.EXECUTE_APP_FUNCTIONS"),
+    ),
     ;
 
     /** True when status depends on runtime permissions rather than normal ones / a service. */

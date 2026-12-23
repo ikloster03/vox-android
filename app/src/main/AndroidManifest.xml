@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Normal permission: required by AlarmClock.ACTION_SET_ALARM / ACTION_SET_TIMER. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- AppFunctions (Android 16+). Signature/role permission: app must work without it. -->
+    <uses-permission android:name="android.permission.EXECUTE_APP_FUNCTIONS" />
 
     <!--
       Android 11+ package visibility: declare intents we need to resolve without QUERY_ALL_PACKAGES.
@@ -104,6 +106,9 @@
         <package android:name="com.ottai.cgm" />
         <package android:name="com.ottai.seas" />
         <package android:name="com.fitbit.FitbitMobile" />
+        <intent>
+            <action android:name="android.app.appfunctions.AppFunctionService" />
+        </intent>
     </queries>
 
     <application

@@ -42,6 +42,9 @@ import kotlinx.coroutines.launch
 import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.appfunctions.AppFunctionsAgentSupport
+import ru.vox.assistant.appfunctions.AppFunctionsCatalog
+import ru.vox.assistant.appfunctions.AppFunctionsStatus
 import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.ui.assistant.AssistRuntime
@@ -66,6 +69,7 @@ import ru.vox.assistant.device.SmsRepository
 import ru.vox.assistant.mcp.McpToolBridge
 import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.core.agent.AgentOrchestrator
+import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
@@ -440,9 +444,15 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
         )
+        val appFunctionTools = AppFunctionsTools.tools(
+            listAppFunctions = { AppFunctionsAgentSupport.list(context, systemPrefs) },
+            executeAppFunction = { pkg, functionId, params ->
+                AppFunctionsAgentSupport.execute(context, systemPrefs, pkg, functionId, params)
+            },
+        )
         val mcpExecutor = McpToolExecutor(app.mcpServerStore)
         val mcpTools = McpToolBridge.buildTools(app.mcpServerStore.list(), mcpExecutor.invoker)
-        val merged = SystemApiTools.mergeRegistry(registry, systemApiTools, mcpTools)
+        val merged = SystemApiTools.mergeRegistry(registry, systemApiTools, appFunctionTools + mcpTools)
         return AgentOrchestrator(
             llm = llm,
             registry = merged,
@@ -497,6 +507,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 kind = kind,
                 enabled = enabled,
                 permissionGranted = SystemApiToolGate.isGranted(context, kind),
+                unavailable = SystemApiToolGate.isUnavailable(context, kind),
             )
             MemoryContextDump.SystemApiRow(
                 id = kind.id,
@@ -505,6 +516,13 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 status = status.name.lowercase(),
             )
         }
+        val appFunctionsSnapshot = AppFunctionsCatalog.scan(context)
+        val appFunctionsStatus = AppFunctionsStatus.resolve(
+            enabled = app.systemApiPreferences.isEnabled(SystemApiKind.APP_FUNCTIONS),
+            sdkInt = appFunctionsSnapshot.sdkInt,
+            managerAvailable = appFunctionsSnapshot.managerAvailable,
+            permissionGranted = appFunctionsSnapshot.permissionGranted,
+        )
         val mcpServers = app.mcpServerStore.diagnosticRows().map { row ->
             MemoryContextDump.McpServerRow(
                 name = row.name,
@@ -524,6 +542,13 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 defaultApps = defaults,
                 systemApis = systemApis,
                 mcpServers = mcpServers,
+                appFunctions = MemoryContextDump.AppFunctionsDump(
+                    status = appFunctionsStatus.name.lowercase(),
+                    sdkInt = appFunctionsSnapshot.sdkInt,
+                    managerAvailable = appFunctionsSnapshot.managerAvailable,
+                    permissionGranted = appFunctionsSnapshot.permissionGranted,
+                    packages = appFunctionsSnapshot.apps.map { it.packageName },
+                ),
                 chatTurnCount = turns.size,
                 llmContextWindow = ChatMemoryStore.DEFAULT_CONTEXT_WINDOW,
                 recentTurns = recent,

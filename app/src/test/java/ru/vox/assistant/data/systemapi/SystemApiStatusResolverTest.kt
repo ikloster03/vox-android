@@ -52,6 +52,7 @@ class SystemApiStatusResolverTest {
             SystemApiKind.SMS,
             SystemApiKind.CALENDAR,
             SystemApiKind.ACCESSIBILITY,
+            SystemApiKind.APP_FUNCTIONS,
         )
         for (kind in kinds) {
             assertEquals(
