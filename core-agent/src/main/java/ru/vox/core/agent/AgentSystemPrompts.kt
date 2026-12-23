@@ -124,5 +124,16 @@ object AgentSystemPrompts {
             "“What was last?” / “where did we leave off?” — get_last_action. " +
             "“Continue” / “resume the task” — resume_plan_task " +
             "(without a name, take the last paused one). " +
-            "“Add to the plan…” — add_plan_task; “what’s on the plan?” — list_plan_tasks."
+            "“Add to the plan…” — add_plan_task; “what’s on the plan?” — list_plan_tasks. " +
+            "API/MCP PRIORITY: if a working System API tool " +
+            "(search_contacts, create_contact, call_phone, get_call_log, read_sms, send_sms, " +
+            "list_calendar_events, create_calendar_event, delete_calendar_event, " +
+            "media_control, set_volume, list_app_functions, execute_app_function) " +
+            "or a connected MCP tool " +
+            "(name like mcp_…, e.g. Singularity tasks) can fulfill the request — call it DIRECTLY " +
+            "instead of open_app / read_screen / ui_action UI clicks. " +
+            "“Send SMS / text…” with send_sms available — call send_sms immediately. " +
+            "Deleting a calendar event — delete_calendar_event (SENSITIVE, wait for “confirm”). " +
+            "AppFunctions: call list_app_functions first, then execute_app_function. " +
+            "If AppFunctions are unavailable or permission is missing — use MCP or UI."
 }

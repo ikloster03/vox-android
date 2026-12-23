@@ -54,7 +54,11 @@ import ru.vox.assistant.ui.settings.DefaultAppPickerScreen
 import ru.vox.assistant.ui.settings.DefaultAppsScreen
 import ru.vox.assistant.ui.settings.LanguageSettingsScreen
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
+import ru.vox.assistant.ui.settings.McpServerEditorScreen
+import ru.vox.assistant.ui.settings.McpServersScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
+import ru.vox.assistant.ui.settings.AppFunctionsScreen
+import ru.vox.assistant.ui.settings.SystemApisScreen
 import ru.vox.assistant.ui.setup.SetupScreen
 import ru.vox.assistant.ui.test.CommandTestScreen
 import ru.vox.assistant.ui.theme.VoxTheme
@@ -235,6 +239,57 @@ internal fun VoxRoot(startInTest: Boolean) {
                         onBack = ::navigateBackToSettings,
                     ) { padding ->
                         SetupScreen(modifier = Modifier.padding(padding))
+                    }
+                }
+                composable(VoxNavigation.SYSTEM_APIS) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_system_apis),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        SystemApisScreen(
+                            onOpenAppFunctions = {
+                                navController.navigate(VoxNavigation.APP_FUNCTIONS)
+                            },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(VoxNavigation.APP_FUNCTIONS) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_app_functions),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        AppFunctionsScreen(modifier = Modifier.padding(padding))
+                    }
+                }
+                composable(VoxNavigation.MCP_SERVERS) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_mcp),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        McpServersScreen(
+                            onOpenServer = { id ->
+                                navController.navigate(VoxNavigation.mcpServerEditRoute(id))
+                            },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(
+                    route = VoxNavigation.MCP_SERVER_EDIT,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.SERVER_ID_ARG) { type = NavType.StringType },
+                    ),
+                ) { entry ->
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_mcp_edit),
+                        onBack = { navController.popBackStack() },
+                    ) { padding ->
+                        McpServerEditorScreen(
+                            serverId = entry.arguments?.getString(VoxNavigation.SERVER_ID_ARG),
+                            onDone = { navController.popBackStack() },
+                            modifier = Modifier.padding(padding),
+                        )
                     }
                 }
                 composable(VoxNavigation.DEFAULT_APPS) {
