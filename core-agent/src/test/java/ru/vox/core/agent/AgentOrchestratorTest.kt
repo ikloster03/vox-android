@@ -12,6 +12,7 @@ import kotlinx.coroutines.supervisorScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -1232,11 +1233,81 @@ class AgentOrchestratorTest {
     ) : LlmProvider {
         override val id: String = "scripted"
         private var index = 0
+        val toolChoices = mutableListOf<String?>()
 
         override suspend fun complete(request: LlmRequest): LlmResult {
+            toolChoices += request.toolChoice
             val result = results.getOrElse(index) { results.last() }
             index += 1
             return result
         }
+    }
+
+    @Test
+    fun failsClosedOnZeroToolCancelAlarmCompletionClaim() = runBlocking {
+        val claim =
+            "Будильник на 17:30 отключён — в списке он теперь «Отключено»."
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = claim)),
+            ),
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = claim)),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(),
+            maxReactSteps = 5,
+        ).handleUserText("Отмени будильник на 17:30", history = history)
+
+        assertEquals(AgentUserCopy.noToolCalled(AgentLocale.RU), result.error)
+        assertNull(result.assistantText)
+        assertTrue(result.toolsUsed.isEmpty())
+        assertFalse(history.any { it.role == "assistant" && it.content?.contains("отключён") == true })
+        assertTrue(
+            history.any {
+                it.role == "system" &&
+                    it.content == CallActionHeuristics.ALARM_TOGGLE_TOOL_REMINDER
+            },
+        )
+        // First call auto; corrective retry must request tools.
+        assertTrue(llm.toolChoices.size >= 2)
+        assertEquals("auto", llm.toolChoices[0])
+        assertEquals("required", llm.toolChoices[1])
+    }
+
+    @Test
+    fun allowsPureQaWithoutDeviceActionGuard() = runBlocking {
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "4")),
+            ),
+        )
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(),
+        ).handleUserText("Сколько будет 2+2?")
+        assertEquals("4", result.assistantText)
+        assertNull(result.error)
+        assertEquals(listOf("auto"), llm.toolChoices)
+    }
+
+    @Test
+    fun allowsClarifyingQuestionForIncompleteAlarmRequest() = runBlocking {
+        val clarify = "Какое время будильника поставить?"
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = clarify)),
+            ),
+        )
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(),
+        ).handleUserText("Поставь будильник")
+        assertEquals(clarify, result.assistantText)
+        assertNull(result.error)
+        assertEquals(listOf("auto"), llm.toolChoices)
     }
 }

@@ -185,6 +185,123 @@ object CallActionHeuristics {
         "stopwatch",
     )
 
+    private val alarmToggleVerbs = listOf(
+        "отмени",
+        "отменить",
+        "выключи",
+        "выключить",
+        "включи",
+        "включить",
+        "удали",
+        "удалить",
+        "disable",
+        "enable",
+        "cancel",
+        "delete",
+        "turn off",
+        "turn on",
+        "toggle",
+    )
+
+    private val volumeMediaRequestMarkers = listOf(
+        "громкость",
+        "громче",
+        "тише",
+        "без звука",
+        "звук",
+        "volume",
+        "mute",
+        "unmute",
+        "pause",
+        "play",
+        "пауза",
+        "воспроизвед",
+        "следующий трек",
+        "предыдущий трек",
+        "next track",
+        "previous track",
+    )
+
+    private val calendarRequestMarkers = listOf(
+        "календар",
+        "событие",
+        "встречу",
+        "встреча",
+        "calendar",
+        "meeting",
+        "appointment",
+    )
+
+    private val contactsRequestMarkers = listOf(
+        "контакт",
+        "в контактах",
+        "contact",
+        "address book",
+    )
+
+    /**
+     * Past-tense / status claims that an on-device action already happened or was verified.
+     * Matched only together with [looksLikeDeviceActionRequest] in the orchestrator.
+     */
+    private val completionClaimMarkers = listOf(
+        // RU status / past tense
+        "отключён",
+        "отключен",
+        "отключена",
+        "отключено",
+        "отменён",
+        "отменен",
+        "отменена",
+        "отменено",
+        "включён",
+        "включен",
+        "включена",
+        "включено",
+        "поставлен",
+        "поставлена",
+        "поставлено",
+        "поставил",
+        "поставила",
+        "удалён",
+        "удален",
+        "удалена",
+        "удалено",
+        "удалил",
+        "удалила",
+        "выполнил",
+        "выполнила",
+        "выполнено",
+        "сделано",
+        "готово",
+        "в списке он теперь",
+        "в списке она теперь",
+        "в списке теперь",
+        "уже отключ",
+        "уже включ",
+        "уже отмен",
+        "уже поставлен",
+        // EN
+        "disabled",
+        "cancelled",
+        "canceled",
+        "turned off",
+        "turned on",
+        "enabled",
+        "deleted",
+        "opened",
+        "is now off",
+        "is now on",
+        "is now disabled",
+        "is now enabled",
+        "has been disabled",
+        "has been cancelled",
+        "has been canceled",
+        "has been enabled",
+        "has been deleted",
+        "alarm is off",
+        "alarm is on",
+    )
+
     private val missingWeatherToolMarkers = listOf(
         "инструмента погоды нет",
         "инструмента погоды у меня нет",
@@ -316,6 +433,62 @@ object CallActionHeuristics {
     fun looksLikeAlarmOrTimerRequest(userText: String): Boolean =
         looksLikeAlarmRequest(userText) || looksLikeTimerRequest(userText)
 
+    /** Cancel / disable / enable / delete an existing alarm (UI path, not set_alarm). */
+    fun looksLikeAlarmToggleRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (!looksLikeAlarmRequest(lower)) return false
+        return alarmToggleVerbs.any { lower.contains(it) }
+    }
+
+    fun looksLikeVolumeOrMediaRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        return volumeMediaRequestMarkers.any { lower.contains(it) }
+    }
+
+    fun looksLikeCalendarRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        val hasVerb = listOf(
+            "создай",
+            "создать",
+            "добавь",
+            "добавить",
+            "удали",
+            "удалить",
+            "открой",
+            "открыть",
+            "перенеси",
+            "create",
+            "add",
+            "delete",
+            "open",
+            "schedule",
+        ).any { lower.contains(it) }
+        return hasVerb && calendarRequestMarkers.any { lower.contains(it) }
+    }
+
+    fun looksLikeContactsRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        if (looksLikeDirectCallRequest(lower) || looksLikeTelegramCallRequest(lower)) return false
+        val hasVerb = listOf(
+            "найди",
+            "найти",
+            "открой",
+            "открыть",
+            "добавь",
+            "добавить",
+            "удали",
+            "удалить",
+            "find",
+            "open",
+            "add",
+            "delete",
+        ).any { lower.contains(it) }
+        return hasVerb && contactsRequestMarkers.any { lower.contains(it) }
+    }
+
     fun claimsMissingWeatherTool(assistantText: String): Boolean {
         val lower = assistantText.lowercase().trim()
         if (lower.isEmpty()) return false
@@ -352,7 +525,7 @@ object CallActionHeuristics {
     /**
      * Any user request that requires a real device tool call
      * (open_app / create_note / call_* / send_telegram_message / ui_action /
-     * weather / time / set_alarm / set_timer).
+     * weather / time / set_alarm / set_timer / volume / calendar / contacts).
      */
     fun looksLikeDeviceActionRequest(userText: String): Boolean =
         looksLikeDirectCallRequest(userText) ||
@@ -363,7 +536,10 @@ object CallActionHeuristics {
             looksLikeUiActionRequest(userText) ||
             looksLikeWeatherRequest(userText) ||
             looksLikeTimeRequest(userText) ||
-            looksLikeAlarmOrTimerRequest(userText)
+            looksLikeAlarmOrTimerRequest(userText) ||
+            looksLikeVolumeOrMediaRequest(userText) ||
+            looksLikeCalendarRequest(userText) ||
+            looksLikeContactsRequest(userText)
 
     /** Assistant claims it is placing a call right now. */
     fun claimsCallAction(assistantText: String): Boolean {
@@ -392,7 +568,7 @@ object CallActionHeuristics {
 
     /**
      * Assistant narrates a completed device action (or embeds a fake `[tools_used: …]` tag)
-     * without a real tool call.
+     * without a real tool call — including status/completion claims copied from prior turns.
      */
     fun claimsDeviceAction(assistantText: String): Boolean {
         if (AssistantMetaTags.containsMetaTags(assistantText)) return true
@@ -400,7 +576,43 @@ object CallActionHeuristics {
         return claimsCallAction(assistantText) ||
             claimsOpenAppAction(assistantText) ||
             claimsNoteAction(assistantText) ||
-            claimsMessageAction(assistantText)
+            claimsMessageAction(assistantText) ||
+            claimsCompletionOrStatus(assistantText)
+    }
+
+    /** Past-tense / verified-state wording that implies an on-device change already happened. */
+    fun claimsCompletionOrStatus(assistantText: String): Boolean {
+        val lower = assistantText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        if (completionClaimMarkers.any { lower.contains(it) }) return true
+        // «Готово.» / «Done.» as a whole reply after a device action request.
+        if (lower == "готово" || lower == "готово." || lower == "done" || lower == "done.") {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * True when a clarifying question is asked without claiming the action was done.
+     * Used so legitimate «Какое время?» replies are not blocked by the zero-tool guard.
+     */
+    fun looksLikeClarifyingQuestion(assistantText: String): Boolean {
+        val lower = assistantText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        if (claimsCompletionOrStatus(lower)) return false
+        if (PseudoToolNarration.looksLikePseudoExecution(assistantText)) return false
+        val asks = lower.contains('?') ||
+            lower.contains("какой") ||
+            lower.contains("какое") ||
+            lower.contains("какая") ||
+            lower.contains("какие") ||
+            lower.contains("уточн") ||
+            lower.startsWith("what ") ||
+            lower.startsWith("which ") ||
+            lower.contains("please specify") ||
+            lower.contains("укажите") ||
+            lower.contains("скажите")
+        return asks
     }
 
     /** Assistant claims done/sent/calling while tools reported incomplete work. */
@@ -441,27 +653,42 @@ object CallActionHeuristics {
     fun deviceActionToolReminder(userText: String, assistantText: String): String? {
         val hasMeta = AssistantMetaTags.containsMetaTags(assistantText)
         val hasPseudo = PseudoToolNarration.looksLikePseudoExecution(assistantText)
+        val claims = claimsDeviceAction(assistantText)
+        // Clarifying questions without any action/completion claim are legitimate — do not nudge.
+        // Texts that ask confirmation instead of calling a tool still count as claims.
+        if (
+            looksLikeDeviceActionRequest(userText) &&
+            looksLikeClarifyingQuestion(assistantText) &&
+            !hasPseudo &&
+            !hasMeta &&
+            !claims
+        ) {
+            return null
+        }
         return when {
             looksLikeTelegramCallRequest(userText) &&
-                (claimsCallAction(assistantText) || hasMeta || claimsDeviceAction(assistantText)) ->
+                (claimsCallAction(assistantText) || hasMeta || claims) ->
                 TELEGRAM_CALL_TOOL_REMINDER
             looksLikeDirectCallRequest(userText) &&
-                (claimsCallAction(assistantText) || hasMeta) ->
+                (claimsCallAction(assistantText) || hasMeta || claims) ->
                 CALL_TOOL_REMINDER
             looksLikeNoteRequest(userText) &&
-                (claimsNoteAction(assistantText) || hasMeta || claimsDeviceAction(assistantText)) ->
+                (claimsNoteAction(assistantText) || hasMeta || claims) ->
                 CREATE_NOTE_TOOL_REMINDER
             looksLikeTelegramMessageRequest(userText) &&
-                (claimsMessageAction(assistantText) || hasMeta) ->
+                (claimsMessageAction(assistantText) || hasMeta || claims) ->
                 SEND_TELEGRAM_TOOL_REMINDER
             looksLikeOpenAppRequest(userText) &&
-                (claimsOpenAppAction(assistantText) || hasMeta) ->
+                (claimsOpenAppAction(assistantText) || hasMeta || claims) ->
                 OPEN_APP_TOOL_REMINDER
+            looksLikeAlarmToggleRequest(userText) &&
+                (hasPseudo || claims || hasMeta) ->
+                ALARM_TOGGLE_TOOL_REMINDER
             looksLikeAlarmRequest(userText) &&
-                (hasPseudo || claimsDeviceAction(assistantText) || hasMeta) ->
+                (hasPseudo || claims || hasMeta) ->
                 ALARM_TOOL_REMINDER
             looksLikeTimerRequest(userText) &&
-                (hasPseudo || claimsDeviceAction(assistantText) || hasMeta) ->
+                (hasPseudo || claims || hasMeta) ->
                 TIMER_TOOL_REMINDER
             looksLikeWeatherRequest(userText) &&
                 (claimsMissingWeatherTool(assistantText) || hasMeta || claimsOpenAppAction(assistantText)) ->
@@ -473,8 +700,8 @@ object CallActionHeuristics {
                 PSEUDO_TOOL_CALL_REMINDER + " " + preferredToolHint(userText)
             hasMeta ->
                 FAKE_TOOLS_USED_REMINDER + " " + preferredToolHint(userText)
-            looksLikeDeviceActionRequest(userText) && claimsDeviceAction(assistantText) ->
-                GENERIC_ACTION_TOOL_REMINDER + " " + preferredToolHint(userText)
+            looksLikeDeviceActionRequest(userText) && claims ->
+                ZERO_TOOL_DEVICE_ACTION_REMINDER + " " + preferredToolHint(userText)
             else -> null
         }
     }
@@ -490,6 +717,8 @@ object CallActionHeuristics {
             "Обязательно вызови send_telegram_message."
         looksLikeOpenAppRequest(userText) ->
             "Обязательно вызови open_app."
+        looksLikeAlarmToggleRequest(userText) ->
+            "Обязательно вызови open_app (Часы) + read_screen / ui_action."
         looksLikeAlarmRequest(userText) ->
             "Обязательно вызови set_alarm (hour + minute)."
         looksLikeTimerRequest(userText) ->
@@ -498,6 +727,12 @@ object CallActionHeuristics {
             "Обязательно вызови get_weather."
         looksLikeTimeRequest(userText) ->
             "Обязательно вызови get_current_time."
+        looksLikeVolumeOrMediaRequest(userText) ->
+            "Обязательно вызови соответствующий media/volume tool или ui_action."
+        looksLikeCalendarRequest(userText) ->
+            "Обязательно вызови open_app / read_screen / ui_action для календаря."
+        looksLikeContactsRequest(userText) ->
+            "Обязательно вызови open_app / read_screen / ui_action для контактов."
         looksLikeUiActionRequest(userText) ->
             "Обязательно вызови read_screen и/или ui_action."
         else ->
@@ -543,10 +778,21 @@ object CallActionHeuristics {
             "опционально message). Текст вроде «Открыто: Часы» / «click 27» НИЧЕГО не ставит. " +
             "Не имитируй tool calls обычным текстом."
 
+    const val ALARM_TOGGLE_TOOL_REMINDER =
+        "НА УСТРОЙСТВЕ НИЧЕГО НЕ ПРОИЗОШЛО: tools=[] — ни один инструмент не вызван. " +
+            "Фразы вроде «отключён» / «в списке он теперь» НЕ меняют будильник. " +
+            "Обязательно вызови open_app (Часы), затем read_screen / ui_action " +
+            "(или другой реальный tool) через function calling."
+
     const val TIMER_TOOL_REMINDER =
         "Для таймера ОБЯЗАТЕЛЬНО вызови set_timer (length_seconds, опционально message). " +
             "Текст вроде «Открыто: Часы» / «click 27» НИЧЕГО не ставит. " +
             "Не имитируй tool calls обычным текстом."
+
+    const val ZERO_TOOL_DEVICE_ACTION_REMINDER =
+        "НА УСТРОЙСТВЕ НИЧЕГО НЕ ПРОИЗОШЛО: tools=[] — ни один инструмент не был вызван. " +
+            "Нельзя утверждать, что действие выполнено или состояние проверено на экране. " +
+            "Вызови реальный tool через function calling."
 
     const val PSEUDO_TOOL_CALL_REMINDER =
         "ЗАПРЕЩЕНО писать сырые команды (click 27, open_app, type …, «Открыто: …») " +

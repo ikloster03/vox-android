@@ -27,6 +27,7 @@ class VoxAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val distiller = ScreenDistiller()
+    private val snapshotLogDeduper = A11ySnapshotLogDeduper()
     private var debounceRunnable: Runnable? = null
     private var highlightOverlay: ActionHighlightOverlay? = null
 
@@ -176,11 +177,17 @@ class VoxAccessibilityService : AccessibilityService() {
                 lastDistilledJson = distiller.distill(root)
                 lastDistilledPackage = selected.packageName
                 val nodeCount = Regex(""""id"\s*:""").findAll(lastDistilledJson).count()
-                VoxDebugLog.d(
-                    TAG,
-                    "snapshot pkg=${selected.packageName ?: "?"} windows=${selected.windowCount} " +
-                        "nodes≈$nodeCount bytes=${lastDistilledJson.length}",
+                val decision = snapshotLogDeduper.evaluate(
+                    A11ySnapshotLogDeduper.Signature(
+                        packageName = selected.packageName ?: "?",
+                        windowCount = selected.windowCount,
+                        nodeCount = nodeCount,
+                        bytes = lastDistilledJson.length,
+                    ),
                 )
+                if (decision.shouldLog) {
+                    VoxDebugLog.d(TAG, decision.message)
+                }
             } finally {
                 root.recycle()
             }

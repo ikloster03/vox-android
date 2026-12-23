@@ -49,8 +49,10 @@ object AgentUserCopy {
 
     fun noToolCalled(locale: AgentLocale): String = when (locale) {
         AgentLocale.RU ->
-            "Не удалось выполнить действие — не был вызван инструмент."
+            "Не удалось выполнить действие: модель не вызвала инструменты " +
+                "управления устройством. Попробуйте ещё раз."
         AgentLocale.EN ->
-            "Couldn't complete the action — no tool was called."
+            "Couldn't complete the action: the model did not call any " +
+                "device-control tools. Please try again."
     }
 }

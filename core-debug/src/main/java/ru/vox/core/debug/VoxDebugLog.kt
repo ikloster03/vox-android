@@ -11,6 +11,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object VoxDebugLog {
     const val DEFAULT_CAPACITY = 500
+    /** Newest entries kept in a shareable diagnostics paste (chat-friendly). */
+    const val EXPORT_MAX_ENTRIES = 150
+    /** Soft char cap for exported log lines (header note excluded). */
+    const val EXPORT_MAX_CHARS = 12_000
 
     enum class Level { D, I, W, E }
 
@@ -64,6 +68,35 @@ object VoxDebugLog {
 
     fun formatLines(): String =
         snapshot().joinToString(separator = "\n") { it.formatLine() }
+
+    /**
+     * Tail-first export for diagnostics share/copy: keeps the newest entries so
+     * pasting into chat does not truncate the incident that just happened.
+     */
+    fun formatLinesForExport(
+        maxEntries: Int = EXPORT_MAX_ENTRIES,
+        maxChars: Int = EXPORT_MAX_CHARS,
+    ): String {
+        require(maxEntries > 0) { "maxEntries must be > 0" }
+        require(maxChars > 0) { "maxChars must be > 0" }
+        val all = snapshot()
+        if (all.isEmpty()) return ""
+        var slice = all.takeLast(maxEntries.coerceAtMost(all.size))
+        var omitted = all.size - slice.size
+        var text = slice.joinToString(separator = "\n") { it.formatLine() }
+        while (text.length > maxChars && slice.size > 1) {
+            slice = slice.drop(1)
+            omitted += 1
+            text = slice.joinToString(separator = "\n") { it.formatLine() }
+        }
+        if (omitted <= 0) return text
+        return buildString {
+            appendLine(
+                "(omitted $omitted older log line(s); showing newest ${slice.size})",
+            )
+            append(text)
+        }
+    }
 
     private fun trimToCapacity() {
         val max = capacity

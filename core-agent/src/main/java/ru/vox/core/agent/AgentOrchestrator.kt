@@ -103,6 +103,8 @@ class AgentOrchestrator(
         var actionHallucinationRetried = false
         var incompleteActionRetried = false
         var screenAccessDenialRetried = false
+        /** After a zero-tool hallucination, force OpenAI-compatible tool_choice=required. */
+        var requireToolChoice = false
 
         while (steps < maxReactSteps) {
             steps += 1
@@ -113,6 +115,7 @@ class AgentOrchestrator(
                     LlmRequest(
                         messages = history.toList(),
                         tools = BuiltinTools.toLlmDefinitions(registry),
+                        toolChoice = if (requireToolChoice) "required" else "auto",
                     ),
                 )
             } catch (e: CancellationException) {
@@ -137,6 +140,10 @@ class AgentOrchestrator(
                     )
                     history.add(sanitizedMessage)
                     val toolCalls = sanitizedMessage.toolCalls.orEmpty()
+                    if (toolCalls.isNotEmpty()) {
+                        // Final natural-language answer after tools must allow tools=[].
+                        requireToolChoice = false
+                    }
                     if (toolCalls.isEmpty()) {
                         val hadMetaTags = message.content
                             ?.let { AssistantMetaTags.containsMetaTags(it) } == true
@@ -175,16 +182,18 @@ class AgentOrchestrator(
                             }
                             if (reminder != null) {
                                 actionHallucinationRetried = true
+                                requireToolChoice = true
                                 VoxDebugLog.w(
                                     TAG,
-                                    "device-action hallucination detected (tools=[]); retrying",
+                                    "device-action hallucination detected (tools=[]); " +
+                                        "retrying with tool_choice=required",
                                 )
                                 history.removeAt(history.lastIndex)
                                 history.add(ChatMessage(role = "system", content = reminder))
                                 continue
                             }
                         }
-                        // After a corrective retry, refuse to speak/accept raw pseudo commands.
+                        // After a corrective retry, refuse fabricated completion / pseudo commands.
                         if (
                             actionHallucinationRetried &&
                             allOutputs.isEmpty() &&
@@ -199,7 +208,7 @@ class AgentOrchestrator(
                         ) {
                             VoxDebugLog.w(
                                 TAG,
-                                "pseudo tool narration after retry (tools=[]); failing closed",
+                                "zero-tool completion claim after retry (tools=[]); failing closed",
                             )
                             history.removeAt(history.lastIndex)
                             return TurnResult(
