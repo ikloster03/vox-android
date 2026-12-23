@@ -14,6 +14,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.vox.core.debug.VoxDebugLog
+import ru.vox.feature.a11y.explorer.ExplorerNode
+import ru.vox.feature.a11y.explorer.ExplorerScreenSnapshot
 import ru.vox.feature.a11y.vision.SecureScreenshotCapturer
 import ru.vox.feature.a11y.vision.VisionSecurityGuard
 
@@ -561,6 +563,110 @@ class VoxAccessibilityService : AccessibilityService() {
     fun lastSnapshotPackage(): String? = lastDistilledPackage
 
     fun interactiveWindowCount(): Int = windows?.size ?: 0
+
+    /**
+     * Explorer-mode snapshot: distilled interactive nodes plus password/checkable flags
+     * from the live tree (same preferred root as [currentDistilledNodes]).
+     */
+    fun currentExplorerSnapshot(): ExplorerScreenSnapshot {
+        val selected = preferredRootSelection() ?: return ExplorerScreenSnapshot(
+            packageName = lastDistilledPackage,
+            nodes = emptyList(),
+        )
+        val root = selected.root
+        return try {
+            val distilled = distiller.distillNodes(root)
+            lastDistilledJson = distiller.encode(distilled)
+            lastDistilledPackage = selected.packageName
+            val flagIndex = collectExplorerFlags(root)
+            val nodes = distilled.map { node ->
+                val key = explorerFlagKey(
+                    viewId = node.viewId,
+                    text = node.text,
+                    desc = node.desc,
+                    left = node.left,
+                    top = node.top,
+                )
+                val flags = flagIndex[key]
+                ExplorerNode(
+                    id = node.id,
+                    text = node.text,
+                    contentDescription = node.desc,
+                    viewIdResourceName = node.viewId,
+                    className = node.cls,
+                    packageName = node.packageName ?: selected.packageName,
+                    isClickable = node.clickable,
+                    isEditable = node.editable,
+                    isCheckable = flags?.isCheckable == true || node.checked != null,
+                    isPassword = flags?.isPassword == true,
+                    isScrollable = node.scrollable,
+                )
+            }
+            val title = distilled.firstOrNull { !it.text.isNullOrBlank() && !it.clickable }?.text
+                ?: distilled.firstOrNull()?.text.orEmpty()
+            ExplorerScreenSnapshot(
+                packageName = selected.packageName,
+                title = title.orEmpty(),
+                activityHint = selected.packageName.orEmpty(),
+                nodes = nodes,
+            )
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private data class ExplorerFlags(
+        val isPassword: Boolean,
+        val isCheckable: Boolean,
+    )
+
+    private fun explorerFlagKey(
+        viewId: String?,
+        text: String?,
+        desc: String?,
+        left: Int?,
+        top: Int?,
+    ): String = listOf(
+        viewId.orEmpty(),
+        text.orEmpty(),
+        desc.orEmpty(),
+        (left ?: 0).toString(),
+        (top ?: 0).toString(),
+    ).joinToString("|")
+
+    private fun collectExplorerFlags(
+        root: AccessibilityNodeInfo,
+    ): Map<String, ExplorerFlags> {
+        val out = linkedMapOf<String, ExplorerFlags>()
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (out.size >= 120 || depth > 24) return
+            val snap = ScreenDistiller.NodeSnapshot.from(node)
+            if (snap.isVisibleToUser) {
+                val key = explorerFlagKey(
+                    viewId = snap.viewIdResourceName?.substringAfterLast('/'),
+                    text = snap.spokenText()?.take(120),
+                    desc = snap.contentDescription?.take(120),
+                    left = snap.left,
+                    top = snap.top,
+                )
+                out[key] = ExplorerFlags(
+                    isPassword = node.isPassword,
+                    isCheckable = snap.isCheckable,
+                )
+            }
+            for (i in 0 until node.childCount) {
+                if (out.size >= 120) return
+                val child = node.getChild(i) ?: continue
+                try {
+                    walk(child, depth + 1)
+                } finally {
+                    child.recycle()
+                }
+            }
+        }
+        walk(root, 0)
+        return out
+    }
 
     /** Global Back — used by [AppNavigationRecovery] and `ui_action navigate_back`. */
     fun performGlobalBack(): Boolean {
