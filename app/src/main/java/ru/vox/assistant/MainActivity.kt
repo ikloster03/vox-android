@@ -60,6 +60,9 @@ import ru.vox.assistant.ui.settings.OnDeviceLlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
 import ru.vox.assistant.ui.settings.AppFunctionsScreen
 import ru.vox.assistant.ui.settings.SystemApisScreen
+import ru.vox.assistant.ui.settings.explorer.AppExplorerDetailScreen
+import ru.vox.assistant.ui.settings.explorer.AppExplorerListScreen
+import ru.vox.assistant.ui.settings.explorer.AppExplorerPickerScreen
 import ru.vox.assistant.ui.setup.SetupScreen
 import ru.vox.assistant.ui.test.CommandTestScreen
 import ru.vox.assistant.ui.theme.VoxTheme
@@ -300,6 +303,55 @@ internal fun VoxRoot(startInTest: Boolean) {
                     ) { padding ->
                         DefaultAppsScreen(
                             onOpenCategory = { route -> navController.navigate(route) },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(VoxNavigation.APP_EXPLORER) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_app_explorer),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        AppExplorerListScreen(
+                            onOpenDetail = { pkg ->
+                                navController.navigate(VoxNavigation.appExplorerDetailRoute(pkg))
+                            },
+                            onOpenPicker = {
+                                navController.navigate(VoxNavigation.APP_EXPLORER_PICKER)
+                            },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(
+                    route = VoxNavigation.APP_EXPLORER_DETAIL,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.PACKAGE_NAME_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    val pkg = entry.arguments
+                        ?.getString(VoxNavigation.PACKAGE_NAME_ARG)
+                        .orEmpty()
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_app_explorer_detail),
+                        onBack = { navController.popBackStack() },
+                    ) { padding ->
+                        AppExplorerDetailScreen(
+                            packageName = pkg,
+                            onDeleted = { navController.popBackStack() },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(VoxNavigation.APP_EXPLORER_PICKER) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_app_explorer_picker),
+                        onBack = { navController.popBackStack() },
+                    ) { padding ->
+                        AppExplorerPickerScreen(
+                            onStarted = { navController.popBackStack() },
                             modifier = Modifier.padding(padding),
                         )
                     }

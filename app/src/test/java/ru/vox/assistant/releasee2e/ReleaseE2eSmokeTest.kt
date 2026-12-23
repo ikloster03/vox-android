@@ -649,6 +649,7 @@ class ReleaseE2eSmokeTest {
                 VoxNavigation.APP_FUNCTIONS,
                 VoxNavigation.MCP_SERVERS,
                 VoxNavigation.DEFAULT_APPS,
+                VoxNavigation.APP_EXPLORER,
                 VoxNavigation.LANGUAGE,
                 VoxNavigation.MODELS,
                 VoxNavigation.LLM,
