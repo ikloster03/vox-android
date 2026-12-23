@@ -586,6 +586,21 @@ class DefaultAssistRuntimeHost(
                 )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
+            openUrl = { url ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.OPEN_URL,
+                    """{"url":"$url"}""",
+                )
+                val browserDefault = app.defaultAppsStore
+                    .get(DefaultAppCategory.BROWSER)
+                    ?.packageName
+                val result = ru.vox.assistant.device.UrlOpener.open(
+                    context = appContext,
+                    url = url,
+                    preferredPackageName = browserDefault,
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
             listPlanTasks = {
                 AssistRuntime.actionTransparency?.listPlanTasks()
                     ?: ToolResult.Ok("План недоступен.")

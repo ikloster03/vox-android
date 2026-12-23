@@ -114,7 +114,7 @@
     <string name="settings_mcp_tools_heading">Инструменты (%1$d)</string>
     <string name="settings_mcp_tools_empty">Инструменты ещё не загружены</string>
     <string name="settings_default_apps">Приложения по умолчанию</string>
-    <string name="settings_default_apps_hint">Мессенджер, SMS, музыка, видео, здоровье и другие для Vox</string>
+    <string name="settings_default_apps_hint">Мессенджер, SMS, браузер, музыка, видео, здоровье и другие для Vox</string>
     <string name="settings_default_apps_screen_hint">Приложения, с которыми по умолчанию работает Vox — независимо от системных приложений Android</string>
     <string name="settings_default_apps_picker">Выбор приложения</string>
     <string name="settings_app_explorer">Исследователь приложений</string>
@@ -327,6 +327,7 @@
     <string name="default_apps_category_sms">SMS</string>
     <string name="default_apps_category_mail">Почта</string>
     <string name="default_apps_category_calls_contacts">Звонки и контакты</string>
+    <string name="default_apps_category_browser">Браузер</string>
     <string name="default_apps_category_calendar">Календарь</string>
     <string name="default_apps_category_tasks">Таск-менеджер</string>
     <string name="default_apps_category_notes">Заметки</string>

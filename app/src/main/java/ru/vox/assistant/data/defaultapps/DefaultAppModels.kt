@@ -15,6 +15,7 @@ enum class DefaultAppCategory(
     SMS("sms", R.string.default_apps_category_sms),
     MAIL("mail", R.string.default_apps_category_mail),
     CALLS_CONTACTS("calls_contacts", R.string.default_apps_category_calls_contacts),
+    BROWSER("browser", R.string.default_apps_category_browser),
     CALENDAR("calendar", R.string.default_apps_category_calendar),
     TASKS("tasks", R.string.default_apps_category_tasks),
     NOTES("notes", R.string.default_apps_category_notes),
@@ -48,6 +49,7 @@ enum class DefaultAppCategoryGroup(
             DefaultAppCategory.SMS,
             DefaultAppCategory.MAIL,
             DefaultAppCategory.CALLS_CONTACTS,
+            DefaultAppCategory.BROWSER,
         ),
     ),
     PLANNING(
@@ -81,7 +83,7 @@ enum class DefaultAppCategoryGroup(
     ;
 
     companion object {
-        /** Flattened ordered categories as shown in settings (17). */
+        /** Flattened ordered categories as shown in settings (18). */
         val orderedCategories: List<DefaultAppCategory> =
             entries.flatMap { it.categories }
     }

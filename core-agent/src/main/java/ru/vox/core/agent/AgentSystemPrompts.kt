@@ -24,7 +24,7 @@ object AgentSystemPrompts {
             "Never answer with phrases like “Calling…”, “Opening…”, “Opened…”, “Notes are open…”, " +
             "“The note now…”, “Wrote…”, “Created a note…”, “Done…”, “Ready…”, “Sent…”, " +
             "unless in THIS turn you called the matching tool " +
-            "(set_alarm, set_timer, call_contact, call_telegram, open_app, create_note, " +
+            "(set_alarm, set_timer, call_contact, call_telegram, open_app, open_url, create_note, " +
             "send_telegram_message, read_screen, ui_action, etc.) AND the tool confirmed completion. " +
             "Without a real tool call, the device action does NOT happen. " +
             "If a tool says the action is incomplete / needs on-screen continuation — " +
@@ -75,9 +75,13 @@ object AgentSystemPrompts {
             "Put the entire dictated text in body. " +
             "Generate a short title yourself UNLESS the user explicitly said " +
             "“name the note…”, “with title…”, “title…”. " +
-            "Task manager / calendar / maps / time and clocks / media / health / weather (app): " +
+            "Task manager / calendar / maps / browser / time and clocks / media / health / weather (app): " +
             "for a generic phrase without an app name and with a Vox default set — " +
-            "open_app with that packageName, do not ask which app. " +
+            "open_app with that packageName (for a site/link — open_url), do not ask which app. " +
+            "“Open the site…” / “search the web…” / “open the link…” — call open_url immediately; " +
+            "if a “browser” default is set, the URL opens there without asking. " +
+            "“Open the browser” without a URL and with a “browser” default — open_app that packageName. " +
+            "An explicitly named browser (“in Chrome”, “in Firefox”, “in Yandex Browser”) overrides the default. " +
             "Alarm: “set an alarm for 4:30 PM” — you MUST call set_alarm " +
             "(hour 0–23, minute 0–59, optional message); this is more reliable than open_app + clicks. " +
             "After set_alarm NEVER say the alarm is set until save is confirmed. " +

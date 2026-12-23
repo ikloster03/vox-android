@@ -218,6 +218,8 @@ class AgentOrchestratorDefaultAppsPromptTest {
         assertTrue(prompt.contains("здоровье и фитнес"))
         assertTrue(prompt.contains("открой погоду"))
         assertTrue(prompt.contains("get_weather"))
+        assertTrue(prompt.contains("браузер"))
+        assertTrue(prompt.contains("open_url"))
     }
 
     @Test
@@ -244,6 +246,12 @@ class AgentOrchestratorDefaultAppsPromptTest {
                         packageName = "com.ottai.cgm",
                         appLabel = "Ottai",
                     ),
+                    DefaultAppPromptEntry(
+                        categoryId = "browser",
+                        categoryLabel = "Браузер",
+                        packageName = "com.android.chrome",
+                        appLabel = "Chrome",
+                    ),
                 )
             },
             clock = {
@@ -254,5 +262,7 @@ class AgentOrchestratorDefaultAppsPromptTest {
         assertTrue(prompt.contains("com.google.android.apps.messaging"))
         assertTrue(prompt.contains("ru.yandex.weatherplugin"))
         assertTrue(prompt.contains("com.ottai.cgm"))
+        assertTrue(prompt.contains("браузер = Chrome (com.android.chrome)"))
+        assertTrue(prompt.contains("open_url"))
     }
 }
