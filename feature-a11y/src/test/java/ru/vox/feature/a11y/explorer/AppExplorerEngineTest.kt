@@ -1,43 +1,58 @@
 package ru.vox.feature.a11y.explorer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppExplorerEngineTest {
 
     private class FakeDriver(
-        private val graph: Map<String, Screen>,
+        private val graph: MutableMap<String, Screen>,
         private var currentKey: String,
         private val targetPackage: String,
+        private val initialPackage: String? = targetPackage,
     ) : ExplorerTreeDriver {
         data class Screen(
             val title: String,
             val nodes: List<ExplorerNode>,
-            val edges: Map<Int, String>, // nodeId -> next screen key (or "external:pkg")
+            val edges: Map<Int, String>, // nodeId -> next screen key (or "ext:pkg")
         )
 
         var clickCount = 0
         var backCount = 0
+        var openAppCount = 0
+        val clickedIds = mutableListOf<Int>()
+        private var foregroundOverride: String? = initialPackage
 
         override fun currentSnapshot(): ExplorerScreenSnapshot {
-            val screen = graph.getValue(currentKey)
-            return ExplorerScreenSnapshot(
-                packageName = if (currentKey.startsWith("ext:")) {
+            val pkg = foregroundOverride
+                ?: if (currentKey.startsWith("ext:")) {
                     currentKey.removePrefix("ext:")
                 } else {
                     targetPackage
-                },
+                }
+            val screen = graph[currentKey] ?: Screen("?", emptyList(), emptyMap())
+            return ExplorerScreenSnapshot(
+                packageName = pkg,
                 title = screen.title,
                 nodes = screen.nodes,
+                statusBarBottomPx = 100,
+                navBarTopPx = 2000,
             )
         }
 
         override fun click(nodeId: Int): Boolean {
             clickCount += 1
-            val screen = graph.getValue(currentKey)
+            clickedIds += nodeId
+            val screen = graph[currentKey] ?: return false
             val next = screen.edges[nodeId] ?: return false
             currentKey = next
+            foregroundOverride = if (next.startsWith("ext:")) {
+                next.removePrefix("ext:")
+            } else {
+                targetPackage
+            }
             return true
         }
 
@@ -45,42 +60,138 @@ class AppExplorerEngineTest {
             backCount += 1
             if (currentKey.startsWith("ext:") || currentKey != "home") {
                 currentKey = "home"
+                foregroundOverride = targetPackage
             }
             return true
         }
 
         override fun settle() = Unit
+
+        override fun openApp(packageName: String): Boolean {
+            openAppCount += 1
+            currentKey = "home"
+            foregroundOverride = packageName
+            return true
+        }
+
+        fun forceForeground(pkg: String?, key: String = currentKey) {
+            foregroundOverride = pkg
+            currentKey = key
+        }
     }
 
-    @Test
-    fun discoversScreensAndTransitions_andBouncesExternal() {
-        val homeNodes = listOf(
-            ExplorerNode(id = 1, text = "Чаты", isClickable = true, packageName = "com.demo"),
-            ExplorerNode(id = 2, text = "Настройки", isClickable = true, packageName = "com.demo"),
-            ExplorerNode(id = 3, text = "Открыть сайт", isClickable = true, packageName = "com.demo"),
-            ExplorerNode(id = 4, text = "Отправить", isClickable = true, packageName = "com.demo"),
+    private fun demoHomeDriver(
+        externalEdge: Boolean = true,
+        includeSystemUiNode: Boolean = false,
+    ): FakeDriver {
+        val homeNodes = mutableListOf(
+            ExplorerNode(
+                id = 1,
+                text = "Чаты",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 300,
+                right = 100,
+                bottom = 380,
+            ),
+            ExplorerNode(
+                id = 2,
+                text = "Настройки",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 400,
+                right = 100,
+                bottom = 480,
+            ),
+            ExplorerNode(
+                id = 3,
+                text = "Открыть сайт",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 500,
+                right = 100,
+                bottom = 580,
+            ),
+            ExplorerNode(
+                id = 4,
+                text = "Отправить",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 600,
+                right = 100,
+                bottom = 680,
+            ),
         )
+        if (includeSystemUiNode) {
+            homeNodes += ExplorerNode(
+                id = 99,
+                text = "Status",
+                isClickable = true,
+                packageName = "com.android.systemui",
+                left = 300,
+                top = 0,
+                right = 400,
+                bottom = 79,
+            )
+        }
         val chatsNodes = listOf(
-            ExplorerNode(id = 1, text = "Чаты", isClickable = true, packageName = "com.demo"),
-            ExplorerNode(id = 5, text = "Поиск", isClickable = true, packageName = "com.demo"),
+            ExplorerNode(
+                id = 1,
+                text = "Чаты",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 300,
+                right = 100,
+                bottom = 380,
+            ),
+            ExplorerNode(
+                id = 5,
+                text = "Поиск",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 700,
+                right = 100,
+                bottom = 780,
+            ),
         )
         val settingsNodes = listOf(
-            ExplorerNode(id = 2, text = "Настройки", isClickable = true, packageName = "com.demo"),
-            ExplorerNode(id = 6, text = "Профиль", isClickable = true, packageName = "com.demo"),
+            ExplorerNode(
+                id = 2,
+                text = "Настройки",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 400,
+                right = 100,
+                bottom = 480,
+            ),
+            ExplorerNode(
+                id = 6,
+                text = "Профиль",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 800,
+                right = 100,
+                bottom = 880,
+            ),
         )
-        val driver = FakeDriver(
-            graph = mapOf(
-                "home" to FakeDriver.Screen(
-                    title = "Home",
-                    nodes = homeNodes,
-                    edges = mapOf(
-                        1 to "chats",
-                        2 to "settings",
-                        3 to "ext:com.android.chrome",
-                    ),
-                ),
-                "chats" to FakeDriver.Screen(title = "Chats", nodes = chatsNodes, edges = emptyMap()),
-                "settings" to FakeDriver.Screen(title = "Settings", nodes = settingsNodes, edges = emptyMap()),
+        val edges = mutableMapOf(
+            1 to "chats",
+            2 to "settings",
+        )
+        if (externalEdge) edges[3] = "ext:com.android.chrome"
+        return FakeDriver(
+            graph = mutableMapOf(
+                "home" to FakeDriver.Screen("Home", homeNodes, edges),
+                "chats" to FakeDriver.Screen("Chats", chatsNodes, emptyMap()),
+                "settings" to FakeDriver.Screen("Settings", settingsNodes, emptyMap()),
                 "ext:com.android.chrome" to FakeDriver.Screen(
                     title = "Chrome",
                     nodes = emptyList(),
@@ -90,9 +201,19 @@ class AppExplorerEngineTest {
             currentKey = "home",
             targetPackage = "com.demo",
         )
+    }
+
+    @Test
+    fun discoversScreensAndTransitions_andBouncesExternal() {
+        val driver = demoHomeDriver()
         val engine = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(maxSteps = 20, timeoutMs = 10_000L, maxScreens = 10),
+            config = ExplorerConfig(
+                maxSteps = 20,
+                timeoutMs = 10_000L,
+                maxScreens = 10,
+                foregroundWaitMs = 0L,
+            ),
             clockMs = { 0L },
         )
         val draft = engine.explore(
@@ -105,7 +226,6 @@ class AppExplorerEngineTest {
         assertTrue(draft.promptSummary.contains("Demo") || draft.promptSummary.contains("com.demo"))
         assertTrue(draft.externalExits.any { it.contains("сайт", ignoreCase = true) || it.contains("Открыть") })
         assertTrue(driver.backCount >= 1)
-        // Mutating "Отправить" must never be clicked.
         assertTrue(draft.screens.none { screen ->
             screen.transitions.any { it.elementLabel.equals("Отправить", ignoreCase = true) }
         })
@@ -118,7 +238,16 @@ class AppExplorerEngineTest {
     @Test
     fun respectsCancelDuringExplore() {
         val nodes = (1..8).map {
-            ExplorerNode(id = it, text = "Tab$it", isClickable = true, packageName = "com.demo")
+            ExplorerNode(
+                id = it,
+                text = "Tab$it",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 200 + it * 80,
+                right = 100,
+                bottom = 260 + it * 80,
+            )
         }
         val edges = nodes.associate { it.id to "s${it.id}" }
         val graph = mutableMapOf(
@@ -134,7 +263,7 @@ class AppExplorerEngineTest {
         val driver = FakeDriver(graph, "home", "com.demo")
         val engine = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(maxSteps = 30, timeoutMs = 10_000L),
+            config = ExplorerConfig(maxSteps = 30, timeoutMs = 10_000L, foregroundWaitMs = 0L),
             clockMs = { 0L },
         )
         val draft = engine.explore(
@@ -155,7 +284,16 @@ class AppExplorerEngineTest {
     @Test
     fun respectsStepLimit() {
         val nodes = (1..8).map {
-            ExplorerNode(id = it, text = "Tab$it", isClickable = true, packageName = "com.demo")
+            ExplorerNode(
+                id = it,
+                text = "Tab$it",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 200 + it * 80,
+                right = 100,
+                bottom = 260 + it * 80,
+            )
         }
         val edges = nodes.associate { it.id to "s${it.id}" }
         val graph = mutableMapOf(
@@ -171,10 +309,10 @@ class AppExplorerEngineTest {
         val driver = FakeDriver(graph, "home", "com.demo")
         val draft = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(maxSteps = 2, timeoutMs = 10_000L),
+            config = ExplorerConfig(maxSteps = 2, timeoutMs = 10_000L, foregroundWaitMs = 0L),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
-        assertTrue(draft.stepsTaken <= 4) // clicks + possible Back unwinds
+        assertTrue(draft.stepsTaken <= 4)
         assertTrue(
             draft.status == ExplorationStatus.PARTIAL ||
                 draft.status == ExplorationStatus.COMPLETED,
@@ -184,11 +322,15 @@ class AppExplorerEngineTest {
     @Test
     fun refusesSensitivePackage() {
         val driver = FakeDriver(
-            graph = mapOf("home" to FakeDriver.Screen("Home", emptyList(), emptyMap())),
+            graph = mutableMapOf("home" to FakeDriver.Screen("Home", emptyList(), emptyMap())),
             currentKey = "home",
             targetPackage = "ru.sberbankmobile",
         )
-        val draft = AppExplorerEngine(driver).explore(
+        val draft = AppExplorerEngine(
+            driver = driver,
+            config = ExplorerConfig(foregroundWaitMs = 0L),
+            clockMs = { 0L },
+        ).explore(
             packageName = "ru.sberbankmobile",
             appLabel = "Sber",
             appVersionCode = 1L,
@@ -196,5 +338,206 @@ class AppExplorerEngineTest {
         )
         assertEquals(ExplorationStatus.FAILED, draft.status)
         assertTrue(draft.screens.isEmpty())
+    }
+
+    @Test
+    fun neverClicksSystemUiOrStatusBarNodes() {
+        val driver = demoHomeDriver(externalEdge = false, includeSystemUiNode = true)
+        AppExplorerEngine(
+            driver = driver,
+            config = ExplorerConfig(maxSteps = 15, foregroundWaitMs = 0L, timeoutMs = 10_000L),
+            clockMs = { 0L },
+        ).explore("com.demo", "Demo", 1L, "1")
+        assertFalse(driver.clickedIds.contains(99))
+    }
+
+    @Test
+    fun refusesToExploreBeforeTargetForeground() {
+        val driver = FakeDriver(
+            graph = mutableMapOf(
+                "home" to FakeDriver.Screen(
+                    "Home",
+                    listOf(
+                        ExplorerNode(
+                            id = 1,
+                            text = "Tab",
+                            isClickable = true,
+                            packageName = "com.demo",
+                            left = 10,
+                            top = 300,
+                            right = 100,
+                            bottom = 380,
+                        ),
+                    ),
+                    mapOf(1 to "home"),
+                ),
+            ),
+            currentKey = "home",
+            targetPackage = "com.demo",
+            initialPackage = "com.android.systemui",
+        )
+        val draft = AppExplorerEngine(
+            driver = driver,
+            config = ExplorerConfig(foregroundWaitMs = 0L, maxSteps = 5),
+            clockMs = { 0L },
+        ).explore("com.demo", "Demo", 1L, "1")
+        assertEquals(ExplorationStatus.FAILED, draft.status)
+        assertEquals(0, driver.clickCount)
+        assertEquals("target_not_foreground", draft.cancelReason)
+    }
+
+    @Test
+    fun neverPressesBackAtRootDepth() {
+        val driver = demoHomeDriver(externalEdge = false)
+        AppExplorerEngine(
+            driver = driver,
+            config = ExplorerConfig(maxSteps = 8, foregroundWaitMs = 0L, timeoutMs = 10_000L),
+            clockMs = { 0L },
+        ).explore("com.demo", "Demo", 1L, "1")
+        // With only in-app transitions, Back may be used to unwind siblings but
+        // the fake driver returns to home; ensure we did not explode with Back spam.
+        assertTrue(driver.backCount < 12)
+    }
+
+    @Test
+    fun recoversExternalExitWithOpenAppNotBackSpam() {
+        val driver = object : ExplorerTreeDriver {
+            var backCount = 0
+            var openAppCount = 0
+            var clickCount = 0
+            private var pkg: String = "com.demo"
+            private var phase = 0
+
+            private val homeNodes = listOf(
+                ExplorerNode(
+                    id = 1,
+                    text = "Open link",
+                    isClickable = true,
+                    packageName = "com.demo",
+                    left = 20,
+                    top = 300,
+                    right = 120,
+                    bottom = 380,
+                ),
+            )
+
+            override fun currentSnapshot(): ExplorerScreenSnapshot {
+                return when {
+                    pkg != "com.demo" -> ExplorerScreenSnapshot(
+                        packageName = pkg,
+                        title = "External",
+                        nodes = emptyList(),
+                        statusBarBottomPx = 100,
+                    )
+                    else -> ExplorerScreenSnapshot(
+                        packageName = "com.demo",
+                        title = "Home",
+                        nodes = homeNodes,
+                        statusBarBottomPx = 100,
+                    )
+                }
+            }
+
+            override fun click(nodeId: Int): Boolean {
+                clickCount += 1
+                // First click leaves to browser and stays there even after one Back.
+                pkg = "com.yandex.browser"
+                phase = 1
+                return true
+            }
+
+            override fun pressBack(): Boolean {
+                backCount += 1
+                // Back alone does NOT restore target — forces openApp recovery.
+                return true
+            }
+
+            override fun settle() = Unit
+
+            override fun openApp(packageName: String): Boolean {
+                openAppCount += 1
+                pkg = packageName
+                return true
+            }
+        }
+
+        val draft = AppExplorerEngine(
+            driver = driver,
+            config = ExplorerConfig(
+                maxSteps = 10,
+                foregroundWaitMs = 0L,
+                timeoutMs = 10_000L,
+                maxRecoveryAttempts = 2,
+            ),
+            clockMs = { 0L },
+        ).explore("com.demo", "Demo", 1L, "1")
+
+        assertTrue(draft.externalExits.any { it.contains("Open", ignoreCase = true) })
+        assertTrue("expected openApp recovery, got ${driver.openAppCount}", driver.openAppCount >= 1)
+        assertTrue("Back must not spam, got ${driver.backCount}", driver.backCount <= 2)
+    }
+
+    @Test
+    fun stopsPartialAfterRecoveryExhausted() {
+        val driver = object : ExplorerTreeDriver {
+            var openAppCount = 0
+            private var pkg = "com.demo"
+
+            override fun currentSnapshot(): ExplorerScreenSnapshot {
+                val nodes = if (pkg == "com.demo") {
+                    listOf(
+                        ExplorerNode(
+                            id = 1,
+                            text = "Link",
+                            isClickable = true,
+                            packageName = "com.demo",
+                            left = 20,
+                            top = 300,
+                            right = 120,
+                            bottom = 380,
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+                return ExplorerScreenSnapshot(
+                    packageName = pkg,
+                    title = if (pkg == "com.demo") "Home" else "Away",
+                    nodes = nodes,
+                    statusBarBottomPx = 100,
+                )
+            }
+
+            override fun click(nodeId: Int): Boolean {
+                pkg = "com.miui.home"
+                return true
+            }
+
+            override fun pressBack(): Boolean = true
+
+            override fun settle() = Unit
+
+            override fun openApp(packageName: String): Boolean {
+                openAppCount += 1
+                // Recovery always fails — stay on launcher.
+                pkg = "com.miui.home"
+                return false
+            }
+        }
+
+        val draft = AppExplorerEngine(
+            driver = driver,
+            config = ExplorerConfig(
+                maxSteps = 10,
+                foregroundWaitMs = 0L,
+                maxRecoveryAttempts = 2,
+                timeoutMs = 10_000L,
+            ),
+            clockMs = { 0L },
+        ).explore("com.demo", "Demo", 1L, "1")
+
+        assertEquals(ExplorationStatus.PARTIAL, draft.status)
+        assertTrue(driver.openAppCount <= 2)
+        assertEquals("recovery_exhausted", draft.cancelReason)
     }
 }

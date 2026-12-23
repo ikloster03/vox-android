@@ -99,4 +99,98 @@ class ExplorerActionGuardTest {
         )
         assertTrue(decision is ExplorerActionGuard.Decision.Block)
     }
+
+    @Test
+    fun refusesForeignSystemUiImeAndLauncherNodes() {
+        val target = "com.android.deskclock"
+        val blockedPkgs = listOf(
+            "com.android.systemui",
+            "com.miui.home",
+            "com.google.android.inputmethod.latin",
+            "com.android.chrome",
+        )
+        blockedPkgs.forEach { pkg ->
+            val decision = ExplorerActionGuard.canClickInTarget(
+                targetPackage = target,
+                foregroundPackage = target,
+                element = ExplorerActionGuard.ElementProbe(
+                    text = "Icon",
+                    packageName = pkg,
+                    isClickable = true,
+                    left = 10,
+                    top = 200,
+                    right = 100,
+                    bottom = 280,
+                ),
+            )
+            assertTrue(
+                "expected block for node pkg=$pkg, got $decision",
+                decision is ExplorerActionGuard.Decision.Block,
+            )
+        }
+    }
+
+    @Test
+    fun refusesClickWhenForegroundNotTarget() {
+        val decision = ExplorerActionGuard.canClickInTarget(
+            targetPackage = "com.android.deskclock",
+            foregroundPackage = "com.android.systemui",
+            element = ExplorerActionGuard.ElementProbe(
+                text = "Alarm",
+                packageName = "com.android.deskclock",
+                isClickable = true,
+                left = 10,
+                top = 300,
+                right = 200,
+                bottom = 400,
+            ),
+        )
+        assertTrue(decision is ExplorerActionGuard.Decision.Block)
+        assertTrue(
+            (decision as ExplorerActionGuard.Decision.Block).code ==
+                ExplorerActionGuard.CODE_FOREGROUND_MISMATCH,
+        )
+    }
+
+    @Test
+    fun refusesStatusBarBounds() {
+        val decision = ExplorerActionGuard.canClickInTarget(
+            targetPackage = "com.android.deskclock",
+            foregroundPackage = "com.android.deskclock",
+            element = ExplorerActionGuard.ElementProbe(
+                text = "Clock",
+                packageName = "com.android.deskclock",
+                isClickable = true,
+                left = 300,
+                top = 0,
+                right = 380,
+                bottom = 79,
+            ),
+            statusBarBottomPx = 100,
+        )
+        assertTrue(decision is ExplorerActionGuard.Decision.Block)
+        assertTrue(
+            (decision as ExplorerActionGuard.Decision.Block).code ==
+                ExplorerActionGuard.CODE_SYSTEM_BAR,
+        )
+    }
+
+    @Test
+    fun allowsInAppNodeWhenForegroundMatches() {
+        val decision = ExplorerActionGuard.canClickInTarget(
+            targetPackage = "com.android.deskclock",
+            foregroundPackage = "com.android.deskclock",
+            element = ExplorerActionGuard.ElementProbe(
+                text = "Alarm",
+                packageName = "com.android.deskclock",
+                isClickable = true,
+                left = 40,
+                top = 400,
+                right = 200,
+                bottom = 480,
+            ),
+            statusBarBottomPx = 100,
+        )
+        assertTrue(decision is ExplorerActionGuard.Decision.Allow)
+    }
 }

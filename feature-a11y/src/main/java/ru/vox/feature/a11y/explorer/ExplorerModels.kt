@@ -58,6 +58,10 @@ data class ExplorerNode(
     val isCheckable: Boolean = false,
     val isPassword: Boolean = false,
     val isScrollable: Boolean = false,
+    val left: Int? = null,
+    val top: Int? = null,
+    val right: Int? = null,
+    val bottom: Int? = null,
 ) {
     fun toProbe(): ExplorerActionGuard.ElementProbe = ExplorerActionGuard.ElementProbe(
         text = text,
@@ -70,6 +74,10 @@ data class ExplorerNode(
         isCheckable = isCheckable,
         isPassword = isPassword,
         isScrollable = isScrollable,
+        left = left,
+        top = top,
+        right = right,
+        bottom = bottom,
     )
 
     fun displayLabel(): String {
@@ -87,6 +95,10 @@ data class ExplorerScreenSnapshot(
     val title: String = "",
     val activityHint: String = "",
     val nodes: List<ExplorerNode>,
+    /** Approximate status-bar bottom Y in screen px (0 = unknown / ignore). */
+    val statusBarBottomPx: Int = 0,
+    /** Approximate navigation-bar top Y in screen px (Int.MAX_VALUE = unknown / ignore). */
+    val navBarTopPx: Int = Int.MAX_VALUE,
 )
 
 /**
@@ -97,6 +109,9 @@ interface ExplorerTreeDriver {
     fun click(nodeId: Int): Boolean
     fun pressBack(): Boolean
     fun settle()
+
+    /** Bring [packageName] to the foreground (recovery / launch). */
+    fun openApp(packageName: String): Boolean = false
 }
 
 data class ExplorerProgress(
@@ -104,6 +119,10 @@ data class ExplorerProgress(
     val screensFound: Int,
     val currentTitle: String,
     val message: String,
+    val highlightLeft: Int? = null,
+    val highlightTop: Int? = null,
+    val highlightRight: Int? = null,
+    val highlightBottom: Int? = null,
 )
 
 data class ExplorerConfig(
@@ -111,4 +130,9 @@ data class ExplorerConfig(
     val timeoutMs: Long = 60_000L,
     val maxScreens: Int = 20,
     val maxElementsPerScreen: Int = 24,
+    /** Max wait after launch / re-open for [targetPackage] to own the foreground. */
+    val foregroundWaitMs: Long = 3_500L,
+    val foregroundPollMs: Long = 150L,
+    /** Failed recoveries (still outside target after Back+openApp) before PARTIAL stop. */
+    val maxRecoveryAttempts: Int = 2,
 )

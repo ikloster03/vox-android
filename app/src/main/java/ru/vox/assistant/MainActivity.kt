@@ -1,5 +1,6 @@
 package ru.vox.assistant
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,9 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,6 +40,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import ru.vox.assistant.ui.chat.ChatScreen
 import ru.vox.assistant.ui.memory.ActionRecipeDetailScreen
 import ru.vox.assistant.ui.memory.MemoryFactEditorScreen
@@ -45,6 +52,7 @@ import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.TelegramBottomBar
 import ru.vox.assistant.ui.navigation.VoxBottomBarContentGap
 import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
+import ru.vox.assistant.ui.navigation.VoxDeepLink
 import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.assistant.ui.plan.PlanCompletedScreen
 import ru.vox.assistant.ui.plan.PlanScreen
@@ -68,6 +76,9 @@ import ru.vox.assistant.ui.test.CommandTestScreen
 import ru.vox.assistant.ui.theme.VoxTheme
 
 class MainActivity : ComponentActivity() {
+    private val _deepLinks = MutableStateFlow<VoxDeepLink?>(null)
+    val deepLinks: StateFlow<VoxDeepLink?> = _deepLinks.asStateFlow()
+
     override fun attachBaseContext(newBase: android.content.Context) {
         val app = newBase.applicationContext
         val wrapped = if (app is VoxApp && app.hasLanguagePreferences()) {
@@ -81,18 +92,50 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        consumeDeepLink(intent)
         enableEdgeToEdge()
         setContent {
             VoxTheme {
-                VoxRoot(startInTest = false)
+                VoxRoot(
+                    startInTest = false,
+                    deepLinks = deepLinks,
+                    onDeepLinkConsumed = { _deepLinks.value = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeDeepLink(intent)
+    }
+
+    private fun consumeDeepLink(intent: Intent?) {
+        if (intent == null) return
+        val route = intent.getStringExtra(EXTRA_OPEN_ROUTE)?.takeIf { it.isNotBlank() } ?: return
+        val banner = intent.getStringExtra(EXTRA_EXPLORER_COMPLETION_BANNER)
+        _deepLinks.value = VoxDeepLink(
+            route = route,
+            explorerCompletionBanner = banner,
+        )
+        intent.removeExtra(EXTRA_OPEN_ROUTE)
+        intent.removeExtra(EXTRA_EXPLORER_COMPLETION_BANNER)
+    }
+
+    companion object {
+        const val EXTRA_OPEN_ROUTE = "ru.vox.assistant.OPEN_ROUTE"
+        const val EXTRA_EXPLORER_COMPLETION_BANNER = "ru.vox.assistant.EXPLORER_COMPLETION_BANNER"
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun VoxRoot(startInTest: Boolean) {
+internal fun VoxRoot(
+    startInTest: Boolean,
+    deepLinks: StateFlow<VoxDeepLink?> = MutableStateFlow(null),
+    onDeepLinkConsumed: () -> Unit = {},
+) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
@@ -112,6 +155,8 @@ internal fun VoxRoot(startInTest: Boolean) {
         it.status == ru.vox.assistant.data.PlanTaskStatus.PAUSED ||
             it.status == ru.vox.assistant.data.PlanTaskStatus.IN_PROGRESS
     }
+    val pendingDeepLink by deepLinks.collectAsState()
+    var explorerBanner by remember { mutableStateOf<String?>(null) }
 
     fun navigateRootTab(route: String) {
         navController.navigate(route) {
@@ -132,6 +177,32 @@ internal fun VoxRoot(startInTest: Boolean) {
         if (!popped) {
             navigateRootTab(VoxNavigation.SETTINGS)
         }
+    }
+
+    fun navigateToExplorerList() {
+        navigateRootTab(VoxNavigation.SETTINGS)
+        navController.navigate(VoxNavigation.APP_EXPLORER) {
+            launchSingleTop = true
+        }
+    }
+
+    LaunchedEffect(pendingDeepLink?.seq) {
+        val link = pendingDeepLink ?: return@LaunchedEffect
+        when (link.route) {
+            VoxNavigation.APP_EXPLORER -> {
+                explorerBanner = link.explorerCompletionBanner
+                navigateToExplorerList()
+            }
+            else -> {
+                if (VoxNavigation.isRootTab(link.route)) {
+                    navigateRootTab(link.route)
+                } else if (VoxNavigation.isNestedSettingsRoute(link.route)) {
+                    navigateRootTab(VoxNavigation.SETTINGS)
+                    navController.navigate(link.route) { launchSingleTop = true }
+                }
+            }
+        }
+        onDeepLinkConsumed()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -318,6 +389,10 @@ internal fun VoxRoot(startInTest: Boolean) {
                             },
                             onOpenPicker = {
                                 navController.navigate(VoxNavigation.APP_EXPLORER_PICKER)
+                            },
+                            completionBanner = explorerBanner,
+                            onCompletionBannerShown = {
+                                app.appExplorerSession.clearCompletionBanner()
                             },
                             modifier = Modifier.padding(padding),
                         )

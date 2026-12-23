@@ -385,8 +385,12 @@ class VoxAccessibilityService : AccessibilityService() {
      * 1) ACTION_CLICK on the node
      * 2) walk clickable parents (skip RecyclerView / ListView)
      * 3) short gesture tap at the center of [boundsInScreen] when ACTION_CLICK failed
+     *    (skipped when [allowGestureFallback] is false — App Explorer containment)
      */
-    private fun clickWithFallbacks(start: AccessibilityNodeInfo): Boolean {
+    private fun clickWithFallbacks(
+        start: AccessibilityNodeInfo,
+        allowGestureFallback: Boolean = true,
+    ): Boolean {
         val startBounds = Rect()
         start.getBoundsInScreen(startBounds)
         val spoken = start.text?.toString()?.takeIf { it.isNotBlank() }
@@ -404,7 +408,11 @@ class VoxAccessibilityService : AccessibilityService() {
             VoxDebugLog.d(TAG, "click ACTION_CLICK ok")
             return true
         }
-        VoxDebugLog.d(TAG, "click ACTION_CLICK=false — trying parents / gesture")
+        VoxDebugLog.d(
+            TAG,
+            "click ACTION_CLICK=false — trying parents" +
+                if (allowGestureFallback) " / gesture" else " (no gesture)",
+        )
 
         var parent = start.parent
         var depth = 0
@@ -438,6 +446,10 @@ class VoxAccessibilityService : AccessibilityService() {
             parent?.recycle()
         }
 
+        if (!allowGestureFallback) {
+            VoxDebugLog.w(TAG, "click failed — gesture fallback disabled")
+            return false
+        }
         val bounds = startBounds
         if (!SemanticClickHelper.isValidTapBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)) {
             VoxDebugLog.w(TAG, "click failed — invalid bounds $bounds")
@@ -566,13 +578,17 @@ class VoxAccessibilityService : AccessibilityService() {
 
     /**
      * Explorer-mode snapshot: distilled interactive nodes plus password/checkable flags
-     * from the live tree (same preferred root as [currentDistilledNodes]).
+     * from the live tree. When [targetPackage] is set, prefer that app's window so
+     * SystemUI / IME never become the exploration root.
      */
-    fun currentExplorerSnapshot(): ExplorerScreenSnapshot {
-        val selected = preferredRootSelection() ?: return ExplorerScreenSnapshot(
-            packageName = lastDistilledPackage,
-            nodes = emptyList(),
-        )
+    fun currentExplorerSnapshot(targetPackage: String? = null): ExplorerScreenSnapshot {
+        val selected = preferredRootSelection(targetPackage)
+            ?: return ExplorerScreenSnapshot(
+                packageName = lastDistilledPackage,
+                nodes = emptyList(),
+                statusBarBottomPx = estimateStatusBarBottomPx(),
+                navBarTopPx = estimateNavBarTopPx(),
+            )
         val root = selected.root
         return try {
             val distilled = distiller.distillNodes(root)
@@ -600,6 +616,10 @@ class VoxAccessibilityService : AccessibilityService() {
                     isCheckable = flags?.isCheckable == true || node.checked != null,
                     isPassword = flags?.isPassword == true,
                     isScrollable = node.scrollable,
+                    left = node.left,
+                    top = node.top,
+                    right = node.right,
+                    bottom = node.bottom,
                 )
             }
             val title = distilled.firstOrNull { !it.text.isNullOrBlank() && !it.clickable }?.text
@@ -609,10 +629,74 @@ class VoxAccessibilityService : AccessibilityService() {
                 title = title.orEmpty(),
                 activityHint = selected.packageName.orEmpty(),
                 nodes = nodes,
+                statusBarBottomPx = estimateStatusBarBottomPx(),
+                navBarTopPx = estimateNavBarTopPx(),
             )
         } finally {
             root.recycle()
         }
+    }
+
+    /**
+     * Explorer-safe click: semantic ACTION_CLICK (+ parent walk) only.
+     * Never falls back to a blind coordinate [dispatchGesture] — rematch misses and
+     * system-bar bounds must not pull down SystemUI.
+     */
+    fun performExplorerClick(nodeId: Int, targetPackage: String? = null): Boolean {
+        VoxActionMarker.markVoxAction()
+        val node = findNodeByDistilledId(nodeId, preferredPackage = targetPackage)
+        if (node == null) {
+            VoxDebugLog.w(TAG, "explorer click rematch miss id=$nodeId — no gesture fallback")
+            return false
+        }
+        return try {
+            val nodePkg = node.packageName?.toString()
+            if (
+                !targetPackage.isNullOrBlank() &&
+                (nodePkg.isNullOrBlank() || !nodePkg.equals(targetPackage, ignoreCase = true))
+            ) {
+                VoxDebugLog.w(
+                    TAG,
+                    "explorer click refused — node pkg=$nodePkg target=$targetPackage",
+                )
+                return false
+            }
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val statusBottom = estimateStatusBarBottomPx()
+            val navTop = estimateNavBarTopPx()
+            if (
+                ru.vox.feature.a11y.explorer.ExplorerActionGuard.isInSystemBarBounds(
+                    top = bounds.top,
+                    bottom = bounds.bottom,
+                    statusBarBottomPx = statusBottom,
+                    navBarTopPx = navTop,
+                )
+            ) {
+                VoxDebugLog.w(
+                    TAG,
+                    "explorer click refused — system bar bounds $bounds",
+                )
+                return false
+            }
+            clickWithFallbacks(node, allowGestureFallback = false)
+        } finally {
+            node.recycle()
+        }
+    }
+
+    private fun estimateStatusBarBottomPx(): Int {
+        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) resources.getDimensionPixelSize(resId) else 0
+    }
+
+    private fun estimateNavBarTopPx(): Int {
+        val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        if (resId <= 0) return Int.MAX_VALUE
+        val navH = resources.getDimensionPixelSize(resId)
+        if (navH <= 0) return Int.MAX_VALUE
+        val screenH = resources.displayMetrics.heightPixels
+        return (screenH - navH).coerceAtLeast(0)
     }
 
     private data class ExplorerFlags(
@@ -696,7 +780,7 @@ class VoxAccessibilityService : AccessibilityService() {
         val windowCount: Int,
     )
 
-    private fun preferredRootSelection(): RootSelection? {
+    private fun preferredRootSelection(targetPackage: String? = null): RootSelection? {
         val windowList = windows
         val windowCount = windowList?.size ?: 0
         if (!windowList.isNullOrEmpty()) {
@@ -715,6 +799,22 @@ class VoxAccessibilityService : AccessibilityService() {
                 root.recycle()
                 if (isOwnPackage(pkg)) continue
                 probed += Probed(window, pkg, hint, nodeCount)
+            }
+            // Explorer containment: prefer the exact target app window when present.
+            if (!targetPackage.isNullOrBlank()) {
+                val targetIdx = probed.indexOfFirst {
+                    it.packageName.equals(targetPackage, ignoreCase = true) && it.hasContentHint
+                }.takeIf { it >= 0 }
+                    ?: probed.indexOfFirst {
+                        it.packageName.equals(targetPackage, ignoreCase = true)
+                    }.takeIf { it >= 0 }
+                if (targetIdx != null) {
+                    val match = probed[targetIdx]
+                    val root = match.window.root
+                    if (root != null) {
+                        return RootSelection(root, match.packageName, windowCount)
+                    }
+                }
             }
             val bestId = AccessibilityWindowPicker.pickBest(
                 probed.mapIndexed { index, item ->
@@ -779,8 +879,12 @@ class VoxAccessibilityService : AccessibilityService() {
         return packageName == this.packageName || packageName == OWN_PACKAGE
     }
 
-    private fun findNodeByDistilledId(nodeId: Int): AccessibilityNodeInfo? {
-        val root = preferredRoot() ?: return null
+    private fun findNodeByDistilledId(
+        nodeId: Int,
+        preferredPackage: String? = null,
+    ): AccessibilityNodeInfo? {
+        val selected = preferredRootSelection(preferredPackage) ?: return null
+        val root = selected.root
         val snapshots = distiller.distillNodes(root)
         val target = snapshots.firstOrNull { it.id == nodeId }
         if (target == null) {

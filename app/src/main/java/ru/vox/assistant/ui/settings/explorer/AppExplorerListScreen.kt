@@ -5,17 +5,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +49,8 @@ fun AppExplorerListScreen(
     onOpenDetail: (String) -> Unit,
     onOpenPicker: () -> Unit,
     modifier: Modifier = Modifier,
+    completionBanner: String? = null,
+    onCompletionBannerShown: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = remember { context.applicationContext as VoxApp }
@@ -55,6 +60,14 @@ fun AppExplorerListScreen(
     val sessionState by session.state.collectAsState()
     var pendingDelete by remember { mutableStateOf<AppUiMap?>(null) }
     var a11yNeeded by remember { mutableStateOf(false) }
+    val bannerText = completionBanner
+        ?: sessionState.completionBanner?.takeIf { !sessionState.running }
+
+    LaunchedEffect(bannerText) {
+        if (!bannerText.isNullOrBlank()) {
+            onCompletionBannerShown()
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (maps.isEmpty() && !sessionState.running) {
@@ -69,6 +82,12 @@ fun AppExplorerListScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.semantics { heading() },
                 )
+                if (!bannerText.isNullOrBlank()) {
+                    CompletionBanner(
+                        text = bannerText,
+                        modifier = Modifier.padding(top = 16.dp),
+                    )
+                }
                 Text(
                     text = stringResource(R.string.settings_app_explorer_empty),
                     style = MaterialTheme.typography.bodyMedium,
@@ -95,6 +114,14 @@ fun AppExplorerListScreen(
                             .padding(bottom = 12.dp)
                             .semantics { heading() },
                     )
+                }
+                if (!bannerText.isNullOrBlank() && !sessionState.running) {
+                    item {
+                        CompletionBanner(
+                            text = bannerText,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
                 }
                 if (sessionState.running) {
                     item {
@@ -239,6 +266,26 @@ fun AppExplorerListScreen(
                     Text(stringResource(R.string.settings_app_explorer_delete_cancel))
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun CompletionBanner(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(16.dp),
         )
     }
 }
