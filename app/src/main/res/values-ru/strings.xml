@@ -207,6 +207,13 @@
     <string name="llm_check_in_progress">Проверка…</string>
     <string name="llm_check_success">Соединение успешно (%1$d мс)</string>
     <string name="llm_check_failure">Ошибка: %1$s</string>
+    <string name="vision_section_title">Vision-фоллбэк (Скриншот экрана)</string>
+    <string name="vision_toggle">Vision-фоллбэк по скриншоту</string>
+    <string name="vision_toggle_hint">Скриншоты хранятся только в RAM и не записываются. Съёмка блокируется на экранах с паролями, в банковских приложениях и на защищённых экранах.</string>
+    <string name="vision_base_url">Vision Base URL</string>
+    <string name="vision_model">Vision-модель</string>
+    <string name="vision_api_key">Vision API-ключ</string>
+    <string name="vision_fields_optional_hint">Пустые поля — использовать основной LLM: URL, модель и API-ключ.</string>
     <string name="test_title">Тест команды</string>
     <string name="test_input_hint">Текст команды</string>
     <string name="test_run_text">Выполнить текст</string>

@@ -8,6 +8,7 @@ import ru.vox.core.llm.LlmConfig
 import ru.vox.core.llm.LlmExecutionMode
 import ru.vox.core.llm.LlmProviderKind
 import ru.vox.core.llm.OnDeviceGenerateOptions
+import ru.vox.core.llm.VisionLlmConfigResolver
 
 /**
  * Persists LLM settings; API key is stored via EncryptedSharedPreferences (Android Keystore).
@@ -83,6 +84,39 @@ class SecureSettingsStore(context: Context) {
     fun headersAsText(config: LlmConfig = loadConfig()): String =
         serializeHeaders(config.extraHeaders)
 
+    data class VisionSettings(
+        val enabled: Boolean = false,
+        val baseUrl: String = "",
+        val model: String = "",
+        val apiKey: String = "",
+    )
+
+    fun loadVisionSettings(): VisionSettings = VisionSettings(
+        enabled = prefs.getBoolean(KEY_VISION_FALLBACK_ENABLED, false),
+        baseUrl = prefs.getString(KEY_VISION_BASE_URL, "").orEmpty(),
+        model = prefs.getString(KEY_VISION_MODEL, "").orEmpty(),
+        apiKey = prefs.getString(KEY_VISION_API_KEY, "").orEmpty(),
+    )
+
+    fun saveVisionSettings(settings: VisionSettings) {
+        prefs.edit()
+            .putBoolean(KEY_VISION_FALLBACK_ENABLED, settings.enabled)
+            .putString(KEY_VISION_BASE_URL, settings.baseUrl.trim())
+            .putString(KEY_VISION_MODEL, settings.model.trim())
+            .putString(KEY_VISION_API_KEY, settings.apiKey.trim())
+            .apply()
+    }
+
+    fun resolveVisionLlmConfig(main: LlmConfig = loadConfig()): LlmConfig {
+        val vision = loadVisionSettings()
+        return VisionLlmConfigResolver.resolve(
+            main = main,
+            visionBaseUrl = vision.baseUrl,
+            visionModel = vision.model,
+            visionApiKey = vision.apiKey,
+        )
+    }
+
     companion object {
         private const val PREFS_NAME = "vox_secure_settings"
         private const val KEY_KIND = "llm_kind"
@@ -94,6 +128,10 @@ class SecureSettingsStore(context: Context) {
         private const val KEY_EXECUTION_MODE = "llm_execution_mode"
         private const val KEY_LOCAL_MAX_TOKENS = "llm_local_max_tokens"
         private const val KEY_LOCAL_TEMPERATURE = "llm_local_temperature"
+        private const val KEY_VISION_FALLBACK_ENABLED = "vision_fallback_enabled"
+        private const val KEY_VISION_BASE_URL = "vision_base_url"
+        private const val KEY_VISION_MODEL = "vision_model"
+        private const val KEY_VISION_API_KEY = "vision_api_key"
 
         fun migrateExecutionMode(
             kind: LlmProviderKind,

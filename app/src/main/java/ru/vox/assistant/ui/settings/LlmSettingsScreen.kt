@@ -61,6 +61,11 @@ fun LlmSettingsScreen(modifier: Modifier = Modifier) {
     var apiKey by remember { mutableStateOf(initial.apiKey) }
     var headersText by remember { mutableStateOf(store.headersAsText(initial)) }
     var offlineFallback by remember { mutableStateOf(initial.offlineFallbackEnabled) }
+    val initialVision = remember { store.loadVisionSettings() }
+    var visionEnabled by remember { mutableStateOf(initialVision.enabled) }
+    var visionBaseUrl by remember { mutableStateOf(initialVision.baseUrl) }
+    var visionModel by remember { mutableStateOf(initialVision.model) }
+    var visionApiKey by remember { mutableStateOf(initialVision.apiKey) }
     var expanded by remember { mutableStateOf(false) }
     var savedMessage by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
@@ -205,9 +210,93 @@ fun LlmSettingsScreen(modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Text(
+                    text = stringResource(R.string.vision_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.vision_toggle),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = visionEnabled,
+                        onCheckedChange = { visionEnabled = it },
+                        modifier = Modifier.semantics {
+                            contentDescription = if (visionEnabled) {
+                                "Vision-фоллбэк включён"
+                            } else {
+                                "Vision-фоллбэк выключен"
+                            }
+                        },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.vision_toggle_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.vision_fields_optional_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = visionBaseUrl,
+                    onValueChange = { visionBaseUrl = it },
+                    label = { Text(stringResource(R.string.vision_base_url)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = context.getString(R.string.vision_base_url) },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = visionModel,
+                    onValueChange = { visionModel = it },
+                    label = { Text(stringResource(R.string.vision_model)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = context.getString(R.string.vision_model) },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = visionApiKey,
+                    onValueChange = { visionApiKey = it },
+                    label = { Text(stringResource(R.string.vision_api_key)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = context.getString(R.string.vision_api_key)
+                        },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+            }
+        }
+
+        SettingsGroupCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Button(
                     onClick = {
                         store.saveConfig(currentConfig())
+                        store.saveVisionSettings(
+                            SecureSettingsStore.VisionSettings(
+                                enabled = visionEnabled,
+                                baseUrl = visionBaseUrl,
+                                model = visionModel,
+                                apiKey = visionApiKey,
+                            ),
+                        )
                         savedMessage = context.getString(R.string.llm_saved)
                     },
                     modifier = Modifier
