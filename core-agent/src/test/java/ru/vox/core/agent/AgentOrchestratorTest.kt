@@ -93,6 +93,7 @@ class AgentOrchestratorTest {
                     ),
                 ),
             ),
+            // Must NOT be consumed — successful call_contact terminates ReAct.
             LlmResult.Success(
                 LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню маме.")),
             ),
@@ -100,7 +101,95 @@ class AgentOrchestratorTest {
         val result = AgentOrchestrator(llm, registry).handleUserText("позвони маме")
         assertEquals("мама", called)
         assertFalse(result.awaitingConfirmation)
-        assertEquals("Звоню маме.", result.assistantText)
+        assertEquals("Звоню: мама", result.assistantText)
+        assertTrue(result.voiceCallHandoff)
+        assertEquals(1, llm.completionCount)
+    }
+
+    @Test
+    fun successfulCallContact_terminatesWithoutExtraLlmRoundTrip() = runBlocking {
+        val registry = BuiltinTools.defaultRegistry(
+            callContact = { name ->
+                ToolResult.Ok("Звоню: $name (+79644260212).")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "c1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.CALL_CONTACT,
+                                    arguments = """{"name_or_number":"Жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "THIS MUST NOT BE USED — hung LLM reply",
+                    ),
+                ),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(llm, registry).handleUserText(
+            "Позвони моей жене",
+            history = history,
+        )
+        assertEquals("Звоню: Жена (+79644260212).", result.assistantText)
+        assertTrue(result.voiceCallHandoff)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
+        assertEquals(1, llm.completionCount)
+        assertTrue(history.any { it.role == "assistant" && it.content == result.assistantText })
+    }
+
+    @Test
+    fun failedCallContact_isNotTerminal_letsLlmRecover() = runBlocking {
+        val registry = BuiltinTools.defaultRegistry(
+            callContact = {
+                ToolResult.Err("Нет доступа к контактам. Разрешите «Контакты» в разделе Настройка Vox.")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "c1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.CALL_CONTACT,
+                                    arguments = """{"name_or_number":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Нужно разрешение на контакты в настройках Vox.",
+                    ),
+                ),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("позвони жене")
+        assertFalse(result.voiceCallHandoff)
+        assertEquals("Нужно разрешение на контакты в настройках Vox.", result.assistantText)
+        assertEquals(2, llm.completionCount)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
+        assertTrue(result.toolOutputs.any { it.contains("error:") })
     }
 
     @Test
@@ -348,7 +437,9 @@ class AgentOrchestratorTest {
         )
         val result = AgentOrchestrator(llm, registry).handleUserText("Позвони маме", history = history)
         assertEquals("мама", called)
-        assertEquals("Звоню маме.", result.assistantText)
+        // Successful call_contact ends the turn with the tool confirmation (no 3rd LLM call).
+        assertEquals("Звоню: мама", result.assistantText)
+        assertTrue(result.voiceCallHandoff)
         assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
         assertTrue(history.any { it.content == CallActionHeuristics.CALL_TOOL_REMINDER })
         // Legacy tags must be stripped from user/assistant turns (system reminders may mention them).
@@ -560,7 +651,8 @@ class AgentOrchestratorTest {
             uiJob.cancelAndJoin()
             val result = agentJob.await()
             assertEquals("мама", called)
-            assertEquals("Звоню маме.", result.assistantText)
+            assertEquals("Звоню: мама", result.assistantText)
+            assertTrue(result.voiceCallHandoff)
         }
     }
 
@@ -1232,6 +1324,7 @@ class AgentOrchestratorTest {
     ) : LlmProvider {
         override val id: String = "scripted"
         private var index = 0
+        val completionCount: Int get() = index
 
         override suspend fun complete(request: LlmRequest): LlmResult {
             val result = results.getOrElse(index) { results.last() }

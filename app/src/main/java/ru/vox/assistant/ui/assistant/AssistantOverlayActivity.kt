@@ -126,8 +126,14 @@ class AssistantOverlayActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    /**
+     * Explicit user dismiss (Закрыть / X / Back) — cancel the app-scoped agent and
+     * clear orphaned ActionOverlay. Must NOT be called from [onStop]: backgrounding
+     * for dialer / open_app must leave UI automation running.
+     */
     private fun finishCleanly() {
         stopActiveMedia(bargeIn = true)
+        AssistRuntime.agentSession?.cancelActive()
         finish()
     }
 

@@ -59,6 +59,11 @@ class AgentSessionController(
         val speakText: String = "",
         val speakUtteranceId: String = UTTERANCE_ASSIST,
         val completedSeq: Long = 0L,
+        /**
+         * Bumped when a successful cellular call hands off to the dialer so
+         * [AssistantOverlayActivity] can finish itself without waiting under the call UI.
+         */
+        val dismissOverlaySeq: Long = 0L,
     )
 
     private val _state = MutableStateFlow(State())
@@ -444,8 +449,15 @@ class AgentSessionController(
                     )
                     actionRecipeRecorder?.commitIfSuccessful(turnSuccess = result.error == null)
                 }
-                emitSpeak(spoken, UTTERANCE_ASSIST)
-                actionTransparency?.onAgentTurnFinished(success = result.error == null)
+                val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)
+                if (handoff.suppressPostTurnTts) {
+                    // Dialer owns audio — stop step TTS and never start post-turn speak.
+                    stopSpeaking()
+                    VoxDebugLog.i(TAG, "voice-call handoff — skip TTS, complete plan, dismiss overlay")
+                } else {
+                    emitSpeak(spoken, UTTERANCE_ASSIST)
+                }
+                actionTransparency?.onAgentTurnFinished(success = handoff.markCompleted)
                 _state.value = _state.value.copy(
                     busy = false,
                     awaitingConfirmation = false,
@@ -453,6 +465,11 @@ class AgentSessionController(
                     responseText = spoken,
                     statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
+                    dismissOverlaySeq = if (handoff.dismissOverlay) {
+                        seq.incrementAndGet()
+                    } else {
+                        _state.value.dismissOverlaySeq
+                    },
                 )
             }
         } catch (e: CancellationException) {
