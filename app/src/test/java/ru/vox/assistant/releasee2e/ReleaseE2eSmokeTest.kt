@@ -608,6 +608,7 @@ class ReleaseE2eSmokeTest {
         assertTrue(AppNavigationRecovery.MAX_BACK_STEPS in 2..3)
         assertTrue(AppNavigationRecovery.BACK_SETTLE_MS in 350L..450L)
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("navigate_back"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("выполняй ТОЛЬКО последнее"))
         assertTrue(
             BuiltinTools.defaultRegistry().get(BuiltinTools.UI_ACTION)!!
                 .description.contains("navigate_back"),
