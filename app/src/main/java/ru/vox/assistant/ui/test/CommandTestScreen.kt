@@ -55,8 +55,19 @@ import ru.vox.assistant.device.NotesCreator
 import ru.vox.assistant.device.TelegramCaller
 import ru.vox.assistant.device.WeatherProvider
 import ru.vox.assistant.diagnostics.MemoryContextDump
+import ru.vox.assistant.data.systemapi.SystemApiKind
+import ru.vox.assistant.data.systemapi.SystemApiStatusResolver
+import ru.vox.assistant.data.systemapi.SystemApiToolGate
+import ru.vox.assistant.device.CalendarRepository
+import ru.vox.assistant.device.CallLogRepository
+import ru.vox.assistant.device.ContactsRepository
+import ru.vox.assistant.device.MediaVolumeController
+import ru.vox.assistant.device.SmsRepository
+import ru.vox.assistant.mcp.McpToolBridge
+import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
+import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttListener
@@ -305,9 +316,95 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     ?: ToolResult.Err("План недоступен.")
             },
         )
+        val systemPrefs = app.systemApiPreferences
+        val systemApiTools = SystemApiTools.tools(
+            searchContacts = { query ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.CONTACTS)
+                    ?.let { return@tools it }
+                val result = ContactsRepository.search(context, query)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            createContact = { name, phone, email ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.CONTACTS)
+                    ?.let { return@tools it }
+                val result = ContactsRepository.create(context, name, phone, email)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            callPhone = { phone ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.CALLS)
+                    ?.let { return@tools it }
+                val result = ContactCaller.call(context, phone)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            getCallLog = { limit ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.CALLS)
+                    ?.let { return@tools it }
+                val result = CallLogRepository.getCallLog(context, limit ?: 20)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            readSms = { limit, sender ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.SMS)
+                    ?.let { return@tools it }
+                val result = SmsRepository.readSms(context, limit ?: 20, sender)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            sendSms = { phone, text ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.SMS)
+                    ?.let { return@tools it }
+                val result = SmsRepository.sendSms(context, phone, text)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            listCalendarEvents = { from, to, limit ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.CALENDAR)
+                    ?.let { return@tools it }
+                val result = CalendarRepository.listEvents(
+                    context,
+                    fromIso = from,
+                    toIso = to,
+                    limit = limit ?: 20,
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            createCalendarEvent = { title, start, end, description, location ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.CALENDAR)
+                    ?.let { return@tools it }
+                val result = CalendarRepository.createEvent(
+                    context,
+                    title = title,
+                    startIso = start,
+                    endIso = end,
+                    description = description,
+                    location = location,
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            deleteCalendarEvent = { eventId ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.CALENDAR)
+                    ?.let { return@tools it }
+                val id = eventId.toLongOrNull()
+                    ?: return@tools ToolResult.Err("Некорректный event_id: $eventId")
+                val result = CalendarRepository.deleteEvent(context, id)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            mediaControl = { action ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.MEDIA)
+                    ?.let { return@tools it }
+                val result = MediaVolumeController.mediaControl(context, action)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            setVolume = { stream, level ->
+                SystemApiToolGate.ensure(context, systemPrefs, SystemApiKind.MEDIA)
+                    ?.let { return@tools it }
+                val result = MediaVolumeController.setVolume(context, stream, level)
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+        )
+        val mcpExecutor = McpToolExecutor(app.mcpServerStore)
+        val mcpTools = McpToolBridge.buildTools(app.mcpServerStore.list(), mcpExecutor.invoker)
+        val merged = SystemApiTools.mergeRegistry(registry, systemApiTools, mcpTools)
         return AgentOrchestrator(
             llm = llm,
-            registry = registry,
+            registry = merged,
             memoryFactsProvider = { memory.memoryFactsForPrompt() },
             defaultAppsProvider = {
                 val installed = ru.vox.assistant.device.InstalledAppsCatalog
@@ -353,6 +450,28 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 appLabel = selection.appLabel,
             )
         }
+        val systemApis = SystemApiKind.entries.map { kind ->
+            val enabled = app.systemApiPreferences.isEnabled(kind)
+            val status = SystemApiStatusResolver.resolve(
+                kind = kind,
+                enabled = enabled,
+                permissionGranted = SystemApiToolGate.isGranted(context, kind),
+            )
+            MemoryContextDump.SystemApiRow(
+                id = kind.id,
+                label = kind.displayName,
+                enabled = enabled,
+                status = status.name.lowercase(),
+            )
+        }
+        val mcpServers = app.mcpServerStore.diagnosticRows().map { row ->
+            MemoryContextDump.McpServerRow(
+                name = row.name,
+                host = row.host,
+                status = row.status,
+                toolCount = row.toolCount,
+            )
+        }
         val turns = memory.messages.value
         val recent = turns.takeLast(MemoryContextDump.DEFAULT_RECENT_TURNS).map { turn ->
             MemoryContextDump.ChatTurnRow(role = turn.role, text = turn.text)
@@ -362,6 +481,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 facts = facts,
                 recipes = recipes,
                 defaultApps = defaults,
+                systemApis = systemApis,
+                mcpServers = mcpServers,
                 chatTurnCount = turns.size,
                 llmContextWindow = ChatMemoryStore.DEFAULT_CONTEXT_WINDOW,
                 recentTurns = recent,

@@ -47,6 +47,28 @@ class MemoryContextDumpTest {
                         appLabel = "Glucose",
                     ),
                 ),
+                systemApis = listOf(
+                    MemoryContextDump.SystemApiRow(
+                        id = "contacts",
+                        label = "Контакты",
+                        enabled = true,
+                        status = "working",
+                    ),
+                    MemoryContextDump.SystemApiRow(
+                        id = "sms",
+                        label = "SMS",
+                        enabled = false,
+                        status = "disabled",
+                    ),
+                ),
+                mcpServers = listOf(
+                    MemoryContextDump.McpServerRow(
+                        name = "Singularity",
+                        host = "https://mcp.example.com",
+                        status = "connected",
+                        toolCount = 12,
+                    ),
+                ),
                 chatTurnCount = 42,
                 llmContextWindow = 20,
                 recentTurns = listOf(
@@ -74,10 +96,18 @@ class MemoryContextDumpTest {
         assertTrue(dump.contains("Default apps (2)"))
         assertTrue(dump.contains("Time and clocks (clocks)"))
         assertTrue(dump.contains("Blood glucose (blood_glucose)"))
+        assertTrue(dump.contains("System APIs (2)"))
+        assertTrue(dump.contains("Контакты (contacts): on / working"))
+        assertTrue(dump.contains("SMS (sms): off / disabled"))
+        assertTrue(dump.contains("MCP servers (1)"))
+        assertTrue(dump.contains("Singularity"))
+        assertTrue(dump.contains("host=https://mcp.example.com"))
+        assertTrue(dump.contains("tools=12"))
         assertTrue(dump.contains("Stored turns: 42"))
         assertTrue(dump.contains("LLM context window: 20"))
         assertTrue(dump.contains("user: Поставь будильник на 16:30"))
         assertFalse(dump.contains("sk-should-redact-please"))
+        assertFalse(dump.contains("Bearer "))
         assertTrue(dump.contains("api_key=" ) || dump.contains("api_key***") || dump.contains("***"))
     }
 }

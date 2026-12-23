@@ -105,7 +105,54 @@ object ToolCallFormatter {
                 if (who.isBlank()) "Продолжить запаузенную задачу"
                 else "Продолжить задачу: $who"
             }
-            else -> sanitizeFallback(toolName, args, argsJson)
+            SystemApiTools.SEARCH_CONTACTS -> {
+                val q = firstArg(args, "query", "name").ifBlank { "запрос" }
+                "Найти контакты: $q"
+            }
+            SystemApiTools.CREATE_CONTACT -> {
+                val name = firstArg(args, "name").ifBlank { "контакт" }
+                "Создать контакт: $name"
+            }
+            SystemApiTools.CALL_PHONE -> {
+                val phone = firstArg(args, "phone_number", "number", "phone").ifBlank { "номер" }
+                "Набрать номер: $phone"
+            }
+            SystemApiTools.GET_CALL_LOG -> "Прочитать журнал звонков"
+            SystemApiTools.READ_SMS -> {
+                val sender = firstArg(args, "sender", "from")
+                if (sender.isBlank()) "Прочитать SMS" else "Прочитать SMS от $sender"
+            }
+            SystemApiTools.SEND_SMS -> {
+                val phone = firstArg(args, "phone_number", "phone", "number").ifBlank { "номер" }
+                val text = firstArg(args, "text", "message", "body")
+                if (text.isBlank()) "Отправить SMS на $phone" else "Отправить SMS на $phone: $text"
+            }
+            SystemApiTools.LIST_CALENDAR_EVENTS -> "Показать события календаря"
+            SystemApiTools.CREATE_CALENDAR_EVENT -> {
+                val title = firstArg(args, "title").ifBlank { "событие" }
+                "Создать событие: $title"
+            }
+            SystemApiTools.DELETE_CALENDAR_EVENT -> {
+                val id = firstArg(args, "event_id", "id").ifBlank { "событие" }
+                "Удалить событие календаря: $id"
+            }
+            SystemApiTools.MEDIA_CONTROL -> {
+                val action = firstArg(args, "action").ifBlank { "действие" }
+                "Медиа: $action"
+            }
+            SystemApiTools.SET_VOLUME -> {
+                val stream = firstArg(args, "stream").ifBlank { "media" }
+                val level = firstArg(args, "level_percent", "level")
+                if (level.isBlank()) "Установить громкость $stream"
+                else "Установить громкость $stream на $level%"
+            }
+            else -> when {
+                toolName.startsWith("mcp_") -> {
+                    val short = toolName.removePrefix("mcp_").replace('_', ' ')
+                    "MCP: $short"
+                }
+                else -> sanitizeFallback(toolName, args, argsJson)
+            }
         }.trim().ifBlank { "Выполнить действие" }
     }
 

@@ -31,6 +31,20 @@ object MemoryContextDump {
         val appLabel: String,
     )
 
+    data class SystemApiRow(
+        val id: String,
+        val label: String,
+        val enabled: Boolean,
+        val status: String,
+    )
+
+    data class McpServerRow(
+        val name: String,
+        val host: String,
+        val status: String,
+        val toolCount: Int,
+    )
+
     data class ChatTurnRow(
         val role: String,
         val text: String,
@@ -40,6 +54,8 @@ object MemoryContextDump {
         val facts: List<FactRow> = emptyList(),
         val recipes: List<RecipeRow> = emptyList(),
         val defaultApps: List<DefaultAppRow> = emptyList(),
+        val systemApis: List<SystemApiRow> = emptyList(),
+        val mcpServers: List<McpServerRow> = emptyList(),
         val chatTurnCount: Int = 0,
         val llmContextWindow: Int = 20,
         val recentTurns: List<ChatTurnRow> = emptyList(),
@@ -90,6 +106,30 @@ object MemoryContextDump {
                 appendLine(
                     "- ${app.categoryLabel} (${app.categoryId}): " +
                         "$label [${app.packageName}]",
+                )
+            }
+        }
+        appendLine()
+
+        appendLine("--- System APIs (${snapshot.systemApis.size}) ---")
+        if (snapshot.systemApis.isEmpty()) {
+            appendLine("(none)")
+        } else {
+            snapshot.systemApis.forEach { api ->
+                val toggle = if (api.enabled) "on" else "off"
+                appendLine("- ${api.label} (${api.id}): $toggle / ${api.status}")
+            }
+        }
+        appendLine()
+
+        appendLine("--- MCP servers (${snapshot.mcpServers.size}) ---")
+        if (snapshot.mcpServers.isEmpty()) {
+            appendLine("(none)")
+        } else {
+            snapshot.mcpServers.forEach { server ->
+                appendLine(
+                    "- ${safeText(server.name)} host=${server.host} " +
+                        "status=${server.status} tools=${server.toolCount}",
                 )
             }
         }

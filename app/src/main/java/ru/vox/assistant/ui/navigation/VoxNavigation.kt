@@ -17,6 +17,10 @@ object VoxNavigation {
     const val DEFAULT_APPS = "default_apps"
     const val DEFAULT_APP_PICKER = "default_app_picker/{categoryId}"
     const val CATEGORY_ID_ARG = "categoryId"
+    const val SYSTEM_APIS = "system_apis"
+    const val MCP_SERVERS = "mcp_servers"
+    const val MCP_SERVER_EDIT = "mcp_server_edit/{serverId}"
+    const val SERVER_ID_ARG = "serverId"
 
     const val PLAN_COMPLETED = "plan_completed"
     const val PLAN_TASK = "plan_task/{taskId}"
@@ -33,6 +37,8 @@ object VoxNavigation {
     /** Nested screens opened from the Settings hub. */
     val settingsHubDestinations: List<String> = listOf(
         PERMISSIONS,
+        SYSTEM_APIS,
+        MCP_SERVERS,
         DEFAULT_APPS,
         LANGUAGE,
         MODELS,
@@ -56,6 +62,8 @@ object VoxNavigation {
 
     fun defaultAppPickerRoute(categoryId: String): String = "default_app_picker/$categoryId"
 
+    fun mcpServerEditRoute(serverId: String = NEW_ITEM_ID): String = "mcp_server_edit/$serverId"
+
     fun isRootTab(route: String?): Boolean =
         route != null && route in rootTabs
 
@@ -63,6 +71,7 @@ object VoxNavigation {
         if (route == null) return false
         if (route in settingsHubDestinations) return true
         if (route.startsWith("default_app_picker/")) return true
+        if (route.startsWith("mcp_server_edit/")) return true
         return false
     }
 
@@ -84,6 +93,8 @@ object VoxNavigation {
         route == MEMORY -> ru.vox.assistant.R.string.nav_memory
         route == SETTINGS -> ru.vox.assistant.R.string.nav_settings
         route == PERMISSIONS -> ru.vox.assistant.R.string.settings_permissions
+        route == SYSTEM_APIS -> ru.vox.assistant.R.string.settings_system_apis
+        route == MCP_SERVERS -> ru.vox.assistant.R.string.settings_mcp
         route == DEFAULT_APPS -> ru.vox.assistant.R.string.settings_default_apps
         route == LANGUAGE -> ru.vox.assistant.R.string.settings_language
         route == MODELS -> ru.vox.assistant.R.string.nav_models
@@ -94,6 +105,7 @@ object VoxNavigation {
         route.startsWith("memory_fact/") -> ru.vox.assistant.R.string.memory_dialog_edit_title
         route.startsWith("memory_action/") -> ru.vox.assistant.R.string.memory_action_detail_title
         route.startsWith("default_app_picker/") -> ru.vox.assistant.R.string.settings_default_apps_picker
+        route.startsWith("mcp_server_edit/") -> ru.vox.assistant.R.string.settings_mcp_edit
         else -> null
     }
 }

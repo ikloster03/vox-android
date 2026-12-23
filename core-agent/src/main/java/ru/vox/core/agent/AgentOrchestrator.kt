@@ -570,6 +570,14 @@ class AgentOrchestrator(
                 "«Что делалось последнее?» / «на чём остановились?» — get_last_action. " +
                 "«Продолжи» / «продолжай задачу» — resume_plan_task " +
                 "(без имени бери последнюю запаузенную). " +
-                "«Добавь в план…» — add_plan_task; «что в плане?» — list_plan_tasks."
+                "«Добавь в план…» — add_plan_task; «что в плане?» — list_plan_tasks. " +
+                "ПРИОРИТЕТ API/MCP: если для задачи есть работающий системный API " +
+                "(search_contacts, create_contact, call_phone, get_call_log, read_sms, send_sms, " +
+                "list_calendar_events, create_calendar_event, delete_calendar_event, " +
+                "media_control, set_volume) или подключённый MCP-инструмент " +
+                "(имя вида mcp_…, например задачи Singularity) — вызывай его НАПРЯМУЮ " +
+                "вместо open_app / read_screen / ui_action кликов по UI. " +
+                "«Отправь СМС / смс / SMS…» при доступном send_sms — сразу send_sms. " +
+                "Удаление события календаря — delete_calendar_event (SENSITIVE, жди «подтверждаю»)."
     }
 }
