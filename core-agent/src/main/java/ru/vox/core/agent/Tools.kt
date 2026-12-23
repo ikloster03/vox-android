@@ -312,7 +312,9 @@ object BuiltinTools {
                 description = "Поставить будильник через системный Intent AlarmClock (SAFE). " +
                     "Для «поставь будильник на 16:30» / «set alarm for 4:30 PM» — " +
                     "сразу вызови set_alarm. hour = час 0–23, minute = минуты 0–59, " +
-                    "message — опциональная подпись. Надёжнее, чем open_app + клики по экрану.",
+                    "message — опциональная подпись. Надёжнее, чем open_app + клики по экрану. " +
+                    "Результат может быть status=UI_CONFIRMATION_REQUIRED — тогда будильник ещё НЕ сохранён: " +
+                    "нажми ✓/Сохранить/ОК и проверь список через read_screen.",
                 sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")
@@ -361,7 +363,9 @@ object BuiltinTools {
                 name = SET_TIMER,
                 description = "Поставить таймер обратного отсчёта через AlarmClock (SAFE). " +
                     "Для «поставь таймер на 5 минут» — сразу set_timer. " +
-                    "length_seconds — длительность в секундах; message опционален.",
+                    "length_seconds — длительность в секундах; message опционален. " +
+                    "При status=UI_CONFIRMATION_REQUIRED таймер ещё НЕ запущен — " +
+                    "нажми Старт/✓ и проверь экран через read_screen.",
                 sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")

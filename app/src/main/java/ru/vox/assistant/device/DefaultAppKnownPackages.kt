@@ -136,9 +136,11 @@ object DefaultAppKnownPackages {
             "com.huami.watch.hmwatchmanager",
             "com.xiaomi.hm.health",
             "com.sec.android.app.shealth",
+            "com.fitbit.FitbitMobile",
         )
         DefaultAppCategory.BLOOD_GLUCOSE -> listOf(
             "com.ottai.cgm",
+            "com.ottai.seas",
             "com.satellit.online",
             "com.ascensia.contour.ru",
             "com.eveningoutpost.dexdrip",
@@ -189,6 +191,7 @@ object DefaultAppKnownPackages {
             "zepp",
             "shealth",
             "wearable",
+            "fitbit",
         )
         DefaultAppCategory.AUDIOBOOKS -> listOf(
             "audiobook",

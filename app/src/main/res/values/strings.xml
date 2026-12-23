@@ -339,4 +339,15 @@
     <string name="assist_a11y_listening_indicator">Listening indicator</string>
     <string name="assist_confirm_token">confirm</string>
     <string name="assist_cancel_token">cancel</string>
+
+    <!-- AlarmClock tool post-launch statuses (mirrors AlarmClockToolCopy; LLM-facing). -->
+    <string name="alarm_tool_status_ui_confirmation_required">UI_CONFIRMATION_REQUIRED</string>
+    <string name="alarm_tool_status_clock_ui_open">CLOCK_UI_OPEN</string>
+    <string name="alarm_tool_status_no_clock_ui">NO_CLOCK_UI</string>
+    <string name="alarm_tool_alarm_confirm_required">Alarm setup UI opened — the %1$s alarm is NOT saved yet! Tap ✓ / Save / OK / Done, then read_screen and verify %1$s is in the list and enabled.</string>
+    <string name="alarm_tool_alarm_clock_open">Clock app is open. Verify %1$s is in the alarms list and enabled before telling the user.</string>
+    <string name="alarm_tool_alarm_no_ui">System alarm request for %1$s was sent without opening clock UI. Do not claim it is set without checking.</string>
+    <string name="alarm_tool_timer_confirm_required">Timer setup UI opened — the %1$s timer is NOT started yet! Tap ✓ / Start / Save / OK, then read_screen and verify it is running.</string>
+    <string name="alarm_tool_timer_clock_open">Clock app is open. Verify the %1$s timer is running before telling the user.</string>
+    <string name="alarm_tool_timer_no_ui">System timer request for %1$s was sent without opening clock UI. Do not claim it is set without checking.</string>
 </resources>

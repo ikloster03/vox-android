@@ -29,7 +29,9 @@ class InstalledAppsCatalogTest {
         CatalogApp("Author.Today", "today.author.app"),
         CatalogApp("Яндекс Книги", "ru.yandex.books"),
         CatalogApp("Mi Fitness", "com.xiaomi.wearable"),
+        CatalogApp("Fitbit", "com.fitbit.FitbitMobile"),
         CatalogApp("Ottai CGM", "com.vendor.ottai.sensor"),
+        CatalogApp("Ottai Seas", "com.ottai.seas"),
         CatalogApp("Яндекс Погода", "ru.yandex.weatherplugin"),
     )
 
@@ -147,16 +149,17 @@ class InstalledAppsCatalogTest {
     }
 
     @Test
-    fun recommendedFor_health_includesMiFitness() {
+    fun recommendedFor_health_includesMiFitnessAndFitbit() {
         assertEquals(
-            listOf("com.xiaomi.wearable"),
+            listOf("com.xiaomi.wearable", "com.fitbit.FitbitMobile"),
             catalog().recommendedFor(DefaultAppCategory.HEALTH).map { it.packageName },
         )
     }
 
     @Test
-    fun recommendedFor_bloodGlucose_matchesOttaiByHeuristic() {
+    fun recommendedFor_bloodGlucose_includesOttaiSeasAndHeuristic() {
         val recommended = catalog().recommendedFor(DefaultAppCategory.BLOOD_GLUCOSE)
+        assertTrue(recommended.any { it.packageName == "com.ottai.seas" })
         assertTrue(
             recommended.any { it.packageName == "com.vendor.ottai.sensor" },
         )
