@@ -32,7 +32,7 @@ class VoxNavigationTest {
     }
 
     @Test
-    fun settingsHub_exposesTenNestedDestinations() {
+    fun settingsHub_exposesElevenNestedDestinations() {
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
@@ -40,6 +40,7 @@ class VoxNavigationTest {
                 VoxNavigation.APP_FUNCTIONS,
                 VoxNavigation.MCP_SERVERS,
                 VoxNavigation.DEFAULT_APPS,
+                VoxNavigation.APP_EXPLORER,
                 VoxNavigation.LANGUAGE,
                 VoxNavigation.MODELS,
                 VoxNavigation.LLM,
@@ -48,7 +49,7 @@ class VoxNavigationTest {
             ),
             VoxNavigation.settingsHubDestinations,
         )
-        assertEquals(10, VoxNavigation.settingsHubDestinations.size)
+        assertEquals(11, VoxNavigation.settingsHubDestinations.size)
     }
 
     @Test
@@ -114,6 +115,8 @@ class VoxNavigationTest {
             VoxNavigation.APP_FUNCTIONS,
             VoxNavigation.MCP_SERVERS,
             VoxNavigation.DEFAULT_APPS,
+            VoxNavigation.APP_EXPLORER,
+            VoxNavigation.APP_EXPLORER_PICKER,
             VoxNavigation.LANGUAGE,
             VoxNavigation.MODELS,
             VoxNavigation.LLM,
@@ -125,6 +128,7 @@ class VoxNavigationTest {
             VoxNavigation.memoryActionRoute("abc"),
             VoxNavigation.defaultAppPickerRoute("clocks"),
             VoxNavigation.mcpServerEditRoute("abc"),
+            VoxNavigation.appExplorerDetailRoute("com.example.app"),
         ).forEach { route ->
             assertTrue(VoxNavigation.titleResFor(route) != null)
         }

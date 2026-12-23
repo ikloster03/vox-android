@@ -15,6 +15,8 @@ import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
 import ru.vox.assistant.data.actionmemory.ActionRecipeReplayer
 import ru.vox.assistant.data.actionmemory.AndroidActionRecipeDeviceGateway
 import ru.vox.assistant.data.defaultapps.DefaultAppsStore
+import ru.vox.assistant.data.explorer.AppExplorerSession
+import ru.vox.assistant.data.explorer.AppUiMapStore
 import ru.vox.assistant.data.systemapi.SystemApiPreferences
 import ru.vox.assistant.mcp.McpServerStore
 import ru.vox.assistant.data.models.ConnectivityNetworkGuard
@@ -61,6 +63,10 @@ class VoxApp : Application() {
         private set
     lateinit var mcpServerStore: McpServerStore
         private set
+    lateinit var appUiMapStore: AppUiMapStore
+        private set
+    lateinit var appExplorerSession: AppExplorerSession
+        private set
     lateinit var applicationScope: CoroutineScope
         private set
     lateinit var autoFactExtractor: AutoFactExtractor
@@ -87,6 +93,12 @@ class VoxApp : Application() {
         defaultAppsStore = DefaultAppsStore(this)
         systemApiPreferences = SystemApiPreferences(this)
         mcpServerStore = McpServerStore(this)
+        appUiMapStore = AppUiMapStore(this)
+        appExplorerSession = AppExplorerSession(
+            appContext = this,
+            store = appUiMapStore,
+            scope = applicationScope,
+        )
         modelDownloadManager = ModelDownloadManager(
             storage = modelStorage,
             preferences = modelPreferences,

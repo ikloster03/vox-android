@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Api
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Language
@@ -21,14 +22,20 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
+import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.actionmemory.AppPackageVersions
 import ru.vox.assistant.ui.navigation.VoxNavigation
 
 private data class SettingsHubItem(
@@ -38,6 +45,7 @@ private data class SettingsHubItem(
     val icon: ImageVector,
     val badgeColor: Color,
     val badgeContentColor: Color,
+    val subtitleOverride: String? = null,
 )
 
 @Composable
@@ -45,6 +53,23 @@ fun SettingsHubScreen(
     onOpenDestination: (String) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val app = remember { context.applicationContext as VoxApp }
+    val explorerMaps by app.appUiMapStore.maps.collectAsState()
+    val outdatedCount = remember(explorerMaps) {
+        app.appUiMapStore.outdatedCount { pkg ->
+            AppPackageVersions.installedVersionCodeOrNull(context, pkg)
+        }
+    }
+    val explorerSubtitle = when {
+        explorerMaps.isEmpty() -> null
+        outdatedCount > 0 -> stringResource(
+            R.string.settings_app_explorer_hint_outdated,
+            explorerMaps.size,
+            outdatedCount,
+        )
+        else -> stringResource(R.string.settings_app_explorer_hint_count, explorerMaps.size)
+    }
     val items = listOf(
         SettingsHubItem(
             route = VoxNavigation.PERMISSIONS,
@@ -85,6 +110,15 @@ fun SettingsHubScreen(
             icon = Icons.Rounded.Apps,
             badgeColor = scheme.tertiary,
             badgeContentColor = scheme.onTertiary,
+        ),
+        SettingsHubItem(
+            route = VoxNavigation.APP_EXPLORER,
+            titleRes = R.string.settings_app_explorer,
+            subtitleRes = R.string.settings_app_explorer_hint,
+            icon = Icons.Rounded.Explore,
+            badgeColor = scheme.primaryContainer,
+            badgeContentColor = scheme.onPrimaryContainer,
+            subtitleOverride = explorerSubtitle,
         ),
         SettingsHubItem(
             route = VoxNavigation.LANGUAGE,
@@ -154,7 +188,7 @@ fun SettingsHubScreen(
             items.forEachIndexed { index, item ->
                 SettingsNavRow(
                     title = stringResource(item.titleRes),
-                    subtitle = stringResource(item.subtitleRes),
+                    subtitle = item.subtitleOverride ?: stringResource(item.subtitleRes),
                     icon = item.icon,
                     badgeColor = item.badgeColor,
                     badgeContentColor = item.badgeContentColor,

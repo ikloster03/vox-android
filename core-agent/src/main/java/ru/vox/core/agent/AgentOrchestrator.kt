@@ -29,6 +29,11 @@ class AgentOrchestrator(
     private val stepBudgetChunk: Int = StepBudgetPolicy.DEFAULT_CHUNK,
     /** When true, stall finalization may hint at analyze_screen_vision. */
     private val visionFallbackEnabledProvider: () -> Boolean = { false },
+    /**
+     * Optional compact App Explorer UI map (or outdated hint) for the current
+     * foreground / target package. Return null to omit.
+     */
+    private val appUiMapPromptProvider: () -> String? = { null },
 ) {
     private val agentLocale: AgentLocale get() = agentLocaleProvider()
     private val progressTracker = TaskProgressTracker()
@@ -680,6 +685,7 @@ class AgentOrchestrator(
         }
         val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider(), locale)
         val progressBlock = progressTracker.summaryForPrompt(locale)
+        val appUiMapBlock = appUiMapPromptProvider()?.trim()?.takeIf { it.isNotEmpty() }
         return buildString {
             append(base)
             append("\n\n")
@@ -691,6 +697,10 @@ class AgentOrchestrator(
             if (progressBlock != null) {
                 append("\n\n")
                 append(progressBlock)
+            }
+            if (appUiMapBlock != null) {
+                append("\n\n")
+                append(appUiMapBlock)
             }
             append("\n\n")
             append(AgentUserCopy.memoryHeader(locale))

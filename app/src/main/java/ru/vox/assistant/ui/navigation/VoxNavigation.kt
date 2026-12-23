@@ -23,6 +23,10 @@ object VoxNavigation {
     const val MCP_SERVERS = "mcp_servers"
     const val MCP_SERVER_EDIT = "mcp_server_edit/{serverId}"
     const val SERVER_ID_ARG = "serverId"
+    const val APP_EXPLORER = "app_explorer"
+    const val APP_EXPLORER_DETAIL = "app_explorer_detail/{packageName}"
+    const val APP_EXPLORER_PICKER = "app_explorer_picker"
+    const val PACKAGE_NAME_ARG = "packageName"
 
     const val PLAN_COMPLETED = "plan_completed"
     const val PLAN_TASK = "plan_task/{taskId}"
@@ -43,6 +47,7 @@ object VoxNavigation {
         APP_FUNCTIONS,
         MCP_SERVERS,
         DEFAULT_APPS,
+        APP_EXPLORER,
         LANGUAGE,
         MODELS,
         LLM,
@@ -76,8 +81,13 @@ object VoxNavigation {
         if (route in settingsHubDestinations) return true
         if (route.startsWith("default_app_picker/")) return true
         if (route.startsWith("mcp_server_edit/")) return true
+        if (route.startsWith("app_explorer_detail/")) return true
+        if (route == APP_EXPLORER_PICKER) return true
         return false
     }
+
+    fun appExplorerDetailRoute(packageName: String): String =
+        "app_explorer_detail/${android.net.Uri.encode(packageName)}"
 
     fun isNestedPlanMemoryRoute(route: String?): Boolean {
         if (route == null) return false
@@ -101,6 +111,8 @@ object VoxNavigation {
         route == APP_FUNCTIONS -> ru.vox.assistant.R.string.settings_app_functions
         route == MCP_SERVERS -> ru.vox.assistant.R.string.settings_mcp
         route == DEFAULT_APPS -> ru.vox.assistant.R.string.settings_default_apps
+        route == APP_EXPLORER -> ru.vox.assistant.R.string.settings_app_explorer
+        route == APP_EXPLORER_PICKER -> ru.vox.assistant.R.string.settings_app_explorer_picker
         route == LANGUAGE -> ru.vox.assistant.R.string.settings_language
         route == MODELS -> ru.vox.assistant.R.string.nav_models
         route == LLM -> ru.vox.assistant.R.string.nav_llm
@@ -112,6 +124,7 @@ object VoxNavigation {
         route.startsWith("memory_action/") -> ru.vox.assistant.R.string.memory_action_detail_title
         route.startsWith("default_app_picker/") -> ru.vox.assistant.R.string.settings_default_apps_picker
         route.startsWith("mcp_server_edit/") -> ru.vox.assistant.R.string.settings_mcp_edit
+        route.startsWith("app_explorer_detail/") -> ru.vox.assistant.R.string.settings_app_explorer_detail
         else -> null
     }
 }

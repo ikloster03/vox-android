@@ -729,6 +729,23 @@ class DefaultAssistRuntimeHost(
             visionFallbackEnabledProvider = {
                 app.settingsStore.loadVisionSettings().enabled
             },
+            appUiMapPromptProvider = {
+                val pkg = VoxAccessibilityService.instance?.lastSnapshotPackage()
+                if (pkg.isNullOrBlank()) {
+                    null
+                } else {
+                    val current = ru.vox.assistant.data.actionmemory.AppPackageVersions
+                        .installedVersionCodeOrNull(app, pkg)
+                    val summary = app.appUiMapStore.promptSummaryFor(pkg, current)
+                    if (summary != null) {
+                        summary
+                    } else {
+                        val localeIsRu = ru.vox.assistant.i18n.VoxLocale.agentLocale(app) ==
+                            ru.vox.core.agent.AgentLocale.RU
+                        app.appUiMapStore.outdatedHintFor(pkg, current, localeIsRu)
+                    }
+                }
+            },
         )
     }
 
