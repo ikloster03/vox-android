@@ -10,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import ru.vox.assistant.data.ActionMemoryStore
+import ru.vox.assistant.data.ActionRecipe
 import ru.vox.feature.a11y.ScreenDistiller
 
 class ActionRecipeRecorderTest {
@@ -102,6 +103,85 @@ class ActionRecipeRecorderTest {
         recorder.onUiAction("click", node = null, textArg = null, success = true)
         assertNull(recorder.commitIfSuccessful(turnSuccess = false))
         assertTrue(store.list().isEmpty())
+    }
+
+    @Test
+    fun click_storesRowContextForAlarmToggle() {
+        val store = store()
+        val recorder = ActionRecipeRecorder(store)
+        recorder.begin("Отмени будильник на 16:30")
+        recorder.onOpenApp("com.android.deskclock", "Часы", 1L, true)
+        recorder.onUiAction(
+            action = "click",
+            node = ScreenDistiller.DistilledNode(
+                id = 6,
+                desc = "Будильник",
+                cls = "SlidingButton",
+                clickable = true,
+                checked = true,
+                packageName = "com.android.deskclock",
+                left = 981,
+                top = 1501,
+                right = 1133,
+                bottom = 1600,
+                row = "16:30, Однократно",
+            ),
+            textArg = null,
+            success = true,
+        )
+        val saved = recorder.commitIfSuccessful(true)
+        assertNotNull(saved)
+        assertEquals("{time}, Однократно", saved!!.steps.last().rowContext)
+        assertEquals(true, saved.steps.last().selector.checkable)
+    }
+
+    @Test
+    fun unsafeHealAfterNavigateBack_skipsHeal() {
+        val store = store()
+        store.upsert(
+            ActionRecipe(
+                id = "heal-me",
+                title = "Отмени",
+                packageName = "com.android.deskclock",
+                intentKey = "отмени будильник на 16:30",
+                enabled = true,
+                successCount = 1,
+                failCount = 1,
+            ),
+        )
+        val recorder = ActionRecipeRecorder(store)
+        recorder.begin(
+            userQuery = "Отмени будильник на 16:30",
+            healRecipeId = "heal-me",
+            healingAfterReplayFailure = true,
+        )
+        recorder.onUiAction(
+            action = "navigate_back",
+            node = null,
+            textArg = null,
+            success = true,
+        )
+        recorder.onUiAction(
+            action = "click",
+            node = ScreenDistiller.DistilledNode(
+                id = 6,
+                desc = "Будильник",
+                cls = "SlidingButton",
+                clickable = true,
+                checked = true,
+                packageName = "com.android.deskclock",
+                left = 981,
+                top = 1501,
+                right = 1133,
+                bottom = 1600,
+                row = "16:30, Однократно",
+            ),
+            textArg = null,
+            success = true,
+        )
+        assertNull(recorder.commitIfSuccessful(true))
+        assertEquals(1, store.findById("heal-me")!!.successCount)
+        assertEquals(1, store.findById("heal-me")!!.failCount)
     }
 
     @Test

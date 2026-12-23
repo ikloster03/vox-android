@@ -154,6 +154,11 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 val matchedNode = node?.let { id ->
                     service.currentDistilledNodes().firstOrNull { it.id == id }
                 }
+                if (action in setOf("click", "tap", "tap_node") && node != null && matchedNode == null) {
+                    return@defaultRegistry ToolResult.Err(
+                        "node $node not found — call read_screen again",
+                    )
+                }
                 val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
                     ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
                 val spoken = when (action) {

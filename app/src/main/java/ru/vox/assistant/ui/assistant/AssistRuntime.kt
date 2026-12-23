@@ -220,8 +220,21 @@ class DefaultAssistRuntimeHost(
                 val matchedNode = resolvedNodeId?.let { id ->
                     distilled.firstOrNull { it.id == id }
                 }
+                if (action in setOf("click", "tap", "tap_node") && node != null && matchedNode == null) {
+                    return@defaultRegistry ToolResult.Err(
+                        "node $node not found — call read_screen again",
+                    )
+                }
                 val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
                     ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
+                if (action in setOf("click", "tap", "tap_node") && !matchedNode?.row.isNullOrBlank()) {
+                    VoxDebugLog.i(
+                        "A11y",
+                        "click target id=$node row=${matchedNode?.row} " +
+                            "bounds=[${matchedNode?.left},${matchedNode?.top}," +
+                            "${matchedNode?.right},${matchedNode?.bottom}]",
+                    )
+                }
                 val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
                 val spoken = when {
                     action in setOf("click", "tap", "tap_node") ->

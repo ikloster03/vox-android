@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import ru.vox.assistant.data.actionmemory.ActionMemoryMigration
 import ru.vox.core.debug.VoxDebugLog
 
 @Serializable
@@ -23,6 +24,7 @@ data class ActionNodeSelector(
     val clickable: Boolean? = null,
     val editable: Boolean? = null,
     val scrollable: Boolean? = null,
+    val checkable: Boolean? = null,
     val bounds: String? = null,
 )
 
@@ -41,6 +43,8 @@ data class ActionRecipeStep(
     val selector: ActionNodeSelector = ActionNodeSelector(),
     val slotName: String? = null,
     val argValue: String? = null,
+    /** List-row disambiguator (literal and/or `{time}` placeholder). */
+    val rowContext: String? = null,
 )
 
 @Serializable
@@ -59,9 +63,14 @@ data class ActionRecipe(
     val lastUsedAt: Long = 0L,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
 ) {
     /** Alias used in Stage 2 specs / matching. */
     val targetPackage: String get() = packageName
+
+    companion object {
+        const val CURRENT_SCHEMA_VERSION = 2
+    }
 }
 
 /**
@@ -85,7 +94,12 @@ class ActionMemoryStore(
 
     init {
         lock.withLock {
-            _recipes.value = load()
+            val loaded = load()
+            val migrated = ActionMemoryMigration.migrate(loaded)
+            _recipes.value = migrated
+            if (migrated != loaded) {
+                persist(migrated)
+            }
         }
     }
 
@@ -101,7 +115,7 @@ class ActionMemoryStore(
         nowMs: Long = System.currentTimeMillis(),
     ): ActionRecipe {
         val cleanedTitle = recipe.title.trim().ifBlank { "Сценарий" }
-        val toSave = recipe.copy(
+            val toSave = recipe.copy(
             title = cleanedTitle,
             packageName = recipe.packageName.trim(),
             appLabel = recipe.appLabel.trim(),
@@ -110,6 +124,7 @@ class ActionMemoryStore(
                 it.copy(name = it.name.trim(), example = it.example?.trim()?.ifBlank { null })
             }.filter { it.name.isNotEmpty() },
             steps = recipe.steps.sortedBy { it.ordinal },
+            schemaVersion = maxOf(recipe.schemaVersion, ActionRecipe.CURRENT_SCHEMA_VERSION),
             updatedAt = nowMs,
             createdAt = if (recipe.createdAt <= 0L) nowMs else recipe.createdAt,
             lastUsedAt = if (recipe.lastUsedAt <= 0L) recipe.lastUsedAt else recipe.lastUsedAt,
@@ -269,6 +284,7 @@ class ActionMemoryStore(
                 steps = steps.sortedBy { it.ordinal },
                 slots = slots,
                 appVersionCode = appVersionCode,
+                schemaVersion = ActionRecipe.CURRENT_SCHEMA_VERSION,
                 successCount = current.successCount + 1,
                 failCount = 0,
                 enabled = true,
