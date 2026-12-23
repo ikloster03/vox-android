@@ -83,6 +83,7 @@ object DefaultAppKnownPackages {
             "org.anydo",
         )
         DefaultAppCategory.NOTES -> listOf(
+            "ru.vox.assistant",
             "com.evernote",
             "com.miui.notes",
             "com.miui.notes.pad",

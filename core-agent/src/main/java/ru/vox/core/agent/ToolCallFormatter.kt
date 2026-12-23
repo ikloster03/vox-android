@@ -138,6 +138,57 @@ object ToolCallFormatter {
                 val target = firstArg(args, "task_ids_or_project", "target").ifBlank { "задачи" }
                 "Поделиться задачами Vox: $target"
             }
+            VoxNotesTools.CREATE -> {
+                val title = args["title"].orEmpty().ifBlank { "заметка" }
+                "Создать заметку Vox: $title"
+            }
+            VoxNotesTools.LIST -> "Показать заметки Vox"
+            VoxNotesTools.OPEN -> {
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title")
+                    .ifBlank { "заметка" }
+                "Открыть заметку Vox: $who"
+            }
+            VoxNotesTools.READ -> {
+                val mode = args["mode"].orEmpty().ifBlank { "full" }
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title")
+                if (who.isBlank()) "Прочитать заметку Vox ($mode)"
+                else "Прочитать заметку Vox: $who ($mode)"
+            }
+            VoxNotesTools.NAVIGATE -> {
+                val target = args["target"].orEmpty().ifBlank { "next" }
+                "Навигация в заметке: $target"
+            }
+            VoxNotesTools.SEARCH -> {
+                val q = args["query"].orEmpty().ifBlank { "запрос" }
+                "Поиск в заметках Vox: $q"
+            }
+            VoxNotesTools.EDIT -> {
+                val op = args["operation"].orEmpty().ifBlank { "изменение" }
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title")
+                if (who.isBlank()) "Изменить заметку Vox: $op"
+                else "Изменить заметку Vox ($who): $op"
+            }
+            VoxNotesTools.DELETE -> {
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title", "query")
+                    .ifBlank { "заметка" }
+                "Удалить заметку Vox: $who"
+            }
+            VoxNotesTools.NOTEBOOKS -> {
+                val action = args["action"].orEmpty().ifBlank { "list" }
+                val name = args["name"].orEmpty()
+                when (action.lowercase()) {
+                    "delete" -> "Удалить блокнот заметок: ${name.ifBlank { "блокнот" }}"
+                    "create" -> "Создать блокнот заметок: ${name.ifBlank { "блокнот" }}"
+                    "rename" -> "Переименовать блокнот заметок: ${name.ifBlank { "блокнот" }}"
+                    else -> "Список блокнотов заметок Vox"
+                }
+            }
+            VoxNotesTools.SHARE -> {
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title")
+                    .ifBlank { "заметка" }
+                val format = args["format"].orEmpty().ifBlank { "text" }
+                "Поделиться заметкой Vox: $who ($format)"
+            }
             SystemApiTools.SEARCH_CONTACTS -> {
                 val q = firstArg(args, "query", "name").ifBlank { "запрос" }
                 "Найти контакты: $q"

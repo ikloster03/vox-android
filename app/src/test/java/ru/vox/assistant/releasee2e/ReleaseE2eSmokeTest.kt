@@ -634,17 +634,19 @@ class ReleaseE2eSmokeTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun appNavigation_threeRootTabs_andSettingsHubWithBackVisibility() {
+    fun appNavigation_fourRootTabs_andSettingsHubWithBackVisibility() {
         assertEquals(
             listOf(
                 VoxNavigation.CHAT,
                 VoxNavigation.TASKS,
+                VoxNavigation.NOTES,
                 VoxNavigation.SETTINGS,
             ),
             VoxNavigation.rootTabs,
         )
-        assertEquals(3, VoxBottomTabs.size)
+        assertEquals(4, VoxBottomTabs.size)
         assertEquals(VoxNavigation.TASKS, VoxBottomTabs[1].route)
+        assertEquals(VoxNavigation.NOTES, VoxBottomTabs[2].route)
         assertEquals(
             listOf(
                 AssistantMenuAction.CLEAR_CHAT,

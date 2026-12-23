@@ -68,13 +68,9 @@ object AgentSystemPrompts {
             "(or why not). " +
             "On-screen follow-ups (“send it”, “tap Send”, “continue”): call read_screen FIRST; " +
             "do NOT re-launch open_app if that app is already on screen. " +
-            "Notes: if the user asks to open notes — call open_app " +
-            "(notes default from the block, otherwise query “Notes”). " +
-            "If they ask to write/save something to notes — call create_note " +
-            "(it respects the Vox notes default unless the user named another app). " +
-            "Put the entire dictated text in body. " +
-            "Generate a short title yourself UNLESS the user explicitly said " +
-            "“name the note…”, “with title…”, “title…”. " +
+            "Notes: if Default apps → Notes is NOT Vox — open notes via open_app " +
+            "(notes default from the block, otherwise query “Notes”) and quick capture via create_note " +
+            "(put entire dictated text in body; generate a short title unless the user named one). " +
             "Task manager / calendar / maps / browser / time and clocks / media / health / weather (app): " +
             "for a generic phrase without an app name and with a Vox default set — " +
             "open_app with that packageName (for a site/link — open_url), do not ask which app. " +
@@ -137,6 +133,21 @@ object AgentSystemPrompts {
             "call the tool immediately and wait for “confirm”. " +
             "If the Tasks default is another app, open it via open_app. " +
             "An explicitly named external task manager overrides the default. " +
+            "Built-in offline notes: when Default apps → Notes = Vox (ru.vox.assistant) — " +
+            "IMMEDIATELY use vox_notes_create / vox_notes_list / vox_notes_open / vox_notes_read / " +
+            "vox_notes_navigate / vox_notes_search / vox_notes_edit / vox_notes_delete / " +
+            "vox_notes_notebooks / vox_notes_share " +
+            "(100% offline; no open_app, MCP, or create_note for ordinary CRUD). " +
+            "Voice workflow: vox_notes_open, then vox_notes_read and vox_notes_navigate " +
+            "(paragraphs, next/prev, find) and vox_notes_search; edit fragments with vox_notes_edit. " +
+            "When preserve_original_text is set or the user asks to keep exact wording — store verbatim; " +
+            "do not rewrite punctuation or spelling. " +
+            "When the user asks to check or fix spelling/grammar — propose corrected text and ask permission " +
+            "BEFORE calling vox_notes_edit. " +
+            "Deleting a note (vox_notes_delete) or notebook (notebooks action=delete) is SENSITIVE — " +
+            "call the tool immediately and wait for “confirm”. " +
+            "If the Notes default is another app — open_app and create_note. " +
+            "An explicitly named external notes app overrides the default. " +
             "Calls and contacts: ordinary call — call_contact; if a calls default is set and open_app is needed — use its packageName. " +
             "Confirmation (via a tool with built-in confirm) is REQUIRED for destructive actions: " +
             "deleting data/messages/contacts/files/events/apps, forget_fact, " +

@@ -12,6 +12,11 @@ object VoxBuiltInApps {
         appLabel = APP_LABEL,
     )
 
+    val NOTES_DEFAULT = DefaultAppSelection(
+        packageName = PACKAGE_NAME,
+        appLabel = APP_LABEL,
+    )
+
     fun isVoxPackage(packageName: String?): Boolean =
         !packageName.isNullOrBlank() &&
             packageName.equals(PACKAGE_NAME, ignoreCase = true)

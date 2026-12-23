@@ -100,7 +100,7 @@ class InstalledAppsCatalogTest {
     fun recommendedFor_notes_and_tasks() {
         val catalog = catalog()
         assertEquals(
-            listOf("com.google.android.keep"),
+            listOf("ru.vox.assistant", "com.google.android.keep"),
             catalog.recommendedFor(DefaultAppCategory.NOTES).map { it.packageName },
         )
         assertEquals(

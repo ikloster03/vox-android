@@ -33,7 +33,9 @@ import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.agent.VisionFallbackGate
+import ru.vox.core.agent.VoxNotesTools
 import ru.vox.core.agent.VoxTasksTools
+import ru.vox.assistant.data.notes.VoxNotesAgentBridge
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.debug.VoxDebugLog
@@ -758,10 +760,52 @@ class DefaultAssistRuntimeHost(
                 )
             },
         )
+        val notesBridge = app.voxNotesAgentBridge
+        val voxNotesTools = VoxNotesTools.tools(
+            create = { title, content, notebook, preserve ->
+                notesBridge.create(title, content, notebook, preserve)
+            },
+            list = { notebook, query -> notesBridge.list(notebook, query) },
+            open = { idOrTitle -> notesBridge.open(idOrTitle) },
+            read = { idOrTitle, mode, paragraphIndex, endIndex ->
+                notesBridge.read(idOrTitle, mode, paragraphIndex, endIndex)
+            },
+            navigate = { target, paragraphIndex, query ->
+                notesBridge.navigate(target, paragraphIndex, query)
+            },
+            search = { query, idOrTitle, notebook ->
+                notesBridge.search(query, idOrTitle, notebook)
+            },
+            edit = { idOrTitle, operation, text, targetFragment, paragraphIndex, preserve ->
+                notesBridge.edit(
+                    idOrTitle,
+                    operation,
+                    text,
+                    targetFragment,
+                    paragraphIndex,
+                    preserve,
+                )
+            },
+            delete = { idOrTitle -> notesBridge.delete(idOrTitle) },
+            notebooks = { action, name, newName ->
+                notesBridge.notebooks(action, name, newName)
+            },
+            share = { idOrTitle, format, channel ->
+                val note = notesBridge.shareNote(idOrTitle)
+                    ?: return@tools ToolResult.Err("Заметка не найдена: $idOrTitle")
+                VoxNotesAgentBridge.shareIntent(
+                    context = appContext,
+                    note = note,
+                    format = format,
+                    channel = channel,
+                    defaultApps = app.defaultAppsStore,
+                )
+            },
+        )
         val merged = SystemApiTools.mergeRegistry(
             registry,
             systemApiTools,
-            appFunctionTools + mcpTools + voxTasksTools,
+            appFunctionTools + mcpTools + voxTasksTools + voxNotesTools,
         )
         return AgentOrchestrator(
             llm = llm,

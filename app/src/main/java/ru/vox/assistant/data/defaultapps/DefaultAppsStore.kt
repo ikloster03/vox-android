@@ -65,7 +65,7 @@ class DefaultAppsStore(
 
     /**
      * Returns stored selection only if [packageName] is still installed.
-     * Soft-default Vox Tasks is always treated as installed.
+     * Soft-default Vox Tasks/Notes is always treated as installed.
      * Optionally clears stale entries from storage when [clearStale] is true.
      */
     fun resolve(
@@ -125,6 +125,7 @@ class DefaultAppsStore(
     private fun softDefault(category: DefaultAppCategory): DefaultAppSelection? =
         when (category) {
             DefaultAppCategory.TASKS -> VoxBuiltInApps.TASKS_DEFAULT
+            DefaultAppCategory.NOTES -> VoxBuiltInApps.NOTES_DEFAULT
             else -> null
         }
 

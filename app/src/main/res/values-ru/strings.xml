@@ -512,4 +512,43 @@
     <string name="tasks_announced_created">Создана: %1$s</string>
     <string name="tasks_announced_project_created">Создан проект: %1$s</string>
 
+    <string name="nav_notes">Заметки</string>
+    <string name="notes_empty">Пока нет заметок. Нажмите +, чтобы добавить, или скажите Vox голосом.</string>
+    <string name="notes_add_fab_a11y">Добавить заметку</string>
+    <string name="notes_filter_all">Все</string>
+    <string name="notes_filter_all_a11y">Все блокноты</string>
+    <string name="notes_notebook_add_chip">Блокнот</string>
+    <string name="notes_notebook_add_a11y">Добавить блокнот</string>
+    <string name="notes_notebook_add_title">Новый блокнот</string>
+    <string name="notes_notebook_none">Без блокнота</string>
+    <string name="notes_search">Поиск заметок</string>
+    <string name="notes_search_a11y">Поиск заметок</string>
+    <string name="notes_share">Поделиться .txt</string>
+    <string name="notes_share_a11y">Поделиться заметкой %1$s как текстовым файлом</string>
+    <string name="notes_delete">Удалить</string>
+    <string name="notes_delete_a11y">Удалить заметку %1$s</string>
+    <string name="notes_delete_confirm_title">Удалить заметку?</string>
+    <string name="notes_delete_confirm_body">Заметка «%1$s» будет удалена без возможности восстановления.</string>
+    <string name="notes_delete_confirm">Удалить</string>
+    <string name="notes_cancel">Отмена</string>
+    <string name="notes_save">Сохранить</string>
+    <string name="notes_field_title">Название</string>
+    <string name="notes_field_content">Текст заметки</string>
+    <string name="notes_field_notebook">Блокнот</string>
+    <string name="notes_field_preserve">Сохранять оригинальную пунктуацию</string>
+    <string name="notes_preserve_a11y">Сохранять оригинальную пунктуацию и орфографию</string>
+    <string name="notes_preserve_on">Включено</string>
+    <string name="notes_preserve_off">Выключено</string>
+    <string name="notes_title_required">Нужно название</string>
+    <string name="notes_dialog_add_title">Новая заметка</string>
+    <string name="notes_dialog_edit_title">Редактирование заметки</string>
+    <string name="notes_fragment_status">Абзац %1$d из %2$d</string>
+    <string name="notes_fragment_prev">Предыдущий</string>
+    <string name="notes_fragment_next">Следующий</string>
+    <string name="notes_fragment_prev_a11y">Предыдущий абзац</string>
+    <string name="notes_fragment_next_a11y">Следующий абзац</string>
+    <string name="notes_announced_deleted">Удалена: %1$s</string>
+    <string name="notes_announced_created">Создана: %1$s</string>
+    <string name="notes_announced_notebook_created">Создан блокнот: %1$s</string>
+
 </resources>

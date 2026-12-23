@@ -25,11 +25,11 @@ class DefaultAppsStoreTest {
     fun clear_removesSelection() {
         val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
         store.set(
-            DefaultAppCategory.NOTES,
-            DefaultAppSelection("com.evernote", "Evernote"),
+            DefaultAppCategory.CLOCKS,
+            DefaultAppSelection("com.google.android.deskclock", "Clock"),
         )
-        store.clear(DefaultAppCategory.NOTES)
-        assertNull(store.get(DefaultAppCategory.NOTES))
+        store.clear(DefaultAppCategory.CLOCKS)
+        assertNull(store.get(DefaultAppCategory.CLOCKS))
         assertTrue(store.selections.value.isEmpty())
     }
 
@@ -90,14 +90,16 @@ class DefaultAppsStoreTest {
         val entries = store.promptEntries(
             setOf("org.telegram.messenger", "com.android.deskclock"),
         ) { category -> category.id }
-        // Soft-default Tasks=Vox is always present in prompt entries.
-        assertEquals(3, entries.size)
+        // Soft-default Tasks/Notes=Vox are always present in prompt entries.
+        assertEquals(4, entries.size)
         assertEquals("messenger", entries[0].categoryId)
         assertEquals("tasks", entries[1].categoryId)
         assertEquals(VoxBuiltInApps.PACKAGE_NAME, entries[1].packageName)
-        assertEquals("clocks", entries[2].categoryId)
-        assertEquals("Часы", entries[2].appLabel)
-        assertEquals("clocks", entries[2].categoryLabel)
+        assertEquals("notes", entries[2].categoryId)
+        assertEquals(VoxBuiltInApps.PACKAGE_NAME, entries[2].packageName)
+        assertEquals("clocks", entries[3].categoryId)
+        assertEquals("Часы", entries[3].appLabel)
+        assertEquals("clocks", entries[3].categoryLabel)
     }
 
     @Test
@@ -116,6 +118,24 @@ class DefaultAppsStoreTest {
         assertEquals("com.singularityapp", store.get(DefaultAppCategory.TASKS)?.packageName)
         store.clear(DefaultAppCategory.TASKS)
         assertEquals(VoxBuiltInApps.TASKS_DEFAULT, store.get(DefaultAppCategory.TASKS))
+    }
+
+    @Test
+    fun notesCategory_defaultsToBuiltInVox() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        assertNull(store.stored(DefaultAppCategory.NOTES))
+        assertEquals(VoxBuiltInApps.NOTES_DEFAULT, store.get(DefaultAppCategory.NOTES))
+        assertEquals(
+            VoxBuiltInApps.NOTES_DEFAULT,
+            store.resolve(DefaultAppCategory.NOTES, installedPackages = emptySet()),
+        )
+        store.set(
+            DefaultAppCategory.NOTES,
+            DefaultAppSelection("com.evernote", "Evernote"),
+        )
+        assertEquals("com.evernote", store.get(DefaultAppCategory.NOTES)?.packageName)
+        store.clear(DefaultAppCategory.NOTES)
+        assertEquals(VoxBuiltInApps.NOTES_DEFAULT, store.get(DefaultAppCategory.NOTES))
     }
 
     @Test
@@ -200,7 +220,8 @@ class DefaultAppsStoreTest {
         assertEquals("com.android.deskclock", store.get(DefaultAppCategory.CLOCKS)?.packageName)
         assertEquals("com.google.android.apps.maps", store.get(DefaultAppCategory.MAPS)?.packageName)
         assertNull(store.get(DefaultAppCategory.LOCAL_MUSIC))
-        // Unset TASKS still soft-defaults to Vox.
+        // Unset TASKS/NOTES still soft-default to Vox.
         assertEquals(VoxBuiltInApps.PACKAGE_NAME, store.get(DefaultAppCategory.TASKS)?.packageName)
+        assertEquals(VoxBuiltInApps.PACKAGE_NAME, store.get(DefaultAppCategory.NOTES)?.packageName)
     }
 }

@@ -57,6 +57,8 @@ import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.assistant.ui.plan.PlanCompletedScreen
 import ru.vox.assistant.ui.plan.PlanScreen
 import ru.vox.assistant.ui.plan.PlanTaskEditorScreen
+import ru.vox.assistant.ui.notes.NotesScreen
+import ru.vox.assistant.ui.notes.VoxNoteEditorScreen
 import ru.vox.assistant.ui.tasks.TasksScreen
 import ru.vox.assistant.ui.tasks.VoxTaskEditorScreen
 import ru.vox.assistant.i18n.AppLocaleController
@@ -212,6 +214,9 @@ internal fun VoxRoot(
                 } else if (VoxNavigation.isNestedTasksRoute(link.route)) {
                     navigateRootTab(VoxNavigation.TASKS)
                     navController.navigate(link.route) { launchSingleTop = true }
+                } else if (VoxNavigation.isNestedNotesRoute(link.route)) {
+                    navigateRootTab(VoxNavigation.NOTES)
+                    navController.navigate(link.route) { launchSingleTop = true }
                 }
             }
         }
@@ -266,6 +271,31 @@ internal fun VoxRoot(
                 ) { entry ->
                     VoxTaskEditorScreen(
                         taskId = entry.arguments?.getString(VoxNavigation.TASK_ID_ARG),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(VoxNavigation.NOTES) {
+                    NotesScreen(
+                        onOpenNote = { noteId ->
+                            navController.navigate(VoxNavigation.voxNoteRoute(noteId))
+                        },
+                        onCreateNote = {
+                            navController.navigate(
+                                VoxNavigation.voxNoteRoute(VoxNavigation.NEW_ITEM_ID),
+                            )
+                        },
+                    )
+                }
+                composable(
+                    route = VoxNavigation.VOX_NOTE,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.NOTE_ID_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    VoxNoteEditorScreen(
+                        noteId = entry.arguments?.getString(VoxNavigation.NOTE_ID_ARG),
                         onBack = { navController.popBackStack() },
                     )
                 }
