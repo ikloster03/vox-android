@@ -115,6 +115,57 @@ class ChatMemoryStoreTest {
     }
 
     @Test
+    fun appendTurnAndLlmContextSanitizeRawClickCommands() {
+        val s = store()
+        s.appendTurn("user", "Поставь будильник на 16:30")
+        s.appendTurn(
+            "assistant",
+            "Открыто: Часы\nclick 27\nclick 27\nclick 27.",
+        )
+        val stored = s.messages.value.last().text
+        assertFalse(stored.contains("click 27"))
+        assertFalse(stored.contains("click"))
+        val llm = s.recentMessagesForLlm().last().content!!
+        assertFalse(llm.contains("click 27"))
+        assertFalse(llm.contains("click"))
+    }
+
+    @Test
+    fun loadsPoisonedHistorySanitizedForLlmWithoutClearingChat() {
+        val dir = tmp.newFolder("poison")
+        val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
+        val memory = File(dir, ChatMemoryStore.MEMORY_FILE_NAME)
+        history.writeText(
+            """
+            {
+              "turns": [
+                {
+                  "id": "1",
+                  "role": "user",
+                  "text": "Поставь будильник на 16:30",
+                  "timestamp": 1
+                },
+                {
+                  "id": "2",
+                  "role": "assistant",
+                  "text": "Открыто: Часы\nclick 27\nclick 27.",
+                  "timestamp": 2
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        memory.writeText("""{"facts":[]}""")
+        val store = ChatMemoryStore(history, memory)
+        assertEquals(2, store.messages.value.size)
+        assertFalse(store.messages.value[1].text.contains("click"))
+        val llm = store.recentMessagesForLlm()
+        assertFalse(llm.last().content!!.contains("click"))
+        // File rewritten without raw commands.
+        assertFalse(history.readText().contains("click 27"))
+    }
+
+    @Test
     fun contextWindowSlicesLastN() {
         val s = store()
         repeat(25) { i ->

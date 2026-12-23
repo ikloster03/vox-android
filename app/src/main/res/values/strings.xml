@@ -183,6 +183,8 @@
     <string name="test_probe_action_overlay">Test highlight</string>
     <string name="test_debug_logs_title">Debug logs</string>
     <string name="test_debug_logs_copy">Copy logs</string>
+    <string name="test_debug_memory_copy">Copy memory &amp; context dump</string>
+    <string name="test_debug_memory_copied">Memory &amp; context dump copied</string>
     <string name="test_debug_logs_share">Share</string>
     <string name="test_debug_logs_clear">Clear</string>
     <string name="test_debug_logs_expand">Show log preview</string>

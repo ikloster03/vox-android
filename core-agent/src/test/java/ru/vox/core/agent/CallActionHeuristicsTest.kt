@@ -146,6 +146,30 @@ class CallActionHeuristicsTest {
     }
 
     @Test
+    fun detectsAlarmTimerAndPseudoToolNarration() {
+        assertTrue(CallActionHeuristics.looksLikeAlarmRequest("Поставь будильник на 16:30"))
+        assertTrue(CallActionHeuristics.looksLikeTimerRequest("поставь таймер на 5 минут"))
+        assertTrue(CallActionHeuristics.looksLikeDeviceActionRequest("Поставь будильник на 16:30"))
+        assertFalse(CallActionHeuristics.looksLikeTimeRequest("Поставь будильник на 16:30"))
+
+        val pseudo = "Открыто: Часы\nclick 27\nclick 27\nclick 27."
+        assertTrue(CallActionHeuristics.claimsDeviceAction(pseudo))
+        assertEquals(
+            CallActionHeuristics.ALARM_TOOL_REMINDER,
+            CallActionHeuristics.deviceActionToolReminder(
+                "Поставь будильник на 16:30",
+                pseudo,
+            ),
+        )
+        val genericPseudo = CallActionHeuristics.deviceActionToolReminder(
+            "сделай что-нибудь",
+            "click 27\nopen_app com.android.deskclock",
+        )
+        assertNotNull(genericPseudo)
+        assertTrue(genericPseudo!!.startsWith(CallActionHeuristics.PSEUDO_TOOL_CALL_REMINDER))
+    }
+
+    @Test
     fun detectsFalseMissingScreenAccessClaims() {
         assertTrue(
             CallActionHeuristics.claimsMissingScreenAccess(

@@ -40,6 +40,28 @@ object ToolCallFormatter {
             BuiltinTools.UI_ACTION -> describeUiAction(args, argsJson)
             BuiltinTools.READ_SCREEN -> "Прочитать экран"
             BuiltinTools.GET_CURRENT_TIME -> "Узнать текущее время"
+            BuiltinTools.SET_ALARM -> {
+                val hour = firstArg(args, "hour")
+                val minute = firstArg(args, "minute", "minutes")
+                val message = firstArg(args, "message", "label")
+                when {
+                    hour.isNotBlank() && minute.isNotBlank() && message.isNotBlank() ->
+                        "Поставить будильник на ${hour.padStart(2, '0')}:${minute.padStart(2, '0')} («$message»)"
+                    hour.isNotBlank() && minute.isNotBlank() ->
+                        "Поставить будильник на ${hour.padStart(2, '0')}:${minute.padStart(2, '0')}"
+                    else -> "Поставить будильник"
+                }
+            }
+            BuiltinTools.SET_TIMER -> {
+                val seconds = firstArg(args, "length_seconds", "seconds", "length")
+                val message = firstArg(args, "message", "label")
+                when {
+                    seconds.isNotBlank() && message.isNotBlank() ->
+                        "Поставить таймер на ${seconds}с («$message»)"
+                    seconds.isNotBlank() -> "Поставить таймер на ${seconds}с"
+                    else -> "Поставить таймер"
+                }
+            }
             BuiltinTools.GET_WEATHER -> {
                 val city = firstArg(args, "city", "place", "location")
                 if (city.isBlank()) "Узнать погоду" else "Узнать погоду в городе $city"

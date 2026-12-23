@@ -46,6 +46,18 @@ class AndroidIcuRegexSafetyTest {
     }
 
     @Test
+    fun pseudoToolNarrationPatternsAreIcuSafe() {
+        try {
+            AndroidIcuRegexSafety.assertAndroidIcuSafe(
+                PseudoToolNarration.PATTERN_SOURCES,
+                label = "PseudoToolNarration",
+            )
+        } catch (e: IllegalStateException) {
+            fail(e.message)
+        }
+    }
+
+    @Test
     fun userFacingSpeechSanitizerLoadsAndStripsDump() {
         // Class init must not throw PatternSyntaxException (Android ICU crash).
         val raw =

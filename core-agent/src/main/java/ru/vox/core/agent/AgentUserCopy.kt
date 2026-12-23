@@ -46,4 +46,11 @@ object AgentUserCopy {
         AgentLocale.RU -> ". Скажите «подтверждаю» или «отмена»."
         AgentLocale.EN -> ". Say “confirm” or “cancel”."
     }
+
+    fun noToolCalled(locale: AgentLocale): String = when (locale) {
+        AgentLocale.RU ->
+            "Не удалось выполнить действие — не был вызван инструмент."
+        AgentLocale.EN ->
+            "Couldn't complete the action — no tool was called."
+    }
 }

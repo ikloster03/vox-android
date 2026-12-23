@@ -47,11 +47,14 @@ import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
+import ru.vox.assistant.data.ChatMemoryStore
+import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
 import ru.vox.assistant.device.NotesCreator
 import ru.vox.assistant.device.TelegramCaller
 import ru.vox.assistant.device.WeatherProvider
+import ru.vox.assistant.diagnostics.MemoryContextDump
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
@@ -155,22 +158,44 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 when (action) {
                     "click" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performSemanticClick(id)) ToolResult.Ok("click $id")
-                        else ToolResult.Err("click failed")
+                        if (service.performSemanticClick(id)) {
+                            ToolResult.Ok(
+                                spoken
+                                    ?: ru.vox.core.agent.ActionStepSpeechFormatter.clickElement(nodeLabel),
+                            )
+                        } else {
+                            ToolResult.Err("click failed")
+                        }
                     }
                     "set_text" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performSetText(id, text.orEmpty())) ToolResult.Ok("set_text $id")
-                        else ToolResult.Err("set_text failed")
+                        if (service.performSetText(id, text.orEmpty())) {
+                            ToolResult.Ok(
+                                spoken
+                                    ?: ru.vox.core.agent.ActionStepSpeechFormatter.enterText(text),
+                            )
+                        } else {
+                            ToolResult.Err("set_text failed")
+                        }
                     }
                     "scroll" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performScrollForward(id)) ToolResult.Ok("scroll $id")
-                        else ToolResult.Err("scroll failed")
+                        if (service.performScrollForward(id)) {
+                            ToolResult.Ok(
+                                spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.scroll(),
+                            )
+                        } else {
+                            ToolResult.Err("scroll failed")
+                        }
                     }
                     "navigate_back", "back" -> {
-                        if (service.performGlobalBack()) ToolResult.Ok("navigate_back")
-                        else ToolResult.Err("navigate_back failed")
+                        if (service.performGlobalBack()) {
+                            ToolResult.Ok(
+                                spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.goBack(),
+                            )
+                        } else {
+                            ToolResult.Err("navigate_back failed")
+                        }
                     }
                     else -> ToolResult.Err("Unknown action: $action")
                 }
@@ -181,6 +206,23 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     ?: ctx.screenJson
                     ?: "[]"
                 ToolResult.Ok(json)
+            },
+            setAlarm = { hour, minute, message ->
+                val result = ru.vox.assistant.device.AlarmClockActions.setAlarm(
+                    context,
+                    hour = hour,
+                    minute = minute,
+                    message = message,
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            setTimer = { lengthSeconds, message ->
+                val result = ru.vox.assistant.device.AlarmClockActions.setTimer(
+                    context,
+                    lengthSeconds = lengthSeconds,
+                    message = message,
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             callContact = { nameOrNumber ->
                 val result = ContactCaller.call(context, nameOrNumber)
@@ -282,9 +324,55 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         )
     }
 
+    fun buildMemoryContextDump(): String {
+        val memory = app.chatMemoryStore
+        val facts = memory.facts.value.map { fact ->
+            MemoryContextDump.FactRow(
+                source = fact.source.name,
+                category = fact.category.name,
+                text = fact.text,
+            )
+        }
+        val recipes = app.actionMemoryStore.list().map { recipe ->
+            MemoryContextDump.RecipeRow(
+                title = recipe.title,
+                intentKey = recipe.intentKey,
+                packageName = recipe.packageName,
+                stepCount = recipe.steps.size,
+                successCount = recipe.successCount,
+                failCount = recipe.failCount,
+                enabled = recipe.enabled,
+            )
+        }
+        val defaults = DefaultAppCategory.entries.mapNotNull { category ->
+            val selection = app.defaultAppsStore.get(category) ?: return@mapNotNull null
+            MemoryContextDump.DefaultAppRow(
+                categoryId = category.id,
+                categoryLabel = context.getString(category.labelRes),
+                packageName = selection.packageName,
+                appLabel = selection.appLabel,
+            )
+        }
+        val turns = memory.messages.value
+        val recent = turns.takeLast(MemoryContextDump.DEFAULT_RECENT_TURNS).map { turn ->
+            MemoryContextDump.ChatTurnRow(role = turn.role, text = turn.text)
+        }
+        return MemoryContextDump.format(
+            MemoryContextDump.Snapshot(
+                facts = facts,
+                recipes = recipes,
+                defaultApps = defaults,
+                chatTurnCount = turns.size,
+                llmContextWindow = ChatMemoryStore.DEFAULT_CONTEXT_WINDOW,
+                recentTurns = recent,
+            ),
+        )
+    }
+
     fun buildDiagnosticText(): String {
         val config = app.settingsStore.loadConfig()
-        return DiagnosticReport.format(
+        // Only kind/model — never apiKey / extraHeaders.
+        val header = DiagnosticReport.format(
             DiagnosticReport.Header(
                 versionName = BuildConfig.VERSION_NAME,
                 versionCode = BuildConfig.VERSION_CODE,
@@ -299,6 +387,12 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 llmProvider = "${config.kind}/${config.model}",
             ),
         )
+        return buildString {
+            append(header)
+            if (!header.endsWith("\n")) appendLine()
+            appendLine()
+            append(buildMemoryContextDump())
+        }
     }
 
     suspend fun runTrackedCommand(text: String): String {
@@ -496,6 +590,27 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         },
                 ) {
                     Text(stringResource(R.string.test_debug_logs_copy))
+                }
+
+                Button(
+                    onClick = {
+                        val dump = buildMemoryContextDump()
+                        val clipboard =
+                            context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(
+                            ClipData.newPlainText("Vox memory dump", dump),
+                        )
+                        logStatus = context.getString(R.string.test_debug_memory_copied)
+                        refreshLogPreview()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription =
+                                "Скопировать дамп памяти и контекста в буфер обмена"
+                        },
+                ) {
+                    Text(stringResource(R.string.test_debug_memory_copy))
                 }
 
                 Button(

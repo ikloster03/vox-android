@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import ru.vox.core.agent.AssistantMetaTags
+import ru.vox.core.agent.PseudoToolNarration
 import ru.vox.core.llm.ChatMessage
 
 /**
@@ -42,7 +43,13 @@ class ChatMemoryStore(
 
     init {
         lock.withLock {
-            _messages.value = loadHistory().map { stripTurnForDisplay(it) }
+            val rawHistory = loadHistory()
+            val cleanedHistory = rawHistory.map { stripTurnForDisplay(it) }
+            _messages.value = cleanedHistory
+            // Rewrite poisoned assistant lines so the user does not need to clear chat.
+            if (cleanedHistory != rawHistory) {
+                persistHistory(cleanedHistory)
+            }
             _facts.value = loadFacts().map { normalizeFact(it) }
         }
     }
@@ -57,7 +64,7 @@ class ChatMemoryStore(
         val turn = ChatTurn(
             id = UUID.randomUUID().toString(),
             role = role,
-            text = AssistantMetaTags.strip(text),
+            text = sanitizeStoredText(role, text),
             toolSummary = toolSummary,
             toolsUsed = toolsUsed,
             timestamp = timestamp,
@@ -311,9 +318,10 @@ class ChatMemoryStore(
 
         /**
          * Content sent to the LLM for an assistant turn.
-         * Plain text only — never append meta tags about past tools.
+         * Plain text only — never append meta tags about past tools,
+         * and never feed raw `click 27` / similar dumps that teach pseudo tool calls.
          */
-        fun contentForLlm(turn: ChatTurn): String = AssistantMetaTags.strip(turn.text)
+        fun contentForLlm(turn: ChatTurn): String = sanitizeStoredText(turn.role, turn.text)
 
         /** @deprecated Use [contentForLlm]; kept for binary compatibility in tests. */
         @Deprecated(
@@ -322,8 +330,17 @@ class ChatMemoryStore(
         )
         fun annotateAssistantForLlm(turn: ChatTurn): String = contentForLlm(turn)
 
+        fun sanitizeStoredText(role: String, text: String): String {
+            val stripped = AssistantMetaTags.strip(text)
+            return if (role == ROLE_ASSISTANT) {
+                PseudoToolNarration.sanitizeForChat(stripped)
+            } else {
+                stripped
+            }
+        }
+
         private fun stripTurnForDisplay(turn: ChatTurn): ChatTurn {
-            val cleaned = AssistantMetaTags.strip(turn.text)
+            val cleaned = sanitizeStoredText(turn.role, turn.text)
             return if (cleaned == turn.text) turn else turn.copy(text = cleaned)
         }
     }

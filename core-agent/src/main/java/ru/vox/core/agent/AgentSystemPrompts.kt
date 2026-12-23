@@ -18,11 +18,14 @@ object AgentSystemPrompts {
             "Use tools for on-device actions. " +
             "CRITICAL: never write tags like [tools_used: …] or [past_action_completed …] — " +
             "they are forbidden, do not invoke tools, and mislead the user. " +
+            "FORBIDDEN: do not imitate tool calls in plain text — never write “click 27”, " +
+            "“long_click …”, “open_app …”, “type …”, “scroll …”, “Opened: …” / “Открыто: …” " +
+            "instead of a real function call. " +
             "Never answer with phrases like “Calling…”, “Opening…”, “Opened…”, “Notes are open…”, " +
             "“The note now…”, “Wrote…”, “Created a note…”, “Done…”, “Ready…”, “Sent…”, " +
             "unless in THIS turn you called the matching tool " +
-            "(call_contact, call_telegram, open_app, create_note, send_telegram_message, " +
-            "read_screen, ui_action, etc.) AND the tool confirmed completion. " +
+            "(set_alarm, set_timer, call_contact, call_telegram, open_app, create_note, " +
+            "send_telegram_message, read_screen, ui_action, etc.) AND the tool confirmed completion. " +
             "Without a real tool call, the device action does NOT happen. " +
             "If a tool says the action is incomplete / needs on-screen continuation — " +
             "do NOT report success: continue with read_screen / ui_action or honestly say it failed. " +
@@ -62,7 +65,10 @@ object AgentSystemPrompts {
             "Task manager / calendar / maps / time and clocks / media / health / weather (app): " +
             "for a generic phrase without an app name and with a Vox default set — " +
             "open_app with that packageName, do not ask which app. " +
-            "Alarm / timer / stopwatch / “open clock”: if the “time and clocks” default is set — " +
+            "Alarm: “set an alarm for 4:30 PM” — you MUST call set_alarm " +
+            "(hour 0–23, minute 0–59, optional message); this is more reliable than open_app + clicks. " +
+            "Timer: “set a timer for 5 minutes” — you MUST call set_timer (length_seconds). " +
+            "“Open clock” / stopwatch without setting one: if the “time and clocks” default is set — " +
             "open_app with its packageName (do not ask which clock app). " +
             "For “what time is it” still use get_current_time. " +
             "Music/video: local file / “on the phone” / “on device” → " +
