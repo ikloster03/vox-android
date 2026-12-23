@@ -453,7 +453,9 @@ class AgentSessionController(
                         userText = text,
                         assistantText = rawReply,
                     )
-                    actionRecipeRecorder?.commitIfSuccessful(turnSuccess = result.error == null)
+                    actionRecipeRecorder?.commitIfSuccessful(
+                        turnSuccess = result.error == null && result.recordActionMemory,
+                    )
                 }
                 val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)
                 if (handoff.suppressPostTurnTts) {

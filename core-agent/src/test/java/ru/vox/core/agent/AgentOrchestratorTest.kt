@@ -582,7 +582,7 @@ class AgentOrchestratorTest {
         assertEquals("Звонок в Telegram начат.", result.assistantText)
         assertEquals(2, clicks.get())
         assertTrue(result.toolsUsed.size >= 5)
-        assertEquals(AgentOrchestrator.DEFAULT_MAX_REACT_STEPS, 10)
+        assertEquals(AgentOrchestrator.DEFAULT_MAX_REACT_STEPS, 100)
     }
 
     @Test

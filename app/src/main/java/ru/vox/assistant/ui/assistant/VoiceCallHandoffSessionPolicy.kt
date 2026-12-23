@@ -18,11 +18,14 @@ object VoiceCallHandoffSessionPolicy {
     )
 
     fun effectsFor(result: AgentOrchestrator.TurnResult): Effects {
-        val handoff = result.voiceCallHandoff && result.error == null
+        val incomplete = result.stepBudgetExhausted ||
+            result.stalled ||
+            !result.recordActionMemory
+        val handoff = result.voiceCallHandoff && result.error == null && !incomplete
         return Effects(
             suppressPostTurnTts = handoff,
             dismissOverlay = handoff,
-            markCompleted = result.error == null,
+            markCompleted = result.error == null && !incomplete,
         )
     }
 }

@@ -53,4 +53,27 @@ object AgentUserCopy {
         AgentLocale.EN ->
             "Couldn't complete the action — no tool was called."
     }
+
+    fun continuationDeclined(locale: AgentLocale): String = when (locale) {
+        AgentLocale.RU -> "Хорошо, останавливаюсь. Цель не была достигнута."
+        AgentLocale.EN -> "Okay, stopping. The goal was not completed."
+    }
+
+    fun continuationResumeHint(
+        locale: AgentLocale,
+        originalInstruction: String,
+        progressSummary: String,
+        newBudget: Int,
+    ): String = when (locale) {
+        AgentLocale.RU ->
+            "Пользователь подтвердил продолжение. Исходная задача: «$originalInstruction». " +
+                "Прогресс: $progressSummary. Лимит шагов теперь $newBudget. " +
+                "Продолжай с текущего экрана (сначала read_screen), не начинай задачу заново. " +
+                "В финале явно подтверди, выполнен ли критерий завершения."
+        AgentLocale.EN ->
+            "User confirmed continuation. Original task: “$originalInstruction”. " +
+                "Progress: $progressSummary. Step budget is now $newBudget. " +
+                "Continue from the current screen (read_screen first); do not restart the task. " +
+                "In the final reply explicitly confirm whether the completion criterion was met."
+    }
 }

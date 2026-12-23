@@ -65,4 +65,28 @@ class VoiceCallHandoffSessionPolicyTest {
         assertFalse(effects.dismissOverlay)
         assertFalse(effects.markCompleted)
     }
+
+    @Test
+    fun stepBudgetExhausted_doesNotMarkCompleted() {
+        val effects = VoiceCallHandoffSessionPolicy.effectsFor(
+            AgentOrchestrator.TurnResult(
+                assistantText = "Continue?",
+                stepBudgetExhausted = true,
+                recordActionMemory = false,
+            ),
+        )
+        assertFalse(effects.markCompleted)
+    }
+
+    @Test
+    fun stalled_doesNotMarkCompleted() {
+        val effects = VoiceCallHandoffSessionPolicy.effectsFor(
+            AgentOrchestrator.TurnResult(
+                assistantText = "Goal not completed",
+                stalled = true,
+                recordActionMemory = false,
+            ),
+        )
+        assertFalse(effects.markCompleted)
+    }
 }
