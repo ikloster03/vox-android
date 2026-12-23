@@ -120,6 +120,8 @@ fun AssistantOverlayScreen(
     /** True when mic was started automatically after confirmation TTS (quiet NO_MATCH). */
     var autoListenAfterTts by remember { mutableStateOf(false) }
     var lastHandledSpeakDoneSeq by remember { mutableStateOf(0L) }
+    // Seed from current seq so a remount after a prior call-handoff does not instantly re-dismiss.
+    var lastHandledDismissOverlaySeq by remember { mutableStateOf(agentState.dismissOverlaySeq) }
 
     val stt = remember(host) { host?.createStt(context) }
     val listenGate = remember { SttListenGate() }
@@ -208,6 +210,15 @@ fun AssistantOverlayScreen(
                 context.getString(R.string.status_ok),
             )
         }
+    }
+
+    // Successful cellular call → dialer owns the UI; finish the sheet immediately.
+    LaunchedEffect(agentState.dismissOverlaySeq) {
+        val dismissSeq = agentState.dismissOverlaySeq
+        if (dismissSeq <= 0L || dismissSeq == lastHandledDismissOverlaySeq) return@LaunchedEffect
+        lastHandledDismissOverlaySeq = dismissSeq
+        VoxDebugLog.i("Overlay", "dismiss requested seq=$dismissSeq (voice-call handoff)")
+        onDismiss()
     }
 
     // Confirmation-only: start STT after confirmation TTS (+ short pause). Never after final reply.

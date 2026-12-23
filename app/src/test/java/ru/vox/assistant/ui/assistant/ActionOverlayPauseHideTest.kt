@@ -74,4 +74,42 @@ class ActionOverlayPauseHideTest {
         assertFalse(visibleFor(ActionRunState.COMPLETED))
         assertFalse(visibleFor(ActionRunState.FAILED))
     }
+
+    @Test
+    fun voiceCallHandoff_onAgentTurnFinished_completesAndLeavesNotRunning() {
+        coord.beginUserTask("Позвони моей жене")
+        coord.noteToolStep("call_contact", """{"name":"Жена"}""")
+        assertTrue(coord.tracker.isRunning())
+        // Session handoff path: markCompleted=true after successful call_contact.
+        coord.onAgentTurnFinished(success = true)
+        assertFalse(coord.tracker.isRunning())
+        assertEquals(ActionRunState.IDLE, coord.tracker.snapshot.value.state)
+        assertTrue(
+            coord.tracker.snapshot.value.planTaskId == null ||
+                !coord.tracker.isActive(),
+        )
+    }
+
+    @Test
+    fun explicitDismiss_interruptActiveRun_clearsOrphanedRunningOverlay() {
+        var cancelled = false
+        val repo = PlanRepository(File(tmp.root, "dismiss-plan.json"))
+        val local = ActionTransparencyCoordinator(
+            planRepository = repo,
+            speakStep = {},
+            cancelAgent = { cancelled = true },
+        )
+        local.beginUserTask("Позвони жене")
+        assertTrue(local.tracker.isRunning())
+        // Mimics AssistantOverlayActivity.finishCleanly → cancelActive → interruptActiveRun
+        local.interruptActiveRun(reason = "session_cancel")
+        assertFalse(local.tracker.isRunning())
+        assertTrue(
+            local.tracker.snapshot.value.state == ActionRunState.PAUSED ||
+                local.tracker.snapshot.value.state == ActionRunState.IDLE,
+        )
+        // cancelAgent is invoked from pauseCurrentTask / delete paths; interrupt itself
+        // persists pause without requiring cancelAgent — session cancelActive calls both.
+        assertFalse(cancelled)
+    }
 }

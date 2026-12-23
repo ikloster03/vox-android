@@ -35,6 +35,12 @@ class AgentOrchestrator(
         val error: String? = null,
         val toolSummary: String? = null,
         val toolsUsed: List<String> = emptyList(),
+        /**
+         * Successful cellular [BuiltinTools.CALL_CONTACT] — dialer owns the call.
+         * Session must skip post-turn TTS, complete the plan, hide ActionOverlay,
+         * and dismiss OverlayActivity. No further LLM steps in this turn.
+         */
+        val voiceCallHandoff: Boolean = false,
     )
 
     suspend fun handleUserText(
@@ -273,6 +279,17 @@ class AgentOrchestrator(
                             toolsUsed = toolsUsed.toList(),
                         )
                     }
+                    if (step.voiceCallHandoff) {
+                        VoxDebugLog.i(TAG, "voice-call handoff — ending ReAct without further LLM")
+                        return step.copy(
+                            assistantText = step.assistantText
+                                ?: fallbackFromTools(allOutputs),
+                            toolOutputs = allOutputs,
+                            toolSummary = summarizeTools(allOutputs),
+                            toolsUsed = toolsUsed.toList(),
+                            voiceCallHandoff = true,
+                        )
+                    }
                     // Continue loop so the LLM can turn tool results into a natural answer.
                     // Do NOT return raw tool JSON to the user here.
                 }
@@ -361,6 +378,19 @@ class AgentOrchestrator(
                             content = logged,
                         ),
                     )
+                    if (CallContactHandoffPolicy.isTerminalSuccess(tool.name, result)) {
+                        val confirmation = CallContactHandoffPolicy.confirmationText(result)
+                            ?: logged
+                        history.add(
+                            ChatMessage(role = "assistant", content = confirmation),
+                        )
+                        return TurnResult(
+                            assistantText = confirmation,
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            voiceCallHandoff = true,
+                        )
+                    }
                 }
             }
         }

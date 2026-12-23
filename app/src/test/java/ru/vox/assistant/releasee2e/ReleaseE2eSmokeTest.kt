@@ -223,7 +223,7 @@ class ReleaseE2eSmokeTest {
             },
         )
 
-        // call_contact
+        // call_contact — successful Ok terminates ReAct with tool text (0 extra LLM calls)
         var llm = ScriptedLlm(
             LlmResult.Success(
                 LlmResponse(
@@ -242,7 +242,9 @@ class ReleaseE2eSmokeTest {
         var r = AgentOrchestrator(llm, registry).handleUserText("позвони маме")
         assertEquals("мама", called.get())
         assertFalse(r.awaitingConfirmation)
-        assertEquals("Звоню маме.", r.assistantText)
+        assertEquals("Звоню: мама", r.assistantText)
+        assertTrue(r.voiceCallHandoff)
+        assertEquals(1, llm.completionCount)
 
         // create_note
         llm = ScriptedLlm(
@@ -361,6 +363,8 @@ class ReleaseE2eSmokeTest {
         val result = AgentOrchestrator(llm, registry).handleUserText("Позвони маме", history = history)
         assertTrue(called.get())
         assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
+        assertTrue(result.voiceCallHandoff)
+        assertEquals("Звоню: мама", result.assistantText)
         assertFalse(result.assistantText!!.contains("[tools_used:"))
         assertEquals(
             "Звоню маме.",
@@ -737,6 +741,7 @@ class ReleaseE2eSmokeTest {
     ) : LlmProvider {
         override val id: String = "release-e2e-scripted"
         private var index = 0
+        val completionCount: Int get() = index
 
         override suspend fun complete(request: LlmRequest): LlmResult {
             val result = results.getOrElse(index) { results.last() }
