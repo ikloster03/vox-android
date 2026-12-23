@@ -28,7 +28,10 @@ object DiagnosticReport {
         val lastLatencyMs: Long?,
     )
 
-    fun format(header: Header, logLines: String = VoxDebugLog.formatLines()): String = buildString {
+    fun format(
+        header: Header,
+        logLines: String = VoxDebugLog.formatLinesForExport(),
+    ): String = buildString {
         appendLine("=== Vox diagnostics ===")
         appendLine("Vox ${header.versionName} (${header.versionCode})")
         appendLine("Android ${header.androidRelease} (API ${header.sdkInt})")
@@ -50,7 +53,7 @@ object DiagnosticReport {
                 "On-device LLM last latency ms: ${status.lastLatencyMs?.toString() ?: "n/a"}",
             )
         }
-        appendLine("Log entries: ${VoxDebugLog.size()}")
+        appendLine("Log entries: ${VoxDebugLog.size()} (export capped to newest tail)")
         appendLine("---")
         if (logLines.isBlank()) {
             appendLine("(empty)")

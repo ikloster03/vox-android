@@ -56,6 +56,36 @@ class VoxDebugLogTest {
     }
 
     @Test
+    fun formatLinesForExport_keepsNewestTailWhenCapped() {
+        VoxDebugLog.setCapacity(500)
+        repeat(20) { i ->
+            VoxDebugLog.i("A11y", "snapshot old-$i")
+        }
+        VoxDebugLog.e("Agent", "zero-tool hallucination incident")
+        val exported = VoxDebugLog.formatLinesForExport(maxEntries = 5, maxChars = 12_000)
+        assertTrue(exported.contains("omitted"))
+        assertTrue(exported.contains("zero-tool hallucination incident"))
+        assertTrue(exported.contains("snapshot old-19") || exported.contains("snapshot old-18"))
+        assertFalse(exported.contains("snapshot old-0"))
+        // Newest line must appear at the end of the export body.
+        val lastLine = exported.trim().lines().last()
+        assertTrue(lastLine.contains("zero-tool hallucination incident"))
+    }
+
+    @Test
+    fun formatLinesForExport_respectsCharCapFromTail() {
+        VoxDebugLog.setCapacity(100)
+        repeat(10) { i ->
+            VoxDebugLog.i("Pad", "x".repeat(80) + "-$i")
+        }
+        VoxDebugLog.w("Tail", "KEEP_ME")
+        val exported = VoxDebugLog.formatLinesForExport(maxEntries = 50, maxChars = 200)
+        assertTrue(exported.contains("KEEP_ME"))
+        assertTrue(exported.contains("omitted"))
+        assertTrue(exported.trim().lines().last().contains("KEEP_ME"))
+    }
+
+    @Test
     fun diagnosticReport_prependsHeader() {
         VoxDebugLog.i("App", "boot")
         val report = DiagnosticReport.format(
