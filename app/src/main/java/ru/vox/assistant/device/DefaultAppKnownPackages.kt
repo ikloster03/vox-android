@@ -74,6 +74,7 @@ object DefaultAppKnownPackages {
             "com.samsung.android.calendar",
         )
         DefaultAppCategory.TASKS -> listOf(
+            "ru.vox.assistant",
             "com.todoist",
             "com.singularityapp",
             "com.ticktick.task",

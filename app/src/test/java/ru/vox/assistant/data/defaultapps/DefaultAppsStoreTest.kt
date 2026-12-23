@@ -90,11 +90,32 @@ class DefaultAppsStoreTest {
         val entries = store.promptEntries(
             setOf("org.telegram.messenger", "com.android.deskclock"),
         ) { category -> category.id }
-        assertEquals(2, entries.size)
+        // Soft-default Tasks=Vox is always present in prompt entries.
+        assertEquals(3, entries.size)
         assertEquals("messenger", entries[0].categoryId)
-        assertEquals("clocks", entries[1].categoryId)
-        assertEquals("Часы", entries[1].appLabel)
-        assertEquals("clocks", entries[1].categoryLabel)
+        assertEquals("tasks", entries[1].categoryId)
+        assertEquals(VoxBuiltInApps.PACKAGE_NAME, entries[1].packageName)
+        assertEquals("clocks", entries[2].categoryId)
+        assertEquals("Часы", entries[2].appLabel)
+        assertEquals("clocks", entries[2].categoryLabel)
+    }
+
+    @Test
+    fun tasksCategory_defaultsToBuiltInVox() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        assertNull(store.stored(DefaultAppCategory.TASKS))
+        assertEquals(VoxBuiltInApps.TASKS_DEFAULT, store.get(DefaultAppCategory.TASKS))
+        assertEquals(
+            VoxBuiltInApps.TASKS_DEFAULT,
+            store.resolve(DefaultAppCategory.TASKS, installedPackages = emptySet()),
+        )
+        store.set(
+            DefaultAppCategory.TASKS,
+            DefaultAppSelection("com.singularityapp", "Singularity"),
+        )
+        assertEquals("com.singularityapp", store.get(DefaultAppCategory.TASKS)?.packageName)
+        store.clear(DefaultAppCategory.TASKS)
+        assertEquals(VoxBuiltInApps.TASKS_DEFAULT, store.get(DefaultAppCategory.TASKS))
     }
 
     @Test
@@ -179,5 +200,7 @@ class DefaultAppsStoreTest {
         assertEquals("com.android.deskclock", store.get(DefaultAppCategory.CLOCKS)?.packageName)
         assertEquals("com.google.android.apps.maps", store.get(DefaultAppCategory.MAPS)?.packageName)
         assertNull(store.get(DefaultAppCategory.LOCAL_MUSIC))
+        // Unset TASKS still soft-defaults to Vox.
+        assertEquals(VoxBuiltInApps.PACKAGE_NAME, store.get(DefaultAppCategory.TASKS)?.packageName)
     }
 }

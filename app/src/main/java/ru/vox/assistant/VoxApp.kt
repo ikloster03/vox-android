@@ -18,6 +18,7 @@ import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.AppUiMapStore
 import ru.vox.assistant.data.systemapi.SystemApiPreferences
+import ru.vox.assistant.data.tasks.VoxTasksAgentBridge
 import ru.vox.assistant.mcp.McpServerStore
 import ru.vox.assistant.data.models.ConnectivityNetworkGuard
 import ru.vox.assistant.data.models.FileModelStorage
@@ -33,6 +34,8 @@ import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
+import ru.vox.core.data.tasks.SqliteVoxTasksStore
+import ru.vox.core.data.tasks.VoxTasksStore
 
 class VoxApp : Application() {
     lateinit var settingsStore: SecureSettingsStore
@@ -58,6 +61,10 @@ class VoxApp : Application() {
     lateinit var planRepository: PlanRepository
         private set
     lateinit var defaultAppsStore: DefaultAppsStore
+        private set
+    lateinit var voxTasksStore: VoxTasksStore
+        private set
+    lateinit var voxTasksAgentBridge: VoxTasksAgentBridge
         private set
     lateinit var systemApiPreferences: SystemApiPreferences
         private set
@@ -91,6 +98,8 @@ class VoxApp : Application() {
         actionRecipeRecorder = ActionRecipeRecorder(actionMemoryStore)
         planRepository = PlanRepository(this)
         defaultAppsStore = DefaultAppsStore(this)
+        voxTasksStore = SqliteVoxTasksStore(this)
+        voxTasksAgentBridge = VoxTasksAgentBridge(voxTasksStore)
         systemApiPreferences = SystemApiPreferences(this)
         mcpServerStore = McpServerStore(this)
         appUiMapStore = AppUiMapStore(this)

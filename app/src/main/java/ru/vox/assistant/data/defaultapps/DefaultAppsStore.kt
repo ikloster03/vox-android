@@ -33,7 +33,16 @@ class DefaultAppsStore(
         lock.withLock { _selections.value = loadAll() }
     }
 
-    fun get(category: DefaultAppCategory): DefaultAppSelection? =
+    fun get(category: DefaultAppCategory): DefaultAppSelection? {
+        val stored = selections.value[category]
+        if (stored != null) return stored
+        return softDefault(category)
+    }
+
+    /**
+     * Raw persisted map (no soft defaults). Prefer [get] / [resolve] for agent/UI.
+     */
+    fun stored(category: DefaultAppCategory): DefaultAppSelection? =
         selections.value[category]
 
     fun set(category: DefaultAppCategory, selection: DefaultAppSelection?) {
@@ -56,6 +65,7 @@ class DefaultAppsStore(
 
     /**
      * Returns stored selection only if [packageName] is still installed.
+     * Soft-default Vox Tasks is always treated as installed.
      * Optionally clears stale entries from storage when [clearStale] is true.
      */
     fun resolve(
@@ -64,11 +74,16 @@ class DefaultAppsStore(
         clearStale: Boolean = false,
     ): DefaultAppSelection? {
         val stored = get(category) ?: return null
+        if (VoxBuiltInApps.isVoxPackage(stored.packageName)) return stored
         val installed = installedPackages.any {
             it.equals(stored.packageName, ignoreCase = true)
         }
         if (installed) return stored
-        if (clearStale) clear(category)
+        if (clearStale) {
+            // Only clear real persisted rows — soft defaults have nothing to remove.
+            if (selections.value[category] != null) clear(category)
+            return softDefault(category)
+        }
         return null
     }
 
@@ -106,6 +121,12 @@ class DefaultAppsStore(
         }
         return out
     }
+
+    private fun softDefault(category: DefaultAppCategory): DefaultAppSelection? =
+        when (category) {
+            DefaultAppCategory.TASKS -> VoxBuiltInApps.TASKS_DEFAULT
+            else -> null
+        }
 
     private fun pkgKey(category: DefaultAppCategory): String = "default_app_${category.id}_pkg"
     private fun labelKey(category: DefaultAppCategory): String = "default_app_${category.id}_label"

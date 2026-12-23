@@ -38,6 +38,14 @@ class InstalledAppsCatalog(
      */
     fun recommendedFor(category: DefaultAppCategory): List<CatalogApp> {
         val byPkg = allLaunchableSorted().associateBy { it.packageName.lowercase(Locale.US) }
+            .toMutableMap()
+        // Built-in Vox Tasks is always selectable even if launcher query is incomplete.
+        if (category == DefaultAppCategory.TASKS) {
+            val voxKey = "ru.vox.assistant"
+            if (voxKey !in byPkg) {
+                byPkg[voxKey] = CatalogApp(label = "Vox", packageName = "ru.vox.assistant")
+            }
+        }
         val seen = linkedSetOf<String>()
         val out = mutableListOf<CatalogApp>()
 

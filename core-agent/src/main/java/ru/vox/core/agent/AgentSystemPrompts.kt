@@ -127,7 +127,16 @@ object AgentSystemPrompts {
             "and read the screen via read_screen. " +
             "NEVER answer “no screen / app access” or “I can’t look” " +
             "without trying to open the app and read the screen. " +
-            "“Add to the plan…” / tasks inside Vox — add_plan_task (not an external task manager). " +
+            "“Add to the plan…” / automation tasks inside Vox — add_plan_task " +
+            "(that is the automation Plan, not a todo list). " +
+            "Built-in offline todos: when Default apps → Tasks = Vox (ru.vox.assistant) — " +
+            "IMMEDIATELY use vox_tasks_create / vox_tasks_list / vox_tasks_update / " +
+            "vox_tasks_delete / vox_tasks_projects / vox_tasks_share " +
+            "(100% offline, no open_app, no MCP). " +
+            "Deleting a task/project is SENSITIVE (vox_tasks_delete or projects action=delete) — " +
+            "call the tool immediately and wait for “confirm”. " +
+            "If the Tasks default is another app, open it via open_app. " +
+            "An explicitly named external task manager overrides the default. " +
             "Calls and contacts: ordinary call — call_contact; if a calls default is set and open_app is needed — use its packageName. " +
             "Confirmation (via a tool with built-in confirm) is REQUIRED for destructive actions: " +
             "deleting data/messages/contacts/files/events/apps, forget_fact, " +

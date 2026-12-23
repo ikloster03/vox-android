@@ -28,7 +28,11 @@ class ConfirmationGuard(
     fun classify(tool: AgentTool): ToolSensitivity = tool.sensitivity
 
     fun beforeExecute(tool: AgentTool, arguments: String, summary: String): Decision {
-        if (tool.sensitivity == ToolSensitivity.SAFE) {
+        val destructiveProjectsDelete =
+            tool.name == VoxTasksTools.PROJECTS && VoxTasksTools.isProjectsDelete(arguments)
+        val requiresConfirmation =
+            tool.sensitivity == ToolSensitivity.SENSITIVE || destructiveProjectsDelete
+        if (!requiresConfirmation) {
             return Decision.ALLOW
         }
         pending = PendingAction(tool.name, arguments, summary)
