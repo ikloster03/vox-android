@@ -135,6 +135,7 @@ class StallDetector(
 
         private val IDENTICAL_STALL_EXEMPT = setOf(
             BuiltinTools.READ_SCREEN,
+            BuiltinTools.ANALYZE_SCREEN_VISION,
             BuiltinTools.UPDATE_PROGRESS,
             BuiltinTools.GET_CURRENT_TIME,
             BuiltinTools.GET_LAST_ACTION,

@@ -207,6 +207,13 @@
     <string name="llm_check_in_progress">Checking…</string>
     <string name="llm_check_success">Connection successful (%1$d ms)</string>
     <string name="llm_check_failure">Error: %1$s</string>
+    <string name="vision_section_title">Vision fallback (screen screenshot)</string>
+    <string name="vision_toggle">Screenshot vision fallback</string>
+    <string name="vision_toggle_hint">Screenshots stay in RAM only and are never saved. Capture is blocked on password, banking, and other protected screens.</string>
+    <string name="vision_base_url">Vision Base URL</string>
+    <string name="vision_model">Vision model</string>
+    <string name="vision_api_key">Vision API key</string>
+    <string name="vision_fields_optional_hint">Leave these blank to use the main LLM URL, model, and API key.</string>
     <string name="test_title">Command test</string>
     <string name="test_input_hint">Command text</string>
     <string name="test_run_text">Run text</string>

@@ -47,6 +47,7 @@ object BuiltinTools {
     const val CREATE_NOTE = "create_note"
     const val COMPOSE_EMAIL = "compose_email"
     const val UPDATE_PROGRESS = "update_progress"
+    const val ANALYZE_SCREEN_VISION = "analyze_screen_vision"
     const val LIST_PLAN_TASKS = "list_plan_tasks"
     const val ADD_PLAN_TASK = "add_plan_task"
     const val EDIT_PLAN_TASK = "edit_plan_task"
@@ -110,6 +111,12 @@ object BuiltinTools {
         },
         updateProgress: suspend (String) -> ToolResult = { args ->
             ToolResult.Ok("progress updated: $args")
+        },
+        analyzeScreenVision: suspend (String, ToolContext) -> ToolResult = { question, _ ->
+            ToolResult.Ok(
+                "Vision analysis (stub): question=${question.take(80)}. " +
+                    "No screenshot in this environment.",
+            )
         },
         listPlanTasks: suspend () -> ToolResult = {
             ToolResult.Ok("В плане нет будущих или запаузенных задач.")
@@ -211,9 +218,11 @@ object BuiltinTools {
             AgentTool(
                 name = UI_ACTION,
                 description = "Выполнить семантическое действие на элементе экрана " +
-                    "(click/set_text/scroll/scroll_up/scroll_down/navigate_back). " +
+                    "(click/tap/set_text/scroll/scroll_up/scroll_down/navigate_back). " +
                     "Для scroll / scroll_up / scroll_down параметр node опционален: " +
                     "если не указан, выбирается крупнейший scrollable-контейнер на экране. " +
+                    "Для click/tap можно передать экранные координаты x,y (пиксели) " +
+                    "из analyze_screen_vision — тогда node не нужен. " +
                     "navigate_back (или back) — системная кнопка «Назад» (закрыть диалог/модальное окно). " +
                     "Если инструмент или send_telegram_message сообщает о неожиданном окне — " +
                     "сначала read_screen, затем navigate_back / клик «Закрыть»/«Отмена», " +
@@ -226,7 +235,7 @@ object BuiltinTools {
                             put("type", "string")
                             put(
                                 "description",
-                                "click | set_text | scroll | scroll_up | scroll_down | " +
+                                "click | tap | set_text | scroll | scroll_up | scroll_down | " +
                                     "navigate_back (alias: back)",
                             )
                         }
@@ -234,7 +243,22 @@ object BuiltinTools {
                             put("type", "integer")
                             put(
                                 "description",
-                                "Distilled node id. Optional for scroll* — largest scrollable used.",
+                                "Distilled node id. Optional for scroll* — largest scrollable used. " +
+                                    "Optional for click/tap when x,y are provided.",
+                            )
+                        }
+                        putJsonObject("x") {
+                            put("type", "integer")
+                            put(
+                                "description",
+                                "Screen-pixel X for click/tap from vision coordinates (optional).",
+                            )
+                        }
+                        putJsonObject("y") {
+                            put("type", "integer")
+                            put(
+                                "description",
+                                "Screen-pixel Y for click/tap from vision coordinates (optional).",
                             )
                         }
                         putJsonObject("direction") {
@@ -261,6 +285,45 @@ object BuiltinTools {
                     putJsonObject("properties") { }
                 },
                 execute = { _, ctx -> readScreen(ctx) },
+            ),
+            AgentTool(
+                name = ANALYZE_SCREEN_VISION,
+                description = "ФОЛЛБЭК: визуальный анализ экрана по скриншоту (vision LLM). " +
+                    "Сначала ВСЕГДА пробуй read_screen. Вызывай analyze_screen_vision ТОЛЬКО если: " +
+                    "(1) последнее read_screen пустое/редкое (≤3 узлов / нет кликабельного текста), " +
+                    "ИЛИ (2) ui_action зациклился без изменений экрана, " +
+                    "ИЛИ (3) пользователь явно просит осмотреть экран визуально / по скриншоту. " +
+                    "Параметр question — краткий вопрос (что найти/описать). " +
+                    "Ответ — компактный текст и приблизительные координаты (x,y) для ui_action tap. " +
+                    "НЕ зачитывай весь анализ вслух, если пользователь не просил прочитать экран. " +
+                    "Требует включения Vision-фоллбэка в Настройках (по умолчанию выключен).",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("question") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "What to look for / describe on the screenshot " +
+                                    "(e.g. “где кнопка Заказать?”, “список товаров на экране”).",
+                            )
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("question")),
+                        ),
+                    )
+                },
+                execute = { args, ctx ->
+                    val question = Args.string(args, "question")
+                        ?: Args.string(args, "q")
+                        ?: Args.string(args, "prompt")
+                        ?: return@AgentTool ToolResult.Err("Нужен question")
+                    analyzeScreenVision(question, ctx)
+                },
             ),
             AgentTool(
                 name = CALL_CONTACT,

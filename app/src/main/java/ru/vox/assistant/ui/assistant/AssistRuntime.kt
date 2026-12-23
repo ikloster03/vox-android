@@ -25,19 +25,23 @@ import ru.vox.assistant.device.WeatherProvider
 import ru.vox.assistant.mcp.McpToolBridge
 import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.core.agent.ActionStepSpeechFormatter
+import ru.vox.core.agent.AgentLocale
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
+import ru.vox.core.agent.VisionFallbackGate
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
+import ru.vox.core.llm.VisionLlmClient
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.VoxAccessibilityService
+import ru.vox.feature.a11y.vision.SecureScreenshotCapturer
 
 /**
  * Runtime bridge so the assistant overlay (and voice-interaction entry points)
@@ -205,12 +209,18 @@ class DefaultAssistRuntimeHost(
                     ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
                 val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
+                val tapX = Regex("\"x\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)")
+                    .find(args)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt()
+                val tapY = Regex("\"y\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)")
+                    .find(args)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
                 val direction = Regex("\"direction\"\\s*:\\s*\"(\\w+)\"")
                     .find(args)?.groupValues?.get(1)
                 val distilled = service.currentDistilledNodes()
                 val scrollBackward = isScrollBackward(action, direction)
                 val isScrollAction = isScrollAction(action, direction)
+                val isPointTap = action in setOf("click", "tap", "tap_node") &&
+                    tapX != null && tapY != null
                 val resolvedNodeId = node
                     ?: if (isScrollAction) {
                         ScreenDistiller.largestScrollableNodeId(distilled)
@@ -220,7 +230,12 @@ class DefaultAssistRuntimeHost(
                 val matchedNode = resolvedNodeId?.let { id ->
                     distilled.firstOrNull { it.id == id }
                 }
-                if (action in setOf("click", "tap", "tap_node") && node != null && matchedNode == null) {
+                if (
+                    action in setOf("click", "tap", "tap_node") &&
+                    node != null &&
+                    matchedNode == null &&
+                    !isPointTap
+                ) {
                     return@defaultRegistry ToolResult.Err(
                         "node $node not found — call read_screen again",
                     )
@@ -262,17 +277,37 @@ class DefaultAssistRuntimeHost(
                     spokenOverride = spoken,
                 )
                 val toolResult = when (action) {
-                    "click" -> {
-                        val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performSemanticClick(id)) {
-                            ToolResult.Ok(
-                                spoken ?: ActionStepSpeechFormatter.clickElement(
-                                    nodeLabel,
-                                    agentLocale,
-                                ),
-                            )
-                        } else {
-                            ToolResult.Err("click failed")
+                    "click", "tap", "tap_node" -> {
+                        when {
+                            isPointTap -> {
+                                val x = tapX!!
+                                val y = tapY!!
+                                VoxDebugLog.i("A11y", "vision/point tap ($x,$y)")
+                                if (service.performGestureTapAtPoint(x, y)) {
+                                    ToolResult.Ok(
+                                        spoken
+                                            ?: ActionStepSpeechFormatter.clickElement(
+                                                nodeLabel ?: "($x,$y)",
+                                                agentLocale,
+                                            ),
+                                    )
+                                } else {
+                                    ToolResult.Err("tap at ($x,$y) failed")
+                                }
+                            }
+                            node != null -> {
+                                if (service.performSemanticClick(node)) {
+                                    ToolResult.Ok(
+                                        spoken ?: ActionStepSpeechFormatter.clickElement(
+                                            nodeLabel,
+                                            agentLocale,
+                                        ),
+                                    )
+                                } else {
+                                    ToolResult.Err("click failed")
+                                }
+                            }
+                            else -> ToolResult.Err("node or x/y required")
                         }
                     }
                     "set_text" -> {
@@ -320,6 +355,79 @@ class DefaultAssistRuntimeHost(
                     success = toolResult is ToolResult.Ok,
                 )
                 toolResult
+            },
+            analyzeScreenVision = { question, ctx ->
+                val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+                val localeIsRu = agentLocale == AgentLocale.RU
+                val visionSettings = app.settingsStore.loadVisionSettings()
+                val callsThisTurn = ctx.extras["vision_calls_this_turn"]?.toIntOrNull() ?: 0
+                val latestRead = ctx.extras["latest_read_screen"] ?: ctx.screenJson
+                val stallHint = ctx.extras["stall_recovery_hint"]?.equals("true", true) == true
+                val userText = ctx.extras["user_text"]
+                val gate = VisionFallbackGate.evaluate(
+                    enabled = visionSettings.enabled,
+                    callsThisTurn = callsThisTurn,
+                    latestReadScreenJson = latestRead,
+                    userText = userText,
+                    stallRecoveryHint = stallHint,
+                    localeIsRu = localeIsRu,
+                )
+                if (!gate.allowed) {
+                    return@defaultRegistry ToolResult.Err(
+                        VisionFallbackGate.refusalMessage(gate, localeIsRu)
+                            .removePrefix("error: "),
+                    )
+                }
+                val service = VoxAccessibilityService.instance
+                    ?: return@defaultRegistry ToolResult.Err(
+                        if (localeIsRu) "A11y сервис не активен" else "Accessibility service inactive",
+                    )
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.ANALYZE_SCREEN_VISION,
+                    """{"question":"${question.take(80).replace("\"", "'")}"}""",
+                )
+                val capture = service.captureSecureScreenshotForVision(
+                    enabled = visionSettings.enabled,
+                    callsThisTurn = callsThisTurn,
+                    localeIsRu = localeIsRu,
+                )
+                when (capture) {
+                    is SecureScreenshotCapturer.CaptureResult.Err -> {
+                        ToolResult.Err(
+                            "${capture.block.code} — ${capture.block.message(localeIsRu)}",
+                        )
+                    }
+                    is SecureScreenshotCapturer.CaptureResult.Ok -> {
+                        val shot = capture.success
+                        VoxDebugLog.i(
+                            "Vision",
+                            "analyze_screen_vision meta w=${shot.width} h=${shot.height} " +
+                                "jpegBytes=${shot.jpegByteSize} elapsedMs=${shot.elapsedMs} " +
+                                "reason=${gate.reasonCode}",
+                        )
+                        val visionConfig = app.settingsStore.resolveVisionLlmConfig()
+                        val client = VisionLlmClient(visionConfig)
+                        when (
+                            val vision = client.analyze(
+                                question = question,
+                                jpegBase64 = shot.base64Jpeg,
+                                width = shot.width,
+                                height = shot.height,
+                            )
+                        ) {
+                            is VisionLlmClient.Result.Success -> {
+                                ToolResult.Ok(
+                                    "vision analysis (${shot.width}x${shot.height}):\n" +
+                                        vision.analysisText.trim(),
+                                )
+                            }
+                            is VisionLlmClient.Result.Failure -> {
+                                val code = vision.code?.let { "$it — " }.orEmpty()
+                                ToolResult.Err("$code${vision.message}")
+                            }
+                        }
+                    }
+                }
             },
             readScreen = { ctx ->
                 AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.READ_SCREEN, "{}")
@@ -617,6 +725,9 @@ class DefaultAssistRuntimeHost(
             },
             screenSnapshotProvider = {
                 VoxAccessibilityService.instance?.currentScreenJson()
+            },
+            visionFallbackEnabledProvider = {
+                app.settingsStore.loadVisionSettings().enabled
             },
         )
     }
