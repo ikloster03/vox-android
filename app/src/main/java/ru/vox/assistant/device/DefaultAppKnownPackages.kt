@@ -1,9 +1,11 @@
 package ru.vox.assistant.device
 
+import java.util.Locale
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 
 /**
- * Preferred / known package names per Vox default-app category (priority order).
+ * Preferred / known package names per Vox default-app category (priority order),
+ * plus soft label/package keyword heuristics for «Подходящие».
  */
 object DefaultAppKnownPackages {
 
@@ -16,6 +18,11 @@ object DefaultAppKnownPackages {
             "com.whatsapp.w4b",
             "com.viber.voip",
             "com.vkontakte.android",
+            "com.google.android.apps.messaging",
+            "com.android.mms",
+            "com.samsung.android.messaging",
+        )
+        DefaultAppCategory.SMS -> listOf(
             "com.google.android.apps.messaging",
             "com.android.mms",
             "com.samsung.android.messaging",
@@ -79,10 +86,177 @@ object DefaultAppKnownPackages {
             "com.samsung.android.app.clockpack",
             "com.miui.clock",
         )
+        DefaultAppCategory.LOCAL_MUSIC -> listOf(
+            "org.videolan.vlc",
+            "com.maxmpz.audioplayer",
+            "com.miui.player",
+            "com.aimp.player",
+            "com.foobar2000.foobar2000",
+            "com.google.android.music",
+        )
+        DefaultAppCategory.STREAMING_MUSIC -> listOf(
+            "com.spotify.music",
+            "ru.yandex.music",
+            "com.google.android.apps.youtube.music",
+            "com.vkontakte.android",
+            "com.apple.android.music",
+            "ru.mts.music.android",
+            "com.zvuk.app",
+        )
+        DefaultAppCategory.LOCAL_VIDEO -> listOf(
+            "org.videolan.vlc",
+            "com.mxtech.videoplayer.ad",
+            "com.mxtech.videoplayer.pro",
+            "com.miui.videoplayer",
+            "com.miui.gallery",
+            "com.google.android.apps.photos",
+        )
+        DefaultAppCategory.STREAMING_VIDEO -> listOf(
+            "com.google.android.youtube",
+            "ru.rutube.app",
+            "com.vk.vkvideo",
+            "ru.kinopoisk",
+            "tv.twitch.android.app",
+            "com.vanced.android.youtube",
+            "app.revanced.android.youtube",
+        )
+        DefaultAppCategory.AUDIOBOOKS -> listOf(
+            "de.ph1b.audiobook",
+            "today.author.app",
+            "ru.bookmate",
+            "ru.yandex.books",
+            "ru.litres.android",
+            "ak.alizandro.smartaudiobookplayer",
+            "com.audible.application",
+        )
+        DefaultAppCategory.HEALTH -> listOf(
+            "com.xiaomi.wearable",
+            "com.google.android.apps.healthdata",
+            "com.google.android.apps.fitness",
+            "com.huami.watch.hmwatchmanager",
+            "com.xiaomi.hm.health",
+            "com.sec.android.app.shealth",
+        )
+        DefaultAppCategory.BLOOD_GLUCOSE -> listOf(
+            "com.ottai.cgm",
+            "com.satellit.online",
+            "com.ascensia.contour.ru",
+            "com.eveningoutpost.dexdrip",
+            "com.freestylelibre.app.ru",
+            "com.dexcom.g7",
+            "com.dexcom.g6",
+            "com.mySugr.android.companion",
+        )
+        DefaultAppCategory.WEATHER -> listOf(
+            "ru.yandex.weatherplugin",
+            "com.miui.weather2",
+            "com.google.android.apps.weather",
+            "com.gismeteo.client",
+            "com.accuweather.android",
+        )
+    }
+
+    /**
+     * Soft keywords matched against app label or package (lowercase).
+     * Empty for categories that rely on known packages / intents only.
+     */
+    fun heuristicKeywords(category: DefaultAppCategory): List<String> = when (category) {
+        DefaultAppCategory.BLOOD_GLUCOSE -> listOf(
+            "ottai",
+            "сахар",
+            "глюкоз",
+            "glucose",
+            "cgm",
+            "сателлит",
+            "satellit",
+            "contour",
+            "libre",
+            "dexcom",
+            "mysugr",
+            "xdrip",
+        )
+        DefaultAppCategory.WEATHER -> listOf(
+            "погод",
+            "weather",
+            "gismeteo",
+            "accuweather",
+        )
+        DefaultAppCategory.HEALTH -> listOf(
+            "fitness",
+            "health",
+            "здоров",
+            "фитнес",
+            "zepp",
+            "shealth",
+            "wearable",
+        )
+        DefaultAppCategory.AUDIOBOOKS -> listOf(
+            "audiobook",
+            "аудиокниг",
+            "bookmate",
+            "litres",
+            "audible",
+            "author.today",
+            "author today",
+            "yandex.books",
+            "яндекс книг",
+        )
+        DefaultAppCategory.LOCAL_MUSIC -> listOf(
+            "vlc",
+            "poweramp",
+            "foobar",
+            "aimp",
+        )
+        DefaultAppCategory.STREAMING_MUSIC -> listOf(
+            "spotify",
+            "yandex.music",
+            "яндекс.музык",
+            "youtube.music",
+            "apple.music",
+            "zvuk",
+        )
+        DefaultAppCategory.LOCAL_VIDEO -> listOf(
+            "vlc",
+            "mxplayer",
+            "mx player",
+            "videoplayer",
+        )
+        DefaultAppCategory.STREAMING_VIDEO -> listOf(
+            "youtube",
+            "rutube",
+            "kinopoisk",
+            "кинопоиск",
+            "twitch",
+            "vkvideo",
+            "vk video",
+        )
+        DefaultAppCategory.SMS -> listOf(
+            "messaging",
+            "messages",
+            "сообщен",
+            "sms",
+            "mms",
+        )
+        else -> emptyList()
+    }
+
+    fun matchesHeuristic(
+        category: DefaultAppCategory,
+        label: String,
+        packageName: String,
+    ): Boolean {
+        val keywords = heuristicKeywords(category)
+        if (keywords.isEmpty()) return false
+        val haystack = buildString {
+            append(label.lowercase(Locale.getDefault()))
+            append(' ')
+            append(packageName.lowercase(Locale.US))
+        }
+        return keywords.any { keyword -> haystack.contains(keyword) }
     }
 
     fun isTelegramPackage(packageName: String): Boolean {
-        val pkg = packageName.lowercase()
+        val pkg = packageName.lowercase(Locale.US)
         return pkg == "org.telegram.messenger" ||
             pkg == "org.telegram.messenger.web" ||
             pkg == "org.thunderdog.challegram"

@@ -102,4 +102,55 @@ class DefaultAppsStoreTest {
         assertEquals("Время и часы", DefaultAppCategory.CLOCKS.labelRu)
         assertEquals(DefaultAppCategory.CLOCKS, DefaultAppCategory.fromId("clocks"))
     }
+
+    @Test
+    fun extendedCategories_persistAndResolveById() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        val cases = listOf(
+            DefaultAppCategory.LOCAL_MUSIC to DefaultAppSelection("org.videolan.vlc", "VLC"),
+            DefaultAppCategory.STREAMING_MUSIC to DefaultAppSelection("com.spotify.music", "Spotify"),
+            DefaultAppCategory.LOCAL_VIDEO to DefaultAppSelection("org.videolan.vlc", "VLC"),
+            DefaultAppCategory.STREAMING_VIDEO to DefaultAppSelection("com.google.android.youtube", "YouTube"),
+            DefaultAppCategory.SMS to DefaultAppSelection("com.google.android.apps.messaging", "Messages"),
+            DefaultAppCategory.AUDIOBOOKS to DefaultAppSelection("de.ph1b.audiobook", "Voice"),
+            DefaultAppCategory.HEALTH to DefaultAppSelection("com.xiaomi.wearable", "Mi Fitness"),
+            DefaultAppCategory.BLOOD_GLUCOSE to DefaultAppSelection("com.ottai.cgm", "Ottai"),
+            DefaultAppCategory.WEATHER to DefaultAppSelection("ru.yandex.weatherplugin", "Яндекс Погода"),
+        )
+        for ((category, selection) in cases) {
+            store.set(category, selection)
+            assertEquals(selection, store.get(category))
+            assertEquals(category, DefaultAppCategory.fromId(category.id))
+        }
+        assertEquals(17, DefaultAppCategory.entries.size)
+        assertEquals(17, DefaultAppCategoryGroup.orderedCategories.size)
+        assertEquals(
+            setOf(
+                DefaultAppCategory.MESSENGER,
+                DefaultAppCategory.SMS,
+                DefaultAppCategory.MAIL,
+                DefaultAppCategory.CALLS_CONTACTS,
+            ),
+            DefaultAppCategoryGroup.COMMUNICATION.categories.toSet(),
+        )
+    }
+
+    @Test
+    fun legacyStoredIds_stillLoadAfterExtendedCategories() {
+        val kv = InMemoryDefaultAppsKeyValueStore(
+            mutableMapOf(
+                "default_app_messenger_pkg" to "org.telegram.messenger",
+                "default_app_messenger_label" to "Telegram",
+                "default_app_clocks_pkg" to "com.android.deskclock",
+                "default_app_clocks_label" to "Часы",
+                "default_app_maps_pkg" to "com.google.android.apps.maps",
+                "default_app_maps_label" to "Maps",
+            ),
+        )
+        val store = DefaultAppsStore(kv)
+        assertEquals("org.telegram.messenger", store.get(DefaultAppCategory.MESSENGER)?.packageName)
+        assertEquals("com.android.deskclock", store.get(DefaultAppCategory.CLOCKS)?.packageName)
+        assertEquals("com.google.android.apps.maps", store.get(DefaultAppCategory.MAPS)?.packageName)
+        assertNull(store.get(DefaultAppCategory.LOCAL_MUSIC))
+    }
 }

@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
+import ru.vox.assistant.data.defaultapps.DefaultAppCategoryGroup
+import ru.vox.assistant.data.defaultapps.DefaultAppSelection
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.ui.components.CompactListRow
 import ru.vox.assistant.ui.navigation.VoxNavigation
@@ -63,38 +65,75 @@ fun DefaultAppsScreen(
             )
         }
 
-        SettingsGroupCard {
-            DefaultAppCategory.entries.forEach { category ->
-                val stored = selections[category]
-                val effective = stored?.takeIf {
-                    installed.contains(it.packageName.lowercase())
-                }
-                val subtitle = if (effective != null) {
-                    effective.appLabel
-                } else {
-                    stringResource(R.string.default_apps_not_selected)
-                }
-                val a11y = stringResource(
-                    R.string.default_apps_category_a11y,
-                    category.labelRu,
-                    subtitle,
+        DefaultAppCategoryGroup.entries.forEach { group ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = group.labelRu,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(start = 4.dp)
+                        .semantics { heading() },
                 )
-                CompactListRow(
-                    title = category.labelRu,
-                    subtitle = subtitle,
-                    onClick = {
-                        onOpenCategory(VoxNavigation.defaultAppPickerRoute(category.id))
-                    },
-                    rowContentDescription = a11y,
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                SettingsGroupCard {
+                    group.categories.forEach { category ->
+                        CategoryRow(
+                            category = category,
+                            subtitle = categorySubtitle(
+                                category = category,
+                                selections = selections,
+                                installed = installed,
+                            ),
+                            onOpenCategory = onOpenCategory,
                         )
-                    },
-                )
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun categorySubtitle(
+    category: DefaultAppCategory,
+    selections: Map<DefaultAppCategory, DefaultAppSelection>,
+    installed: Set<String>,
+): String {
+    val stored = selections[category]
+    val effective = stored?.takeIf {
+        installed.contains(it.packageName.lowercase())
+    }
+    return if (effective != null) {
+        effective.appLabel
+    } else {
+        stringResource(R.string.default_apps_not_selected)
+    }
+}
+
+@Composable
+private fun CategoryRow(
+    category: DefaultAppCategory,
+    subtitle: String,
+    onOpenCategory: (String) -> Unit,
+) {
+    val a11y = stringResource(
+        R.string.default_apps_category_a11y,
+        category.labelRu,
+        subtitle,
+    )
+    CompactListRow(
+        title = category.labelRu,
+        subtitle = subtitle,
+        onClick = {
+            onOpenCategory(VoxNavigation.defaultAppPickerRoute(category.id))
+        },
+        rowContentDescription = a11y,
+        trailing = {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
 }
