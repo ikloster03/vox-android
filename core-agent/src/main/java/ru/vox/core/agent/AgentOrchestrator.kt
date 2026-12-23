@@ -23,7 +23,10 @@ class AgentOrchestrator(
     private val accessibilityAvailableProvider: () -> Boolean = { false },
     private val clock: () -> ZonedDateTime = { CurrentTimeFormatter.now() },
     private val maxReactSteps: Int = DEFAULT_MAX_REACT_STEPS,
+    private val agentLocaleProvider: () -> AgentLocale = { AgentLocale.RU },
 ) {
+    private val agentLocale: AgentLocale get() = agentLocaleProvider()
+
     data class TurnResult(
         val assistantText: String?,
         val toolOutputs: List<String> = emptyList(),
@@ -45,7 +48,10 @@ class AgentOrchestrator(
                 ConfirmationGuard.Decision.ALLOW -> {
                     val action = confirmationGuard.consumePending() ?: pending
                     val tool = registry.get(action.toolName)
-                        ?: return TurnResult(assistantText = null, error = "Неизвестный инструмент")
+                        ?: return TurnResult(
+                            assistantText = null,
+                            error = AgentUserCopy.unknownTool(agentLocale),
+                        )
                     val result = tool.execute(
                         action.arguments,
                         ToolContext(screenJson = screenJson),
@@ -58,10 +64,10 @@ class AgentOrchestrator(
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> TurnResult(
-                    assistantText = "Отменено.",
+                    assistantText = AgentUserCopy.cancelled(agentLocale),
                 )
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> TurnResult(
-                    assistantText = "Скажите «подтверждаю» для подтверждения или «отмена».",
+                    assistantText = AgentUserCopy.sayConfirmOrCancel(agentLocale),
                     awaitingConfirmation = true,
                     confirmationSummary = pending.summary,
                 )
@@ -352,23 +358,28 @@ class AgentOrchestrator(
     }
 
     fun buildSystemPrompt(now: ZonedDateTime = clock()): String {
+        val locale = agentLocale
+        val base = systemPromptBase.takeIf { it != DEFAULT_SYSTEM_PROMPT }
+            ?: AgentSystemPrompts.forLocale(locale)
         val timeLine = CurrentTimeFormatter.formatForPrompt(now)
         val facts = memoryFactsProvider()
         val memoryBlock = if (facts.isEmpty()) {
-            "Сохранённых фактов о пользователе пока нет."
+            AgentUserCopy.memoryEmpty(locale)
         } else {
             facts.joinToString("\n") { "- $it" }
         }
-        val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider())
+        val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider(), locale)
         return buildString {
-            append(systemPromptBase)
+            append(base)
             append("\n\n")
             append(timeLine)
             if (defaultsBlock != null) {
                 append("\n\n")
                 append(defaultsBlock)
             }
-            append("\n\nПамять о пользователе:\n")
+            append("\n\n")
+            append(AgentUserCopy.memoryHeader(locale))
+            append("\n")
             append(memoryBlock)
         }
     }
@@ -378,7 +389,7 @@ class AgentOrchestrator(
         // Prefer short human-readable tool outputs; avoid dumping large JSON trees.
         val readable = outputs.filterNot { looksLikeRawJsonDump(it) }
         if (readable.isNotEmpty()) return readable.joinToString("\n")
-        return "Готово."
+        return AgentUserCopy.done(agentLocale)
     }
 
     private fun looksLikeRawJsonDump(text: String): Boolean {
@@ -402,13 +413,13 @@ class AgentOrchestrator(
     private fun formatConfirmedToolResult(result: ToolResult): String = when (result) {
         is ToolResult.Ok -> {
             if (CallActionHeuristics.toolOutputNeedsFollowup(result.output)) {
-                // Do not prefix incomplete automation with «Готово:».
+                // Do not prefix incomplete automation with «Готово:» / “Done:”.
                 result.output
             } else {
-                "Готово: ${result.output}"
+                AgentUserCopy.doneWith(agentLocale, result.output)
             }
         }
-        is ToolResult.Err -> "Ошибка: ${result.message}"
+        is ToolResult.Err -> AgentUserCopy.errorWith(agentLocale, result.message)
         is ToolResult.NeedsConfirmation -> result.summary
     }
 

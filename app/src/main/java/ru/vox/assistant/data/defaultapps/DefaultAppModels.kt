@@ -1,30 +1,33 @@
 package ru.vox.assistant.data.defaultapps
 
+import androidx.annotation.StringRes
+import ru.vox.assistant.R
+
 /**
  * Categories of apps Vox prefers by default (independent of Android system defaults).
  * Ids are stable for SharedPreferences — never rename existing [id] values.
  */
 enum class DefaultAppCategory(
     val id: String,
-    val labelRu: String,
+    @StringRes val labelRes: Int,
 ) {
-    MESSENGER("messenger", "Мессенджер"),
-    SMS("sms", "SMS"),
-    MAIL("mail", "Почта"),
-    CALLS_CONTACTS("calls_contacts", "Звонки и контакты"),
-    CALENDAR("calendar", "Календарь"),
-    TASKS("tasks", "Таск-менеджер"),
-    NOTES("notes", "Заметки"),
-    CLOCKS("clocks", "Время и часы"),
-    LOCAL_MUSIC("local_music", "Музыка на устройстве"),
-    STREAMING_MUSIC("streaming_music", "Музыка онлайн"),
-    LOCAL_VIDEO("local_video", "Видео на устройстве"),
-    STREAMING_VIDEO("streaming_video", "Видео онлайн"),
-    AUDIOBOOKS("audiobooks", "Аудиокниги"),
-    HEALTH("health", "Здоровье и фитнес"),
-    BLOOD_GLUCOSE("blood_glucose", "Сахар в крови"),
-    WEATHER("weather", "Погода"),
-    MAPS("maps", "Карты и навигация"),
+    MESSENGER("messenger", R.string.default_apps_category_messenger),
+    SMS("sms", R.string.default_apps_category_sms),
+    MAIL("mail", R.string.default_apps_category_mail),
+    CALLS_CONTACTS("calls_contacts", R.string.default_apps_category_calls_contacts),
+    CALENDAR("calendar", R.string.default_apps_category_calendar),
+    TASKS("tasks", R.string.default_apps_category_tasks),
+    NOTES("notes", R.string.default_apps_category_notes),
+    CLOCKS("clocks", R.string.default_apps_category_clocks),
+    LOCAL_MUSIC("local_music", R.string.default_apps_category_local_music),
+    STREAMING_MUSIC("streaming_music", R.string.default_apps_category_streaming_music),
+    LOCAL_VIDEO("local_video", R.string.default_apps_category_local_video),
+    STREAMING_VIDEO("streaming_video", R.string.default_apps_category_streaming_video),
+    AUDIOBOOKS("audiobooks", R.string.default_apps_category_audiobooks),
+    HEALTH("health", R.string.default_apps_category_health),
+    BLOOD_GLUCOSE("blood_glucose", R.string.default_apps_category_blood_glucose),
+    WEATHER("weather", R.string.default_apps_category_weather),
+    MAPS("maps", R.string.default_apps_category_maps),
     ;
 
     companion object {
@@ -35,11 +38,11 @@ enum class DefaultAppCategory(
 
 /** UI section headers on the default-apps settings screen. */
 enum class DefaultAppCategoryGroup(
-    val labelRu: String,
+    @StringRes val labelRes: Int,
     val categories: List<DefaultAppCategory>,
 ) {
     COMMUNICATION(
-        "Связь",
+        R.string.default_apps_group_communication,
         listOf(
             DefaultAppCategory.MESSENGER,
             DefaultAppCategory.SMS,
@@ -48,7 +51,7 @@ enum class DefaultAppCategoryGroup(
         ),
     ),
     PLANNING(
-        "Планирование и работа",
+        R.string.default_apps_group_planning,
         listOf(
             DefaultAppCategory.CALENDAR,
             DefaultAppCategory.TASKS,
@@ -57,7 +60,7 @@ enum class DefaultAppCategoryGroup(
         ),
     ),
     MEDIA(
-        "Медиа",
+        R.string.default_apps_group_media,
         listOf(
             DefaultAppCategory.LOCAL_MUSIC,
             DefaultAppCategory.STREAMING_MUSIC,
@@ -67,7 +70,7 @@ enum class DefaultAppCategoryGroup(
         ),
     ),
     HEALTH_AND_UTILS(
-        "Здоровье и полезное",
+        R.string.default_apps_group_health_utils,
         listOf(
             DefaultAppCategory.HEALTH,
             DefaultAppCategory.BLOOD_GLUCOSE,

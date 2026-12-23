@@ -68,7 +68,7 @@ fun DefaultAppsScreen(
         DefaultAppCategoryGroup.entries.forEach { group ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = group.labelRu,
+                    text = stringResource(group.labelRes),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -116,13 +116,14 @@ private fun CategoryRow(
     subtitle: String,
     onOpenCategory: (String) -> Unit,
 ) {
+    val title = stringResource(category.labelRes)
     val a11y = stringResource(
         R.string.default_apps_category_a11y,
-        category.labelRu,
+        title,
         subtitle,
     )
     CompactListRow(
-        title = category.labelRu,
+        title = title,
         subtitle = subtitle,
         onClick = {
             onOpenCategory(VoxNavigation.defaultAppPickerRoute(category.id))

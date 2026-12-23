@@ -29,8 +29,10 @@ object ChatTimeline {
     fun buildItems(
         turns: List<ChatTurn>,
         nowMillis: Long = System.currentTimeMillis(),
-        locale: Locale = Locale("ru", "RU"),
+        locale: Locale = Locale.getDefault(),
         timeZone: TimeZone = TimeZone.getDefault(),
+        todayLabel: String,
+        yesterdayLabel: String,
     ): List<Item> {
         if (turns.isEmpty()) return emptyList()
         val out = ArrayList<Item>(turns.size + 4)
@@ -42,7 +44,14 @@ object ChatTimeline {
             if (key != previousDayKey) {
                 out += Item.DateSeparator(
                     dayKey = key,
-                    label = formatDateLabel(turn.timestamp, nowMillis, locale, timeZone),
+                    label = formatDateLabel(
+                        timestamp = turn.timestamp,
+                        nowMillis = nowMillis,
+                        locale = locale,
+                        timeZone = timeZone,
+                        todayLabel = todayLabel,
+                        yesterdayLabel = yesterdayLabel,
+                    ),
                 )
                 previousDayKey = key
             }
@@ -61,7 +70,7 @@ object ChatTimeline {
 
     fun formatTime(
         timestamp: Long,
-        locale: Locale = Locale("ru", "RU"),
+        locale: Locale = Locale.getDefault(),
         timeZone: TimeZone = TimeZone.getDefault(),
     ): String {
         val formatter = SimpleDateFormat("HH:mm", locale).apply { this.timeZone = timeZone }
@@ -71,15 +80,17 @@ object ChatTimeline {
     fun formatDateLabel(
         timestamp: Long,
         nowMillis: Long = System.currentTimeMillis(),
-        locale: Locale = Locale("ru", "RU"),
+        locale: Locale = Locale.getDefault(),
         timeZone: TimeZone = TimeZone.getDefault(),
+        todayLabel: String,
+        yesterdayLabel: String,
     ): String {
         val day = calendarAt(timestamp, timeZone)
         val today = calendarAt(nowMillis, timeZone)
         val yesterday = calendarAt(nowMillis, timeZone).apply { add(Calendar.DAY_OF_YEAR, -1) }
         return when {
-            sameDay(day, today) -> "Сегодня"
-            sameDay(day, yesterday) -> "Вчера"
+            sameDay(day, today) -> todayLabel
+            sameDay(day, yesterday) -> yesterdayLabel
             day.get(Calendar.YEAR) == today.get(Calendar.YEAR) -> {
                 SimpleDateFormat("d MMMM", locale).apply { this.timeZone = timeZone }
                     .format(Date(timestamp))

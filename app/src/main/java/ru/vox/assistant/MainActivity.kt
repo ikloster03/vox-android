@@ -49,8 +49,10 @@ import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.assistant.ui.plan.PlanCompletedScreen
 import ru.vox.assistant.ui.plan.PlanScreen
 import ru.vox.assistant.ui.plan.PlanTaskEditorScreen
+import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.ui.settings.DefaultAppPickerScreen
 import ru.vox.assistant.ui.settings.DefaultAppsScreen
+import ru.vox.assistant.ui.settings.LanguageSettingsScreen
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
 import ru.vox.assistant.ui.setup.SetupScreen
@@ -58,6 +60,17 @@ import ru.vox.assistant.ui.test.CommandTestScreen
 import ru.vox.assistant.ui.theme.VoxTheme
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        val app = newBase.applicationContext
+        val wrapped = if (app is VoxApp && app.hasLanguagePreferences()) {
+            AppLocaleController.wrapContext(newBase, app.languagePreferences.load())
+        } else {
+            val prefs = ru.vox.assistant.i18n.LanguagePreferences(newBase)
+            AppLocaleController.wrapContext(newBase, prefs.load())
+        }
+        super.attachBaseContext(wrapped)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -233,6 +246,14 @@ internal fun VoxRoot(startInTest: Boolean) {
                             onOpenCategory = { route -> navController.navigate(route) },
                             modifier = Modifier.padding(padding),
                         )
+                    }
+                }
+                composable(VoxNavigation.LANGUAGE) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_language),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        LanguageSettingsScreen(modifier = Modifier.padding(padding))
                     }
                 }
                 composable(

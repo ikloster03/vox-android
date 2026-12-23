@@ -79,7 +79,7 @@ fun DefaultAppPickerScreen(
         verticalArrangement = Arrangement.spacedBy(SettingsChrome.GROUP_SPACING_DP.dp),
     ) {
         Text(
-            text = category.labelRu,
+            text = stringResource(category.labelRes),
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.semantics { heading() },

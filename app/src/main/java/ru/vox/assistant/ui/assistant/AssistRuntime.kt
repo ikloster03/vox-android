@@ -93,6 +93,7 @@ class DefaultAssistRuntimeHost(
         return AndroidSpeechRecognizerSttEngine(
             context = context.applicationContext,
             preferredRecognitionService = preferred,
+            language = ru.vox.assistant.i18n.VoxLocale.sttLanguageTag(app),
         )
     }
 
@@ -137,10 +138,11 @@ class DefaultAssistRuntimeHost(
                 val spokenName = preLabel
                     ?: query.takeUnless { it.contains('.') && !it.contains(' ') }
                     ?: "приложение"
+                val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
                 AssistRuntime.actionTransparency?.noteToolStep(
                     toolName = BuiltinTools.OPEN_APP,
                     argsJson = """{"package":"$query","display":"${preLabel ?: spokenName}"}""",
-                    spokenOverride = ActionStepSpeechFormatter.openApp(spokenName),
+                    spokenOverride = ActionStepSpeechFormatter.openApp(spokenName, agentLocale),
                 )
                 val result = AppLauncher.open(appContext, query)
                 val resolvedPkg = result.packageName?.trim().orEmpty().ifBlank { query }
@@ -158,7 +160,7 @@ class DefaultAssistRuntimeHost(
                     AssistRuntime.actionTransparency?.tracker?.updateTarget(
                         bounds = null,
                         packageName = resolvedPkg,
-                        label = ActionStepSpeechFormatter.openApp(label),
+                        label = ActionStepSpeechFormatter.openApp(label, agentLocale),
                     )
                 }
                 val version = ru.vox.assistant.data.actionmemory.AppPackageVersions
@@ -196,11 +198,14 @@ class DefaultAssistRuntimeHost(
                 }
                 val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
                     ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
+                val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
                 val spoken = when (action) {
-                    "click", "tap", "tap_node" -> ActionStepSpeechFormatter.clickElement(nodeLabel)
-                    "set_text", "input_text", "type" -> ActionStepSpeechFormatter.enterText(text)
-                    "scroll" -> ActionStepSpeechFormatter.scroll()
-                    "navigate_back", "back" -> ActionStepSpeechFormatter.goBack()
+                    "click", "tap", "tap_node" ->
+                        ActionStepSpeechFormatter.clickElement(nodeLabel, agentLocale)
+                    "set_text", "input_text", "type" ->
+                        ActionStepSpeechFormatter.enterText(text, agentLocale)
+                    "scroll" -> ActionStepSpeechFormatter.scroll(agentLocale)
+                    "navigate_back", "back" -> ActionStepSpeechFormatter.goBack(agentLocale)
                     else -> null
                 }
                 val argsForSpeech = if (nodeLabel != null) {
@@ -359,9 +364,14 @@ class DefaultAssistRuntimeHost(
             memoryFactsProvider = { memory.memoryFactsForPrompt() },
             defaultAppsProvider = {
                 val installed = InstalledAppsCatalog.fromContext(app).installedPackageNames()
-                app.defaultAppsStore.promptEntries(installed)
+                app.defaultAppsStore.promptEntries(installed) { category ->
+                    app.getString(category.labelRes)
+                }
             },
             accessibilityAvailableProvider = { VoxAccessibilityService.instance != null },
+            agentLocaleProvider = {
+                ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+            },
         )
     }
 

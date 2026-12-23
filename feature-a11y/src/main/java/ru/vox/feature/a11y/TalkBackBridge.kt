@@ -45,10 +45,14 @@ object TalkBackBridge {
     }
 
     private fun ensureTts(context: Context) {
-        if (tts != null) return
+        if (tts != null) {
+            // Follow the app/configuration locale (set by per-app language preference).
+            tts?.language = Locale.getDefault()
+            return
+        }
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale("ru", "RU")
+                tts?.language = Locale.getDefault()
                 ttsReady.set(true)
             }
         }

@@ -286,8 +286,18 @@ private fun PermissionCard(
     enabledWording: Boolean = false,
     footer: (@Composable () -> Unit)? = null,
 ) {
-    val status = SetupStatus.statusLabel(connected, enabledWording)
-    val talkBack = SetupStatus.talkBackDescription(title, connected, detail, enabledWording)
+    val context = LocalContext.current
+    val strings: (Int) -> String = { id -> context.getString(id) }
+    val status = SetupStatus.statusLabel(connected, enabledWording, strings)
+    val talkBack = SetupStatus.talkBackDescription(
+        title,
+        connected,
+        detail,
+        enabledWording,
+        strings,
+    )
+    val statusOk = stringResource(R.string.status_ok)
+    val statusMissing = stringResource(R.string.status_missing)
     SettingsGroupCard(
         modifier = Modifier.semantics(mergeDescendants = true) {
             contentDescription = talkBack
@@ -305,8 +315,8 @@ private fun PermissionCard(
             StatusBadge(connected = connected, label = status)
             if (!detail.isNullOrBlank() &&
                 !detail.equals(status, ignoreCase = true) &&
-                detail != "Готово" &&
-                detail != "Требуется настройка"
+                detail != statusOk &&
+                detail != statusMissing
             ) {
                 Text(
                     text = detail,

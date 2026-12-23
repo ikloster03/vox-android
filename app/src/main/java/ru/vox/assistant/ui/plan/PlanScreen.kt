@@ -88,7 +88,7 @@ fun PlanScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.semantics {
-                            contentDescription = "План пуст"
+                            contentDescription = context.getString(R.string.plan_empty)
                         },
                     )
                 }
@@ -171,20 +171,22 @@ internal fun PlanDeleteConfirmDialog(
             Text(stringResource(R.string.plan_delete_confirm_body, task.title))
         },
         confirmButton = {
+            val confirmA11y = "${stringResource(R.string.plan_delete_confirm)} ${task.title}"
             TextButton(
                 onClick = onConfirm,
                 modifier = Modifier.semantics {
-                    contentDescription = "Подтвердить удаление задачи ${task.title}"
+                    contentDescription = confirmA11y
                 },
             ) {
                 Text(stringResource(R.string.plan_delete_confirm))
             }
         },
         dismissButton = {
+            val cancelA11y = stringResource(R.string.plan_cancel)
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.semantics {
-                    contentDescription = "Отменить удаление"
+                    contentDescription = cancelA11y
                 },
             ) {
                 Text(stringResource(R.string.plan_cancel))

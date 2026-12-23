@@ -42,6 +42,7 @@ import kotlinx.coroutines.launch
 import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.settings.SettingsChrome
@@ -80,6 +81,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         AndroidSpeechRecognizerSttEngine(
             context = context.applicationContext,
             preferredRecognitionService = preferred,
+            language = VoxLocale.sttLanguageTag(context),
         )
     }
     DisposableEffect(Unit) {
@@ -269,9 +271,14 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 val installed = ru.vox.assistant.device.InstalledAppsCatalog
                     .fromContext(app)
                     .installedPackageNames()
-                app.defaultAppsStore.promptEntries(installed)
+                app.defaultAppsStore.promptEntries(installed) { category ->
+                    app.getString(category.labelRes)
+                }
             },
             accessibilityAvailableProvider = { VoxAccessibilityService.instance != null },
+            agentLocaleProvider = {
+                ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+            },
         )
     }
 

@@ -1,27 +1,29 @@
 package ru.vox.assistant.ui.plan
 
+import ru.vox.assistant.R
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.data.PlanTaskStatus
 
 /**
  * Pure helpers for compact Plan list rows (unit-testable without Compose).
+ * [strings] resolves Android string resource ids so labels stay locale-aware.
  */
 object PlanListFormatting {
-    fun statusLabel(status: PlanTaskStatus): String = when (status) {
-        PlanTaskStatus.IN_PROGRESS -> "Активна"
-        PlanTaskStatus.PAUSED -> "На паузе"
-        PlanTaskStatus.PLANNED -> "Запланировано"
-        PlanTaskStatus.COMPLETED -> "Выполнено"
+    fun statusLabel(status: PlanTaskStatus, strings: (Int) -> String): String = when (status) {
+        PlanTaskStatus.IN_PROGRESS -> strings(R.string.plan_status_in_progress)
+        PlanTaskStatus.PAUSED -> strings(R.string.plan_status_paused)
+        PlanTaskStatus.PLANNED -> strings(R.string.plan_status_planned)
+        PlanTaskStatus.COMPLETED -> strings(R.string.plan_status_completed)
     }
 
-    fun subtitle(task: PlanTask): String {
-        val status = statusLabel(task.status)
+    fun subtitle(task: PlanTask, strings: (Int) -> String): String {
+        val status = statusLabel(task.status, strings)
         val step = task.lastCompletedStep?.trim()?.takeIf { it.isNotEmpty() }
         return if (step != null) "$status · $step" else status
     }
 
-    fun rowContentDescription(task: PlanTask): String {
-        val base = "${task.title}. ${subtitle(task)}"
+    fun rowContentDescription(task: PlanTask, strings: (Int) -> String): String {
+        val base = "${task.title}. ${subtitle(task, strings)}"
         return if (task.details.isNotBlank()) "$base. ${task.details}" else base
     }
 
@@ -46,6 +48,8 @@ object PlanListFormatting {
         tasks.filter { it.status == PlanTaskStatus.COMPLETED }
             .sortedByDescending { it.updatedAt }
 
-    fun completedLinkLabel(count: Int): String =
-        if (count > 0) "Выполненные · $count" else "Выполненные"
+    fun completedLinkLabel(count: Int, strings: (Int) -> String): String {
+        val done = strings(R.string.plan_section_done)
+        return if (count > 0) "$done · $count" else done
+    }
 }

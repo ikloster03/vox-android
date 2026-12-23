@@ -1,7 +1,10 @@
 package ru.vox.assistant.ui.setup
 
+import ru.vox.assistant.R
+
 /**
  * Pure helpers for Permissions screen status labels and summary.
+ * [strings] resolves Android string resource ids so labels stay locale-aware.
  */
 object SetupStatus {
 
@@ -30,11 +33,15 @@ object SetupStatus {
     }
 
     /** Single status label — never «Готово — Готово». */
-    fun statusLabel(connected: Boolean, enabledWording: Boolean = false): String =
+    fun statusLabel(
+        connected: Boolean,
+        enabledWording: Boolean = false,
+        strings: (Int) -> String,
+    ): String =
         when {
-            connected && enabledWording -> "Включено"
-            connected -> "Подключено"
-            else -> "Не подключено"
+            connected && enabledWording -> strings(R.string.setup_status_enabled)
+            connected -> strings(R.string.setup_status_connected)
+            else -> strings(R.string.setup_status_missing_short)
         }
 
     fun talkBackDescription(
@@ -42,14 +49,17 @@ object SetupStatus {
         connected: Boolean,
         detail: String?,
         enabledWording: Boolean = false,
+        strings: (Int) -> String,
     ): String {
-        val status = statusLabel(connected, enabledWording)
+        val status = statusLabel(connected, enabledWording, strings)
+        val done = strings(R.string.status_ok)
+        val missing = strings(R.string.status_missing)
         return buildString {
             append(title)
-            append(". Статус: ")
+            append(". ")
             append(status)
             if (!detail.isNullOrBlank() && !detail.equals(status, ignoreCase = true) &&
-                detail != "Готово" && detail != "Требуется настройка"
+                detail != done && detail != missing
             ) {
                 append(". ")
                 append(detail)

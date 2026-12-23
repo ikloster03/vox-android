@@ -13,6 +13,8 @@ class ChatTimelineTest {
 
     private val tz: TimeZone = TimeZone.getTimeZone("UTC")
     private val locale = Locale.US
+    private val todayLabel = "Today"
+    private val yesterdayLabel = "Yesterday"
 
     @Test
     fun buildItems_insertsDateSeparatorAndGroupsSameSender() {
@@ -31,6 +33,8 @@ class ChatTimelineTest {
             nowMillis = millis(2026, Calendar.DECEMBER, 22, 12, 0),
             locale = Locale("ru", "RU"),
             timeZone = tz,
+            todayLabel = "Сегодня",
+            yesterdayLabel = "Вчера",
         )
 
         assertTrue(items[0] is ChatTimeline.Item.DateSeparator)
@@ -59,13 +63,34 @@ class ChatTimelineTest {
 
         assertEquals(
             "Сегодня",
-            ChatTimeline.formatDateLabel(today, now, Locale("ru", "RU"), tz),
+            ChatTimeline.formatDateLabel(
+                timestamp = today,
+                nowMillis = now,
+                locale = Locale("ru", "RU"),
+                timeZone = tz,
+                todayLabel = "Сегодня",
+                yesterdayLabel = "Вчера",
+            ),
         )
         assertEquals(
             "Вчера",
-            ChatTimeline.formatDateLabel(yesterday, now, Locale("ru", "RU"), tz),
+            ChatTimeline.formatDateLabel(
+                timestamp = yesterday,
+                nowMillis = now,
+                locale = Locale("ru", "RU"),
+                timeZone = tz,
+                todayLabel = "Сегодня",
+                yesterdayLabel = "Вчера",
+            ),
         )
-        val label = ChatTimeline.formatDateLabel(earlier, now, Locale("ru", "RU"), tz)
+        val label = ChatTimeline.formatDateLabel(
+            timestamp = earlier,
+            nowMillis = now,
+            locale = Locale("ru", "RU"),
+            timeZone = tz,
+            todayLabel = todayLabel,
+            yesterdayLabel = yesterdayLabel,
+        )
         assertTrue(label.contains("2025"))
     }
 

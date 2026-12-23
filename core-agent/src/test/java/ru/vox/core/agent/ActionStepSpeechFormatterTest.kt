@@ -67,4 +67,50 @@ class ActionStepSpeechFormatterTest {
         assertEquals("Нажимаю кнопку", withoutLabel)
         assertFalse(withoutLabel.contains("36"))
     }
+
+    @Test
+    fun englishPhrasesUseNaturalWording() {
+        val en = AgentLocale.EN
+        assertTrue(ActionStepSpeechFormatter.openApp("Telegram", en).contains("Opening"))
+        assertTrue(ActionStepSpeechFormatter.openApp("Telegram", en).contains("Telegram"))
+        assertTrue(ActionStepSpeechFormatter.findChat("Mom", en).contains("Looking for chat"))
+        assertTrue(ActionStepSpeechFormatter.findContact("Ann", en).contains("Looking for contact"))
+        assertEquals("Typing the message", ActionStepSpeechFormatter.typeMessage(en))
+        assertEquals("Tapping Send", ActionStepSpeechFormatter.pressSend(en))
+        assertEquals("Tapping a control", ActionStepSpeechFormatter.clickElement(locale = en))
+        assertEquals("Tapping Timer", ActionStepSpeechFormatter.clickElement("Timer", en))
+        assertEquals("Entering text", ActionStepSpeechFormatter.enterText(locale = en))
+        assertEquals("Scrolling the screen", ActionStepSpeechFormatter.scroll(en))
+        assertEquals("Going back", ActionStepSpeechFormatter.goBack(en))
+        assertEquals("Going home", ActionStepSpeechFormatter.goHome(en))
+        assertTrue(ActionStepSpeechFormatter.completed(en).contains("Done"))
+        assertEquals("Paused", ActionStepSpeechFormatter.onPauseChip(en))
+        assertEquals("Continuing the task", ActionStepSpeechFormatter.resumed(en))
+        assertEquals("Couldn't complete the step", ActionStepSpeechFormatter.failed(locale = en))
+        assertTrue(ActionStepSpeechFormatter.paused(en).contains("Paused"))
+    }
+
+    @Test
+    fun englishFallbacksAndFromTool() {
+        val en = AgentLocale.EN
+        assertEquals("Opening app", ActionStepSpeechFormatter.openApp("", en))
+        assertEquals("Looking for chat chat", ActionStepSpeechFormatter.findChat("", en))
+        assertEquals("Looking for contact contact", ActionStepSpeechFormatter.findContact("", en))
+
+        val opened = ActionStepSpeechFormatter.fromTool(
+            BuiltinTools.OPEN_APP,
+            """{"package":"org.telegram.messenger"}""",
+            en,
+        )
+        assertTrue(opened.contains("Opening"))
+        assertTrue(opened.contains("Telegram"))
+        assertFalse(opened.contains("Открываю"))
+
+        val click = ActionStepSpeechFormatter.fromTool(
+            BuiltinTools.UI_ACTION,
+            """{"action":"click","node":36}""",
+            en,
+        )
+        assertEquals("Tapping a control", click)
+    }
 }

@@ -6,24 +6,40 @@ package ru.vox.core.agent
  */
 data class DefaultAppPromptEntry(
     val categoryId: String,
-    val categoryLabelRu: String,
+    /** Localized category label for the prompt (not a storage key). */
+    val categoryLabel: String,
     val packageName: String,
     val appLabel: String,
-)
+) {
+    @Deprecated("Use categoryLabel", ReplaceWith("categoryLabel"))
+    val categoryLabelRu: String get() = categoryLabel
+}
 
 object DefaultAppsPromptFormatter {
 
-    const val BLOCK_HEADER = "Приложения по умолчанию в Vox:"
+    const val BLOCK_HEADER_RU = "Приложения по умолчанию в Vox:"
+    const val BLOCK_HEADER_EN = "Default apps in Vox:"
 
-    fun formatBlock(entries: List<DefaultAppPromptEntry>): String? {
+    /** @deprecated Use [blockHeader] with [AgentLocale]. */
+    const val BLOCK_HEADER = BLOCK_HEADER_RU
+
+    fun blockHeader(locale: AgentLocale): String = when (locale) {
+        AgentLocale.RU -> BLOCK_HEADER_RU
+        AgentLocale.EN -> BLOCK_HEADER_EN
+    }
+
+    fun formatBlock(
+        entries: List<DefaultAppPromptEntry>,
+        locale: AgentLocale = AgentLocale.RU,
+    ): String? {
         if (entries.isEmpty()) return null
         val body = entries.joinToString(", ") { entry ->
-            val label = entry.categoryLabelRu.replaceFirstChar { ch ->
+            val label = entry.categoryLabel.replaceFirstChar { ch ->
                 ch.lowercaseChar()
             }
             "$label = ${entry.appLabel} (${entry.packageName})"
         }
-        return "$BLOCK_HEADER $body."
+        return "${blockHeader(locale)} $body."
     }
 
     /**

@@ -65,6 +65,7 @@ fun PlanTaskEditorScreen(
     } else {
         stringResource(R.string.plan_dialog_edit_title)
     }
+    val strings: (Int) -> String = { id -> context.getString(id) }
 
     SettingsSubScreenScaffold(
         title = screenTitle,
@@ -81,11 +82,11 @@ fun PlanTaskEditorScreen(
         ) {
             if (!isCreate && existing != null) {
                 Text(
-                    text = PlanListFormatting.subtitle(existing),
+                    text = PlanListFormatting.subtitle(existing, strings),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.semantics {
-                        contentDescription = "Статус: ${PlanListFormatting.subtitle(existing)}"
+                        contentDescription = PlanListFormatting.subtitle(existing, strings)
                     },
                 )
                 existing.lastCompletedStep?.takeIf { it.isNotBlank() }?.let { step ->
@@ -103,7 +104,7 @@ fun PlanTaskEditorScreen(
                 label = { Text(stringResource(R.string.plan_field_title)) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics { contentDescription = "Название задачи" },
+                    .semantics { contentDescription = context.getString(R.string.plan_field_title) },
                 singleLine = true,
             )
             OutlinedTextField(
@@ -112,7 +113,7 @@ fun PlanTaskEditorScreen(
                 label = { Text(stringResource(R.string.plan_field_details)) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics { contentDescription = "Описание или инструкция задачи" },
+                    .semantics { contentDescription = context.getString(R.string.plan_field_details) },
                 minLines = 4,
             )
             OutlinedTextField(
@@ -121,7 +122,7 @@ fun PlanTaskEditorScreen(
                 label = { Text(stringResource(R.string.plan_field_note)) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics { contentDescription = "Пометка времени задачи" },
+                    .semantics { contentDescription = context.getString(R.string.plan_field_note) },
                 singleLine = true,
             )
 
@@ -146,7 +147,7 @@ fun PlanTaskEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Сохранить задачу" },
+                    .semantics { contentDescription = context.getString(R.string.plan_save) },
             ) {
                 Text(stringResource(R.string.plan_save))
             }
@@ -166,7 +167,8 @@ fun PlanTaskEditorScreen(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .semantics {
-                                contentDescription = "Продолжить задачу ${existing.title}"
+                                contentDescription =
+                                    "${context.getString(R.string.plan_resume)} ${existing.title}"
                             },
                     ) {
                         Text(stringResource(R.string.plan_resume))
@@ -181,7 +183,8 @@ fun PlanTaskEditorScreen(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .semantics {
-                                contentDescription = "Остановить задачу ${existing.title}"
+                                contentDescription =
+                                    "${context.getString(R.string.plan_pause)} ${existing.title}"
                             },
                     ) {
                         Text(stringResource(R.string.plan_pause))
@@ -194,7 +197,8 @@ fun PlanTaskEditorScreen(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .semantics {
-                            contentDescription = "Удалить задачу ${existing.title}"
+                            contentDescription =
+                                "${context.getString(R.string.plan_delete)} ${existing.title}"
                         },
                 ) {
                     Text(stringResource(R.string.plan_delete))

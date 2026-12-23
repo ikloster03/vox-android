@@ -89,17 +89,19 @@ class DefaultAppsStoreTest {
         )
         val entries = store.promptEntries(
             setOf("org.telegram.messenger", "com.android.deskclock"),
-        )
+        ) { category -> category.id }
         assertEquals(2, entries.size)
         assertEquals("messenger", entries[0].categoryId)
         assertEquals("clocks", entries[1].categoryId)
         assertEquals("Часы", entries[1].appLabel)
+        assertEquals("clocks", entries[1].categoryLabel)
     }
 
     @Test
     fun allCategories_areDefinedIncludingClocks() {
         assertTrue(DefaultAppCategory.entries.any { it == DefaultAppCategory.CLOCKS })
-        assertEquals("Время и часы", DefaultAppCategory.CLOCKS.labelRu)
+        assertEquals("clocks", DefaultAppCategory.CLOCKS.id)
+        assertTrue(DefaultAppCategory.CLOCKS.labelRes != 0)
         assertEquals(DefaultAppCategory.CLOCKS, DefaultAppCategory.fromId("clocks"))
     }
 
