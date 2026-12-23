@@ -39,6 +39,8 @@ object BuiltinTools {
     const val CALL_CONTACT = "call_contact"
     const val CALL_TELEGRAM = "call_telegram"
     const val GET_CURRENT_TIME = "get_current_time"
+    const val SET_ALARM = "set_alarm"
+    const val SET_TIMER = "set_timer"
     const val GET_WEATHER = "get_weather"
     const val REMEMBER_FACT = "remember_fact"
     const val FORGET_FACT = "forget_fact"
@@ -72,6 +74,15 @@ object BuiltinTools {
         },
         getCurrentTime: suspend () -> ToolResult = {
             ToolResult.Ok(CurrentTimeFormatter.formatForTool())
+        },
+        setAlarm: suspend (Int, Int, String?) -> ToolResult = { hour, minute, message ->
+            val time = "%02d:%02d".format(hour, minute)
+            val label = message?.takeIf { it.isNotBlank() }?.let { " («$it»)" }.orEmpty()
+            ToolResult.Ok("Будильник на $time$label запрошен")
+        },
+        setTimer: suspend (Int, String?) -> ToolResult = { lengthSeconds, message ->
+            val label = message?.takeIf { it.isNotBlank() }?.let { " («$it»)" }.orEmpty()
+            ToolResult.Ok("Таймер на ${lengthSeconds}с$label запрошен")
         },
         getWeather: suspend (String?) -> ToolResult = { city ->
             val where = city?.takeIf { it.isNotBlank() } ?: "текущем месте"
@@ -295,6 +306,94 @@ object BuiltinTools {
                     putJsonObject("properties") { }
                 },
                 execute = { _, _ -> getCurrentTime() },
+            ),
+            AgentTool(
+                name = SET_ALARM,
+                description = "Поставить будильник через системный Intent AlarmClock (SAFE). " +
+                    "Для «поставь будильник на 16:30» / «set alarm for 4:30 PM» — " +
+                    "сразу вызови set_alarm. hour = час 0–23, minute = минуты 0–59, " +
+                    "message — опциональная подпись. Надёжнее, чем open_app + клики по экрану.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("hour") {
+                            put("type", "integer")
+                            put("description", "Час будильника (0–23)")
+                        }
+                        putJsonObject("minute") {
+                            put("type", "integer")
+                            put("description", "Минуты (0–59)")
+                        }
+                        putJsonObject("message") {
+                            put("type", "string")
+                            put("description", "Опциональная подпись будильника")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(
+                                kotlinx.serialization.json.JsonPrimitive("hour"),
+                                kotlinx.serialization.json.JsonPrimitive("minute"),
+                            ),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val hour = Args.int(args, "hour")
+                        ?: return@AgentTool ToolResult.Err("Нужен hour (0–23)")
+                    val minute = Args.int(args, "minute")
+                        ?: Args.int(args, "minutes")
+                        ?: return@AgentTool ToolResult.Err("Нужен minute (0–59)")
+                    val message = Args.string(args, "message")
+                        ?: Args.string(args, "label")
+                    if (hour !in 0..23) {
+                        return@AgentTool ToolResult.Err("hour должен быть 0–23")
+                    }
+                    if (minute !in 0..59) {
+                        return@AgentTool ToolResult.Err("minute должен быть 0–59")
+                    }
+                    setAlarm(hour, minute, message)
+                },
+            ),
+            AgentTool(
+                name = SET_TIMER,
+                description = "Поставить таймер обратного отсчёта через AlarmClock (SAFE). " +
+                    "Для «поставь таймер на 5 минут» — сразу set_timer. " +
+                    "length_seconds — длительность в секундах; message опционален.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("length_seconds") {
+                            put("type", "integer")
+                            put("description", "Длительность таймера в секундах (>0)")
+                        }
+                        putJsonObject("message") {
+                            put("type", "string")
+                            put("description", "Опциональная подпись таймера")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("length_seconds")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val length = Args.int(args, "length_seconds")
+                        ?: Args.int(args, "seconds")
+                        ?: Args.int(args, "length")
+                        ?: return@AgentTool ToolResult.Err("Нужен length_seconds")
+                    val message = Args.string(args, "message")
+                        ?: Args.string(args, "label")
+                    if (length <= 0) {
+                        return@AgentTool ToolResult.Err("length_seconds должен быть > 0")
+                    }
+                    setTimer(length, message)
+                },
             ),
             AgentTool(
                 name = GET_WEATHER,
@@ -614,5 +713,13 @@ internal object Args {
                 else -> it.toString()
             }
         }
+    }
+
+    fun int(argsJson: String, key: String): Int? {
+        val raw = string(argsJson, key)?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        raw.toIntOrNull()?.let { return it }
+        // Some models emit "16.0".
+        return raw.toDoubleOrNull()?.toInt()
     }
 }

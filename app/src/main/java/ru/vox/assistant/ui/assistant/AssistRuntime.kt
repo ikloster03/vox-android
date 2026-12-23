@@ -226,22 +226,41 @@ class DefaultAssistRuntimeHost(
                 val toolResult = when (action) {
                     "click" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performSemanticClick(id)) ToolResult.Ok("click $id")
-                        else ToolResult.Err("click failed")
+                        if (service.performSemanticClick(id)) {
+                            ToolResult.Ok(
+                                spoken ?: ActionStepSpeechFormatter.clickElement(
+                                    nodeLabel,
+                                    agentLocale,
+                                ),
+                            )
+                        } else {
+                            ToolResult.Err("click failed")
+                        }
                     }
                     "set_text" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performSetText(id, text.orEmpty())) ToolResult.Ok("set_text $id")
-                        else ToolResult.Err("set_text failed")
+                        if (service.performSetText(id, text.orEmpty())) {
+                            ToolResult.Ok(
+                                spoken ?: ActionStepSpeechFormatter.enterText(text, agentLocale),
+                            )
+                        } else {
+                            ToolResult.Err("set_text failed")
+                        }
                     }
                     "scroll" -> {
                         val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performScrollForward(id)) ToolResult.Ok("scroll $id")
-                        else ToolResult.Err("scroll failed")
+                        if (service.performScrollForward(id)) {
+                            ToolResult.Ok(spoken ?: ActionStepSpeechFormatter.scroll(agentLocale))
+                        } else {
+                            ToolResult.Err("scroll failed")
+                        }
                     }
                     "navigate_back", "back" -> {
-                        if (service.performGlobalBack()) ToolResult.Ok("navigate_back")
-                        else ToolResult.Err("navigate_back failed")
+                        if (service.performGlobalBack()) {
+                            ToolResult.Ok(spoken ?: ActionStepSpeechFormatter.goBack(agentLocale))
+                        } else {
+                            ToolResult.Err("navigate_back failed")
+                        }
                     }
                     else -> ToolResult.Err("Unknown action: $action")
                 }
@@ -289,6 +308,31 @@ class DefaultAssistRuntimeHost(
                     appContext,
                     nameOrNumber,
                     memoryFacts = memory.memoryFactsForPrompt(),
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            setAlarm = { hour, minute, message ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.SET_ALARM,
+                    """{"hour":$hour,"minute":$minute,"message":"${message.orEmpty()}"}""",
+                )
+                val result = ru.vox.assistant.device.AlarmClockActions.setAlarm(
+                    appContext,
+                    hour = hour,
+                    minute = minute,
+                    message = message,
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
+            setTimer = { lengthSeconds, message ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.SET_TIMER,
+                    """{"length_seconds":$lengthSeconds,"message":"${message.orEmpty()}"}""",
+                )
+                val result = ru.vox.assistant.device.AlarmClockActions.setTimer(
+                    appContext,
+                    lengthSeconds = lengthSeconds,
+                    message = message,
                 )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },

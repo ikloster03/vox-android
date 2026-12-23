@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Normal permission: required by AlarmClock.ACTION_SET_ALARM / ACTION_SET_TIMER. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <!--
       Android 11+ package visibility: declare intents we need to resolve without QUERY_ALL_PACKAGES.

@@ -717,7 +717,141 @@ class AgentOrchestratorTest {
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("ДОСТУП К ЭКРАНУ"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА не отвечай «нет доступа к экрану"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("open_app"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("set_alarm"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("set_timer"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("click 27"))
+        assertTrue(AgentSystemPrompts.EN.contains("set_alarm"))
+        assertTrue(AgentSystemPrompts.EN.contains("click 27"))
+        assertNotNull(registry.get(BuiltinTools.SET_ALARM))
+        assertNotNull(registry.get(BuiltinTools.SET_TIMER))
+        assertEquals(ToolSensitivity.SAFE, registry.get(BuiltinTools.SET_ALARM)!!.sensitivity)
         assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("navigate_back"))
+    }
+
+    @Test
+    fun retriesThenFailsClosedOnPseudoClickNarrationForAlarm() = runBlocking {
+        var alarmHour: Int? = null
+        val registry = BuiltinTools.defaultRegistry(
+            setAlarm = { hour, minute, _ ->
+                alarmHour = hour
+                ToolResult.Ok("Будильник на %02d:%02d запрошен".format(hour, minute))
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Открыто: Часы\nclick 27\nclick 27\nclick 27.",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "a1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.SET_ALARM,
+                                    arguments = """{"hour":16,"minute":30}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Поставил будильник на 16:30.",
+                    ),
+                ),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(llm, registry)
+            .handleUserText("Поставь будильник на 16:30", history = history)
+        assertEquals(16, alarmHour)
+        assertEquals("Поставил будильник на 16:30.", result.assistantText)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.SET_ALARM))
+        assertTrue(
+            history.any {
+                it.content == CallActionHeuristics.ALARM_TOOL_REMINDER ||
+                    it.content?.startsWith(CallActionHeuristics.PSEUDO_TOOL_CALL_REMINDER) == true
+            },
+        )
+    }
+
+    @Test
+    fun failsClosedWhenPseudoNarrationPersistsAfterRetry() = runBlocking {
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Открыто: Часы\nclick 27\nclick 27.",
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Открыто: Часы\nclick 27.",
+                    ),
+                ),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(),
+            maxReactSteps = 5,
+        ).handleUserText("Поставь будильник на 16:30", history = history)
+        assertEquals(AgentUserCopy.noToolCalled(AgentLocale.RU), result.error)
+        assertTrue(result.toolsUsed.isEmpty())
+        assertFalse(result.assistantText?.contains("click") == true)
+    }
+
+    @Test
+    fun setAlarmToolParsesHourMinute() = runBlocking {
+        var captured: Pair<Int, Int>? = null
+        val registry = BuiltinTools.defaultRegistry(
+            setAlarm = { hour, minute, message ->
+                captured = hour to minute
+                ToolResult.Ok("alarm:$hour:$minute:${message.orEmpty()}")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "a1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.SET_ALARM,
+                                    arguments = """{"hour":7,"minute":5,"message":"подъём"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(role = "assistant", content = "Будильник на 07:05."),
+                ),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("будильник на 7:05")
+        assertEquals(7 to 5, captured)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.SET_ALARM))
+        assertEquals("Будильник на 07:05.", result.assistantText)
     }
 
     @Test

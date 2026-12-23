@@ -169,6 +169,9 @@ class AgentOrchestrator(
                                                 " " +
                                                 CallActionHeuristics.GENERIC_ACTION_TOOL_REMINDER
                                         }
+                                        ?: PseudoToolNarration.looksLikePseudoExecution(probe)
+                                            .takeIf { it }
+                                            ?.let { CallActionHeuristics.PSEUDO_TOOL_CALL_REMINDER }
                             }
                             if (reminder != null) {
                                 actionHallucinationRetried = true
@@ -180,6 +183,32 @@ class AgentOrchestrator(
                                 history.add(ChatMessage(role = "system", content = reminder))
                                 continue
                             }
+                        }
+                        // After a corrective retry, refuse to speak/accept raw pseudo commands.
+                        if (
+                            actionHallucinationRetried &&
+                            allOutputs.isEmpty() &&
+                            text != null &&
+                            (
+                                PseudoToolNarration.looksLikePseudoExecution(text) ||
+                                    (
+                                        CallActionHeuristics.looksLikeDeviceActionRequest(userText) &&
+                                            CallActionHeuristics.claimsDeviceAction(text)
+                                        )
+                                )
+                        ) {
+                            VoxDebugLog.w(
+                                TAG,
+                                "pseudo tool narration after retry (tools=[]); failing closed",
+                            )
+                            history.removeAt(history.lastIndex)
+                            return TurnResult(
+                                assistantText = null,
+                                toolOutputs = allOutputs,
+                                error = AgentUserCopy.noToolCalled(agentLocale),
+                                toolSummary = summarizeTools(allOutputs),
+                                toolsUsed = toolsUsed.toList(),
+                            )
                         }
                         // False «нет доступа к экрану» while Accessibility is on — one nudge.
                         if (
@@ -386,10 +415,19 @@ class AgentOrchestrator(
 
     private fun fallbackFromTools(outputs: List<String>): String? {
         if (outputs.isEmpty()) return null
-        // Prefer short human-readable tool outputs; avoid dumping large JSON trees.
-        val readable = outputs.filterNot { looksLikeRawJsonDump(it) }
-        if (readable.isNotEmpty()) return readable.joinToString("\n")
-        return AgentUserCopy.done(agentLocale)
+        // Prefer short human-readable tool outputs; avoid dumping large JSON trees
+        // and never surface raw «click 27» / similar command dumps to the user.
+        val readable = outputs
+            .filterNot { looksLikeRawJsonDump(it) }
+            .map { PseudoToolNarration.humanizeToolOutput(it, agentLocale) }
+            .filter { it.isNotBlank() }
+        if (readable.isEmpty()) return AgentUserCopy.done(agentLocale)
+        val joined = readable.joinToString("\n")
+        return if (PseudoToolNarration.looksLikePseudoExecution(joined)) {
+            PseudoToolNarration.humanSummary(joined, agentLocale)
+        } else {
+            joined
+        }
     }
 
     private fun looksLikeRawJsonDump(text: String): Boolean {
@@ -433,11 +471,14 @@ class AgentOrchestrator(
                 "Используй инструменты для действий на устройстве. " +
                 "КРИТИЧНО: никогда не пиши теги вроде [tools_used: …] или [past_action_completed …] — " +
                 "они запрещены, не вызывают инструменты и обманывают пользователя. " +
+                "ЗАПРЕЩЕНО имитировать вызовы инструментов обычным текстом: " +
+                "не пиши «click 27», «long_click …», «open_app …», «type …», «scroll …», " +
+                "«Открыто: …» / «Opened: …» вместо реального function calling. " +
                 "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», «Открыто…», «Заметки открыты…», " +
                 "«В заметке теперь…», «Записал…», «Создал заметку…», «Сделано…», «Готово…», «Отправлено…», " +
                 "если в ТЕКУЩЕМ ходе ты не вызвал соответствующий инструмент " +
-                "(call_contact, call_telegram, open_app, create_note, send_telegram_message, " +
-                "read_screen, ui_action и т. д.) И инструмент не подтвердил завершение. " +
+                "(set_alarm, set_timer, call_contact, call_telegram, open_app, create_note, " +
+                "send_telegram_message, read_screen, ui_action и т. д.) И инструмент не подтвердил завершение. " +
                 "Без реального tool call действие на устройстве НЕ выполняется. " +
                 "Если инструмент пишет, что действие ещё не завершено / нужно продолжить через экран — " +
                 "НЕ рапортуй успех: продолжай read_screen / ui_action или честно скажи о неудаче. " +
@@ -477,7 +518,10 @@ class AgentOrchestrator(
                 "Таск-менеджер / календарь / карты / время и часы / медиа / здоровье / погода (приложение): " +
                 "при общей фразе без имени приложения и при заданном дефолте Vox — " +
                 "open_app с указанным packageName, не уточняй приложение. " +
-                "Будильник / таймер / секундомер / «открой часы»: если задан дефолт «время и часы» — " +
+                "Будильник: «поставь будильник на 16:30» — ОБЯЗАТЕЛЬНО set_alarm " +
+                "(hour 0–23, minute 0–59, опционально message); это надёжнее open_app + кликов. " +
+                "Таймер: «поставь таймер на 5 минут» — ОБЯЗАТЕЛЬНО set_timer (length_seconds). " +
+                "«Открой часы» / секундомер без постановки: если задан дефолт «время и часы» — " +
                 "open_app с его packageName (не спрашивай, какие часы открыть). " +
                 "Для вопросов «который час» по-прежнему get_current_time. " +
                 "Музыка/видео: локальный файл / «с телефона» / «на устройстве» → дефолт " +

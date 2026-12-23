@@ -173,6 +173,18 @@ object CallActionHeuristics {
         "current time",
     )
 
+    private val alarmRequestMarkers = listOf(
+        "будильник",
+        "alarm",
+    )
+
+    private val timerRequestMarkers = listOf(
+        "таймер",
+        "timer",
+        "секундомер",
+        "stopwatch",
+    )
+
     private val missingWeatherToolMarkers = listOf(
         "инструмента погоды нет",
         "инструмента погоды у меня нет",
@@ -282,8 +294,27 @@ object CallActionHeuristics {
     fun looksLikeTimeRequest(userText: String): Boolean {
         val lower = userText.lowercase().trim()
         if (lower.isEmpty()) return false
+        // Alarm/timer setup is not a “what time is it” question.
+        if (looksLikeAlarmRequest(lower) || looksLikeTimerRequest(lower)) return false
         return timeRequestMarkers.any { lower.contains(it) }
     }
+
+    fun looksLikeAlarmRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        if (lower.contains("будильник") || lower.contains("alarm")) return true
+        return alarmRequestMarkers.any { lower.contains(it) }
+    }
+
+    fun looksLikeTimerRequest(userText: String): Boolean {
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        if (looksLikeAlarmRequest(lower)) return false
+        return timerRequestMarkers.any { lower.contains(it) }
+    }
+
+    fun looksLikeAlarmOrTimerRequest(userText: String): Boolean =
+        looksLikeAlarmRequest(userText) || looksLikeTimerRequest(userText)
 
     fun claimsMissingWeatherTool(assistantText: String): Boolean {
         val lower = assistantText.lowercase().trim()
@@ -320,7 +351,8 @@ object CallActionHeuristics {
 
     /**
      * Any user request that requires a real device tool call
-     * (open_app / create_note / call_* / send_telegram_message / ui_action / weather / time).
+     * (open_app / create_note / call_* / send_telegram_message / ui_action /
+     * weather / time / set_alarm / set_timer).
      */
     fun looksLikeDeviceActionRequest(userText: String): Boolean =
         looksLikeDirectCallRequest(userText) ||
@@ -330,7 +362,8 @@ object CallActionHeuristics {
             looksLikeNoteRequest(userText) ||
             looksLikeUiActionRequest(userText) ||
             looksLikeWeatherRequest(userText) ||
-            looksLikeTimeRequest(userText)
+            looksLikeTimeRequest(userText) ||
+            looksLikeAlarmOrTimerRequest(userText)
 
     /** Assistant claims it is placing a call right now. */
     fun claimsCallAction(assistantText: String): Boolean {
@@ -363,6 +396,7 @@ object CallActionHeuristics {
      */
     fun claimsDeviceAction(assistantText: String): Boolean {
         if (AssistantMetaTags.containsMetaTags(assistantText)) return true
+        if (PseudoToolNarration.looksLikePseudoExecution(assistantText)) return true
         return claimsCallAction(assistantText) ||
             claimsOpenAppAction(assistantText) ||
             claimsNoteAction(assistantText) ||
@@ -406,6 +440,7 @@ object CallActionHeuristics {
      */
     fun deviceActionToolReminder(userText: String, assistantText: String): String? {
         val hasMeta = AssistantMetaTags.containsMetaTags(assistantText)
+        val hasPseudo = PseudoToolNarration.looksLikePseudoExecution(assistantText)
         return when {
             looksLikeTelegramCallRequest(userText) &&
                 (claimsCallAction(assistantText) || hasMeta || claimsDeviceAction(assistantText)) ->
@@ -422,12 +457,20 @@ object CallActionHeuristics {
             looksLikeOpenAppRequest(userText) &&
                 (claimsOpenAppAction(assistantText) || hasMeta) ->
                 OPEN_APP_TOOL_REMINDER
+            looksLikeAlarmRequest(userText) &&
+                (hasPseudo || claimsDeviceAction(assistantText) || hasMeta) ->
+                ALARM_TOOL_REMINDER
+            looksLikeTimerRequest(userText) &&
+                (hasPseudo || claimsDeviceAction(assistantText) || hasMeta) ->
+                TIMER_TOOL_REMINDER
             looksLikeWeatherRequest(userText) &&
                 (claimsMissingWeatherTool(assistantText) || hasMeta || claimsOpenAppAction(assistantText)) ->
                 WEATHER_TOOL_REMINDER
             looksLikeTimeRequest(userText) &&
                 (claimsMissingTimeTool(assistantText) || hasMeta) ->
                 TIME_TOOL_REMINDER
+            hasPseudo ->
+                PSEUDO_TOOL_CALL_REMINDER + " " + preferredToolHint(userText)
             hasMeta ->
                 FAKE_TOOLS_USED_REMINDER + " " + preferredToolHint(userText)
             looksLikeDeviceActionRequest(userText) && claimsDeviceAction(assistantText) ->
@@ -447,6 +490,10 @@ object CallActionHeuristics {
             "Обязательно вызови send_telegram_message."
         looksLikeOpenAppRequest(userText) ->
             "Обязательно вызови open_app."
+        looksLikeAlarmRequest(userText) ->
+            "Обязательно вызови set_alarm (hour + minute)."
+        looksLikeTimerRequest(userText) ->
+            "Обязательно вызови set_timer (length_seconds)."
         looksLikeWeatherRequest(userText) ->
             "Обязательно вызови get_weather."
         looksLikeTimeRequest(userText) ->
@@ -454,8 +501,8 @@ object CallActionHeuristics {
         looksLikeUiActionRequest(userText) ->
             "Обязательно вызови read_screen и/или ui_action."
         else ->
-            "Обязательно вызови нужный инструмент (open_app, create_note, call_contact, " +
-                "call_telegram, send_telegram_message, get_weather, get_current_time, " +
+            "Обязательно вызови нужный инструмент (set_alarm, set_timer, open_app, create_note, " +
+                "call_contact, call_telegram, send_telegram_message, get_weather, get_current_time, " +
                 "read_screen, ui_action)."
     }
 
@@ -490,6 +537,21 @@ object CallActionHeuristics {
     const val TIME_TOOL_REMINDER =
         "Не бери время из истории чата — оно устарело. " +
             "Обязательно вызови get_current_time сейчас и ответь по результату инструмента."
+
+    const val ALARM_TOOL_REMINDER =
+        "Для будильника ОБЯЗАТЕЛЬНО вызови set_alarm (hour 0–23, minute 0–59, " +
+            "опционально message). Текст вроде «Открыто: Часы» / «click 27» НИЧЕГО не ставит. " +
+            "Не имитируй tool calls обычным текстом."
+
+    const val TIMER_TOOL_REMINDER =
+        "Для таймера ОБЯЗАТЕЛЬНО вызови set_timer (length_seconds, опционально message). " +
+            "Текст вроде «Открыто: Часы» / «click 27» НИЧЕГО не ставит. " +
+            "Не имитируй tool calls обычным текстом."
+
+    const val PSEUDO_TOOL_CALL_REMINDER =
+        "ЗАПРЕЩЕНО писать сырые команды (click 27, open_app, type …, «Открыто: …») " +
+            "обычным текстом. tools=[] означает, что на устройстве НИЧЕГО не сделано. " +
+            "Вызови реальный tool через function calling или честно скажи, что не можешь."
 
     const val SCREEN_ACCESS_TOOL_REMINDER =
         "У тебя ЕСТЬ доступ к экрану и приложениям через open_app, read_screen и ui_action " +
