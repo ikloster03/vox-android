@@ -16,6 +16,16 @@ object DiagnosticReport {
         val micPermissionGranted: Boolean,
         val sttProvider: String,
         val llmProvider: String,
+        val onDeviceLlm: OnDeviceLlmStatus? = null,
+    )
+
+    data class OnDeviceLlmStatus(
+        val executionMode: String,
+        val engineId: String,
+        val activeModelId: String?,
+        val downloadedCount: Int,
+        val lastError: String?,
+        val lastLatencyMs: Long?,
     )
 
     fun format(header: Header, logLines: String = VoxDebugLog.formatLines()): String = buildString {
@@ -28,6 +38,18 @@ object DiagnosticReport {
         appendLine("Mic permission: ${if (header.micPermissionGranted) "granted" else "denied"}")
         appendLine("STT: ${header.sttProvider}")
         appendLine("LLM: ${header.llmProvider}")
+        header.onDeviceLlm?.let { status ->
+            appendLine("On-device LLM mode: ${status.executionMode}")
+            appendLine("On-device LLM engine: ${status.engineId}")
+            appendLine(
+                "On-device LLM active model: ${status.activeModelId?.ifBlank { null } ?: "none"}",
+            )
+            appendLine("On-device LLM downloaded: ${status.downloadedCount}")
+            appendLine("On-device LLM last error: ${status.lastError ?: "none"}")
+            appendLine(
+                "On-device LLM last latency ms: ${status.lastLatencyMs?.toString() ?: "n/a"}",
+            )
+        }
         appendLine("Log entries: ${VoxDebugLog.size()}")
         appendLine("---")
         if (logLines.isBlank()) {

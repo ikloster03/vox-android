@@ -43,6 +43,7 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.SecureSettingsStore
 import ru.vox.core.llm.LlmConfig
 import ru.vox.core.llm.LlmConnectionCheckResult
+import ru.vox.core.llm.LlmExecutionMode
 import ru.vox.core.llm.LlmProviderKind
 import ru.vox.core.llm.OpenAiCompatibleProvider
 
@@ -66,14 +67,24 @@ fun LlmSettingsScreen(modifier: Modifier = Modifier) {
     var checkStatus by remember { mutableStateOf<String?>(null) }
     var checkOk by remember { mutableStateOf<Boolean?>(null) }
 
-    fun currentConfig(): LlmConfig = LlmConfig(
-        kind = kind,
-        baseUrl = baseUrl,
-        model = model,
-        apiKey = apiKey,
-        extraHeaders = SecureSettingsStore.parseHeaders(headersText),
-        offlineFallbackEnabled = offlineFallback,
-    )
+    fun currentConfig(): LlmConfig {
+        val mode = when {
+            kind == LlmProviderKind.LOCAL -> LlmExecutionMode.LOCAL_ONLY
+            offlineFallback -> LlmExecutionMode.HYBRID_FALLBACK
+            else -> LlmExecutionMode.CLOUD_ONLY
+        }
+        return LlmConfig(
+            kind = kind,
+            baseUrl = baseUrl,
+            model = model,
+            apiKey = apiKey,
+            extraHeaders = SecureSettingsStore.parseHeaders(headersText),
+            offlineFallbackEnabled = offlineFallback,
+            executionMode = mode,
+            localMaxTokens = initial.localMaxTokens,
+            localTemperature = initial.localTemperature,
+        )
+    }
 
     Column(
         modifier = modifier

@@ -69,8 +69,12 @@ class AutoFactExtractor(
         return true
     }
 
-    fun isLocalStub(llm: LlmProvider): Boolean =
-        llm.id.equals(LOCAL_STUB_ID, ignoreCase = true)
+    fun isLocalStub(llm: LlmProvider): Boolean {
+        val id = llm.id.lowercase()
+        return id.equals(LOCAL_STUB_ID, ignoreCase = true) ||
+            id.startsWith("on-device") ||
+            (id.startsWith("execution-router") && id.contains("local_only"))
+    }
 
     fun parseOpsJson(raw: String): List<FactOp> {
         val cleaned = stripCodeFence(raw).trim()

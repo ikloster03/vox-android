@@ -647,6 +647,7 @@ class ReleaseE2eSmokeTest {
                 VoxNavigation.LANGUAGE,
                 VoxNavigation.MODELS,
                 VoxNavigation.LLM,
+                VoxNavigation.ON_DEVICE_LLM,
                 VoxNavigation.TEST,
             ),
             VoxNavigation.settingsHubDestinations,

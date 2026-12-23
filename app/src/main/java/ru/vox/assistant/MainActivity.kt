@@ -56,6 +56,7 @@ import ru.vox.assistant.ui.settings.LanguageSettingsScreen
 import ru.vox.assistant.ui.settings.LlmSettingsScreen
 import ru.vox.assistant.ui.settings.McpServerEditorScreen
 import ru.vox.assistant.ui.settings.McpServersScreen
+import ru.vox.assistant.ui.settings.OnDeviceLlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
 import ru.vox.assistant.ui.settings.AppFunctionsScreen
 import ru.vox.assistant.ui.settings.SystemApisScreen
@@ -347,6 +348,14 @@ internal fun VoxRoot(startInTest: Boolean) {
                         onBack = ::navigateBackToSettings,
                     ) { padding ->
                         LlmSettingsScreen(modifier = Modifier.padding(padding))
+                    }
+                }
+                composable(VoxNavigation.ON_DEVICE_LLM) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_on_device_llm),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        OnDeviceLlmSettingsScreen(modifier = Modifier.padding(padding))
                     }
                 }
                 composable(VoxNavigation.TEST) {

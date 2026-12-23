@@ -558,7 +558,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
 
     fun buildDiagnosticText(): String {
         val config = app.settingsStore.loadConfig()
-        // Only kind/model — never apiKey / extraHeaders.
+        val onDeviceStore = app.onDeviceModelStore
+        val engine = ru.vox.assistant.data.LlmFactory.sharedEngineOrNull()
+        // Only kind/model — never apiKey / extraHeaders / HF token.
         val header = DiagnosticReport.format(
             DiagnosticReport.Header(
                 versionName = BuildConfig.VERSION_NAME,
@@ -572,6 +574,15 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 micPermissionGranted = hasMicPermission(context),
                 sttProvider = stt.id,
                 llmProvider = "${config.kind}/${config.model}",
+                onDeviceLlm = DiagnosticReport.OnDeviceLlmStatus(
+                    executionMode = config.executionMode.name,
+                    engineId = engine?.engineId
+                        ?: ru.vox.assistant.data.ondevice.MediaPipeOnDeviceLlmEngine.ENGINE_ID,
+                    activeModelId = onDeviceStore.activeModelId,
+                    downloadedCount = onDeviceStore.downloadedCount(),
+                    lastError = engine?.lastError,
+                    lastLatencyMs = engine?.lastLatencyMs,
+                ),
             ),
         )
         return buildString {
