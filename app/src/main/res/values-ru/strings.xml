@@ -295,4 +295,15 @@
     <string name="assist_a11y_listening_indicator">Индикатор прослушивания</string>
     <string name="assist_confirm_token">подтверждаю</string>
     <string name="assist_cancel_token">отмена</string>
+
+    <!-- AlarmClock tool post-launch statuses (mirrors AlarmClockToolCopy; LLM-facing). -->
+    <string name="alarm_tool_status_ui_confirmation_required">UI_CONFIRMATION_REQUIRED</string>
+    <string name="alarm_tool_status_clock_ui_open">CLOCK_UI_OPEN</string>
+    <string name="alarm_tool_status_no_clock_ui">NO_CLOCK_UI</string>
+    <string name="alarm_tool_alarm_confirm_required">Открылся экран настройки будильника — будильник на %1$s ещё НЕ сохранён! Нажми ✓ / Сохранить / ОК / Готово, затем read_screen и убедись, что %1$s есть в списке и включён.</string>
+    <string name="alarm_tool_alarm_clock_open">Открылось приложение часов. Проверь, что будильник на %1$s есть в списке и включён, прежде чем отвечать пользователю.</string>
+    <string name="alarm_tool_alarm_no_ui">Системный запрос будильника на %1$s отправлен без открытия UI часов. Не утверждай «поставлен» без проверки.</string>
+    <string name="alarm_tool_timer_confirm_required">Открылся экран настройки таймера — таймер на %1$s ещё НЕ запущен! Нажми ✓ / Старт / Сохранить / ОК, затем read_screen и убедись, что таймер запущен.</string>
+    <string name="alarm_tool_timer_clock_open">Открылось приложение часов. Проверь, что таймер на %1$s запущен, прежде чем отвечать пользователю.</string>
+    <string name="alarm_tool_timer_no_ui">Системный запрос таймера на %1$s отправлен без открытия UI часов. Не утверждай «поставлен» без проверки.</string>
 </resources>

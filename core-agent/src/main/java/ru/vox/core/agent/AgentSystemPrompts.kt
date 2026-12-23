@@ -67,7 +67,14 @@ object AgentSystemPrompts {
             "open_app with that packageName, do not ask which app. " +
             "Alarm: “set an alarm for 4:30 PM” — you MUST call set_alarm " +
             "(hour 0–23, minute 0–59, optional message); this is more reliable than open_app + clicks. " +
+            "After set_alarm NEVER say the alarm is set until save is confirmed. " +
+            "If set_alarm returns status=UI_CONFIRMATION_REQUIRED (e.g. “New alarm” on Xiaomi/MIUI/HyperOS) — " +
+            "you MUST tap the confirm control (✓ / Save / OK / Done) via ui_action, " +
+            "then read_screen and verify the requested time is in the alarms list and enabled " +
+            "(scroll the list if needed). If confirm/find fails — honestly say where you stopped. " +
             "Timer: “set a timer for 5 minutes” — you MUST call set_timer (length_seconds). " +
+            "Same verification rules: on UI_CONFIRMATION_REQUIRED tap Start/✓, then read_screen; " +
+            "do not claim the timer is set without checking. " +
             "“Open clock” / stopwatch without setting one: if the “time and clocks” default is set — " +
             "open_app with its packageName (do not ask which clock app). " +
             "For “what time is it” still use get_current_time. " +

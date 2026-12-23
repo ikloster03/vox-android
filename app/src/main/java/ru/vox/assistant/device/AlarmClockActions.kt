@@ -34,7 +34,11 @@ object AlarmClockActions {
         hour: Int,
         minute: Int,
         message: String? = null,
-        skipUi: Boolean = false,
+        /**
+         * Prefer silent system save when the OEM honors it. HyperOS often ignores this
+         * and still opens a confirmation UI — callers MUST verify via [AlarmClockPostLaunch].
+         */
+        skipUi: Boolean = true,
     ): Result {
         validateAlarm(hour, minute)?.let { return Result(false, it) }
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
@@ -62,7 +66,8 @@ object AlarmClockActions {
         context: Context,
         lengthSeconds: Int,
         message: String? = null,
-        skipUi: Boolean = false,
+        /** See [setAlarm] — same SKIP_UI caveat on HyperOS / MIUI. */
+        skipUi: Boolean = true,
     ): Result {
         validateTimer(lengthSeconds)?.let { return Result(false, it) }
         val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {

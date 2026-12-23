@@ -95,6 +95,9 @@
         <package android:name="com.google.android.deskclock" />
         <package android:name="com.android.deskclock" />
         <package android:name="com.sec.android.app.clockpackage" />
+        <package android:name="com.ottai.cgm" />
+        <package android:name="com.ottai.seas" />
+        <package android:name="com.fitbit.FitbitMobile" />
     </queries>
 
     <application

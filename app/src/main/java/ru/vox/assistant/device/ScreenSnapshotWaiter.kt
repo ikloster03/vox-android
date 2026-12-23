@@ -28,4 +28,23 @@ object ScreenSnapshotWaiter {
         }
         return json
     }
+
+    /**
+     * Polls until [predicate] is true or [timeoutMs] elapses.
+     * Used after AlarmClock intents when waiting for a clock package / confirmation UI.
+     */
+    suspend fun <T> awaitUntil(
+        read: suspend () -> T,
+        predicate: (T) -> Boolean,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        pollMs: Long = DEFAULT_POLL_MS,
+    ): T {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var value = read()
+        while (!predicate(value) && System.currentTimeMillis() < deadline) {
+            delay(pollMs)
+            value = read()
+        }
+        return value
+    }
 }

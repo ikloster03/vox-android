@@ -39,4 +39,17 @@ class ScreenSnapshotWaiterTest {
         )
         assertEquals("[]", json)
     }
+
+    @Test
+    fun awaitUntil_stopsWhenPredicateMatches() = runBlocking {
+        val attempts = AtomicInteger(0)
+        val value = ScreenSnapshotWaiter.awaitUntil(
+            read = { attempts.incrementAndGet() },
+            predicate = { it >= 3 },
+            timeoutMs = 2_000,
+            pollMs = 20,
+        )
+        assertEquals(3, value)
+        assertTrue(attempts.get() >= 3)
+    }
 }
