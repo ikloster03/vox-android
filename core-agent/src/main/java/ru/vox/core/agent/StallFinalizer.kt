@@ -7,9 +7,16 @@ object StallFinalizer {
         stall: StallDetector.Stall,
         goal: String?,
         completionCriteria: String?,
+        visionEnabled: Boolean = false,
+        visionUsedThisTurn: Boolean = false,
     ): String {
         val goalPart = goal?.takeIf { it.isNotBlank() }
         val criteriaPart = completionCriteria?.takeIf { it.isNotBlank() }
+        val visionHint = VisionFallbackGate.stallVisionHint(
+            localeIsRu = locale == AgentLocale.RU,
+            visionEnabled = visionEnabled,
+            visionUsedThisTurn = visionUsedThisTurn,
+        ).orEmpty()
         return when (locale) {
             AgentLocale.RU -> buildString {
                 append("Цель не достигнута. ")
@@ -17,6 +24,7 @@ object StallFinalizer {
                 if (criteriaPart != null) append("Критерий завершения: «$criteriaPart». ")
                 append("Застрял на шаге: ${stall.stuckOn}. ")
                 append("Вероятная причина: ${localizeCause(locale, stall.likelyCause)}.")
+                append(visionHint)
             }
             AgentLocale.EN -> buildString {
                 append("The goal was NOT completed. ")
@@ -24,6 +32,7 @@ object StallFinalizer {
                 if (criteriaPart != null) append("Completion criteria: “$criteriaPart”. ")
                 append("Stuck on step: ${stall.stuckOn}. ")
                 append("Likely cause: ${localizeCause(locale, stall.likelyCause)}.")
+                append(visionHint)
             }
         }
     }

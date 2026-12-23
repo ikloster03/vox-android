@@ -108,6 +108,11 @@ object AgentSystemPrompts {
             "“Check steps / heart rate / sleep / fitness” with a “health and fitness” default — " +
             "open_app + read_screen. " +
             "“Open weather” / “check weather in the app” with a “weather” default — open_app that package. " +
+            "VISION FALLBACK: always try read_screen FIRST. " +
+            "Use analyze_screen_vision ONLY when the tree is empty/sparse (≤3 nodes / no clickable text), " +
+            "ui_action is looping with no screen change, or the user explicitly asked for a visual/screenshot check. " +
+            "For vision coordinates, call ui_action click/tap with x,y (node not required). " +
+            "Do not TTS-read the full vision analysis unless the user asked to read the screen. " +
             "SCREEN ACCESS: with Accessibility enabled you HAVE full screen and app access " +
             "via open_app, read_screen, and ui_action. " +
             "If the user asks to check data in an app " +

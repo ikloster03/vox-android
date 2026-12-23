@@ -27,6 +27,8 @@ class AgentOrchestrator(
     /** Live screen JSON after ui_action (for stall fingerprinting). */
     private val screenSnapshotProvider: () -> String? = { null },
     private val stepBudgetChunk: Int = StepBudgetPolicy.DEFAULT_CHUNK,
+    /** When true, stall finalization may hint at analyze_screen_vision. */
+    private val visionFallbackEnabledProvider: () -> Boolean = { false },
 ) {
     private val agentLocale: AgentLocale get() = agentLocaleProvider()
     private val progressTracker = TaskProgressTracker()
@@ -34,6 +36,7 @@ class AgentOrchestrator(
     private var pendingContinuation: StepBudgetContinuation? = null
     private var activeStepBudget: Int = maxReactSteps
     private var stepsConsumedInRun: Int = 0
+    private var visionCallsThisTurn: Int = 0
 
     /** Exposed for tests / session diagnostics. */
     fun pendingStepContinuation(): StepBudgetContinuation? = pendingContinuation
@@ -184,6 +187,7 @@ class AgentOrchestrator(
         var steps = stepsAlreadyUsed
         activeStepBudget = stepBudget
         stepsConsumedInRun = steps
+        visionCallsThisTurn = 0
         stallDetector.reset()
         if (clearProgress) {
             progressTracker.clear()
@@ -354,7 +358,7 @@ class AgentOrchestrator(
 
                     val names = toolCalls.map { it.function.name }
                     VoxDebugLog.i(TAG, "react step=$steps toolCalls=$names")
-                    val step = executeToolCalls(toolCalls, screenJson, history)
+                    val step = executeToolCalls(toolCalls, screenJson, history, userText)
                     allOutputs += step.toolOutputs
                     toolsUsed += step.toolsUsed
                     if (step.stalled) {
@@ -415,6 +419,7 @@ class AgentOrchestrator(
         toolCalls: List<ToolCall>,
         screenJson: String?,
         history: MutableList<ChatMessage>,
+        userText: String? = null,
     ): TurnResult {
         val outputs = mutableListOf<String>()
         val used = mutableListOf<String>()
@@ -467,15 +472,34 @@ class AgentOrchestrator(
                         if (tool.name == BuiltinTools.UPDATE_PROGRESS) {
                             applyUpdateProgress(call.function.arguments)
                         } else {
+                            val latestRead = latestReadScreenFromHistory(history) ?: screenJson
+                            val extras = buildMap {
+                                put("vision_calls_this_turn", visionCallsThisTurn.toString())
+                                put(
+                                    "vision_enabled",
+                                    visionFallbackEnabledProvider().toString(),
+                                )
+                                latestRead?.let { put("latest_read_screen", it) }
+                                userText?.takeIf { it.isNotBlank() }?.let { put("user_text", it) }
+                                put(
+                                    "stall_recovery_hint",
+                                    (used.contains(BuiltinTools.UI_ACTION) &&
+                                        VisionFallbackGate.isSparseScreen(latestRead))
+                                        .toString(),
+                                )
+                            }
                             tool.execute(
                                 call.function.arguments,
-                                ToolContext(screenJson = screenJson),
+                                ToolContext(screenJson = screenJson, extras = extras),
                             )
                         }
                     } catch (e: CancellationException) {
                         throw e
                     }
-                    val logged = result.toLog()
+                    if (tool.name == BuiltinTools.ANALYZE_SCREEN_VISION) {
+                        visionCallsThisTurn += 1
+                    }
+                    val logged = sanitizeVisionToolLog(tool.name, result.toLog())
                     VoxDebugLog.i(TAG, "tool ${tool.name} → ${logged.take(200)}")
                     outputs += logged
                     used += tool.name
@@ -498,6 +522,9 @@ class AgentOrchestrator(
                             stall = stall,
                             goal = progressTracker.current().goal,
                             completionCriteria = progressTracker.current().completionCriteria,
+                            visionEnabled = visionFallbackEnabledProvider(),
+                            visionUsedThisTurn = visionCallsThisTurn > 0 ||
+                                used.contains(BuiltinTools.ANALYZE_SCREEN_VISION),
                         )
                         history.add(ChatMessage(role = "assistant", content = finalText))
                         return TurnResult(
@@ -583,6 +610,48 @@ class AgentOrchestrator(
 
     private fun screenJsonFallback(logged: String): String? =
         logged.takeIf { it.trimStart().startsWith("[") || it.trimStart().startsWith("{") }
+
+    private fun latestReadScreenFromHistory(history: List<ChatMessage>): String? {
+        for (i in history.indices.reversed()) {
+            val msg = history[i]
+            if (msg.role == "tool" && msg.name == BuiltinTools.READ_SCREEN) {
+                val content = msg.content ?: continue
+                if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(content)) continue
+                return content
+            }
+        }
+        return null
+    }
+
+    /**
+     * Defense-in-depth: never let Base64 / data-URL image payloads into tool logs or history.
+     */
+    private fun sanitizeVisionToolLog(toolName: String, logged: String): String {
+        if (toolName != BuiltinTools.ANALYZE_SCREEN_VISION) {
+            // Still strip accidental data-URLs from any tool payload.
+            if (!logged.contains("data:image", ignoreCase = true) &&
+                !looksLikeLargeBase64(logged)
+            ) {
+                return logged
+            }
+        }
+        var cleaned = logged
+        cleaned = cleaned.replace(
+            Regex("""data:image/[a-zA-Z0-9+.-]+;base64,[A-Za-z0-9+/=\s]+"""),
+            "[image omitted]",
+        )
+        if (looksLikeLargeBase64(cleaned)) {
+            return "vision analysis (image payload stripped; length=${logged.length})"
+        }
+        return cleaned
+    }
+
+    private fun looksLikeLargeBase64(text: String): Boolean {
+        if (text.length < 400) return false
+        val sample = text.take(800).replace("\n", "")
+        val base64ish = sample.count { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' }
+        return base64ish.toDouble() / sample.length > 0.9
+    }
 
     private fun ensureSystemPrompt(history: MutableList<ChatMessage>) {
         val prompt = buildSystemPrompt()
@@ -796,6 +865,11 @@ class AgentOrchestrator(
                 "«Проверь шаги / пульс / сон / фитнес» при дефолте «здоровье и фитнес» — " +
                 "open_app + read_screen. " +
                 "«Открой погоду» / «посмотри погоду в приложении» при дефолте «погода» — open_app этого пакета. " +
+                "VISION-ФОЛЛБЭК: сначала ВСЕГДА read_screen. " +
+                "analyze_screen_vision — только если дерево пустое/редкое (≤3 узлов / нет кликабельного текста), " +
+                "ui_action зациклился без изменений, или пользователь явно просит осмотреть экран визуально/по скриншоту. " +
+                "По координатам из vision жми ui_action click/tap с x,y (node не нужен). " +
+                "Не зачитывай весь vision-анализ вслух, если пользователь не просил прочитать экран. " +
                 "ДОСТУП К ЭКРАНУ: при включённом Accessibility у тебя ЕСТЬ полный доступ к экрану и приложениям " +
                 "через open_app, read_screen и ui_action. " +
                 "Если пользователь просит проверить или узнать данные из приложения " +
