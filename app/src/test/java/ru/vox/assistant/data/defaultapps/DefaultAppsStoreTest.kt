@@ -124,16 +124,41 @@ class DefaultAppsStoreTest {
             assertEquals(selection, store.get(category))
             assertEquals(category, DefaultAppCategory.fromId(category.id))
         }
-        assertEquals(17, DefaultAppCategory.entries.size)
-        assertEquals(17, DefaultAppCategoryGroup.orderedCategories.size)
+        assertEquals(18, DefaultAppCategory.entries.size)
+        assertEquals(18, DefaultAppCategoryGroup.orderedCategories.size)
         assertEquals(
             setOf(
                 DefaultAppCategory.MESSENGER,
                 DefaultAppCategory.SMS,
                 DefaultAppCategory.MAIL,
                 DefaultAppCategory.CALLS_CONTACTS,
+                DefaultAppCategory.BROWSER,
             ),
             DefaultAppCategoryGroup.COMMUNICATION.categories.toSet(),
+        )
+    }
+
+    @Test
+    fun browserCategory_persistsAndResolvesById() {
+        val store = DefaultAppsStore(InMemoryDefaultAppsKeyValueStore())
+        val selection = DefaultAppSelection("com.android.chrome", "Chrome")
+        store.set(DefaultAppCategory.BROWSER, selection)
+        assertEquals(selection, store.get(DefaultAppCategory.BROWSER))
+        assertEquals(DefaultAppCategory.BROWSER, DefaultAppCategory.fromId("browser"))
+        assertEquals("browser", DefaultAppCategory.BROWSER.id)
+        assertTrue(DefaultAppCategory.BROWSER.labelRes != 0)
+        assertEquals(
+            selection,
+            store.resolve(
+                DefaultAppCategory.BROWSER,
+                installedPackages = setOf("com.android.chrome"),
+            ),
+        )
+        assertNull(
+            store.resolve(
+                DefaultAppCategory.BROWSER,
+                installedPackages = setOf("org.mozilla.firefox"),
+            ),
         )
     }
 

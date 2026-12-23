@@ -107,6 +107,11 @@ class InstalledAppsCatalog(
                     Intent(Intent.ACTION_SENDTO).apply { data = Uri.parse("sms:") },
                     Intent(Intent.ACTION_SENDTO).apply { data = Uri.parse("smsto:") },
                 )
+                DefaultAppCategory.BROWSER -> listOf(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).apply {
+                        addCategory(Intent.CATEGORY_BROWSABLE)
+                    },
+                )
                 DefaultAppCategory.CALENDAR -> listOf(
                     Intent(Intent.ACTION_INSERT).apply { data = CalendarContract.Events.CONTENT_URI },
                     Intent(Intent.ACTION_VIEW).apply { data = CalendarContract.CONTENT_URI },
@@ -141,18 +146,24 @@ class InstalledAppsCatalog(
                 -> emptyList()
             }
             val out = linkedSetOf<String>()
+            val matchAll = category == DefaultAppCategory.BROWSER
             for (intent in intents) {
-                out += resolvePackages(pm, intent)
+                out += resolvePackages(pm, intent, matchAll = matchAll)
             }
             return out
         }
 
-        private fun resolvePackages(pm: PackageManager, intent: Intent): Set<String> {
+        private fun resolvePackages(
+            pm: PackageManager,
+            intent: Intent,
+            matchAll: Boolean = false,
+        ): Set<String> {
+            val flags = if (matchAll) PackageManager.MATCH_ALL.toLong() else 0L
             val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(flags))
             } else {
                 @Suppress("DEPRECATION")
-                pm.queryIntentActivities(intent, 0)
+                pm.queryIntentActivities(intent, flags.toInt())
             }
             return resolved.mapNotNull { it.activityInfo?.packageName }.toSet()
         }

@@ -12,6 +12,15 @@ class InstalledAppsCatalogTest {
         CatalogApp("Telegram", "org.telegram.messenger"),
         CatalogApp("WhatsApp", "com.whatsapp"),
         CatalogApp("Chrome", "com.android.chrome"),
+        CatalogApp("Vivaldi", "com.vivaldi.browser"),
+        CatalogApp("Яндекс Браузер", "com.yandex.browser"),
+        CatalogApp("Firefox", "org.mozilla.firefox"),
+        CatalogApp("Opera", "com.opera.browser"),
+        CatalogApp("Edge", "com.microsoft.emmx"),
+        CatalogApp("Brave", "com.brave.browser"),
+        CatalogApp("Samsung Internet", "com.sec.android.app.sbrowser"),
+        CatalogApp("Mi Browser", "com.mi.globalbrowser"),
+        CatalogApp("DuckDuckGo", "com.duckduckgo.mobile.android"),
         CatalogApp("Gmail", "com.google.android.gm"),
         CatalogApp("Clock", "com.google.android.deskclock"),
         CatalogApp("DeskClock", "com.android.deskclock"),
@@ -178,6 +187,54 @@ class InstalledAppsCatalogTest {
             listOf("ru.yandex.weatherplugin"),
             catalog().recommendedFor(DefaultAppCategory.WEATHER).map { it.packageName },
         )
+    }
+
+    @Test
+    fun recommendedFor_browser_includesKnownBrowsers() {
+        val recommended = catalog().recommendedFor(DefaultAppCategory.BROWSER)
+        assertEquals(
+            listOf(
+                "com.android.chrome",
+                "com.vivaldi.browser",
+                "com.yandex.browser",
+                "org.mozilla.firefox",
+                "com.opera.browser",
+                "com.microsoft.emmx",
+                "com.brave.browser",
+                "com.sec.android.app.sbrowser",
+                "com.mi.globalbrowser",
+                "com.duckduckgo.mobile.android",
+            ),
+            recommended.map { it.packageName },
+        )
+        assertFalse(recommended.any { it.packageName == "com.whatsapp" })
+        assertTrue(
+            DefaultAppKnownPackages.recommended(DefaultAppCategory.BROWSER)
+                .contains("com.android.chrome"),
+        )
+        assertTrue(
+            DefaultAppKnownPackages.matchesHeuristic(
+                DefaultAppCategory.BROWSER,
+                label = "My Browser",
+                packageName = "com.example.something",
+            ),
+        )
+    }
+
+    @Test
+    fun recommendedFor_browser_includesIntentHandlers() {
+        val catalog = catalog(
+            intentHandlers = mapOf(
+                DefaultAppCategory.BROWSER to setOf(
+                    "com.android.chrome",
+                    "com.example.custom.browser",
+                ),
+            ),
+        )
+        // Intent-only package is not in launcher list → not returned; known packages still rank.
+        val pkgs = catalog.recommendedFor(DefaultAppCategory.BROWSER).map { it.packageName }
+        assertTrue(pkgs.contains("com.android.chrome"))
+        assertTrue(pkgs.contains("com.vivaldi.browser"))
     }
 
     @Test

@@ -236,6 +236,11 @@ class GoalDrivenExecutionTest {
         assertTrue(AgentSystemPrompts.EN.contains("update_progress"))
         assertTrue(AgentSystemPrompts.RU.contains("completion_criteria") || AgentSystemPrompts.RU.contains("критерий"))
         assertTrue(BuiltinTools.defaultRegistry().get(BuiltinTools.COMPOSE_EMAIL) != null)
+        assertTrue(BuiltinTools.defaultRegistry().get(BuiltinTools.OPEN_URL) != null)
         assertTrue(BuiltinTools.defaultRegistry().get(BuiltinTools.UPDATE_PROGRESS) != null)
+        assertTrue(AgentSystemPrompts.RU.contains("open_url"))
+        assertTrue(AgentSystemPrompts.EN.contains("open_url"))
+        assertTrue(AgentSystemPrompts.RU.contains("браузер"))
+        assertTrue(AgentSystemPrompts.EN.contains("browser"))
     }
 }

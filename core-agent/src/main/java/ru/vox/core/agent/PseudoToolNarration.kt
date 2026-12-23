@@ -17,10 +17,11 @@ object PseudoToolNarration {
     private const val SCROLL_CMD_SRC = """(?i)\bscroll\s+\d+\b"""
     private const val SET_TEXT_CMD_SRC = """(?i)\b(?:set_text|type)\s+\S+"""
     private const val OPEN_APP_CMD_SRC = """(?i)\bopen_app\b(?:\s+\S+)?"""
+    private const val OPEN_URL_CMD_SRC = """(?i)\bopen_url\b(?:\s+\S+)?"""
     private const val NAV_BACK_CMD_SRC = """(?i)\b(?:navigate_back|ui_action)\b"""
     private const val OPENED_LINE_SRC = """(?i)^\s*(?:Открыто|Opened)\s*:\s*.+$"""
     private const val RAW_LINE_SRC =
-        """(?i)^\s*(?:(?:long[_-]?click|click|scroll)\s+\d+|open_app\b.*|set_text\b.*|type\b.*|navigate_back\b.*)\s*\.?\s*$"""
+        """(?i)^\s*(?:(?:long[_-]?click|click|scroll)\s+\d+|open_app\b.*|open_url\b.*|set_text\b.*|type\b.*|navigate_back\b.*)\s*\.?\s*$"""
     private const val ERROR_LINE_SRC = """(?i)\berror\s*:\s*\S+"""
     private const val STEP_SPEECH_SRC =
         """(?i)(?:Прокручиваю экран|Scrolling the screen|Нажимаю\s+\S+|Tapping\s+\S+|""" +
@@ -30,6 +31,7 @@ object PseudoToolNarration {
     private val SCROLL_CMD = Regex(SCROLL_CMD_SRC)
     private val SET_TEXT_CMD = Regex(SET_TEXT_CMD_SRC)
     private val OPEN_APP_CMD = Regex(OPEN_APP_CMD_SRC)
+    private val OPEN_URL_CMD = Regex(OPEN_URL_CMD_SRC)
     private val NAV_BACK_CMD = Regex(NAV_BACK_CMD_SRC)
     private val OPENED_LINE = Regex(OPENED_LINE_SRC, RegexOption.MULTILINE)
     private val RAW_LINE = Regex(RAW_LINE_SRC, RegexOption.MULTILINE)
@@ -42,6 +44,7 @@ object PseudoToolNarration {
         SCROLL_CMD_SRC,
         SET_TEXT_CMD_SRC,
         OPEN_APP_CMD_SRC,
+        OPEN_URL_CMD_SRC,
         NAV_BACK_CMD_SRC,
         OPENED_LINE_SRC,
         RAW_LINE_SRC,
@@ -64,6 +67,7 @@ object PseudoToolNarration {
         if (SCROLL_CMD.containsMatchIn(trimmed)) return true
         if (SET_TEXT_CMD.containsMatchIn(trimmed)) return true
         if (OPEN_APP_CMD.containsMatchIn(trimmed)) return true
+        if (OPEN_URL_CMD.containsMatchIn(trimmed)) return true
         if (NAV_BACK_CMD.containsMatchIn(trimmed) && hasRawCommandLines(trimmed)) return true
         val opened = OPENED_LINE.containsMatchIn(trimmed)
         if (opened && hasRawCommandLines(trimmed)) return true
@@ -75,6 +79,7 @@ object PseudoToolNarration {
             SCROLL_CMD.containsMatchIn(text) ||
             SET_TEXT_CMD.containsMatchIn(text) ||
             OPEN_APP_CMD.containsMatchIn(text) ||
+            OPEN_URL_CMD.containsMatchIn(text) ||
             hasRawCommandLines(text)
 
     /**

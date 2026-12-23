@@ -46,6 +46,7 @@ object BuiltinTools {
     const val FORGET_FACT = "forget_fact"
     const val CREATE_NOTE = "create_note"
     const val COMPOSE_EMAIL = "compose_email"
+    const val OPEN_URL = "open_url"
     const val UPDATE_PROGRESS = "update_progress"
     const val ANALYZE_SCREEN_VISION = "analyze_screen_vision"
     const val LIST_PLAN_TASKS = "list_plan_tasks"
@@ -108,6 +109,9 @@ object BuiltinTools {
                     "Вызови read_screen и нажми «Отправить»/Send, если пользователь просил отправить, " +
                     "затем проверь, что письмо ушло (Sent / Отправленные / compose закрыт).",
             )
+        },
+        openUrl: suspend (String) -> ToolResult = { url ->
+            ToolResult.Ok("Открыл URL: $url")
         },
         updateProgress: suspend (String) -> ToolResult = { args ->
             ToolResult.Ok("progress updated: $args")
@@ -644,6 +648,41 @@ object BuiltinTools {
                     val body = Args.string(args, "body")
                         ?: Args.string(args, "text")
                     composeEmail(to, subject, body)
+                },
+            ),
+            AgentTool(
+                name = OPEN_URL,
+                description = "Открыть URL (http/https) в браузере (SAFE). " +
+                    "Для «открой сайт…», «найди в интернете…», «открой ссылку…» — сразу open_url. " +
+                    "Если в «Приложения по умолчанию в Vox» задан браузер — URL откроется в нём " +
+                    "без переспроса; явное имя браузера («в Chrome», «в Firefox») важнее дефолта. " +
+                    "«Открой браузер» без URL — open_app с packageName дефолтного браузера. " +
+                    "url — полный адрес или домен (например https://example.com или example.com).",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("url") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "URL или домен для открытия (http/https)",
+                            )
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("url")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val url = Args.string(args, "url")
+                        ?: Args.string(args, "link")
+                        ?: Args.string(args, "uri")
+                        ?: return@AgentTool ToolResult.Err("Нужен url")
+                    openUrl(url)
                 },
             ),
             AgentTool(

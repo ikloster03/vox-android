@@ -85,6 +85,10 @@ object ToolCallFormatter {
                     else -> "Создать заметку"
                 }
             }
+            BuiltinTools.OPEN_URL -> {
+                val url = firstArg(args, "url", "link", "uri").ifBlank { "сайт" }
+                "Открыть ссылку: $url"
+            }
             BuiltinTools.LIST_PLAN_TASKS -> "Показать задачи в плане"
             BuiltinTools.ADD_PLAN_TASK -> {
                 val title = args["title"].orEmpty().ifBlank { "задача" }
