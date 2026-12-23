@@ -161,7 +161,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         ru.vox.core.agent.ActionStepSpeechFormatter.clickElement(nodeLabel)
                     "set_text", "input_text", "type" ->
                         ru.vox.core.agent.ActionStepSpeechFormatter.enterText(text)
-                    "scroll" -> ru.vox.core.agent.ActionStepSpeechFormatter.scroll()
+                    "scroll", "scroll_down", "scroll_up", "scroll_forward", "scroll_backward" ->
+                        ru.vox.core.agent.ActionStepSpeechFormatter.scroll()
                     "navigate_back", "back" -> ru.vox.core.agent.ActionStepSpeechFormatter.goBack()
                     else -> null
                 }
@@ -193,9 +194,18 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                             ToolResult.Err("set_text failed")
                         }
                     }
-                    "scroll" -> {
-                        val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performScrollForward(id)) {
+                    "scroll", "scroll_down", "scroll_up", "scroll_forward", "scroll_backward" -> {
+                        val distilled = service.currentDistilledNodes()
+                        val id = node
+                            ?: ru.vox.feature.a11y.ScreenDistiller.largestScrollableNodeId(distilled)
+                            ?: return@defaultRegistry ToolResult.Err("scroll failed: no scrollable node")
+                        val backward = action == "scroll_up" || action == "scroll_backward"
+                        val ok = if (backward) {
+                            service.performScrollBackward(id)
+                        } else {
+                            service.performScrollForward(id)
+                        }
+                        if (ok) {
                             ToolResult.Ok(
                                 spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.scroll(),
                             )

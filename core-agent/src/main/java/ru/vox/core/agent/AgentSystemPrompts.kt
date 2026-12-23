@@ -72,6 +72,11 @@ object AgentSystemPrompts {
             "you MUST tap the confirm control (✓ / Save / OK / Done) via ui_action, " +
             "then read_screen and verify the requested time is in the alarms list and enabled " +
             "(scroll the list if needed). If confirm/find fails — honestly say where you stopped. " +
+            "LISTS (alarms, settings, tasks, messages): before tapping a Switch/button with a repeated " +
+            "label (On/Off/Включено/Выключено/Delete/…) you MUST match the row field and top..bottom bounds " +
+            "so you tap the control in the INTENDED row (e.g. row with “16:30”, not “11:30”). " +
+            "After the tap, read_screen again and verify that exact row changed state. " +
+            "ui_action scroll / scroll_up / scroll_down may omit node — the largest scrollable container is used. " +
             "Timer: “set a timer for 5 minutes” — you MUST call set_timer (length_seconds). " +
             "Same verification rules: on UI_CONFIRMATION_REQUIRED tap Start/✓, then read_screen; " +
             "do not claim the timer is set without checking. " +

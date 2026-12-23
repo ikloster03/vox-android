@@ -5,16 +5,21 @@ import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * Compresses an [AccessibilityNodeInfo] tree into a compact numbered JSON list
  * of visible interactive / text nodes suitable for small LLMs.
  *
  * Optional screen bounds support geometric UI fallbacks (e.g. Telegram Send).
+ * Ambiguous list controls (switches with shared On/Off labels) get a compact
+ * `"row"` string from horizontal neighbors so the agent can target the right row.
  */
 class ScreenDistiller(
     private val maxNodes: Int = 80,
     private val maxTextLength: Int = 120,
+    private val maxRowLength: Int = 100,
 ) {
     private val json = Json {
         encodeDefaults = false
@@ -37,6 +42,8 @@ class ScreenDistiller(
         val top: Int? = null,
         val right: Int? = null,
         val bottom: Int? = null,
+        /** Neighboring texts on the same horizontal row (list disambiguation). */
+        val row: String? = null,
     )
 
     fun distill(root: AccessibilityNodeInfo?): String = encode(distillNodes(root))
@@ -47,14 +54,14 @@ class ScreenDistiller(
         if (root == null) return emptyList()
         val result = mutableListOf<DistilledNode>()
         walk(root, result)
-        return result
+        return enrichWithRowContext(result)
     }
 
     /**
      * Pure helper for unit tests — distill from already-extracted node snapshots.
      */
     fun distillFromSnapshots(snapshots: List<NodeSnapshot>): List<DistilledNode> {
-        return snapshots
+        val base = snapshots
             .asSequence()
             .filter { it.isRelevant() }
             .take(maxNodes)
@@ -62,6 +69,7 @@ class ScreenDistiller(
                 toDistilled(index + 1, snap)
             }
             .toList()
+        return enrichWithRowContext(base)
     }
 
     private fun toDistilled(id: Int, snap: NodeSnapshot): DistilledNode {
@@ -101,6 +109,78 @@ class ScreenDistiller(
             }
         }
     }
+
+    internal fun enrichWithRowContext(nodes: List<DistilledNode>): List<DistilledNode> {
+        if (nodes.isEmpty()) return nodes
+        return nodes.map { node ->
+            if (!needsRowContext(node, nodes)) {
+                node
+            } else {
+                val row = computeRow(node, nodes)
+                if (row.isNullOrBlank()) node else node.copy(row = row)
+            }
+        }
+    }
+
+    private fun needsRowContext(node: DistilledNode, all: List<DistilledNode>): Boolean {
+        // Checkable compound buttons (Switch / CheckBox / ToggleButton, …).
+        if (node.checked != null) return true
+        if (!node.clickable || node.editable) return false
+        val label = controlLabel(node)
+        if (label.isEmpty()) return true
+        if (isGenericControlLabel(label)) return true
+        val sameLabelCount = all.count { peer ->
+            (peer.clickable || peer.checked != null) &&
+                controlLabel(peer).equals(label, ignoreCase = true)
+        }
+        return sameLabelCount >= 2
+    }
+
+    private fun computeRow(node: DistilledNode, all: List<DistilledNode>): String? {
+        val top = node.top ?: return null
+        val bottom = node.bottom ?: return null
+        if (bottom <= top) return null
+        val height = bottom - top
+        val tol = max(12, height / 2)
+        val ownParts = listOfNotNull(node.text, node.desc)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val parts = all.asSequence()
+            .filter { it.id != node.id }
+            .filter { peer -> verticallyOverlaps(top, bottom, peer, tol) }
+            .mapNotNull { peer ->
+                peer.text?.takeIf { it.isNotBlank() }
+                    ?: peer.desc?.takeIf { it.isNotBlank() }
+            }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .filter { part -> ownParts.none { it.equals(part, ignoreCase = true) } }
+            .filterNot { isGenericControlLabel(it) }
+            .distinct()
+            .toList()
+        if (parts.isEmpty()) return null
+        return parts.joinToString(", ").take(maxRowLength).trimEnd(',', ' ')
+    }
+
+    private fun verticallyOverlaps(
+        top: Int,
+        bottom: Int,
+        peer: DistilledNode,
+        tol: Int,
+    ): Boolean {
+        val pt = peer.top ?: return false
+        val pb = peer.bottom ?: return false
+        if (pb <= pt) return false
+        // Same horizontal band: intervals overlap with tolerance.
+        if (pt >= bottom + tol || pb <= top - tol) return false
+        val nodeMid = (top + bottom) / 2
+        val peerMid = (pt + pb) / 2
+        return abs(nodeMid - peerMid) <= max(tol, (bottom - top))
+    }
+
+    private fun controlLabel(node: DistilledNode): String =
+        (node.text ?: node.desc ?: "").trim()
 
     @Serializable
     data class NodeSnapshot(
@@ -173,6 +253,43 @@ class ScreenDistiller(
                     bottom = bounds.bottom,
                 )
             }
+        }
+    }
+
+    companion object {
+        private val GENERIC_CONTROL_LABELS = setOf(
+            "включено", "выключено", "вкл", "выкл",
+            "on", "off", "enabled", "disabled",
+            "удалить", "delete", "remove",
+            "редактировать", "edit",
+            "ещё", "more", "меню", "menu",
+            "options", "overflow",
+        )
+
+        fun isGenericControlLabel(label: String): Boolean {
+            val n = label.trim().lowercase()
+            if (n.isEmpty()) return true
+            return n in GENERIC_CONTROL_LABELS
+        }
+
+        /**
+         * Picks the largest-area visible scrollable distilled node for scroll-without-node.
+         */
+        fun largestScrollableNodeId(nodes: List<DistilledNode>): Int? =
+            nodes
+                .asSequence()
+                .filter { it.scrollable }
+                .maxByOrNull { visibleArea(it) }
+                ?.id
+
+        fun visibleArea(node: DistilledNode): Long {
+            val left = node.left ?: return 0L
+            val top = node.top ?: return 0L
+            val right = node.right ?: return 0L
+            val bottom = node.bottom ?: return 0L
+            val w = (right - left).coerceAtLeast(0)
+            val h = (bottom - top).coerceAtLeast(0)
+            return w.toLong() * h
         }
     }
 }

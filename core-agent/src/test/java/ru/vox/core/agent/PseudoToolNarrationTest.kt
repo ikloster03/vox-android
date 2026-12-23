@@ -54,4 +54,22 @@ class PseudoToolNarrationTest {
             PseudoToolNarration.humanizeToolOutput("Открыто: Часы", AgentLocale.RU),
         )
     }
+
+    @Test
+    fun detectsRawStepDumpWithErrorNodeRequired() {
+        val glued =
+            "Открыто: Часы error: node required Прокручиваю экран Нажимаю Включено Нажимаю Отключен насовсем"
+        assertTrue(PseudoToolNarration.looksLikeRawStepDump(glued))
+        assertTrue(PseudoToolNarration.isTechnicalToolNoise("error: node required"))
+        val sanitized = PseudoToolNarration.sanitizeForChat(glued, AgentLocale.RU)
+        assertFalse(sanitized.contains("error: node required"))
+        assertFalse(sanitized.contains("Прокручиваю экран"))
+        assertFalse(sanitized.contains("Нажимаю Включено"))
+        assertTrue(sanitized.contains("Часы") || sanitized.contains("шаги") || sanitized.contains("устройстве"))
+    }
+
+    @Test
+    fun humanizeDropsTechnicalErrors() {
+        assertEquals("", PseudoToolNarration.humanizeToolOutput("error: node required", AgentLocale.RU))
+    }
 }

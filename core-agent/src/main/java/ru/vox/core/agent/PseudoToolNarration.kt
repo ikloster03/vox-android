@@ -8,6 +8,7 @@ package ru.vox.core.agent
  * - `Открыто: Часы\nclick 27\nclick 27.`
  * - `Opened: Clock\nclick 12`
  * - `open_app com.android.deskclock`
+ * - `Открыто: Часы error: node required Прокручиваю экран Нажимаю Включено …`
  */
 object PseudoToolNarration {
 
@@ -20,6 +21,10 @@ object PseudoToolNarration {
     private const val OPENED_LINE_SRC = """(?i)^\s*(?:Открыто|Opened)\s*:\s*.+$"""
     private const val RAW_LINE_SRC =
         """(?i)^\s*(?:(?:long[_-]?click|click|scroll)\s+\d+|open_app\b.*|set_text\b.*|type\b.*|navigate_back\b.*)\s*\.?\s*$"""
+    private const val ERROR_LINE_SRC = """(?i)\berror\s*:\s*\S+"""
+    private const val STEP_SPEECH_SRC =
+        """(?i)(?:Прокручиваю экран|Scrolling the screen|Нажимаю\s+\S+|Tapping\s+\S+|""" +
+            """Ввожу текст|Entering text|Возвращаюсь на|Going back|Открываю\s+\S+|Opening\s+\S+)"""
 
     private val CLICK_CMD = Regex(CLICK_CMD_SRC)
     private val SCROLL_CMD = Regex(SCROLL_CMD_SRC)
@@ -28,6 +33,8 @@ object PseudoToolNarration {
     private val NAV_BACK_CMD = Regex(NAV_BACK_CMD_SRC)
     private val OPENED_LINE = Regex(OPENED_LINE_SRC, RegexOption.MULTILINE)
     private val RAW_LINE = Regex(RAW_LINE_SRC, RegexOption.MULTILINE)
+    private val ERROR_LINE = Regex(ERROR_LINE_SRC)
+    private val STEP_SPEECH = Regex(STEP_SPEECH_SRC)
 
     /** Patterns exposed for ICU safety tests. */
     val PATTERN_SOURCES: List<String> = listOf(
@@ -38,6 +45,8 @@ object PseudoToolNarration {
         NAV_BACK_CMD_SRC,
         OPENED_LINE_SRC,
         RAW_LINE_SRC,
+        ERROR_LINE_SRC,
+        STEP_SPEECH_SRC,
     )
 
     /**
@@ -69,12 +78,42 @@ object PseudoToolNarration {
             hasRawCommandLines(text)
 
     /**
+     * True for technical tool noise / step-TTS dumps that must not reach the user
+     * as a final reply (e.g. `error: node required` + «Прокручиваю экран» + «Нажимаю …»).
+     */
+    fun looksLikeRawStepDump(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return false
+        if (ERROR_LINE.containsMatchIn(trimmed)) return true
+        val stepHits = STEP_SPEECH.findAll(trimmed).count()
+        if (stepHits >= 2) return true
+        val opened = Regex("""(?i)(?:Открыто|Opened)\s*:""").containsMatchIn(trimmed)
+        if (opened && stepHits >= 1) return true
+        if (opened && ERROR_LINE.containsMatchIn(trimmed)) return true
+        // Collapsed single-line glue without newlines.
+        if (stepHits >= 1 && ERROR_LINE.containsMatchIn(trimmed)) return true
+        return false
+    }
+
+    fun isTechnicalToolNoise(output: String): Boolean {
+        val trimmed = output.trim()
+        if (trimmed.isEmpty()) return true
+        if (trimmed.startsWith("error:", ignoreCase = true)) return true
+        if (trimmed.startsWith("needs_confirmation:", ignoreCase = true)) return true
+        return false
+    }
+
+    /**
      * Rewrite poisoned assistant text for chat storage / LLM context.
      * Natural replies without raw commands are returned unchanged.
      */
     fun sanitizeForChat(text: String, locale: AgentLocale = AgentLocale.RU): String {
         val stripped = AssistantMetaTags.strip(text)
-        if (!looksLikePseudoExecution(stripped) && !containsRawUiCommands(stripped)) {
+        if (
+            !looksLikePseudoExecution(stripped) &&
+            !containsRawUiCommands(stripped) &&
+            !looksLikeRawStepDump(stripped)
+        ) {
             return stripped
         }
         return humanSummary(stripped, locale)
@@ -84,6 +123,7 @@ object PseudoToolNarration {
     fun humanizeToolOutput(output: String, locale: AgentLocale = AgentLocale.RU): String {
         val trimmed = output.trim()
         if (trimmed.isEmpty()) return trimmed
+        if (isTechnicalToolNoise(trimmed)) return ""
         if (looksLikeRawJsonDump(trimmed)) return trimmed
         val click = CLICK_CMD.matchEntire(trimmed.trimEnd('.'))
         if (click != null) {
@@ -140,6 +180,9 @@ object PseudoToolNarration {
             ?.firstOrNull()
             ?.trim()
             ?.trimEnd('.')
+            // Cut trailing glued technical noise on the same line.
+            ?.replace(Regex("""(?i)\s*(?:error\s*:.*|Прокручиваю.*|Нажимаю.*|Scrolling.*|Tapping.*)$"""), "")
+            ?.trim()
             ?.takeIf { it.isNotBlank() && it.length <= 64 }
     }
 
