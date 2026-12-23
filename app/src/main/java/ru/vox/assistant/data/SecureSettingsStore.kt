@@ -5,7 +5,9 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
 import ru.vox.core.llm.LlmConfig
+import ru.vox.core.llm.LlmExecutionMode
 import ru.vox.core.llm.LlmProviderKind
+import ru.vox.core.llm.OnDeviceGenerateOptions
 
 /**
  * Persists LLM settings; API key is stored via EncryptedSharedPreferences (Android Keystore).
@@ -29,6 +31,16 @@ class SecureSettingsStore(context: Context) {
 
         val headersRaw = prefs.getString(KEY_HEADERS, "").orEmpty()
         val headers = parseHeaders(headersRaw)
+        val offlineFallback = prefs.getBoolean(KEY_OFFLINE_FALLBACK, true)
+        val storedMode = prefs.getString(KEY_EXECUTION_MODE, null)
+        val executionMode = when {
+            storedMode != null -> runCatching {
+                LlmExecutionMode.valueOf(storedMode)
+            }.getOrElse {
+                migrateExecutionMode(kind, offlineFallback)
+            }
+            else -> migrateExecutionMode(kind, offlineFallback)
+        }
 
         return LlmConfig.normalize(
             LlmConfig(
@@ -39,7 +51,16 @@ class SecureSettingsStore(context: Context) {
                     ?: LlmConfig.DEFAULT_DEEPSEEK_MODEL,
                 apiKey = prefs.getString(KEY_API_KEY, "").orEmpty(),
                 extraHeaders = headers,
-                offlineFallbackEnabled = prefs.getBoolean(KEY_OFFLINE_FALLBACK, true),
+                offlineFallbackEnabled = offlineFallback,
+                executionMode = executionMode,
+                localMaxTokens = prefs.getInt(
+                    KEY_LOCAL_MAX_TOKENS,
+                    OnDeviceGenerateOptions.DEFAULT_MAX_TOKENS,
+                ),
+                localTemperature = prefs.getFloat(
+                    KEY_LOCAL_TEMPERATURE,
+                    OnDeviceGenerateOptions.DEFAULT_TEMPERATURE,
+                ).toDouble(),
             ),
         )
     }
@@ -53,6 +74,9 @@ class SecureSettingsStore(context: Context) {
             .putString(KEY_API_KEY, normalized.apiKey)
             .putString(KEY_HEADERS, serializeHeaders(normalized.extraHeaders))
             .putBoolean(KEY_OFFLINE_FALLBACK, normalized.offlineFallbackEnabled)
+            .putString(KEY_EXECUTION_MODE, normalized.executionMode.name)
+            .putInt(KEY_LOCAL_MAX_TOKENS, normalized.localMaxTokens)
+            .putFloat(KEY_LOCAL_TEMPERATURE, normalized.localTemperature.toFloat())
             .apply()
     }
 
@@ -67,6 +91,18 @@ class SecureSettingsStore(context: Context) {
         private const val KEY_API_KEY = "llm_api_key"
         private const val KEY_HEADERS = "llm_headers"
         private const val KEY_OFFLINE_FALLBACK = "llm_offline_fallback"
+        private const val KEY_EXECUTION_MODE = "llm_execution_mode"
+        private const val KEY_LOCAL_MAX_TOKENS = "llm_local_max_tokens"
+        private const val KEY_LOCAL_TEMPERATURE = "llm_local_temperature"
+
+        fun migrateExecutionMode(
+            kind: LlmProviderKind,
+            offlineFallbackEnabled: Boolean,
+        ): LlmExecutionMode = when {
+            kind == LlmProviderKind.LOCAL -> LlmExecutionMode.LOCAL_ONLY
+            offlineFallbackEnabled -> LlmExecutionMode.HYBRID_FALLBACK
+            else -> LlmExecutionMode.CLOUD_ONLY
+        }
 
         fun parseHeaders(raw: String): Map<String, String> {
             if (raw.isBlank()) return emptyMap()

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.MaterialTheme
@@ -108,6 +109,14 @@ fun SettingsHubScreen(
             icon = Icons.Rounded.SmartToy,
             badgeColor = scheme.surfaceVariant,
             badgeContentColor = scheme.primary,
+        ),
+        SettingsHubItem(
+            route = VoxNavigation.ON_DEVICE_LLM,
+            titleRes = R.string.settings_on_device_llm,
+            subtitleRes = R.string.settings_on_device_llm_hint,
+            icon = Icons.Rounded.PhonelinkSetup,
+            badgeColor = scheme.secondaryContainer,
+            badgeContentColor = scheme.onSecondaryContainer,
         ),
         SettingsHubItem(
             route = VoxNavigation.TEST,

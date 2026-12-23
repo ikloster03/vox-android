@@ -7,12 +7,22 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-/** Active LLM backend selected by the user. */
+/** Active cloud LLM backend selected by the user. */
 @Serializable
 enum class LlmProviderKind {
     LOCAL,
     DEEPSEEK,
     CUSTOM_OPENAI,
+}
+
+/**
+ * Where completions run: cloud only, on-device only, or cloud with on-device fallback.
+ */
+@Serializable
+enum class LlmExecutionMode {
+    CLOUD_ONLY,
+    LOCAL_ONLY,
+    HYBRID_FALLBACK,
 }
 
 @Serializable
@@ -23,6 +33,9 @@ data class LlmConfig(
     val apiKey: String = "",
     val extraHeaders: Map<String, String> = emptyMap(),
     val offlineFallbackEnabled: Boolean = true,
+    val executionMode: LlmExecutionMode = LlmExecutionMode.HYBRID_FALLBACK,
+    val localMaxTokens: Int = OnDeviceGenerateOptions.DEFAULT_MAX_TOKENS,
+    val localTemperature: Double = OnDeviceGenerateOptions.DEFAULT_TEMPERATURE.toDouble(),
     val temperature: Double = 0.2,
     val timeoutMs: Long = 60_000L,
 ) {
@@ -38,6 +51,12 @@ data class LlmConfig(
                 else -> "$trimmedBase/v1"
             }
             val model = config.model.trim().ifEmpty { DEFAULT_DEEPSEEK_MODEL }
+            val mode = resolveExecutionMode(config)
+            val offlineFallback = mode == LlmExecutionMode.HYBRID_FALLBACK
+            val localOpts = OnDeviceGenerateOptions.sanitized(
+                maxTokens = config.localMaxTokens,
+                temperature = config.localTemperature.toFloat(),
+            )
             return config.copy(
                 baseUrl = withV1,
                 model = model,
@@ -46,7 +65,32 @@ data class LlmConfig(
                     .mapKeys { it.key.trim() }
                     .mapValues { it.value.trim() }
                     .filterKeys { it.isNotEmpty() },
+                executionMode = mode,
+                offlineFallbackEnabled = offlineFallback,
+                localMaxTokens = localOpts.maxTokens,
+                localTemperature = localOpts.temperature.toDouble(),
             )
+        }
+
+        /**
+         * Prefer explicit [LlmConfig.executionMode]; migrate legacy
+         * `kind == LOCAL` / `offlineFallbackEnabled` when still at defaults.
+         */
+        fun resolveExecutionMode(config: LlmConfig): LlmExecutionMode {
+            if (config.kind == LlmProviderKind.LOCAL) {
+                return LlmExecutionMode.LOCAL_ONLY
+            }
+            return when (config.executionMode) {
+                LlmExecutionMode.LOCAL_ONLY -> LlmExecutionMode.LOCAL_ONLY
+                LlmExecutionMode.CLOUD_ONLY -> LlmExecutionMode.CLOUD_ONLY
+                LlmExecutionMode.HYBRID_FALLBACK -> {
+                    if (!config.offlineFallbackEnabled) {
+                        LlmExecutionMode.CLOUD_ONLY
+                    } else {
+                        LlmExecutionMode.HYBRID_FALLBACK
+                    }
+                }
+            }
         }
     }
 }

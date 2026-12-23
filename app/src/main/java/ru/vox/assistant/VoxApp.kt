@@ -23,6 +23,7 @@ import ru.vox.assistant.data.models.ModelDownloadManager
 import ru.vox.assistant.data.models.ModelPreferences
 import ru.vox.assistant.data.models.ModelStorage
 import ru.vox.assistant.data.models.NetworkGuard
+import ru.vox.assistant.data.ondevice.OnDeviceModelStore
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.i18n.LanguagePreferences
@@ -43,6 +44,8 @@ class VoxApp : Application() {
     lateinit var networkGuard: NetworkGuard
         private set
     lateinit var modelDownloadManager: ModelDownloadManager
+        private set
+    lateinit var onDeviceModelStore: OnDeviceModelStore
         private set
     lateinit var chatMemoryStore: ChatMemoryStore
         private set
@@ -90,10 +93,16 @@ class VoxApp : Application() {
             networkGuard = networkGuard,
         )
         modelDownloadManager.refreshStates()
+        onDeviceModelStore = OnDeviceModelStore(this)
+        onDeviceModelStore.refreshStates()
         autoFactExtractor = AutoFactExtractor(
             memory = chatMemoryStore,
             llmProvider = {
-                LlmFactory.create(this, settingsStore.loadConfig())
+                LlmFactory.create(
+                    this,
+                    settingsStore.loadConfig(),
+                    modelStore = onDeviceModelStore,
+                )
             },
             scope = applicationScope,
         )

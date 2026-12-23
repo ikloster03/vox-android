@@ -32,7 +32,7 @@ class VoxNavigationTest {
     }
 
     @Test
-    fun settingsHub_exposesNineNestedDestinations() {
+    fun settingsHub_exposesTenNestedDestinations() {
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
@@ -43,11 +43,12 @@ class VoxNavigationTest {
                 VoxNavigation.LANGUAGE,
                 VoxNavigation.MODELS,
                 VoxNavigation.LLM,
+                VoxNavigation.ON_DEVICE_LLM,
                 VoxNavigation.TEST,
             ),
             VoxNavigation.settingsHubDestinations,
         )
-        assertEquals(9, VoxNavigation.settingsHubDestinations.size)
+        assertEquals(10, VoxNavigation.settingsHubDestinations.size)
     }
 
     @Test
@@ -65,6 +66,7 @@ class VoxNavigationTest {
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.mcpServerEditRoute("x")))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.MODELS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.LLM))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.ON_DEVICE_LLM))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.TEST))
         assertFalse(VoxNavigation.showsBottomBar(null))
         assertFalse(VoxNavigation.showsBottomBar("unknown"))
@@ -115,6 +117,7 @@ class VoxNavigationTest {
             VoxNavigation.LANGUAGE,
             VoxNavigation.MODELS,
             VoxNavigation.LLM,
+            VoxNavigation.ON_DEVICE_LLM,
             VoxNavigation.TEST,
             VoxNavigation.PLAN_COMPLETED,
             VoxNavigation.planTaskRoute("abc"),

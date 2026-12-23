@@ -13,6 +13,7 @@ object VoxNavigation {
     const val LANGUAGE = "language"
     const val MODELS = "models"
     const val LLM = "llm"
+    const val ON_DEVICE_LLM = "on_device_llm"
     const val TEST = "test"
     const val DEFAULT_APPS = "default_apps"
     const val DEFAULT_APP_PICKER = "default_app_picker/{categoryId}"
@@ -45,6 +46,7 @@ object VoxNavigation {
         LANGUAGE,
         MODELS,
         LLM,
+        ON_DEVICE_LLM,
         TEST,
     )
 
@@ -102,6 +104,7 @@ object VoxNavigation {
         route == LANGUAGE -> ru.vox.assistant.R.string.settings_language
         route == MODELS -> ru.vox.assistant.R.string.nav_models
         route == LLM -> ru.vox.assistant.R.string.nav_llm
+        route == ON_DEVICE_LLM -> ru.vox.assistant.R.string.settings_on_device_llm
         route == TEST -> ru.vox.assistant.R.string.nav_test
         route == PLAN_COMPLETED -> ru.vox.assistant.R.string.plan_section_done
         route.startsWith("plan_task/") -> ru.vox.assistant.R.string.plan_dialog_edit_title
