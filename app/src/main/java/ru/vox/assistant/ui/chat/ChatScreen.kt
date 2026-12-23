@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import java.util.Locale
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
@@ -104,7 +105,17 @@ fun ChatScreen() {
     val stt = remember(host) { host?.createStt(context) }
     val listenGate = remember { SttListenGate() }
     val busy = agentState.busy
-    val timeline = remember(turns) { ChatTimeline.buildItems(turns) }
+    val locale = Locale.getDefault()
+    val todayLabel = stringResource(R.string.chat_day_today)
+    val yesterdayLabel = stringResource(R.string.chat_day_yesterday)
+    val timeline = remember(turns, locale, todayLabel, yesterdayLabel) {
+        ChatTimeline.buildItems(
+            turns = turns,
+            locale = locale,
+            todayLabel = todayLabel,
+            yesterdayLabel = yesterdayLabel,
+        )
+    }
 
     fun releaseMic(reason: String) {
         listenGate.invalidate(reason)
@@ -139,28 +150,34 @@ fun ChatScreen() {
     LaunchedEffect(agentState.busy, agentState.awaitingConfirmation, agentState.statusLine, listening) {
         if (listening) return@LaunchedEffect
         status = when {
-            agentState.busy -> agentState.statusLine.ifBlank { "Думаю…" }
+            agentState.busy -> agentState.statusLine.ifBlank {
+                context.getString(R.string.chat_status_thinking)
+            }
             agentState.awaitingConfirmation ->
-                "Нужно подтверждение — скажите «подтверждаю» или «отмена»"
+                context.getString(R.string.chat_status_need_confirmation)
             else -> ""
         }
     }
 
+    val listeningStatus = stringResource(R.string.chat_status_listening)
+    val thinkingStatus = stringResource(R.string.chat_status_thinking)
+    val awaitingStatus = stringResource(R.string.chat_status_awaiting_confirmation)
+    val readyStatus = stringResource(R.string.chat_status_ready)
     val headerStatus = when {
-        listening -> status.ifBlank { "Слушаю…" }
-        agentState.busy -> agentState.statusLine.ifBlank { "Думаю…" }
-        agentState.awaitingConfirmation -> "Ожидает подтверждения"
+        listening -> status.ifBlank { listeningStatus }
+        agentState.busy -> agentState.statusLine.ifBlank { thinkingStatus }
+        agentState.awaitingConfirmation -> awaitingStatus
         status.isNotBlank() -> status
-        else -> "Готов"
+        else -> readyStatus
     }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            status = "Микрофон разрешён"
+            status = context.getString(R.string.chat_mic_granted)
         } else {
-            status = "Нет доступа к микрофону"
+            status = context.getString(R.string.chat_mic_denied)
         }
     }
 
@@ -180,7 +197,7 @@ fun ChatScreen() {
         releaseMic(reason = "phrase-accepted")
         agentSession.stopSpeaking()
         if (AssistRuntime.host == null) {
-            status = "Среда ассистента не инициализирована."
+            status = context.getString(R.string.chat_runtime_missing)
             return
         }
         agentSession.submit(trimmed)
@@ -188,7 +205,7 @@ fun ChatScreen() {
 
     fun startVoice() {
         val engine = stt ?: run {
-            status = "STT недоступен"
+            status = context.getString(R.string.chat_stt_unavailable)
             return
         }
         if (!hasMic()) {
@@ -198,7 +215,7 @@ fun ChatScreen() {
         stopVoiceInputForTyping()
         val listenToken = listenGate.begin(reason = "chat-mic")
         listening = true
-        status = "Слушаю…"
+        status = context.getString(R.string.chat_status_listening)
         scope.launch {
             if (!listenGate.shouldAccept(listenToken)) return@launch
             engine.startListening(object : SttListener {
@@ -207,7 +224,7 @@ fun ChatScreen() {
                         VoxDebugLog.d(TAG, "STT: drop late result kind=partial")
                         return
                     }
-                    status = text.ifBlank { "Слушаю…" }
+                    status = text.ifBlank { context.getString(R.string.chat_status_listening) }
                 }
 
                 override fun onFinalResult(text: String) {
@@ -249,7 +266,7 @@ fun ChatScreen() {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .semantics { contentDescription = "История чата" },
+                .semantics { contentDescription = context.getString(R.string.chat_a11y_history) },
             contentPadding = PaddingValues(
                 top = ChatLayoutMetrics.LIST_TOP_PADDING_DP.dp,
                 bottom = ChatLayoutMetrics.LIST_BOTTOM_PADDING_DP.dp,
@@ -300,7 +317,9 @@ fun ChatScreen() {
                 text = status,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .semantics { contentDescription = "Статус чата: $status" },
+                    .semantics {
+                        contentDescription = context.getString(R.string.chat_a11y_status, status)
+                    },
             )
         }
 
@@ -332,11 +351,11 @@ fun ChatScreen() {
                 TextButton(
                     onClick = {
                         memory.clearChat()
-                        status = "Чат очищен"
+                        status = context.getString(R.string.chat_cleared)
                         pendingClearChat = false
                     },
                     modifier = Modifier.semantics {
-                        contentDescription = "Подтвердить очистку чата"
+                        contentDescription = context.getString(R.string.chat_a11y_confirm_clear)
                     },
                 ) {
                     Text(stringResource(R.string.chat_clear_confirm))
@@ -346,7 +365,7 @@ fun ChatScreen() {
                 TextButton(
                     onClick = { pendingClearChat = false },
                     modifier = Modifier.semantics {
-                        contentDescription = "Отменить очистку чата"
+                        contentDescription = context.getString(R.string.chat_a11y_cancel_clear)
                     },
                 ) {
                     Text(stringResource(R.string.memory_cancel))
@@ -362,6 +381,7 @@ private fun ChatHeaderCapsule(
     onClearChat: () -> Unit,
 ) {
     val title = stringResource(R.string.chat_title)
+    val clearA11y = stringResource(R.string.chat_a11y_clear)
     Surface(
         shape = HeaderShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
@@ -396,7 +416,7 @@ private fun ChatHeaderCapsule(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Vox",
+                    text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
@@ -416,7 +436,7 @@ private fun ChatHeaderCapsule(
                     .clickable(onClick = onClearChat)
                     .semantics {
                         role = Role.Button
-                        contentDescription = "Очистить чат"
+                        contentDescription = clearA11y
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -435,6 +455,7 @@ private fun DateSeparatorPill(
     label: String,
     modifier: Modifier = Modifier,
 ) {
+    val dateA11y = stringResource(R.string.chat_a11y_date, label)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
             text = label,
@@ -444,7 +465,7 @@ private fun DateSeparatorPill(
                 .clip(DatePillShape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f))
                 .padding(horizontal = 12.dp, vertical = 4.dp)
-                .semantics { contentDescription = "Дата: $label" },
+                .semantics { contentDescription = dateA11y },
         )
     }
 }
@@ -472,8 +493,12 @@ private fun ChatBubble(
     modifier: Modifier = Modifier,
 ) {
     val isUser = turn.role == ChatMemoryStore.ROLE_USER
-    val label = if (isUser) "Вы" else "Vox"
-    val time = ChatTimeline.formatTime(turn.timestamp)
+    val label = if (isUser) {
+        stringResource(R.string.chat_a11y_you)
+    } else {
+        stringResource(R.string.app_name)
+    }
+    val time = ChatTimeline.formatTime(turn.timestamp, locale = Locale.getDefault())
     val shape = if (isUser) {
         RoundedCornerShape(
             topStart = BubbleCornerLarge,
@@ -555,6 +580,7 @@ private fun ChatComposer(
 ) {
     val canSend = enabled && value.isNotBlank()
     val showSend = value.isNotBlank()
+    val inputA11y = stringResource(R.string.chat_a11y_input)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Bottom,
@@ -598,15 +624,15 @@ private fun ChatComposer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 24.dp)
-                        .semantics { contentDescription = "Поле сообщения чата" },
+                        .semantics { contentDescription = inputA11y },
                 )
             }
         }
 
         val actionDescription = when {
-            showSend -> "Отправить сообщение"
-            listening -> "Идёт голосовой ввод"
-            else -> "Голосовой ввод в чате"
+            showSend -> stringResource(R.string.chat_a11y_send)
+            listening -> stringResource(R.string.chat_a11y_voice_active)
+            else -> stringResource(R.string.chat_a11y_voice)
         }
         Box(
             modifier = Modifier

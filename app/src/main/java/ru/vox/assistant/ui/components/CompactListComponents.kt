@@ -26,12 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ru.vox.assistant.R
 
 @Composable
 fun CompactListRow(
@@ -91,14 +93,15 @@ fun CompactDeleteIconButton(
     itemLabel: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    contentDescriptionPrefix: String = "Удалить",
+    contentDescriptionPrefix: String? = null,
 ) {
+    val prefix = contentDescriptionPrefix ?: stringResource(R.string.plan_delete)
     IconButton(
         onClick = onClick,
         modifier = modifier
             .size(VoxCompactListStyle.MIN_TOUCH_DP.dp)
             .semantics {
-                contentDescription = "$contentDescriptionPrefix $itemLabel"
+                contentDescription = "$prefix $itemLabel"
             },
     ) {
         Icon(

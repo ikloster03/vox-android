@@ -1,5 +1,6 @@
 package ru.vox.assistant.ui.memory
 
+import ru.vox.assistant.R
 import ru.vox.assistant.data.ActionRecipe
 import ru.vox.assistant.data.MemoryFact
 import ru.vox.assistant.data.MemoryFactCategory
@@ -7,29 +8,30 @@ import ru.vox.assistant.data.MemoryFactSource
 
 /**
  * Pure helpers for compact Memory list rows (unit-testable without Compose).
+ * Category/source labels resolve via [strings] so they stay locale-aware.
  */
 object MemoryListFormatting {
     fun title(fact: MemoryFact): String = fact.text.trim()
 
-    fun subtitle(fact: MemoryFact): String {
-        val category = categoryLabel(fact.category)
-        val source = sourceLabel(fact.source)
+    fun subtitle(fact: MemoryFact, strings: (Int) -> String): String {
+        val category = categoryLabel(fact.category, strings)
+        val source = sourceLabel(fact.source, strings)
         return "$category · $source"
     }
 
-    fun rowContentDescription(fact: MemoryFact): String =
-        "Факт памяти: ${fact.text}. ${subtitle(fact)}"
+    fun rowContentDescription(fact: MemoryFact, strings: (Int) -> String): String =
+        "Факт памяти: ${fact.text}. ${subtitle(fact, strings)}"
 
-    fun categoryLabel(category: MemoryFactCategory): String = when (category) {
-        MemoryFactCategory.PEOPLE -> "Люди"
-        MemoryFactCategory.PREFERENCES -> "Предпочтения"
-        MemoryFactCategory.HABITS -> "Привычки"
-        MemoryFactCategory.OTHER -> "Другое"
+    fun categoryLabel(category: MemoryFactCategory, strings: (Int) -> String): String = when (category) {
+        MemoryFactCategory.PEOPLE -> strings(R.string.memory_category_people)
+        MemoryFactCategory.PREFERENCES -> strings(R.string.memory_category_preferences)
+        MemoryFactCategory.HABITS -> strings(R.string.memory_category_habits)
+        MemoryFactCategory.OTHER -> strings(R.string.memory_category_other)
     }
 
-    fun sourceLabel(source: MemoryFactSource): String = when (source) {
-        MemoryFactSource.AUTO -> "Авто"
-        MemoryFactSource.MANUAL -> "Вручную"
+    fun sourceLabel(source: MemoryFactSource, strings: (Int) -> String): String = when (source) {
+        MemoryFactSource.AUTO -> strings(R.string.memory_source_auto)
+        MemoryFactSource.MANUAL -> strings(R.string.memory_source_manual)
     }
 
     fun actionTitle(recipe: ActionRecipe): String =

@@ -1,5 +1,6 @@
 package ru.vox.assistant.ui.assistant
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
@@ -14,6 +15,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import kotlinx.coroutines.flow.MutableStateFlow
+import ru.vox.assistant.VoxApp
+import ru.vox.assistant.i18n.AppLocaleController
+import ru.vox.assistant.i18n.LanguagePreferences
 import ru.vox.assistant.ui.theme.VoxTheme
 import ru.vox.core.audio.AudioFocusController
 import ru.vox.core.debug.VoxDebugLog
@@ -34,6 +38,16 @@ class AssistantOverlayActivity : ComponentActivity() {
     /** `true` = barge-in (stop TTS + STT); `false` = background only (STT). */
     @Volatile
     private var stopMedia: ((bargeIn: Boolean) -> Unit)? = null
+
+    override fun attachBaseContext(newBase: Context) {
+        val app = newBase.applicationContext
+        val wrapped = if (app is VoxApp && app.hasLanguagePreferences()) {
+            AppLocaleController.wrapContext(newBase, app.languagePreferences.load())
+        } else {
+            AppLocaleController.wrapContext(newBase, LanguagePreferences(newBase).load())
+        }
+        super.attachBaseContext(wrapped)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

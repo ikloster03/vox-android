@@ -76,6 +76,7 @@ fun TelegramBottomBar(
     val scheme = MaterialTheme.colorScheme
     val pillColor = scheme.surfaceContainerHigh
     val borderColor = scheme.outlineVariant.copy(alpha = VoxBottomBarStyle.BORDER_ALPHA)
+    val bottomBarA11y = stringResource(R.string.nav_bottom_bar_a11y)
 
     Box(
         modifier = modifier
@@ -94,7 +95,7 @@ fun TelegramBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics {
-                    contentDescription = "Нижнее меню"
+                    contentDescription = bottomBarA11y
                 },
         ) {
             Row(

@@ -125,16 +125,25 @@ class AgentSessionController(
     }
 
     fun ensureTts() {
-        if (tts != null) return
+        if (tts != null) {
+            applyTtsLanguage()
+            return
+        }
         tts = TextToSpeech(appContext.applicationContext) { code ->
             if (code == TextToSpeech.SUCCESS) {
-                tts?.language = Locale("ru", "RU")
+                applyTtsLanguage()
                 ttsReady = true
                 attachUtteranceListener()
             } else {
                 VoxDebugLog.e(TAG, "TTS init failed code=$code")
             }
         }
+    }
+
+    fun applyTtsLanguage() {
+        val locale = ru.vox.assistant.i18n.VoxLocale.ttsLocale(appContext)
+        val result = tts?.setLanguage(locale)
+        VoxDebugLog.i(TAG, "TTS setLanguage=$locale result=$result")
     }
 
     private fun attachUtteranceListener() {
@@ -234,12 +243,12 @@ class AgentSessionController(
                 val text = when (result) {
                     is ru.vox.core.agent.ToolResult.Ok -> result.output
                     is ru.vox.core.agent.ToolResult.Err -> result.message
-                    else -> "Пауза"
+                    else -> appContext.getString(ru.vox.assistant.R.string.plan_pause)
                 }
                 emitSpeak(text, UTTERANCE_ASSIST)
                 _state.value = _state.value.copy(
                     responseText = text,
-                    statusLine = "На паузе",
+                    statusLine = appContext.getString(ru.vox.assistant.R.string.status_paused),
                     completedSeq = seq.incrementAndGet(),
                 )
                 true
@@ -249,12 +258,12 @@ class AgentSessionController(
                 val text = when (val result = coord.getLastAction()) {
                     is ru.vox.core.agent.ToolResult.Ok -> result.output
                     is ru.vox.core.agent.ToolResult.Err -> result.message
-                    else -> "Нет данных"
+                    else -> appContext.getString(ru.vox.assistant.R.string.status_no_data)
                 }
                 emitSpeak(text, UTTERANCE_ASSIST)
                 _state.value = _state.value.copy(
                     responseText = text,
-                    statusLine = "Готово",
+                    statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
                 )
                 true
@@ -302,7 +311,7 @@ class AgentSessionController(
             busy = true,
             userPhrase = text,
             responseText = "",
-            statusLine = "Выполняю…",
+            statusLine = appContext.getString(ru.vox.assistant.R.string.assist_executing),
             awaitingConfirmation = false,
             confirmationSummary = null,
         )
@@ -344,7 +353,7 @@ class AgentSessionController(
                                 awaitingConfirmation = false,
                                 confirmationSummary = null,
                                 responseText = rawReply,
-                                statusLine = "Готово",
+                                statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                                 completedSeq = seq.incrementAndGet(),
                             )
                             return
@@ -386,12 +395,17 @@ class AgentSessionController(
                 val summary = result.confirmationSummary
                     ?.takeIf { it.isNotBlank() }
                     ?: result.assistantText.orEmpty()
+                val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
                 val prompt = result.assistantText
                     ?.takeIf { it.isNotBlank() }
                     ?: buildString {
-                        append("Подтвердите действие: ")
-                        append(summary.ifBlank { "чувствительная операция" })
-                        append(". Скажите «подтверждаю» или «отмена».")
+                        append(appContext.getString(ru.vox.assistant.R.string.assist_confirm_prompt_prefix))
+                        append(
+                            summary.ifBlank {
+                                appContext.getString(ru.vox.assistant.R.string.assist_confirm_prompt_fallback)
+                            },
+                        )
+                        append(ru.vox.core.agent.AgentUserCopy.confirmHintSuffix(locale))
                     }
                 emitSpeak(prompt, UTTERANCE_CONFIRM)
                 _state.value = _state.value.copy(
@@ -399,14 +413,15 @@ class AgentSessionController(
                     awaitingConfirmation = true,
                     confirmationSummary = summary,
                     responseText = summary,
-                    statusLine = "Нужно подтверждение",
+                    statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_confirmation),
                     completedSeq = seq.incrementAndGet(),
                 )
             } else {
+                val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
                 val rawReply = ru.vox.core.agent.AssistantMetaTags.strip(
                     result.error
                         ?: result.assistantText
-                        ?: "Готово.",
+                        ?: ru.vox.core.agent.AgentUserCopy.done(locale),
                 )
                 // Keep full technical context in history for the next ReAct turn / debugging;
                 // speak and show a short human summary without ScreenFailureContext dumps.
@@ -431,7 +446,7 @@ class AgentSessionController(
                     awaitingConfirmation = false,
                     confirmationSummary = null,
                     responseText = spoken,
-                    statusLine = "Готово",
+                    statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
                 )
             }
@@ -447,14 +462,16 @@ class AgentSessionController(
             VoxDebugLog.e(TAG, "agent turn failed: ${e.message}")
             actionRecipeRecorder?.markInterrupted()
             actionRecipeRecorder?.clear()
-            val err = "Ошибка: ${e.message ?: e.javaClass.simpleName}"
+            val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
+            val detail = e.message ?: e.javaClass.simpleName
+            val err = ru.vox.core.agent.AgentUserCopy.errorWith(locale, detail)
             host.recordTurn(role = ChatMemoryStore.ROLE_ASSISTANT, text = err)
             actionTransparency?.onAgentTurnFinished(success = false)
             emitSpeak(err, UTTERANCE_ASSIST)
             _state.value = _state.value.copy(
                 busy = false,
                 responseText = err,
-                statusLine = "Ошибка",
+                statusLine = appContext.getString(ru.vox.assistant.R.string.status_error),
                 completedSeq = seq.incrementAndGet(),
             )
         }

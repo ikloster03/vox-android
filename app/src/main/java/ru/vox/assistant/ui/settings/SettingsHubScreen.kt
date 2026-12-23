@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SmartToy
@@ -56,6 +57,14 @@ fun SettingsHubScreen(
             icon = Icons.Rounded.Apps,
             badgeColor = scheme.tertiary,
             badgeContentColor = scheme.onTertiary,
+        ),
+        SettingsHubItem(
+            route = VoxNavigation.LANGUAGE,
+            titleRes = R.string.settings_language,
+            subtitleRes = R.string.settings_language_hint,
+            icon = Icons.Rounded.Language,
+            badgeColor = scheme.primaryContainer,
+            badgeContentColor = scheme.onPrimaryContainer,
         ),
         SettingsHubItem(
             route = VoxNavigation.MODELS,

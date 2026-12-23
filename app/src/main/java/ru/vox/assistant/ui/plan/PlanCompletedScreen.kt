@@ -61,7 +61,7 @@ fun PlanCompletedScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.semantics {
-                            contentDescription = "Нет выполненных задач"
+                            contentDescription = context.getString(R.string.plan_completed_empty)
                         },
                     )
                 }

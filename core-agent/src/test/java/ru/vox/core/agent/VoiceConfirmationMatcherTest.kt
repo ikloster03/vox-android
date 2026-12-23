@@ -18,6 +18,8 @@ class VoiceConfirmationMatcherTest {
             "делай",
             "Подтверждаю!",
             "да, конечно",
+            "confirm",
+            "Confirm",
         )
         for (phrase in phrases) {
             assertEquals(
@@ -38,6 +40,8 @@ class VoiceConfirmationMatcherTest {
             "отбой",
             "отменить",
             "Отмена.",
+            "cancel",
+            "Cancel",
         )
         for (phrase in phrases) {
             assertEquals(

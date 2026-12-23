@@ -10,6 +10,7 @@ object VoxNavigation {
     const val MEMORY = "memory"
     const val SETTINGS = "settings"
     const val PERMISSIONS = "permissions"
+    const val LANGUAGE = "language"
     const val MODELS = "models"
     const val LLM = "llm"
     const val TEST = "test"
@@ -33,6 +34,7 @@ object VoxNavigation {
     val settingsHubDestinations: List<String> = listOf(
         PERMISSIONS,
         DEFAULT_APPS,
+        LANGUAGE,
         MODELS,
         LLM,
         TEST,
@@ -83,6 +85,7 @@ object VoxNavigation {
         route == SETTINGS -> ru.vox.assistant.R.string.nav_settings
         route == PERMISSIONS -> ru.vox.assistant.R.string.settings_permissions
         route == DEFAULT_APPS -> ru.vox.assistant.R.string.settings_default_apps
+        route == LANGUAGE -> ru.vox.assistant.R.string.settings_language
         route == MODELS -> ru.vox.assistant.R.string.nav_models
         route == LLM -> ru.vox.assistant.R.string.nav_llm
         route == TEST -> ru.vox.assistant.R.string.nav_test

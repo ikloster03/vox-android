@@ -253,7 +253,7 @@ fun AssistantOverlayScreen(
         val engine = stt
         if (engine == null) {
             phase = AssistUiPhase.Response
-            responseText = "Распознавание речи недоступно."
+            responseText = context.getString(R.string.assist_stt_unavailable)
             statusLine = OverlaySessionController.responseStatusHeader(
                 context.getString(R.string.status_ok),
             )
@@ -329,12 +329,12 @@ fun AssistantOverlayScreen(
                             VoiceConfirmationMatcher.Result.CONFIRM -> {
                                 awaitingVoiceConfirmation = false
                                 autoListenAfterTts = false
-                                submitToAgent("подтверждаю")
+                                submitToAgent(context.getString(R.string.assist_confirm_token))
                             }
                             VoiceConfirmationMatcher.Result.CANCEL -> {
                                 awaitingVoiceConfirmation = false
                                 autoListenAfterTts = false
-                                submitToAgent("отмена")
+                                submitToAgent(context.getString(R.string.assist_cancel_token))
                             }
                             VoiceConfirmationMatcher.Result.UNKNOWN -> {
                                 statusLine = context.getString(R.string.assist_confirm_again)
@@ -431,13 +431,15 @@ fun AssistantOverlayScreen(
     }
 
     val busy = agentState.busy
+    val confirmToken = stringResource(R.string.assist_confirm_token)
+    val cancelToken = stringResource(R.string.assist_cancel_token)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ScrimColor)
             .clickable(onClick = onDismiss)
-            .semantics { contentDescription = "Затемнение. Двойное нажатие закрывает ассистента" },
+            .semantics { contentDescription = context.getString(R.string.assist_a11y_scrim) },
     ) {
         // Inset the layout bounds first so fillMaxHeight is a fraction of the space
         // above the keyboard — not of the full screen with the field collapsed to 0 px.
@@ -464,7 +466,7 @@ fun AssistantOverlayScreen(
                 .background(SheetColor, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .padding(horizontal = 20.dp, vertical = 12.dp)
                 .clickable(onClick = {})
-                .semantics { contentDescription = "Панель цифрового ассистента Vox" },
+                .semantics { contentDescription = context.getString(R.string.assist_a11y_panel) },
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -472,37 +474,48 @@ fun AssistantOverlayScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Vox",
+                    text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MicPulse,
-                    modifier = Modifier.semantics { heading(); contentDescription = "Ассистент Vox" },
+                    modifier = Modifier.semantics {
+                        heading()
+                        contentDescription = context.getString(R.string.assist_a11y_heading)
+                    },
                 )
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.semantics { contentDescription = "Закрыть ассистента" },
+                    modifier = Modifier.semantics {
+                        contentDescription = context.getString(R.string.assist_a11y_close)
+                    },
                 ) {
                     Text("✕", color = Color(0xFFE7F6EF), style = MaterialTheme.typography.titleLarge)
                 }
             }
 
+            val fallbackStatus = when (phase) {
+                AssistUiPhase.Listening -> stringResource(R.string.assist_listening)
+                AssistUiPhase.Thinking -> stringResource(R.string.assist_thinking)
+                AssistUiPhase.Executing -> stringResource(R.string.assist_executing)
+                AssistUiPhase.NeedMicPermission -> stringResource(R.string.assist_mic_permission_title)
+                AssistUiPhase.Confirmation -> stringResource(R.string.assist_confirm_title)
+                AssistUiPhase.Response -> stringResource(R.string.status_ok)
+            }
+            val displayedStatus = statusLine.ifBlank { fallbackStatus }
             Text(
-                text = statusLine.ifBlank {
-                    when (phase) {
-                        AssistUiPhase.Listening -> stringResource(R.string.assist_listening)
-                        AssistUiPhase.Thinking -> stringResource(R.string.assist_thinking)
-                        AssistUiPhase.Executing -> stringResource(R.string.assist_executing)
-                        AssistUiPhase.NeedMicPermission -> stringResource(R.string.assist_mic_permission_title)
-                        AssistUiPhase.Confirmation -> stringResource(R.string.assist_confirm_title)
-                        AssistUiPhase.Response -> stringResource(R.string.status_ok)
-                    }
-                },
+                text = displayedStatus,
                 style = MaterialTheme.typography.titleMedium,
                 color = Color(0xFFE7F6EF),
                 modifier = Modifier
                     .padding(bottom = 8.dp)
                     .semantics {
                         liveRegion = LiveRegionMode.Assertive
-                        contentDescription = statusLine.ifBlank { "Состояние ассистента" }
+                        contentDescription = if (statusLine.isNotBlank()) {
+                            context.getString(R.string.assist_a11y_status, statusLine)
+                        } else {
+                            displayedStatus.ifBlank {
+                                context.getString(R.string.assist_a11y_status_fallback)
+                            }
+                        }
                     },
             )
 
@@ -524,7 +537,9 @@ fun AssistantOverlayScreen(
                             onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .semantics { contentDescription = "Запросить разрешение микрофона" },
+                                .semantics {
+                                    contentDescription = context.getString(R.string.assist_a11y_mic_permission)
+                                },
                         ) {
                             Text(stringResource(R.string.assist_mic_permission_button))
                         }
@@ -542,7 +557,10 @@ fun AssistantOverlayScreen(
                                 color = Color(0xFFE7F6EF),
                                 modifier = Modifier.semantics {
                                     liveRegion = LiveRegionMode.Polite
-                                    contentDescription = "Частичная расшифровка: $partial"
+                                    contentDescription = context.getString(
+                                        R.string.assist_a11y_partial,
+                                        partial,
+                                    )
                                 },
                             )
                         }
@@ -573,8 +591,10 @@ fun AssistantOverlayScreen(
                             color = Color(0xFFE7F6EF),
                             modifier = Modifier.semantics {
                                 liveRegion = LiveRegionMode.Assertive
-                                contentDescription =
-                                    "Требуется подтверждение: ${confirmationSummary.orEmpty()}"
+                                contentDescription = context.getString(
+                                    R.string.assist_a11y_confirm_needed,
+                                    confirmationSummary.orEmpty(),
+                                )
                             },
                         )
                         if (partial.isNotBlank()) {
@@ -599,7 +619,10 @@ fun AssistantOverlayScreen(
                             color = Color(0xFFE7F6EF),
                             modifier = Modifier.semantics {
                                 liveRegion = LiveRegionMode.Assertive
-                                contentDescription = "Ответ ассистента: $responseText"
+                                contentDescription = context.getString(
+                                    R.string.assist_a11y_response,
+                                    responseText,
+                                )
                             },
                         )
                     }
@@ -634,7 +657,7 @@ fun AssistantOverlayScreen(
                                 }
                             },
                             modifier = Modifier.semantics {
-                                contentDescription = "Вернуться к голосовому вводу"
+                                contentDescription = context.getString(R.string.assist_a11y_back_to_voice)
                             },
                         ) {
                             Text(stringResource(R.string.assist_voice_toggle))
@@ -642,7 +665,9 @@ fun AssistantOverlayScreen(
                         if (phase != AssistUiPhase.Response) {
                             TextButton(
                                 onClick = onDismiss,
-                                modifier = Modifier.semantics { contentDescription = "Закрыть ассистента" },
+                                modifier = Modifier.semantics {
+                                    contentDescription = context.getString(R.string.assist_a11y_close)
+                                },
                             ) {
                                 Text(stringResource(R.string.assist_close))
                             }
@@ -664,7 +689,9 @@ fun AssistantOverlayScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(textFieldFocus)
-                            .semantics { contentDescription = "Поле текстовой команды ассистента" },
+                            .semantics {
+                                contentDescription = context.getString(R.string.assist_a11y_text_field)
+                            },
                     )
 
                     Button(
@@ -672,7 +699,9 @@ fun AssistantOverlayScreen(
                         enabled = !busy && typedCommand.isNotBlank(),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics { contentDescription = "Отправить текстовую команду" },
+                            .semantics {
+                                contentDescription = context.getString(R.string.assist_a11y_send_text)
+                            },
                     ) {
                         Text(stringResource(R.string.assist_send_text))
                     }
@@ -690,20 +719,24 @@ fun AssistantOverlayScreen(
                                 Button(
                                     onClick = {
                                         awaitingVoiceConfirmation = false
-                                        submitToAgent("подтверждаю")
+                                        submitToAgent(confirmToken)
                                     },
                                     enabled = !busy,
-                                    modifier = Modifier.semantics { contentDescription = "Подтвердить действие" },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = context.getString(R.string.assist_a11y_confirm_action)
+                                    },
                                 ) {
                                     Text(stringResource(R.string.assist_confirm))
                                 }
                                 OutlinedButton(
                                     onClick = {
                                         awaitingVoiceConfirmation = false
-                                        submitToAgent("отмена")
+                                        submitToAgent(cancelToken)
                                     },
                                     enabled = !busy,
-                                    modifier = Modifier.semantics { contentDescription = "Отменить действие" },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = context.getString(R.string.assist_a11y_cancel_action)
+                                    },
                                 ) {
                                     Text(stringResource(R.string.assist_cancel))
                                 }
@@ -719,13 +752,17 @@ fun AssistantOverlayScreen(
                                             startListening(forConfirmation = false, fromAutoAfterTts = false)
                                         }
                                     },
-                                    modifier = Modifier.semantics { contentDescription = "Слушать снова" },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = context.getString(R.string.assist_a11y_listen_again)
+                                    },
                                 ) {
                                     Text(stringResource(R.string.assist_listen_again))
                                 }
                                 OutlinedButton(
                                     onClick = onDismiss,
-                                    modifier = Modifier.semantics { contentDescription = "Закрыть ассистента" },
+                                    modifier = Modifier.semantics {
+                                    contentDescription = context.getString(R.string.assist_a11y_close)
+                                },
                                 ) {
                                     Text(stringResource(R.string.assist_close))
                                 }
@@ -740,7 +777,7 @@ fun AssistantOverlayScreen(
                             textMode = true
                         },
                         modifier = Modifier.semantics {
-                            contentDescription = "Ввести команду текстом"
+                            contentDescription = context.getString(R.string.assist_a11y_type_toggle)
                         },
                     ) {
                         Text(stringResource(R.string.assist_type_toggle))
@@ -751,7 +788,9 @@ fun AssistantOverlayScreen(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .semantics { contentDescription = "Закрыть ассистента" },
+                                .semantics {
+                                    contentDescription = context.getString(R.string.assist_a11y_close)
+                                },
                         ) {
                             Text(stringResource(R.string.assist_close))
                         }
@@ -775,12 +814,15 @@ private fun PulsingMic() {
         ),
         label = "micScale",
     )
+    val listeningIndicatorA11y = stringResource(R.string.assist_a11y_listening_indicator)
     Box(
         modifier = Modifier
             .size(72.dp)
             .scale(scale)
             .background(MicPulse.copy(alpha = 0.25f), CircleShape)
-            .semantics { contentDescription = "Индикатор прослушивания" },
+            .semantics {
+                contentDescription = listeningIndicatorA11y
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(

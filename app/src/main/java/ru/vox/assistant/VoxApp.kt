@@ -22,6 +22,8 @@ import ru.vox.assistant.data.models.ModelPreferences
 import ru.vox.assistant.data.models.ModelStorage
 import ru.vox.assistant.data.models.NetworkGuard
 import ru.vox.assistant.device.InstalledAppsCatalog
+import ru.vox.assistant.i18n.AppLocaleController
+import ru.vox.assistant.i18n.LanguagePreferences
 import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
@@ -29,6 +31,8 @@ import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 
 class VoxApp : Application() {
     lateinit var settingsStore: SecureSettingsStore
+        private set
+    lateinit var languagePreferences: LanguagePreferences
         private set
     lateinit var modelPreferences: ModelPreferences
         private set
@@ -61,6 +65,8 @@ class VoxApp : Application() {
         super.onCreate()
         instance = this
         applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        languagePreferences = LanguagePreferences(this)
+        AppLocaleController.applyPreference(languagePreferences.load())
         settingsStore = SecureSettingsStore(this)
         modelPreferences = ModelPreferences(this)
         modelStorage = FileModelStorage(this)
@@ -121,6 +127,10 @@ class VoxApp : Application() {
         AssistRuntime.agentSession = agentSession
         AssistRuntime.actionTransparency = actionTransparency
     }
+
+    fun hasLanguagePreferences(): Boolean = ::languagePreferences.isInitialized
+
+    fun hasAgentSession(): Boolean = ::agentSession.isInitialized
 
     companion object {
         @Volatile

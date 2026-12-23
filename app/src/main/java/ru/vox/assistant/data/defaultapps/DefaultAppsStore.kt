@@ -83,11 +83,14 @@ class DefaultAppsStore(
         return out
     }
 
-    fun promptEntries(installedPackages: Set<String>): List<DefaultAppPromptEntry> =
+    fun promptEntries(
+        installedPackages: Set<String>,
+        labelFor: (DefaultAppCategory) -> String,
+    ): List<DefaultAppPromptEntry> =
         resolvedMap(installedPackages, clearStale = false).map { (category, selection) ->
             DefaultAppPromptEntry(
                 categoryId = category.id,
-                categoryLabelRu = category.labelRu,
+                categoryLabel = labelFor(category),
                 packageName = selection.packageName,
                 appLabel = selection.appLabel,
             )

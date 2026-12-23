@@ -1,8 +1,9 @@
 package ru.vox.core.agent
 
 /**
- * Builds short human Russian phrases for step TTS.
+ * Builds short human phrases for step TTS.
  * Strips technical noise (`pkg=`, node ids, coordinates, raw JSON).
+ * Default [AgentLocale.RU] keeps historical Russian wording.
  */
 object ActionStepSpeechFormatter {
 
@@ -29,57 +30,108 @@ object ActionStepSpeechFormatter {
         return text
     }
 
-    fun openApp(appName: String): String {
-        val name = cleanLabel(appName).ifBlank { "приложение" }
-        return "Открываю $name"
+    fun openApp(appName: String, locale: AgentLocale = AgentLocale.RU): String {
+        val name = cleanLabel(appName).ifBlank { fallbackApp(locale) }
+        return when (locale) {
+            AgentLocale.RU -> "Открываю $name"
+            AgentLocale.EN -> "Opening $name"
+        }
     }
 
-    fun findChat(chat: String): String {
-        val name = cleanLabel(chat).ifBlank { "чат" }
-        return "Ищу чат $name"
+    fun findChat(chat: String, locale: AgentLocale = AgentLocale.RU): String {
+        val name = cleanLabel(chat).ifBlank { fallbackChat(locale) }
+        return when (locale) {
+            AgentLocale.RU -> "Ищу чат $name"
+            AgentLocale.EN -> "Looking for chat $name"
+        }
     }
 
-    fun findContact(name: String): String {
-        val who = cleanLabel(name).ifBlank { "контакт" }
-        return "Ищу контакт $who"
+    fun findContact(name: String, locale: AgentLocale = AgentLocale.RU): String {
+        val who = cleanLabel(name).ifBlank { fallbackContact(locale) }
+        return when (locale) {
+            AgentLocale.RU -> "Ищу контакт $who"
+            AgentLocale.EN -> "Looking for contact $who"
+        }
     }
 
-    fun typeMessage(): String = "Ввожу текст сообщения"
+    fun typeMessage(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Ввожу текст сообщения"
+        AgentLocale.EN -> "Typing the message"
+    }
 
-    fun pressSend(): String = "Нажимаю Отправить"
+    fun pressSend(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Нажимаю Отправить"
+        AgentLocale.EN -> "Tapping Send"
+    }
 
-    fun clickElement(label: String? = null): String {
+    fun clickElement(label: String? = null, locale: AgentLocale = AgentLocale.RU): String {
         val name = label?.let { cleanLabel(it) }.orEmpty()
             .takeUnless { it.isBlank() || it.all { ch -> ch.isDigit() } }
             .orEmpty()
-        return if (name.isBlank()) "Нажимаю кнопку" else "Нажимаю $name"
+        return when (locale) {
+            AgentLocale.RU -> if (name.isBlank()) "Нажимаю кнопку" else "Нажимаю $name"
+            AgentLocale.EN -> if (name.isBlank()) "Tapping a control" else "Tapping $name"
+        }
     }
 
-    fun enterText(preview: String? = null): String {
+    fun enterText(preview: String? = null, locale: AgentLocale = AgentLocale.RU): String {
         val text = preview?.let { cleanLabel(it) }.orEmpty()
-        return if (text.isBlank()) "Ввожу текст" else "Ввожу текст: $text"
+        return when (locale) {
+            AgentLocale.RU -> if (text.isBlank()) "Ввожу текст" else "Ввожу текст: $text"
+            AgentLocale.EN -> if (text.isBlank()) "Entering text" else "Entering text: $text"
+        }
     }
 
-    fun scroll(): String = "Прокручиваю экран"
+    fun scroll(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Прокручиваю экран"
+        AgentLocale.EN -> "Scrolling the screen"
+    }
 
-    fun goBack(): String = "Возвращаюсь на предыдущий экран"
+    fun goBack(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Возвращаюсь на предыдущий экран"
+        AgentLocale.EN -> "Going back"
+    }
 
-    fun goHome(): String = "Возвращаюсь на главный экран"
+    fun goHome(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Возвращаюсь на главный экран"
+        AgentLocale.EN -> "Going home"
+    }
 
-    fun paused(): String = "Поставил на паузу, делайте сами. Если нужно продолжить — скажите."
+    fun paused(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Поставил на паузу, делайте сами. Если нужно продолжить — скажите."
+        AgentLocale.EN -> "Paused so you can take over. If you want to continue, just say so."
+    }
 
-    fun onPauseChip(): String = "На паузе"
+    fun onPauseChip(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "На паузе"
+        AgentLocale.EN -> "Paused"
+    }
 
-    fun resumed(): String = "Продолжаю задачу"
+    fun resumed(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Продолжаю задачу"
+        AgentLocale.EN -> "Continuing the task"
+    }
 
-    fun completed(): String = "Готово"
+    fun completed(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Готово"
+        AgentLocale.EN -> "Done"
+    }
 
-    fun failed(reason: String? = null): String {
+    fun failed(reason: String? = null, locale: AgentLocale = AgentLocale.RU): String {
         val clean = reason?.let { forSpeech(it, 80) }.orEmpty()
-        return if (clean.isBlank()) "Не удалось выполнить шаг" else "Не удалось: $clean"
+        return when (locale) {
+            AgentLocale.RU ->
+                if (clean.isBlank()) "Не удалось выполнить шаг" else "Не удалось: $clean"
+            AgentLocale.EN ->
+                if (clean.isBlank()) "Couldn't complete the step" else "Couldn't: $clean"
+        }
     }
 
-    fun fromTool(toolName: String, argsJson: String = "{}"): String {
+    fun fromTool(
+        toolName: String,
+        argsJson: String = "{}",
+        locale: AgentLocale = AgentLocale.RU,
+    ): String {
         val args = parseArgs(argsJson)
         return when (toolName) {
             BuiltinTools.OPEN_APP -> {
@@ -88,21 +140,22 @@ object ActionStepSpeechFormatter {
                 val name = when {
                     display.isNotBlank() && !looksLikePackageName(display) -> display
                     pkg.isNotBlank() && !looksLikePackageName(pkg) -> pkg
-                    display.isNotBlank() -> humanizePackageFallback(display)
-                    pkg.isNotBlank() -> humanizePackageFallback(pkg)
-                    else -> "приложение"
+                    display.isNotBlank() -> humanizePackageFallback(display, locale)
+                    pkg.isNotBlank() -> humanizePackageFallback(pkg, locale)
+                    else -> fallbackApp(locale)
                 }
-                openApp(name)
+                openApp(name, locale)
             }
             BuiltinTools.UI_ACTION -> {
                 val action = args["action"].orEmpty().lowercase()
                 val label = firstArg(args, "label", "desc", "description", "text")
                 when (action) {
-                    "click", "tap", "tap_node" -> clickElement(label.takeIf { it.isNotBlank() })
+                    "click", "tap", "tap_node" ->
+                        clickElement(label.takeIf { it.isNotBlank() }, locale)
                     "set_text", "input_text", "type" ->
-                        enterText(args["text"]?.takeIf { it.isNotBlank() })
-                    "scroll" -> scroll()
-                    "navigate_back", "back" -> goBack()
+                        enterText(args["text"]?.takeIf { it.isNotBlank() }, locale)
+                    "scroll" -> scroll(locale)
+                    "navigate_back", "back" -> goBack(locale)
                     else -> forSpeech(ToolCallFormatter.describeForUser(toolName, argsJson))
                 }
             }
@@ -110,9 +163,24 @@ object ActionStepSpeechFormatter {
         }
     }
 
-    private fun humanizePackageFallback(value: String): String {
+    private fun fallbackApp(locale: AgentLocale): String = when (locale) {
+        AgentLocale.RU -> "приложение"
+        AgentLocale.EN -> "app"
+    }
+
+    private fun fallbackChat(locale: AgentLocale): String = when (locale) {
+        AgentLocale.RU -> "чат"
+        AgentLocale.EN -> "chat"
+    }
+
+    private fun fallbackContact(locale: AgentLocale): String = when (locale) {
+        AgentLocale.RU -> "контакт"
+        AgentLocale.EN -> "contact"
+    }
+
+    private fun humanizePackageFallback(value: String, locale: AgentLocale): String {
         val cleaned = cleanLabel(value)
-        return cleaned.ifBlank { "приложение" }
+        return cleaned.ifBlank { fallbackApp(locale) }
     }
 
     private fun looksLikePackageName(value: String): Boolean =

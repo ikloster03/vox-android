@@ -21,7 +21,7 @@ fun ActionRecipeRow(
         modifier = modifier,
         trailing = {
             CompactDeleteIconButton(
-                itemLabel = "сценарий ${MemoryListFormatting.actionTitle(recipe)}",
+                itemLabel = MemoryListFormatting.actionTitle(recipe),
                 onClick = onDelete,
             )
         },

@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.assistant.R
 import ru.vox.assistant.data.ActionRecipe
 import ru.vox.assistant.data.ActionRecipeStep
 import ru.vox.assistant.data.MemoryFact
@@ -11,6 +12,18 @@ import ru.vox.assistant.data.MemoryFactCategory
 import ru.vox.assistant.data.MemoryFactSource
 
 class MemoryListFormattingTest {
+
+    private val ru: (Int) -> String = { id ->
+        when (id) {
+            R.string.memory_category_people -> "Люди"
+            R.string.memory_category_preferences -> "Предпочтения"
+            R.string.memory_category_habits -> "Привычки"
+            R.string.memory_category_other -> "Другое"
+            R.string.memory_source_auto -> "Авто"
+            R.string.memory_source_manual -> "Вручную"
+            else -> error("unexpected string id $id")
+        }
+    }
 
     @Test
     fun title_usesFullFactText() {
@@ -33,9 +46,9 @@ class MemoryListFormattingTest {
             category = MemoryFactCategory.PEOPLE,
             source = MemoryFactSource.AUTO,
         )
-        assertEquals("Люди · Авто", MemoryListFormatting.subtitle(fact))
-        assertTrue(MemoryListFormatting.rowContentDescription(fact).contains("моя жена Надя"))
-        assertTrue(MemoryListFormatting.rowContentDescription(fact).contains("Авто"))
+        assertEquals("Люди · Авто", MemoryListFormatting.subtitle(fact, ru))
+        assertTrue(MemoryListFormatting.rowContentDescription(fact, ru).contains("моя жена Надя"))
+        assertTrue(MemoryListFormatting.rowContentDescription(fact, ru).contains("Авто"))
     }
 
     @Test

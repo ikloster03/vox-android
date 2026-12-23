@@ -25,6 +25,7 @@ object VoiceConfirmationMatcher {
         "yes",
         "ok",
         "okay",
+        "confirm",
     )
 
     val CANCEL_PHRASES: Set<String> = setOf(

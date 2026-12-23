@@ -94,7 +94,9 @@ fun MemoryFactEditorScreen(
                 onExpandedChange = { categoryExpanded = it },
             ) {
                 OutlinedTextField(
-                    value = MemoryListFormatting.categoryLabel(category),
+                    value = MemoryListFormatting.categoryLabel(category) { id ->
+                        context.getString(id)
+                    },
                     onValueChange = {},
                     readOnly = true,
                     label = { Text(stringResource(R.string.memory_fact_category)) },
@@ -112,14 +114,21 @@ fun MemoryFactEditorScreen(
                 ) {
                     MemoryFactCategory.entries.forEach { option ->
                         DropdownMenuItem(
-                            text = { Text(MemoryListFormatting.categoryLabel(option)) },
+                            text = {
+                                Text(
+                                    MemoryListFormatting.categoryLabel(option) { id ->
+                                        context.getString(id)
+                                    },
+                                )
+                            },
                             onClick = {
                                 category = option
                                 categoryExpanded = false
                             },
                             modifier = Modifier.semantics {
-                                contentDescription =
-                                    "Выбрать категорию ${MemoryListFormatting.categoryLabel(option)}"
+                                contentDescription = MemoryListFormatting.categoryLabel(option) { id ->
+                                    context.getString(id)
+                                }
                             },
                         )
                     }

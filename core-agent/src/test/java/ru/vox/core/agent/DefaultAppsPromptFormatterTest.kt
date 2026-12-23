@@ -20,32 +20,33 @@ class DefaultAppsPromptFormatterTest {
             listOf(
                 DefaultAppPromptEntry(
                     categoryId = "messenger",
-                    categoryLabelRu = "Мессенджер",
+                    categoryLabel = "Мессенджер",
                     packageName = "org.telegram.messenger",
                     appLabel = "Telegram",
                 ),
                 DefaultAppPromptEntry(
                     categoryId = "clocks",
-                    categoryLabelRu = "Время и часы",
+                    categoryLabel = "Время и часы",
                     packageName = "com.android.deskclock",
                     appLabel = "Часы",
                 ),
                 DefaultAppPromptEntry(
                     categoryId = "blood_glucose",
-                    categoryLabelRu = "Сахар в крови",
+                    categoryLabel = "Сахар в крови",
                     packageName = "com.ottai.cgm",
                     appLabel = "Ottai",
                 ),
                 DefaultAppPromptEntry(
                     categoryId = "streaming_music",
-                    categoryLabelRu = "Музыка онлайн",
+                    categoryLabel = "Музыка онлайн",
                     packageName = "com.spotify.music",
                     appLabel = "Spotify",
                 ),
             ),
+            locale = AgentLocale.RU,
         )
         assertNotNull(block)
-        assertTrue(block!!.startsWith(DefaultAppsPromptFormatter.BLOCK_HEADER))
+        assertTrue(block!!.startsWith(DefaultAppsPromptFormatter.BLOCK_HEADER_RU))
         assertTrue(block.contains("мессенджер = Telegram (org.telegram.messenger)"))
         assertTrue(block.contains("время и часы = Часы (com.android.deskclock)"))
         assertTrue(block.contains("сахар в крови = Ottai (com.ottai.cgm)"))
@@ -55,7 +56,7 @@ class DefaultAppsPromptFormatterTest {
                 listOf(
                     DefaultAppPromptEntry(
                         categoryId = "sms",
-                        categoryLabelRu = "SMS",
+                        categoryLabel = "SMS",
                         packageName = "com.google.android.apps.messaging",
                         appLabel = "Messages",
                     ),
@@ -63,6 +64,24 @@ class DefaultAppsPromptFormatterTest {
                 "sms",
             ),
         )
+    }
+
+    @Test
+    fun formatBlock_englishLocale_usesEnglishHeader() {
+        val block = DefaultAppsPromptFormatter.formatBlock(
+            listOf(
+                DefaultAppPromptEntry(
+                    categoryId = "messenger",
+                    categoryLabel = "Messenger",
+                    packageName = "org.telegram.messenger",
+                    appLabel = "Telegram",
+                ),
+            ),
+            locale = AgentLocale.EN,
+        )
+        assertNotNull(block)
+        assertTrue(block!!.startsWith(DefaultAppsPromptFormatter.BLOCK_HEADER_EN))
+        assertTrue(block.contains("messenger = Telegram (org.telegram.messenger)"))
     }
 
     @Test
@@ -124,13 +143,13 @@ class AgentOrchestratorDefaultAppsPromptTest {
                 listOf(
                     DefaultAppPromptEntry(
                         categoryId = "messenger",
-                        categoryLabelRu = "Мессенджер",
+                        categoryLabel = "Мессенджер",
                         packageName = "org.telegram.messenger.web",
                         appLabel = "Telegram",
                     ),
                     DefaultAppPromptEntry(
                         categoryId = "clocks",
-                        categoryLabelRu = "Время и часы",
+                        categoryLabel = "Время и часы",
                         packageName = "com.google.android.deskclock",
                         appLabel = "Clock",
                     ),
@@ -141,7 +160,7 @@ class AgentOrchestratorDefaultAppsPromptTest {
             },
         )
         val prompt = orch.buildSystemPrompt()
-        assertTrue(prompt.contains(DefaultAppsPromptFormatter.BLOCK_HEADER))
+        assertTrue(prompt.contains(DefaultAppsPromptFormatter.BLOCK_HEADER_RU))
         assertTrue(prompt.contains("org.telegram.messenger.web"))
         assertTrue(prompt.contains("com.google.android.deskclock"))
         assertTrue(prompt.contains("Через что отправить"))
@@ -149,10 +168,35 @@ class AgentOrchestratorDefaultAppsPromptTest {
     }
 
     @Test
+    fun buildSystemPrompt_englishLocale_usesEnglishPromptAndHeader() {
+        val orch = AgentOrchestrator(
+            llm = unusedLlm(),
+            defaultAppsProvider = {
+                listOf(
+                    DefaultAppPromptEntry(
+                        categoryId = "messenger",
+                        categoryLabel = "Messenger",
+                        packageName = "org.telegram.messenger",
+                        appLabel = "Telegram",
+                    ),
+                )
+            },
+            agentLocaleProvider = { AgentLocale.EN },
+            clock = {
+                java.time.ZonedDateTime.parse("2024-01-15T12:00:00+03:00[Europe/Moscow]")
+            },
+        )
+        val prompt = orch.buildSystemPrompt()
+        assertTrue(prompt.contains(DefaultAppsPromptFormatter.BLOCK_HEADER_EN))
+        assertTrue(prompt.startsWith(AgentSystemPrompts.EN.take(40)) || prompt.contains("Reply briefly in natural English"))
+        assertTrue(prompt.contains(AgentUserCopy.memoryHeader(AgentLocale.EN)))
+    }
+
+    @Test
     fun buildSystemPrompt_omitsBlockWhenNoDefaults() {
         val orch = AgentOrchestrator(llm = unusedLlm())
         assertFalse(
-            orch.buildSystemPrompt().contains(DefaultAppsPromptFormatter.BLOCK_HEADER),
+            orch.buildSystemPrompt().contains(DefaultAppsPromptFormatter.BLOCK_HEADER_RU),
         )
     }
 
@@ -184,19 +228,19 @@ class AgentOrchestratorDefaultAppsPromptTest {
                 listOf(
                     DefaultAppPromptEntry(
                         categoryId = "sms",
-                        categoryLabelRu = "SMS",
+                        categoryLabel = "SMS",
                         packageName = "com.google.android.apps.messaging",
                         appLabel = "Messages",
                     ),
                     DefaultAppPromptEntry(
                         categoryId = "weather",
-                        categoryLabelRu = "Погода",
+                        categoryLabel = "Погода",
                         packageName = "ru.yandex.weatherplugin",
                         appLabel = "Яндекс Погода",
                     ),
                     DefaultAppPromptEntry(
                         categoryId = "blood_glucose",
-                        categoryLabelRu = "Сахар в крови",
+                        categoryLabel = "Сахар в крови",
                         packageName = "com.ottai.cgm",
                         appLabel = "Ottai",
                     ),
