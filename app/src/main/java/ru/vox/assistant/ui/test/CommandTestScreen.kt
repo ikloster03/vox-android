@@ -208,21 +208,62 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 ToolResult.Ok(json)
             },
             setAlarm = { hour, minute, message ->
-                val result = ru.vox.assistant.device.AlarmClockActions.setAlarm(
-                    context,
+                val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+                val service = VoxAccessibilityService.instance
+                val clocksDefault = app.defaultAppsStore
+                    .get(DefaultAppCategory.CLOCKS)
+                    ?.packageName
+                ru.vox.assistant.device.AlarmClockPostLaunch.setAlarmVerified(
                     hour = hour,
                     minute = minute,
-                    message = message,
+                    locale = locale,
+                    a11yActive = service != null,
+                    preferredClockPackage = clocksDefault,
+                    readScreen = {
+                        val svc = VoxAccessibilityService.instance
+                        ru.vox.assistant.device.AlarmClockPostLaunch.ScreenRead(
+                            packageName = svc?.lastSnapshotPackage(),
+                            json = svc?.currentScreenJson() ?: "[]",
+                        )
+                    },
+                    launch = {
+                        ru.vox.assistant.device.AlarmClockActions.setAlarm(
+                            context = context,
+                            hour = hour,
+                            minute = minute,
+                            message = message,
+                            skipUi = true,
+                        )
+                    },
                 )
-                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             setTimer = { lengthSeconds, message ->
-                val result = ru.vox.assistant.device.AlarmClockActions.setTimer(
-                    context,
+                val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+                val service = VoxAccessibilityService.instance
+                val clocksDefault = app.defaultAppsStore
+                    .get(DefaultAppCategory.CLOCKS)
+                    ?.packageName
+                ru.vox.assistant.device.AlarmClockPostLaunch.setTimerVerified(
                     lengthSeconds = lengthSeconds,
-                    message = message,
+                    locale = locale,
+                    a11yActive = service != null,
+                    preferredClockPackage = clocksDefault,
+                    readScreen = {
+                        val svc = VoxAccessibilityService.instance
+                        ru.vox.assistant.device.AlarmClockPostLaunch.ScreenRead(
+                            packageName = svc?.lastSnapshotPackage(),
+                            json = svc?.currentScreenJson() ?: "[]",
+                        )
+                    },
+                    launch = {
+                        ru.vox.assistant.device.AlarmClockActions.setTimer(
+                            context = context,
+                            lengthSeconds = lengthSeconds,
+                            message = message,
+                            skipUi = true,
+                        )
+                    },
                 )
-                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             callContact = { nameOrNumber ->
                 val result = ContactCaller.call(context, nameOrNumber)
