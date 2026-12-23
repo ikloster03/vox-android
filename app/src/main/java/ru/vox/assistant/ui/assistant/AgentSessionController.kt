@@ -320,10 +320,12 @@ class AgentSessionController(
             awaitingConfirmation = false,
             confirmationSummary = null,
         )
+        var recordedUserTurn = false
         try {
             val history = host.seedHistory()
             if (!isConfirmToken) {
                 host.recordTurn(role = ChatMemoryStore.ROLE_USER, text = text)
+                recordedUserTurn = true
                 actionTransparency?.beginUserTask(text, planTaskId = planTaskId)
             }
 
@@ -386,6 +388,10 @@ class AgentSessionController(
                             actionRecipeRecorder?.markInterrupted()
                             actionRecipeRecorder?.clear()
                             actionTransparency?.interruptActiveRun(reason = outcome.reason)
+                            // Close the user turn so it cannot poison the next LLM seed.
+                            if (recordedUserTurn) {
+                                recordCancelledAssistantMarker()
+                            }
                             _state.value = _state.value.copy(busy = false)
                             return
                         }
@@ -478,6 +484,11 @@ class AgentSessionController(
             actionRecipeRecorder?.markInterrupted()
             actionRecipeRecorder?.clear()
             actionTransparency?.interruptActiveRun(reason = "cancellation")
+            // Persist a short assistant marker so an unanswered user turn cannot
+            // be re-fed to the LLM hours later (orphaned «Позвони моей жене» leak).
+            if (recordedUserTurn) {
+                recordCancelledAssistantMarker()
+            }
             _state.value = _state.value.copy(busy = false)
             throw e
         } catch (e: Exception) {
@@ -497,6 +508,19 @@ class AgentSessionController(
                 completedSeq = seq.incrementAndGet(),
             )
         }
+    }
+
+    /**
+     * Closes an interrupted user turn in [ChatMemoryStore] so orphaned commands
+     * are not treated as open requests on the next seedHistory().
+     */
+    private fun recordCancelledAssistantMarker() {
+        val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
+        host.recordTurn(
+            role = ChatMemoryStore.ROLE_ASSISTANT,
+            text = ru.vox.core.agent.AgentUserCopy.cancelled(locale),
+            toolSummary = "cancelled",
+        )
     }
 
     private fun emitSpeak(text: String, utteranceId: String) {

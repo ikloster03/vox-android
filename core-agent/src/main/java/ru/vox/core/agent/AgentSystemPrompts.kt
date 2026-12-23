@@ -35,6 +35,11 @@ object AgentSystemPrompts {
             "or relaunch the app (open_app), and only after a failed attempt " +
             "tell the user about the error. " +
             "Chat history messages are already completed past actions. " +
+            "CRITICAL: execute ONLY the latest (current) user message. " +
+            "Earlier turns are background context only. " +
+            "NEVER finish or repeat old action requests " +
+            "(calls, SMS, messages, alarms, deletions, etc.) from earlier turns " +
+            "unless the user explicitly repeated them in the current message. " +
             "If the user repeats a command (e.g. “call mom” or “open notes” again), " +
             "you MUST call the needed tool again in this turn; " +
             "do not copy a past text reply or simulate success. " +

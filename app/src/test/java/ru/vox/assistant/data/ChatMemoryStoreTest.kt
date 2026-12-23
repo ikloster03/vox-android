@@ -97,7 +97,8 @@ class ChatMemoryStoreTest {
         assertEquals("Звоню маме.", store.messages.value[1].text)
         assertEquals("Открываю Телеграм.", store.messages.value[2].text)
 
-        val llm = store.recentMessagesForLlm()
+        // Timestamps in the fixture are tiny; anchor nowMs so recency keeps the session.
+        val llm = store.recentMessagesForLlm(nowMs = 3L)
         assertTrue(llm.none { it.content!!.contains("[tools_used:") })
         assertTrue(llm.none { it.content!!.contains("past_action_completed") })
         assertEquals("Звоню маме.", llm[1].content)
@@ -106,6 +107,7 @@ class ChatMemoryStoreTest {
     @Test
     fun appendTurnStripsHallucinatedMetaTags() {
         val s = store()
+        s.appendTurn("user", "открой заметки")
         s.appendTurn(
             "assistant",
             "Заметки открыты. [tools_used: open_app]",
@@ -174,7 +176,7 @@ class ChatMemoryStoreTest {
         val store = ChatMemoryStore(history, memory)
         assertEquals(2, store.messages.value.size)
         assertFalse(store.messages.value[1].text.contains("click"))
-        val llm = store.recentMessagesForLlm()
+        val llm = store.recentMessagesForLlm(nowMs = 2L)
         assertFalse(llm.last().content!!.contains("click"))
         // File rewritten without raw commands.
         assertFalse(history.readText().contains("click 27"))
@@ -192,6 +194,141 @@ class ChatMemoryStoreTest {
         assertEquals("u15", window.first().content)
         assertEquals("a24", window.last().content)
     }
+
+    @Test
+    fun recentMessagesForLlm_stripsOrphanedUserBeforeAlarmRequest() {
+        val s = store()
+        val t0 = 1_000_000L
+        // Cancelled/timed-out turn left an orphan (0.17.1) — no assistant reply.
+        s.appendTurn("user", "Позвони моей жене", timestamp = t0)
+
+        // seedHistory() runs BEFORE the current user turn is recorded.
+        val llm = s.recentMessagesForLlm(nowMs = t0 + 60_000L)
+        assertTrue(
+            "orphaned call must not be sent to the LLM",
+            llm.none { it.content == "Позвони моей жене" },
+        )
+        assertTrue(llm.isEmpty())
+        // UI history still shows the orphan for the user.
+        assertEquals(1, s.messages.value.size)
+        assertEquals("Позвони моей жене", s.messages.value[0].text)
+    }
+
+    @Test
+    fun recentMessagesForLlm_stripsMultipleConsecutiveOrphans() {
+        val now = 5_000_000L
+        val turns = listOf(
+            turn("u1", "user", "Позвони маме", now - 120_000L),
+            turn("u2", "user", "Позвони жене", now - 90_000L),
+            turn("u3", "user", "Напиши Наде", now - 60_000L),
+        )
+        val selected = ChatMemoryStore.selectTurnsForLlm(turns, limit = 20, nowMs = now)
+        assertTrue(selected.isEmpty())
+    }
+
+    @Test
+    fun recentMessagesForLlm_excludesStaleCompletedSessionOver15Minutes() {
+        val now = 10_000_000L
+        // Newest prior turn is more than 15 minutes before now (clearly over the cutoff).
+        val stale = now - ChatMemoryStore.LLM_SESSION_MAX_GAP_MS - 60_000L
+        val turns = listOf(
+            turn("u1", "user", "Позвони моей жене", stale),
+            turn("a1", "assistant", "Звоню жене.", stale + 1_000L),
+        )
+        val selected = ChatMemoryStore.selectTurnsForLlm(turns, limit = 20, nowMs = now)
+        assertTrue(
+            "completed but hours-old session must not enter LLM context",
+            selected.isEmpty(),
+        )
+        // Stored UI history would still hold both — selectTurnsForLlm does not mutate.
+        assertEquals(2, turns.size)
+    }
+
+    @Test
+    fun recentMessagesForLlm_keepsFreshMultiTurnPairsWithin15Minutes() {
+        val now = 20_000_000L
+        val turns = listOf(
+            turn("u1", "user", "Найди контакт Жена", now - 10 * 60_000L),
+            turn("a1", "assistant", "Нашла Жена ❤️.", now - 10 * 60_000L + 2_000L),
+            turn("u2", "user", "Поставь будильник на 17:30", now - 2 * 60_000L),
+            turn("a2", "assistant", "Будильник на 17:30 поставлен.", now - 2 * 60_000L + 3_000L),
+        )
+        val selected = ChatMemoryStore.selectTurnsForLlm(turns, limit = 20, nowMs = now)
+        assertEquals(4, selected.size)
+        assertEquals("Найди контакт Жена", selected[0].text)
+        assertEquals("Будильник на 17:30 поставлен.", selected[3].text)
+    }
+
+    @Test
+    fun recentMessagesForLlm_cutsAtConsecutiveGapOver15Minutes() {
+        val now = 30_000_000L
+        val old = now - 40 * 60_000L
+        val recent = now - 3 * 60_000L
+        val turns = listOf(
+            turn("u0", "user", "Старый запрос", old),
+            turn("a0", "assistant", "Старый ответ.", old + 1_000L),
+            turn("u1", "user", "Свежий запрос", recent),
+            turn("a1", "assistant", "Свежий ответ.", recent + 1_000L),
+        )
+        val selected = ChatMemoryStore.selectTurnsForLlm(turns, limit = 20, nowMs = now)
+        assertEquals(2, selected.size)
+        assertEquals("Свежий запрос", selected[0].text)
+        assertEquals("Свежий ответ.", selected[1].text)
+    }
+
+    @Test
+    fun recentMessagesForLlm_keepsCompletedPairButDropsTrailingOrphan() {
+        val now = 40_000_000L
+        val turns = listOf(
+            turn("u1", "user", "Который час?", now - 5 * 60_000L),
+            turn("a1", "assistant", "Сейчас 19:20.", now - 5 * 60_000L + 500L),
+            turn("u2", "user", "Позвони моей жене", now - 60_000L),
+        )
+        val selected = ChatMemoryStore.selectTurnsForLlm(turns, limit = 20, nowMs = now)
+        assertEquals(2, selected.size)
+        assertEquals("Который час?", selected[0].text)
+        assertEquals("Сейчас 19:20.", selected[1].text)
+        assertTrue(selected.none { it.text == "Позвони моей жене" })
+    }
+
+    @Test
+    fun cancelledMarkerPair_doesNotLeaveOrphanForNextSeed() {
+        val s = store()
+        val t0 = 50_000_000L
+        s.appendTurn("user", "Позвони моей жене", timestamp = t0)
+        s.appendTurn(
+            role = "assistant",
+            text = "Отменено.",
+            toolSummary = "cancelled",
+            timestamp = t0 + 60_000L,
+        )
+        // Next request arrives 2+ hours later — stale session excluded entirely.
+        val later = t0 + 3 * 60 * 60_000L
+        assertTrue(s.recentMessagesForLlm(nowMs = later).isEmpty())
+        // Same-session follow-up still sees a completed (cancelled) pair, not an open call.
+        val sameSession = s.recentMessagesForLlm(nowMs = t0 + 90_000L)
+        assertEquals(2, sameSession.size)
+        assertEquals("Отменено.", sameSession[1].content)
+        assertTrue(s.messages.value.any { it.text == "Позвони моей жене" })
+    }
+
+    @Test
+    fun selectTurnsForLlm_preservesUiHistoryIndependently() {
+        val s = store()
+        val t0 = 60_000_000L
+        s.appendTurn("user", "Позвони моей жене", timestamp = t0)
+        s.appendTurn("user", "Поставь будильник на 20:23", timestamp = t0 + 2 * 60 * 60_000L)
+        assertEquals(2, s.messages.value.size)
+        assertTrue(s.recentMessagesForLlm(nowMs = t0 + 2 * 60 * 60_000L).isEmpty())
+        assertEquals(2, s.messages.value.size)
+    }
+
+    private fun turn(id: String, role: String, text: String, ts: Long) = ChatTurn(
+        id = id,
+        role = role,
+        text = text,
+        timestamp = ts,
+    )
 
     @Test
     fun memoryAddAndDelete() {
