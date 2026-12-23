@@ -42,7 +42,7 @@
     <string name="settings_permissions">Разрешения</string>
     <string name="settings_permissions_hint">Ассистент, спецвозможности, микрофон и доступ</string>
     <string name="settings_default_apps">Приложения по умолчанию</string>
-    <string name="settings_default_apps_hint">Мессенджер, почта, заметки, часы и другие для Vox</string>
+    <string name="settings_default_apps_hint">Мессенджер, SMS, музыка, видео, здоровье и другие для Vox</string>
     <string name="settings_default_apps_screen_hint">Приложения, с которыми по умолчанию работает Vox — независимо от системных приложений Android</string>
     <string name="settings_default_apps_picker">Выбор приложения</string>
     <string name="default_apps_not_selected">Не выбрано (спрашивать)</string>

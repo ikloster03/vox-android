@@ -48,10 +48,14 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:mimeType="vnd.android.cursor.item/vnd.org.telegram.messenger.web.android.call" />
         </intent>
-        <!-- Default-apps discovery: mail / dial / share / calendar / clocks. -->
+        <!-- Default-apps discovery: mail / SMS / dial / share / calendar / clocks / media. -->
         <intent>
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="sms" />
         </intent>
         <intent>
             <action android:name="android.intent.action.SENDTO" />
@@ -77,6 +81,14 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.SHOW_ALARMS" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="audio/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" />
         </intent>
         <package android:name="com.google.android.deskclock" />
         <package android:name="com.android.deskclock" />

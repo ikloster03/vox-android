@@ -34,7 +34,7 @@ class InstalledAppsCatalog(
 
     /**
      * Recommended installed apps for [category]: known packages first (priority order),
-     * then any additional intent handlers not already listed.
+     * then intent handlers, then soft label/package keyword heuristics.
      */
     fun recommendedFor(category: DefaultAppCategory): List<CatalogApp> {
         val byPkg = allLaunchableSorted().associateBy { it.packageName.lowercase(Locale.US) }
@@ -50,6 +50,13 @@ class InstalledAppsCatalog(
             val key = pkg.lowercase(Locale.US)
             val app = byPkg[key] ?: continue
             if (seen.add(key)) out += app
+        }
+        for (app in allLaunchableSorted()) {
+            val key = app.packageName.lowercase(Locale.US)
+            if (key in seen) continue
+            if (DefaultAppKnownPackages.matchesHeuristic(category, app.label, app.packageName)) {
+                if (seen.add(key)) out += app
+            }
         }
         return out
     }
@@ -96,6 +103,10 @@ class InstalledAppsCatalog(
                     Intent(Intent.ACTION_SENDTO).apply { data = Uri.parse("smsto:") },
                     Intent(Intent.ACTION_SEND).apply { type = "text/plain" },
                 )
+                DefaultAppCategory.SMS -> listOf(
+                    Intent(Intent.ACTION_SENDTO).apply { data = Uri.parse("sms:") },
+                    Intent(Intent.ACTION_SENDTO).apply { data = Uri.parse("smsto:") },
+                )
                 DefaultAppCategory.CALENDAR -> listOf(
                     Intent(Intent.ACTION_INSERT).apply { data = CalendarContract.Events.CONTENT_URI },
                     Intent(Intent.ACTION_VIEW).apply { data = CalendarContract.CONTENT_URI },
@@ -114,7 +125,20 @@ class InstalledAppsCatalog(
                     Intent(AlarmClock.ACTION_SET_TIMER),
                     Intent(AlarmClock.ACTION_SHOW_ALARMS),
                 )
-                DefaultAppCategory.TASKS -> emptyList()
+                DefaultAppCategory.LOCAL_MUSIC -> listOf(
+                    Intent(Intent.ACTION_VIEW).apply { type = "audio/*" },
+                )
+                DefaultAppCategory.LOCAL_VIDEO -> listOf(
+                    Intent(Intent.ACTION_VIEW).apply { type = "video/*" },
+                )
+                DefaultAppCategory.TASKS,
+                DefaultAppCategory.STREAMING_MUSIC,
+                DefaultAppCategory.STREAMING_VIDEO,
+                DefaultAppCategory.AUDIOBOOKS,
+                DefaultAppCategory.HEALTH,
+                DefaultAppCategory.BLOOD_GLUCOSE,
+                DefaultAppCategory.WEATHER,
+                -> emptyList()
             }
             val out = linkedSetOf<String>()
             for (intent in intents) {

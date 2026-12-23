@@ -19,6 +19,18 @@ class InstalledAppsCatalogTest {
         CatalogApp("Keep", "com.google.android.keep"),
         CatalogApp("Maps", "com.google.android.apps.maps"),
         CatalogApp("Todoist", "com.todoist"),
+        CatalogApp("VLC", "org.videolan.vlc"),
+        CatalogApp("Spotify", "com.spotify.music"),
+        CatalogApp("Яндекс Музыка", "ru.yandex.music"),
+        CatalogApp("YouTube", "com.google.android.youtube"),
+        CatalogApp("Rutube", "ru.rutube.app"),
+        CatalogApp("Messages", "com.google.android.apps.messaging"),
+        CatalogApp("Voice", "de.ph1b.audiobook"),
+        CatalogApp("Author.Today", "today.author.app"),
+        CatalogApp("Яндекс Книги", "ru.yandex.books"),
+        CatalogApp("Mi Fitness", "com.xiaomi.wearable"),
+        CatalogApp("Ottai CGM", "com.vendor.ottai.sensor"),
+        CatalogApp("Яндекс Погода", "ru.yandex.weatherplugin"),
     )
 
     private fun catalog(
@@ -38,7 +50,11 @@ class InstalledAppsCatalogTest {
     fun recommendedFor_messenger_putsKnownPackagesFirst() {
         val recommended = catalog().recommendedFor(DefaultAppCategory.MESSENGER)
         assertEquals(
-            listOf("org.telegram.messenger", "com.whatsapp"),
+            listOf(
+                "org.telegram.messenger",
+                "com.whatsapp",
+                "com.google.android.apps.messaging",
+            ),
             recommended.map { it.packageName },
         )
         assertFalse(recommended.any { it.packageName == "com.android.chrome" })
@@ -48,10 +64,12 @@ class InstalledAppsCatalogTest {
     fun recommendedFor_clocks_includesKnownAndIntentHandlers() {
         val catalog = catalog(
             intentHandlers = mapOf(
-                DefaultAppCategory.CLOCKS to setOf("com.google.android.deskclock", "com.example.thirdparty.clock"),
+                DefaultAppCategory.CLOCKS to setOf(
+                    "com.google.android.deskclock",
+                    "com.example.thirdparty.clock",
+                ),
             ),
         )
-        // thirdparty not in launcher list → ignored; known deskclock packages present
         val recommended = catalog.recommendedFor(DefaultAppCategory.CLOCKS)
         assertEquals(
             listOf(
@@ -77,6 +95,85 @@ class InstalledAppsCatalogTest {
         assertEquals(
             listOf("com.todoist"),
             catalog.recommendedFor(DefaultAppCategory.TASKS).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun recommendedFor_localMusic_includesVlc() {
+        assertEquals(
+            listOf("org.videolan.vlc"),
+            catalog().recommendedFor(DefaultAppCategory.LOCAL_MUSIC).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun recommendedFor_streamingMusic_includesSpotifyAndYandexMusic() {
+        assertEquals(
+            listOf("com.spotify.music", "ru.yandex.music"),
+            catalog().recommendedFor(DefaultAppCategory.STREAMING_MUSIC).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun recommendedFor_localVideo_includesVlc() {
+        assertEquals(
+            listOf("org.videolan.vlc"),
+            catalog().recommendedFor(DefaultAppCategory.LOCAL_VIDEO).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun recommendedFor_streamingVideo_includesYoutubeAndRutube() {
+        assertEquals(
+            listOf("com.google.android.youtube", "ru.rutube.app"),
+            catalog().recommendedFor(DefaultAppCategory.STREAMING_VIDEO).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun recommendedFor_sms_includesMessages() {
+        assertEquals(
+            listOf("com.google.android.apps.messaging"),
+            catalog().recommendedFor(DefaultAppCategory.SMS).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun recommendedFor_audiobooks_includesVoiceAuthorTodayYandexBooks() {
+        assertEquals(
+            listOf("de.ph1b.audiobook", "today.author.app", "ru.yandex.books"),
+            catalog().recommendedFor(DefaultAppCategory.AUDIOBOOKS).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun recommendedFor_health_includesMiFitness() {
+        assertEquals(
+            listOf("com.xiaomi.wearable"),
+            catalog().recommendedFor(DefaultAppCategory.HEALTH).map { it.packageName },
+        )
+    }
+
+    @Test
+    fun recommendedFor_bloodGlucose_matchesOttaiByHeuristic() {
+        val recommended = catalog().recommendedFor(DefaultAppCategory.BLOOD_GLUCOSE)
+        assertTrue(
+            recommended.any { it.packageName == "com.vendor.ottai.sensor" },
+        )
+        assertTrue(
+            DefaultAppKnownPackages.matchesHeuristic(
+                DefaultAppCategory.BLOOD_GLUCOSE,
+                label = "Ottai Sensor",
+                packageName = "com.something.else",
+            ),
+        )
+    }
+
+    @Test
+    fun recommendedFor_weather_includesYandexWeather() {
+        assertEquals(
+            listOf("ru.yandex.weatherplugin"),
+            catalog().recommendedFor(DefaultAppCategory.WEATHER).map { it.packageName },
         )
     }
 

@@ -30,12 +30,39 @@ class DefaultAppsPromptFormatterTest {
                     packageName = "com.android.deskclock",
                     appLabel = "Часы",
                 ),
+                DefaultAppPromptEntry(
+                    categoryId = "blood_glucose",
+                    categoryLabelRu = "Сахар в крови",
+                    packageName = "com.ottai.cgm",
+                    appLabel = "Ottai",
+                ),
+                DefaultAppPromptEntry(
+                    categoryId = "streaming_music",
+                    categoryLabelRu = "Музыка онлайн",
+                    packageName = "com.spotify.music",
+                    appLabel = "Spotify",
+                ),
             ),
         )
         assertNotNull(block)
         assertTrue(block!!.startsWith(DefaultAppsPromptFormatter.BLOCK_HEADER))
         assertTrue(block.contains("мессенджер = Telegram (org.telegram.messenger)"))
         assertTrue(block.contains("время и часы = Часы (com.android.deskclock)"))
+        assertTrue(block.contains("сахар в крови = Ottai (com.ottai.cgm)"))
+        assertTrue(block.contains("музыка онлайн = Spotify (com.spotify.music)"))
+        assertTrue(
+            DefaultAppsPromptFormatter.hasCategory(
+                listOf(
+                    DefaultAppPromptEntry(
+                        categoryId = "sms",
+                        categoryLabelRu = "SMS",
+                        packageName = "com.google.android.apps.messaging",
+                        appLabel = "Messages",
+                    ),
+                ),
+                "sms",
+            ),
+        )
     }
 
     @Test
@@ -137,5 +164,51 @@ class AgentOrchestratorDefaultAppsPromptTest {
         assertTrue(prompt.contains("ВСЕГДА важнее"))
         assertTrue(prompt.contains("Будильник") || prompt.contains("будильник"))
         assertTrue(prompt.contains("время и часы"))
+        assertTrue(prompt.contains("мессенджер, SMS или почта") || prompt.contains("SMS"))
+        assertTrue(prompt.contains("музыка на устройстве"))
+        assertTrue(prompt.contains("музыка онлайн"))
+        assertTrue(prompt.contains("видео на устройстве"))
+        assertTrue(prompt.contains("видео онлайн"))
+        assertTrue(prompt.contains("аудиокниг"))
+        assertTrue(prompt.contains("сахар в крови"))
+        assertTrue(prompt.contains("здоровье и фитнес"))
+        assertTrue(prompt.contains("открой погоду"))
+        assertTrue(prompt.contains("get_weather"))
+    }
+
+    @Test
+    fun buildSystemPrompt_includesExtendedCategoryDefaults() {
+        val orch = AgentOrchestrator(
+            llm = unusedLlm(),
+            defaultAppsProvider = {
+                listOf(
+                    DefaultAppPromptEntry(
+                        categoryId = "sms",
+                        categoryLabelRu = "SMS",
+                        packageName = "com.google.android.apps.messaging",
+                        appLabel = "Messages",
+                    ),
+                    DefaultAppPromptEntry(
+                        categoryId = "weather",
+                        categoryLabelRu = "Погода",
+                        packageName = "ru.yandex.weatherplugin",
+                        appLabel = "Яндекс Погода",
+                    ),
+                    DefaultAppPromptEntry(
+                        categoryId = "blood_glucose",
+                        categoryLabelRu = "Сахар в крови",
+                        packageName = "com.ottai.cgm",
+                        appLabel = "Ottai",
+                    ),
+                )
+            },
+            clock = {
+                java.time.ZonedDateTime.parse("2024-01-15T12:00:00+03:00[Europe/Moscow]")
+            },
+        )
+        val prompt = orch.buildSystemPrompt()
+        assertTrue(prompt.contains("com.google.android.apps.messaging"))
+        assertTrue(prompt.contains("ru.yandex.weatherplugin"))
+        assertTrue(prompt.contains("com.ottai.cgm"))
     }
 }

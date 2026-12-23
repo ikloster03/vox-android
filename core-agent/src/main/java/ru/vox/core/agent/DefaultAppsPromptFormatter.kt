@@ -28,7 +28,7 @@ object DefaultAppsPromptFormatter {
 
     /**
      * Whether the agent should ask which channel/app to use for an ambiguous send.
-     * Explicit user naming always wins; a configured messenger/mail default suppresses asking.
+     * Explicit user naming always wins; a configured messenger/SMS/mail default suppresses asking.
      */
     fun shouldAskChannelOrApp(
         userExplicitlyNamedAppOrChannel: Boolean,
