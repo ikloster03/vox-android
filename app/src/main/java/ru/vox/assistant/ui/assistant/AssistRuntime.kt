@@ -461,6 +461,23 @@ class DefaultAssistRuntimeHost(
                 )
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
+            composeEmail = { to, subject, body ->
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.COMPOSE_EMAIL,
+                    """{"to":"$to","subject":"${subject.orEmpty()}","body":"${body.orEmpty()}"}""",
+                )
+                val mailDefault = app.defaultAppsStore
+                    .get(DefaultAppCategory.MAIL)
+                    ?.packageName
+                val result = ru.vox.assistant.device.EmailComposer.compose(
+                    context = appContext,
+                    to = to,
+                    subject = subject,
+                    body = body,
+                    preferredPackageName = mailDefault,
+                )
+                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+            },
             listPlanTasks = {
                 AssistRuntime.actionTransparency?.listPlanTasks()
                     ?: ToolResult.Ok("План недоступен.")
@@ -597,6 +614,9 @@ class DefaultAssistRuntimeHost(
             accessibilityAvailableProvider = { VoxAccessibilityService.instance != null },
             agentLocaleProvider = {
                 ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+            },
+            screenSnapshotProvider = {
+                VoxAccessibilityService.instance?.currentScreenJson()
             },
         )
     }

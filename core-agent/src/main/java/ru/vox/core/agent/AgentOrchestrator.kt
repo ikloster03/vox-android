@@ -24,8 +24,21 @@ class AgentOrchestrator(
     private val clock: () -> ZonedDateTime = { CurrentTimeFormatter.now() },
     private val maxReactSteps: Int = DEFAULT_MAX_REACT_STEPS,
     private val agentLocaleProvider: () -> AgentLocale = { AgentLocale.RU },
+    /** Live screen JSON after ui_action (for stall fingerprinting). */
+    private val screenSnapshotProvider: () -> String? = { null },
+    private val stepBudgetChunk: Int = StepBudgetPolicy.DEFAULT_CHUNK,
 ) {
     private val agentLocale: AgentLocale get() = agentLocaleProvider()
+    private val progressTracker = TaskProgressTracker()
+    private val stallDetector = StallDetector()
+    private var pendingContinuation: StepBudgetContinuation? = null
+    private var activeStepBudget: Int = maxReactSteps
+    private var stepsConsumedInRun: Int = 0
+
+    /** Exposed for tests / session diagnostics. */
+    fun pendingStepContinuation(): StepBudgetContinuation? = pendingContinuation
+
+    fun progressState(): TaskProgressTracker.State = progressTracker.current()
 
     data class TurnResult(
         val assistantText: String?,
@@ -41,6 +54,11 @@ class AgentOrchestrator(
          * and dismiss OverlayActivity. No further LLM steps in this turn.
          */
         val voiceCallHandoff: Boolean = false,
+        /** False when stalled, cancelled, or step-budget exhausted — never ActionMemory ok=1. */
+        val recordActionMemory: Boolean = true,
+        val stepBudgetExhausted: Boolean = false,
+        val stalled: Boolean = false,
+        val pendingContinuation: StepBudgetContinuation? = null,
     )
 
     suspend fun handleUserText(
@@ -80,6 +98,61 @@ class AgentOrchestrator(
             }
         }
 
+        pendingContinuation?.let { cont ->
+            when {
+                StepBudgetPolicy.isContinueAffirmation(userText) -> {
+                    val newBudget = cont.exhaustedBudget + stepBudgetChunk
+                    VoxDebugLog.i(
+                        TAG,
+                        "step-budget continue: ${cont.exhaustedBudget} → $newBudget",
+                    )
+                    pendingContinuation = null
+                    sanitizeHistoryMetaTags(history)
+                    ensureSystemPrompt(history)
+                    history.add(ChatMessage(role = "user", content = userText))
+                    history.add(
+                        ChatMessage(
+                            role = "system",
+                            content = AgentUserCopy.continuationResumeHint(
+                                agentLocale,
+                                cont.originalInstruction,
+                                cont.progressSummary,
+                                newBudget,
+                            ),
+                        ),
+                    )
+                    return runReactLoop(
+                        userText = cont.originalInstruction,
+                        screenJson = screenJson,
+                        history = history,
+                        stepBudget = newBudget,
+                        stepsAlreadyUsed = cont.stepsUsed,
+                        clearProgress = false,
+                    )
+                }
+                StepBudgetPolicy.isDecline(userText) -> {
+                    pendingContinuation = null
+                    progressTracker.clear()
+                    stallDetector.reset()
+                    sanitizeHistoryMetaTags(history)
+                    ensureSystemPrompt(history)
+                    history.add(ChatMessage(role = "user", content = userText))
+                    val reply = AgentUserCopy.continuationDeclined(agentLocale)
+                    history.add(ChatMessage(role = "assistant", content = reply))
+                    return TurnResult(
+                        assistantText = reply,
+                        recordActionMemory = false,
+                    )
+                }
+                else -> {
+                    // Unrelated new request — drop continuation and handle normally.
+                    pendingContinuation = null
+                    progressTracker.clear()
+                    stallDetector.reset()
+                }
+            }
+        }
+
         sanitizeHistoryMetaTags(history)
         ensureSystemPrompt(history)
         history.add(ChatMessage(role = "user", content = userText))
@@ -102,16 +175,26 @@ class AgentOrchestrator(
         userText: String,
         screenJson: String?,
         history: MutableList<ChatMessage>,
+        stepBudget: Int = maxReactSteps,
+        stepsAlreadyUsed: Int = 0,
+        clearProgress: Boolean = true,
     ): TurnResult {
         val allOutputs = mutableListOf<String>()
         val toolsUsed = mutableListOf<String>()
-        var steps = 0
+        var steps = stepsAlreadyUsed
+        activeStepBudget = stepBudget
+        stepsConsumedInRun = steps
+        stallDetector.reset()
+        if (clearProgress) {
+            progressTracker.clear()
+        }
         var actionHallucinationRetried = false
         var incompleteActionRetried = false
         var screenAccessDenialRetried = false
 
-        while (steps < maxReactSteps) {
+        while (steps < stepBudget) {
             steps += 1
+            stepsConsumedInRun = steps
             refreshSystemPrompt(history)
 
             val llmResult = try {
@@ -259,6 +342,8 @@ class AgentOrchestrator(
                             )
                             continue
                         }
+                        progressTracker.clear()
+                        pendingContinuation = null
                         return TurnResult(
                             assistantText = text?.let { AssistantMetaTags.strip(it) },
                             toolOutputs = allOutputs,
@@ -272,6 +357,15 @@ class AgentOrchestrator(
                     val step = executeToolCalls(toolCalls, screenJson, history)
                     allOutputs += step.toolOutputs
                     toolsUsed += step.toolsUsed
+                    if (step.stalled) {
+                        return step.copy(
+                            toolOutputs = allOutputs,
+                            toolSummary = summarizeTools(allOutputs),
+                            toolsUsed = toolsUsed.toList(),
+                            recordActionMemory = false,
+                            stalled = true,
+                        )
+                    }
                     if (step.awaitingConfirmation) {
                         return step.copy(
                             toolOutputs = allOutputs,
@@ -281,6 +375,7 @@ class AgentOrchestrator(
                     }
                     if (step.voiceCallHandoff) {
                         VoxDebugLog.i(TAG, "voice-call handoff — ending ReAct without further LLM")
+                        progressTracker.clear()
                         return step.copy(
                             assistantText = step.assistantText
                                 ?: fallbackFromTools(allOutputs),
@@ -296,13 +391,23 @@ class AgentOrchestrator(
             }
         }
 
-        VoxDebugLog.w(TAG, "react max steps reached ($maxReactSteps)")
+        VoxDebugLog.w(TAG, "react max steps reached ($stepBudget)")
+        val cont = StepBudgetContinuation(
+            originalInstruction = userText,
+            progressSummary = progressTracker.summaryForContinuation(),
+            stepsUsed = steps,
+            exhaustedBudget = stepBudget,
+        )
+        pendingContinuation = cont
+        val ask = StepBudgetPolicy.askToContinue(agentLocale, stepBudget, stepBudgetChunk)
         return TurnResult(
-            assistantText = fallbackFromTools(allOutputs)
-                ?: "Достигнут лимит шагов. Попробуйте ещё раз.",
+            assistantText = ask,
             toolOutputs = allOutputs,
             toolSummary = summarizeTools(allOutputs),
             toolsUsed = toolsUsed.toList(),
+            recordActionMemory = false,
+            stepBudgetExhausted = true,
+            pendingContinuation = cont,
         )
     }
 
@@ -359,10 +464,14 @@ class AgentOrchestrator(
                 }
                 ConfirmationGuard.Decision.ALLOW -> {
                     val result = try {
-                        tool.execute(
-                            call.function.arguments,
-                            ToolContext(screenJson = screenJson),
-                        )
+                        if (tool.name == BuiltinTools.UPDATE_PROGRESS) {
+                            applyUpdateProgress(call.function.arguments)
+                        } else {
+                            tool.execute(
+                                call.function.arguments,
+                                ToolContext(screenJson = screenJson),
+                            )
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     }
@@ -378,6 +487,27 @@ class AgentOrchestrator(
                             content = logged,
                         ),
                     )
+                    if (tool.name == BuiltinTools.READ_SCREEN) {
+                        ScreenHistoryCompactor.compactStaleReadScreens(history)
+                    }
+                    val stall = observeStall(tool.name, call.function.arguments, result, logged)
+                    if (stall != null) {
+                        VoxDebugLog.w(TAG, "stall detected: ${stall.reason} on ${stall.stuckOn}")
+                        val finalText = StallFinalizer.format(
+                            locale = agentLocale,
+                            stall = stall,
+                            goal = progressTracker.current().goal,
+                            completionCriteria = progressTracker.current().completionCriteria,
+                        )
+                        history.add(ChatMessage(role = "assistant", content = finalText))
+                        return TurnResult(
+                            assistantText = finalText,
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            recordActionMemory = false,
+                            stalled = true,
+                        )
+                    }
                     if (CallContactHandoffPolicy.isTerminalSuccess(tool.name, result)) {
                         val confirmation = CallContactHandoffPolicy.confirmationText(result)
                             ?: logged
@@ -401,6 +531,58 @@ class AgentOrchestrator(
             toolsUsed = used.toList(),
         )
     }
+
+    private fun applyUpdateProgress(argsJson: String): ToolResult {
+        val goal = Args.string(argsJson, "goal")
+        val criteria = Args.string(argsJson, "completion_criteria")
+            ?: Args.string(argsJson, "criteria")
+        val done = Args.string(argsJson, "done_step")
+            ?: Args.string(argsJson, "done")
+        val remaining = Args.string(argsJson, "remaining")
+            ?: Args.string(argsJson, "remaining_hint")
+        val current = Args.string(argsJson, "current_step")
+            ?: Args.string(argsJson, "current")
+        val state = progressTracker.update(
+            goal = goal,
+            completionCriteria = criteria,
+            doneStep = done,
+            remainingHint = remaining,
+            currentStep = current,
+        )
+        return ToolResult.Ok(
+            "progress ok; goal=${state.goal.ifBlank { "-" }}; " +
+                "criteria=${state.completionCriteria.ifBlank { "-" }}; " +
+                "done=${state.doneSteps.size}",
+        )
+    }
+
+    private fun observeStall(
+        toolName: String,
+        argsJson: String,
+        result: ToolResult,
+        logged: String,
+    ): StallDetector.Stall? {
+        val isError = result is ToolResult.Err || logged.startsWith("error:")
+        val fingerprint = when (toolName) {
+            BuiltinTools.READ_SCREEN -> StallDetector.fingerprint(logged)
+            BuiltinTools.UI_ACTION -> {
+                // Prefer live post-action snapshot when available.
+                StallDetector.fingerprint(screenSnapshotProvider() ?: screenJsonFallback(logged))
+            }
+            else -> StallDetector.fingerprint(screenSnapshotProvider())
+        }
+        return stallDetector.observe(
+            StallDetector.Observation(
+                toolName = toolName,
+                argumentsNormalized = StallDetector.normalizeArgs(argsJson),
+                screenFingerprint = fingerprint,
+                isError = isError,
+            ),
+        )
+    }
+
+    private fun screenJsonFallback(logged: String): String? =
+        logged.takeIf { it.trimStart().startsWith("[") || it.trimStart().startsWith("{") }
 
     private fun ensureSystemPrompt(history: MutableList<ChatMessage>) {
         val prompt = buildSystemPrompt()
@@ -428,6 +610,7 @@ class AgentOrchestrator(
             facts.joinToString("\n") { "- $it" }
         }
         val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider(), locale)
+        val progressBlock = progressTracker.summaryForPrompt(locale)
         return buildString {
             append(base)
             append("\n\n")
@@ -435,6 +618,10 @@ class AgentOrchestrator(
             if (defaultsBlock != null) {
                 append("\n\n")
                 append(defaultsBlock)
+            }
+            if (progressBlock != null) {
+                append("\n\n")
+                append(progressBlock)
             }
             append("\n\n")
             append(AgentUserCopy.memoryHeader(locale))
@@ -511,7 +698,7 @@ class AgentOrchestrator(
 
     companion object {
         private const val TAG = "Agent"
-        const val DEFAULT_MAX_REACT_STEPS = 10
+        const val DEFAULT_MAX_REACT_STEPS = 100
 
         const val DEFAULT_SYSTEM_PROMPT =
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
@@ -557,10 +744,18 @@ class AgentOrchestrator(
                 "смотри блок «Приложения по умолчанию в Vox» — если задан мессенджер, SMS или почта, " +
                 "сразу используй это приложение и НЕ переспрашивай " +
                 "(пакет Telegram → send_telegram_message; SMS-дефолт → open_app с его packageName; " +
-                "иначе open_app с packageName и при необходимости ui_action / mailto). " +
+                "почта → compose_email; иначе open_app с packageName и при необходимости ui_action). " +
                 "«Отправь СМС / смс / SMS…» при заданном дефолте SMS — сразу open_app этого пакета, не уточняй приложение. " +
+                "Письмо / email / «отправь на почту» — предпочитай compose_email (to, subject?, body?), " +
+                "затем read_screen и «Отправить»/Send, если просили отправить; проверь Отправленные. " +
                 "Если дефолт для канала НЕ задан — НЕ вызывай send tool и НЕ угадывай канал: кратко спроси " +
                 "«Через что отправить: Telegram, SMS или почту?». " +
+                "Многошаговые UI-задачи: в начале вызови update_progress с goal и completion_criteria " +
+                "(пример: «будильник 16:30 в списке и включён»; «письмо в Отправленных»; " +
+                "«сообщение видно в чате»). Обновляй прогресс кратко; в финале ЯВНО скажи, " +
+                "выполнен ли критерий завершения (или почему нет). " +
+                "Follow-up на текущем экране («отправь», «нажми Отправить», «продолжи»): " +
+                "сначала read_screen; НЕ вызывай open_app снова, если нужное приложение уже на экране. " +
                 "Заметки: если пользователь просит открыть заметки — вызови open_app " +
                 "(дефолт заметок из блока, иначе query «Заметки»). " +
                 "Если просит что-то записать/сохранить в заметки — вызови create_note " +

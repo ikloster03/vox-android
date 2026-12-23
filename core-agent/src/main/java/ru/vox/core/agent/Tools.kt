@@ -45,6 +45,8 @@ object BuiltinTools {
     const val REMEMBER_FACT = "remember_fact"
     const val FORGET_FACT = "forget_fact"
     const val CREATE_NOTE = "create_note"
+    const val COMPOSE_EMAIL = "compose_email"
+    const val UPDATE_PROGRESS = "update_progress"
     const val LIST_PLAN_TASKS = "list_plan_tasks"
     const val ADD_PLAN_TASK = "add_plan_task"
     const val EDIT_PLAN_TASK = "edit_plan_task"
@@ -97,6 +99,17 @@ object BuiltinTools {
         createNote: suspend (String?, String) -> ToolResult = { title, body ->
             val heading = title?.takeIf { it.isNotBlank() } ?: "Заметка"
             ToolResult.Ok("Черновик заметки «$heading»: $body")
+        },
+        composeEmail: suspend (String, String?, String?) -> ToolResult = { to, subject, body ->
+            val subj = subject?.takeIf { it.isNotBlank() }?.let { ", тема «$it»" }.orEmpty()
+            ToolResult.Ok(
+                "Черновик письма открыт (кому: $to$subj). " +
+                    "Вызови read_screen и нажми «Отправить»/Send, если пользователь просил отправить, " +
+                    "затем проверь, что письмо ушло (Sent / Отправленные / compose закрыт).",
+            )
+        },
+        updateProgress: suspend (String) -> ToolResult = { args ->
+            ToolResult.Ok("progress updated: $args")
         },
         listPlanTasks: suspend () -> ToolResult = {
             ToolResult.Ok("В плане нет будущих или запаузенных задач.")
@@ -525,6 +538,85 @@ object BuiltinTools {
                     val title = Args.string(args, "title")
                     createNote(title, body)
                 },
+            ),
+            AgentTool(
+                name = COMPOSE_EMAIL,
+                description = "Открыть черновик письма через mailto (SAFE). " +
+                    "Предпочтительный инструмент для «напиши/отправь письмо/email». " +
+                    "to — адрес получателя; subject и body опциональны. " +
+                    "После вызова, если пользователь просил ОТПРАВИТЬ — " +
+                    "read_screen и нажми «Отправить»/Send, затем проверь отправленные. " +
+                    "Не рапортуй «отправлено», пока отправка не подтверждена на экране.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("to") {
+                            put("type", "string")
+                            put("description", "Email получателя")
+                        }
+                        putJsonObject("subject") {
+                            put("type", "string")
+                            put("description", "Тема письма (опционально)")
+                        }
+                        putJsonObject("body") {
+                            put("type", "string")
+                            put("description", "Текст письма (опционально)")
+                        }
+                    }
+                    put(
+                        "required",
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(kotlinx.serialization.json.JsonPrimitive("to")),
+                        ),
+                    )
+                },
+                execute = { args, _ ->
+                    val to = Args.string(args, "to")
+                        ?: Args.string(args, "email")
+                        ?: Args.string(args, "recipient")
+                        ?: return@AgentTool ToolResult.Err("Нужен to")
+                    val subject = Args.string(args, "subject")
+                        ?: Args.string(args, "tema")
+                    val body = Args.string(args, "body")
+                        ?: Args.string(args, "text")
+                    composeEmail(to, subject, body)
+                },
+            ),
+            AgentTool(
+                name = UPDATE_PROGRESS,
+                description = "Зафиксировать цель, критерий завершения и краткий прогресс многошаговой задачи. " +
+                    "Вызывай в начале UI/device задачи и обновляй после важных шагов. " +
+                    "goal — конечная цель; completion_criteria — как проверить успех " +
+                    "(например «будильник 16:30 в списке и включён», «письмо в Отправленных»); " +
+                    "done_step — что только что сделано; remaining — что осталось; current_step — текущий шаг.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("goal") {
+                            put("type", "string")
+                            put("description", "Конечная цель задачи")
+                        }
+                        putJsonObject("completion_criteria") {
+                            put("type", "string")
+                            put("description", "Явный критерий завершения / проверки")
+                        }
+                        putJsonObject("done_step") {
+                            put("type", "string")
+                            put("description", "Кратко: только что выполненный шаг")
+                        }
+                        putJsonObject("remaining") {
+                            put("type", "string")
+                            put("description", "Что ещё нужно для критерия завершения")
+                        }
+                        putJsonObject("current_step") {
+                            put("type", "string")
+                            put("description", "Текущий шаг")
+                        }
+                    }
+                },
+                execute = { args, _ -> updateProgress(args) },
             ),
             AgentTool(
                 name = LIST_PLAN_TASKS,
