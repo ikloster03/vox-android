@@ -27,11 +27,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,6 +74,8 @@ import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.ChatTurn
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.SttListenGate
+import ru.vox.assistant.ui.navigation.AssistantMenu
+import ru.vox.assistant.ui.navigation.AssistantMenuAction
 import ru.vox.core.audio.SttListener
 import ru.vox.core.debug.VoxDebugLog
 
@@ -84,7 +89,10 @@ private val DatePillShape = RoundedCornerShape(percent = 50)
 private val StatusPillShape = RoundedCornerShape(16.dp)
 
 @Composable
-fun ChatScreen() {
+fun ChatScreen(
+    onOpenMemory: () -> Unit = {},
+    onOpenPlan: () -> Unit = {},
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -259,6 +267,8 @@ fun ChatScreen() {
         ChatHeaderCapsule(
             status = headerStatus,
             onClearChat = { pendingClearChat = true },
+            onOpenMemory = onOpenMemory,
+            onOpenPlan = onOpenPlan,
         )
 
         LazyColumn(
@@ -379,9 +389,12 @@ fun ChatScreen() {
 private fun ChatHeaderCapsule(
     status: String,
     onClearChat: () -> Unit,
+    onOpenMemory: () -> Unit,
+    onOpenPlan: () -> Unit,
 ) {
     val title = stringResource(R.string.chat_title)
-    val clearA11y = stringResource(R.string.chat_a11y_clear)
+    val menuA11y = stringResource(R.string.assistant_menu_a11y)
+    var menuExpanded by remember { mutableStateOf(false) }
     Surface(
         shape = HeaderShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
@@ -429,22 +442,49 @@ private fun ChatHeaderCapsule(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onClearChat)
-                    .semantics {
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.semantics {
                         role = Role.Button
-                        contentDescription = clearA11y
+                        contentDescription = menuA11y
                     },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteSweep,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    AssistantMenu.actions.forEach { action ->
+                        val label = when (action) {
+                            AssistantMenuAction.CLEAR_CHAT ->
+                                stringResource(R.string.chat_clear)
+                            AssistantMenuAction.MEMORY ->
+                                stringResource(R.string.nav_memory)
+                            AssistantMenuAction.PLAN ->
+                                stringResource(R.string.assistant_menu_plan)
+                        }
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                menuExpanded = false
+                                when (action) {
+                                    AssistantMenuAction.CLEAR_CHAT -> onClearChat()
+                                    AssistantMenuAction.MEMORY -> onOpenMemory()
+                                    AssistantMenuAction.PLAN -> onOpenPlan()
+                                }
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = label
+                            },
+                        )
+                    }
+                }
             }
         }
     }

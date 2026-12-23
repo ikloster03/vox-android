@@ -37,8 +37,12 @@ object VoxNavigation {
     const val FACT_ID_ARG = "factId"
     const val RECIPE_ID_ARG = "recipeId"
 
-    /** Root bottom-bar tabs only (Telegram-style pill). */
-    val rootTabs: List<String> = listOf(CHAT, PLAN, MEMORY, SETTINGS)
+    /**
+     * Root bottom-bar tabs only (Telegram-style pill).
+     * Assistant uses route [CHAT]; Plan/Memory are nested. Extra roots (Tasks/Notes)
+     * can be appended later without renaming these two.
+     */
+    val rootTabs: List<String> = listOf(CHAT, SETTINGS)
 
     /** Nested screens opened from the Settings hub. */
     val settingsHubDestinations: List<String> = listOf(
@@ -55,8 +59,13 @@ object VoxNavigation {
         TEST,
     )
 
-    /** Nested Plan / Memory destinations (hide floating pill). */
+    /**
+     * Nested Assistant destinations (Plan / Memory roots + editors).
+     * Hide floating pill; Back from Plan/Memory roots returns to [CHAT].
+     */
     val planMemoryNestedDestinations: List<String> = listOf(
+        PLAN,
+        MEMORY,
         PLAN_COMPLETED,
         PLAN_TASK,
         MEMORY_FACT,
@@ -91,6 +100,7 @@ object VoxNavigation {
 
     fun isNestedPlanMemoryRoute(route: String?): Boolean {
         if (route == null) return false
+        if (route == PLAN || route == MEMORY) return true
         if (route == PLAN_COMPLETED) return true
         if (route.startsWith("plan_task/")) return true
         if (route.startsWith("memory_fact/")) return true
@@ -98,11 +108,11 @@ object VoxNavigation {
         return false
     }
 
-    /** Floating bottom pill is shown only on Chat, Plan, Memory, and Settings hub. */
+    /** Floating bottom pill is shown only on Assistant (chat) and Settings hub. */
     fun showsBottomBar(route: String?): Boolean = isRootTab(route)
 
     fun titleResFor(route: String): Int? = when {
-        route == CHAT -> ru.vox.assistant.R.string.nav_chat
+        route == CHAT -> ru.vox.assistant.R.string.nav_assistant
         route == PLAN -> ru.vox.assistant.R.string.nav_plan
         route == MEMORY -> ru.vox.assistant.R.string.nav_memory
         route == SETTINGS -> ru.vox.assistant.R.string.nav_settings
