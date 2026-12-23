@@ -39,14 +39,16 @@ object LlmFactory {
             ru.vox.core.agent.AgentLocale.EN -> "en"
         }
         val missingMessage = appContext.getString(R.string.on_device_llm_missing_model)
-        val localOptions = OnDeviceGenerateOptions.sanitized(
-            maxTokens = config.localMaxTokens,
-            temperature = config.localTemperature.toFloat(),
-        )
         val local = OnDeviceLlmProvider(
             engine = engine,
             modelPathProvider = { store?.activeModelPath() },
-            optionsProvider = { localOptions },
+            optionsProvider = {
+                OnDeviceGenerateOptions.sanitized(
+                    maxTokens = config.localMaxTokens,
+                    temperature = config.localTemperature.toFloat(),
+                    contextLimit = store?.activeModelContextLimit(),
+                )
+            },
             localeTagProvider = { localeTag },
             missingModelMessage = { missingMessage },
         )
