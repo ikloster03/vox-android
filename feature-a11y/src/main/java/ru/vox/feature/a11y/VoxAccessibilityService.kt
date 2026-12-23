@@ -14,6 +14,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.vox.core.debug.VoxDebugLog
+import ru.vox.feature.a11y.vision.SecureScreenshotCapturer
+import ru.vox.feature.a11y.vision.VisionSecurityGuard
 
 /**
  * TalkBack-safe accessibility service.
@@ -27,6 +29,7 @@ class VoxAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val distiller = ScreenDistiller()
+    private val screenshotCapturer = SecureScreenshotCapturer()
     private var debounceRunnable: Runnable? = null
     private var highlightOverlay: ActionHighlightOverlay? = null
 
@@ -224,6 +227,134 @@ class VoxAccessibilityService : AccessibilityService() {
         }
         VoxDebugLog.w(TAG, "click rematch miss id=$nodeId — no valid fallback bounds")
         return false
+    }
+
+    /**
+     * Walks visible accessibility windows (skipping the Vox overlay) and collects
+     * password / autofill / package probes for [VisionSecurityGuard].
+     */
+    fun visionNodeProbes(): List<VisionSecurityGuard.NodeProbe> {
+        val out = mutableListOf<VisionSecurityGuard.NodeProbe>()
+        val windowList = windows
+        if (!windowList.isNullOrEmpty()) {
+            for (window in windowList) {
+                val root = window.root ?: continue
+                try {
+                    if (isOwnPackage(root.packageName?.toString())) continue
+                    collectVisionProbes(root, out)
+                } finally {
+                    root.recycle()
+                }
+            }
+            return out
+        }
+        val selected = preferredRootSelection() ?: return emptyList()
+        return try {
+            collectVisionProbes(selected.root, out)
+            out
+        } finally {
+            selected.root.recycle()
+        }
+    }
+
+    /**
+     * Packages of interactive windows used by the vision guard.
+     * Unfocused SystemUI chrome (status / nav bar) is omitted while a real app
+     * window is present so vision is not blocked on every screen.
+     */
+    fun visionWindowPackages(): List<String> {
+        val result = linkedSetOf<String>()
+        val windowList = windows
+        if (!windowList.isNullOrEmpty()) {
+            data class Seen(val window: AccessibilityWindowInfo, val packageName: String)
+            val seen = mutableListOf<Seen>()
+            var hasNonSystemApp = false
+            for (window in windowList) {
+                val root = window.root
+                val pkg = root?.packageName?.toString()
+                root?.recycle()
+                if (pkg.isNullOrBlank() || isOwnPackage(pkg)) continue
+                seen += Seen(window, pkg)
+                val systemish = VisionSecurityGuard.isSystemWindowPackage(pkg) ||
+                    window.type == AccessibilityWindowInfo.TYPE_SYSTEM
+                if (!systemish) hasNonSystemApp = true
+            }
+            for (item in seen) {
+                val systemish = VisionSecurityGuard.isSystemWindowPackage(item.packageName)
+                val focused = item.window.isFocused || item.window.isActive
+                if (systemish && hasNonSystemApp && !focused) continue
+                result += item.packageName
+            }
+        }
+        val selected = preferredRootSelection()
+        if (selected != null) {
+            try {
+                selected.packageName?.let { pkg ->
+                    if (!isOwnPackage(pkg)) result += pkg
+                }
+            } finally {
+                selected.root.recycle()
+            }
+        }
+        return result.toList()
+    }
+
+    suspend fun captureSecureScreenshotForVision(
+        enabled: Boolean,
+        callsThisTurn: Int,
+        localeIsRu: Boolean,
+    ): SecureScreenshotCapturer.CaptureResult {
+        return screenshotCapturer.capture(
+            service = this,
+            enabled = enabled,
+            callsThisTurn = callsThisTurn,
+            nodes = visionNodeProbes(),
+            windowPackages = visionWindowPackages(),
+            localeIsRu = localeIsRu,
+        )
+    }
+
+    /** Small bounds around a screen point so [performGestureTapAt] can tap vision coordinates. */
+    fun performGestureTapAtPoint(x: Int, y: Int): Boolean {
+        val pad = VISION_TAP_PAD_PX
+        return performGestureTapAt(x - pad, y - pad, x + pad, y + pad)
+    }
+
+    private fun collectVisionProbes(
+        node: AccessibilityNodeInfo,
+        out: MutableList<VisionSecurityGuard.NodeProbe>,
+        depth: Int = 0,
+    ) {
+        if (out.size >= VISION_PROBE_LIMIT || depth > VISION_PROBE_MAX_DEPTH) return
+        out += VisionSecurityGuard.NodeProbe(
+            isPassword = node.isPassword,
+            inputType = node.inputType,
+            autofillHints = autofillHintsOf(node),
+            packageName = node.packageName?.toString(),
+        )
+        for (i in 0 until node.childCount) {
+            if (out.size >= VISION_PROBE_LIMIT) return
+            val child = node.getChild(i) ?: continue
+            try {
+                collectVisionProbes(child, out, depth + 1)
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
+    /**
+     * Public SDK [AccessibilityNodeInfo] has no getAutofillHints(); probe via
+     * reflection when a hidden/runtime method exists, otherwise empty.
+     */
+    private fun autofillHintsOf(node: AccessibilityNodeInfo): List<String> {
+        return runCatching {
+            val method = node.javaClass.methods.firstOrNull { candidate ->
+                candidate.name == "getAutofillHints" && candidate.parameterCount == 0
+            } ?: return emptyList()
+            val raw = method.invoke(node) as? Array<*> ?: return emptyList()
+            raw.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+        }.getOrDefault(emptyList())
     }
 
     /** Direct center-tap by screen bounds (Send retry / rematch miss). */
@@ -605,6 +736,9 @@ class VoxAccessibilityService : AccessibilityService() {
         const val DEBOUNCE_MS = 300L
         private const val GESTURE_WAIT_MS = 800L
         const val OWN_PACKAGE = "ru.vox.assistant"
+        private const val VISION_PROBE_LIMIT = 400
+        private const val VISION_PROBE_MAX_DEPTH = 40
+        private const val VISION_TAP_PAD_PX = 8
 
         @Volatile
         var instance: VoxAccessibilityService? = null
