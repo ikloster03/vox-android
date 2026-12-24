@@ -89,4 +89,20 @@ class VoiceCallHandoffSessionPolicyTest {
         )
         assertFalse(effects.markCompleted)
     }
+
+    @Test
+    fun localTimeFastPath_skipsActionMemoryButStillMarksCompleted() {
+        // Regression: recordActionMemory=false alone used to PAUSE Plan with agent_error
+        // after a correct spoken local time answer.
+        val effects = VoiceCallHandoffSessionPolicy.effectsFor(
+            AgentOrchestrator.TurnResult(
+                assistantText = "Сейчас 15:41, четверг, 24 декабря 2026.",
+                toolOutputs = listOf("Сейчас 15:41, четверг, 24 декабря 2026."),
+                toolsUsed = listOf(BuiltinTools.GET_CURRENT_TIME),
+                recordActionMemory = false,
+            ),
+        )
+        assertTrue(effects.markCompleted)
+        assertFalse(effects.suppressPostTurnTts)
+    }
 }

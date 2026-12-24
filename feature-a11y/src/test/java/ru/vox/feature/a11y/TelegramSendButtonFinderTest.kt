@@ -1,6 +1,7 @@
 package ru.vox.feature.a11y
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -205,10 +206,64 @@ class TelegramSendButtonFinderTest {
 
     @Test
     fun pollConstantsCoverAnimationWindow() {
-        assertTrue(TelegramSendButtonFinder.POLL_TIMEOUT_MS in 1200L..1500L)
+        assertTrue(TelegramSendButtonFinder.POLL_TIMEOUT_MS in 1500L..2000L)
         assertTrue(TelegramSendButtonFinder.POLL_INTERVAL_MS in 150L..200L)
         val steps = TelegramSendButtonFinder.POLL_TIMEOUT_MS / TelegramSendButtonFinder.POLL_INTERVAL_MS
-        assertTrue(steps >= 6)
+        assertTrue(steps >= 8)
+    }
+
+    @Test
+    fun ignoresAttachAndVoiceAndEmojiLabels() {
+        assertTrue(TelegramSendButtonFinder.looksLikeNonSendControl("Прикрепить медиа"))
+        assertTrue(TelegramSendButtonFinder.looksLikeNonSendControl("Attach file"))
+        assertTrue(TelegramSendButtonFinder.looksLikeNonSendControl("Записать голосовое сообщение"))
+        assertTrue(TelegramSendButtonFinder.looksLikeNonSendControl("Emoji"))
+        assertFalse(TelegramSendButtonFinder.looksLikeSendLabel("Прикрепить медиа"))
+        assertFalse(TelegramSendButtonFinder.looksLikeSendLabel("Записать голосовое сообщение"))
+        assertTrue(TelegramSendButtonFinder.looksLikeSendLabel("Отправить"))
+    }
+
+    @Test
+    fun geometricFallbackIgnoresAttachAndPicksRightmostSend() {
+        val edit = composer(id = 1, text = "Я тебя люблю", left = 80, top = 2200, right = 780, bottom = 2320)
+        val attach = TelegramSendButtonFinder.NodeView(
+            id = 2,
+            desc = "Прикрепить медиа",
+            cls = "ImageView",
+            clickable = true,
+            left = 800,
+            top = 2210,
+            right = 900,
+            bottom = 2310,
+        )
+        val send = TelegramSendButtonFinder.NodeView(
+            id = 3,
+            cls = "ImageView",
+            clickable = true,
+            left = 920,
+            top = 2210,
+            right = 1040,
+            bottom = 2310,
+        )
+        val match = TelegramSendButtonFinder.find(listOf(edit, attach, send))!!
+        assertEquals(3, match.nodeId)
+        assertEquals(TelegramSendButtonFinder.MatchMethod.BOUNDS, match.method)
+    }
+
+    @Test
+    fun geometricFallbackDoesNotClickAttachWhenAloneOnRow() {
+        val edit = composer(id = 1, text = "Я тебя люблю", left = 80, top = 2200, right = 780, bottom = 2320)
+        val attach = TelegramSendButtonFinder.NodeView(
+            id = 2,
+            desc = "Прикрепить медиа",
+            cls = "ImageView",
+            clickable = true,
+            left = 900,
+            top = 2210,
+            right = 1020,
+            bottom = 2310,
+        )
+        assertNull(TelegramSendButtonFinder.find(listOf(edit, attach)))
     }
 
     private fun composer(

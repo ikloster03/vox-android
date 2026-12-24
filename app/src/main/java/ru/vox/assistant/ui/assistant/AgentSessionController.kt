@@ -454,7 +454,9 @@ class AgentSessionController(
                         assistantText = rawReply,
                     )
                     actionRecipeRecorder?.commitIfSuccessful(
-                        turnSuccess = result.error == null && result.recordActionMemory,
+                        turnSuccess = result.error == null &&
+                            !result.stepBudgetExhausted &&
+                            !result.stalled,
                     )
                 }
                 val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)

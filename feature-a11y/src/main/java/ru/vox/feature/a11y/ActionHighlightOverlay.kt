@@ -432,10 +432,11 @@ class ActionHighlightOverlay(
 
         private var labelText: String = ""
         private var labelBaselineShift = 0f
+        // Placeholder until onSizeChanged / first draw — layoutPill must tolerate tiny sizes.
         private var pillLayout = ActionOverlayGeometry.layoutPill(
-            screenW = 1f,
-            screenH = 1f,
-            pillWidth = 1f,
+            screenW = 0f,
+            screenH = 0f,
+            pillWidth = 0f,
             density = density,
             insetTop = 0f,
             insetBottom = 0f,

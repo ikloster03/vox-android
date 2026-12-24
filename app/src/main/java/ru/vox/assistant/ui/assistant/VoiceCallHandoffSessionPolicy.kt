@@ -18,9 +18,10 @@ object VoiceCallHandoffSessionPolicy {
     )
 
     fun effectsFor(result: AgentOrchestrator.TurnResult): Effects {
-        val incomplete = result.stepBudgetExhausted ||
-            result.stalled ||
-            !result.recordActionMemory
+        // Incomplete = stalled / budget exhausted only. Do NOT treat
+        // recordActionMemory=false as failure: local time/date answers skip
+        // recipe persistence (no UI steps) but MUST still mark Plan COMPLETED.
+        val incomplete = result.stepBudgetExhausted || result.stalled
         val handoff = result.voiceCallHandoff && result.error == null && !incomplete
         return Effects(
             suppressPostTurnTts = handoff,
