@@ -42,9 +42,18 @@ import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
 import ru.vox.core.llm.VisionLlmClient
+import ru.vox.assistant.device.NavigationToolSupport
+import ru.vox.feature.a11y.DeliveryOutcome
+import ru.vox.feature.a11y.PostActionScreenPayload
 import ru.vox.feature.a11y.ScreenDistiller
+import ru.vox.feature.a11y.ScreenSettleMode
+import ru.vox.feature.a11y.ScrollUntilTextPolicy
 import ru.vox.feature.a11y.TelegramAdapter
+import ru.vox.feature.a11y.UiActionArgsParser
+import ru.vox.feature.a11y.UiNodeSelector
+import ru.vox.feature.a11y.UiNodeSelectorMatcher
 import ru.vox.feature.a11y.VoxAccessibilityService
+import ru.vox.feature.a11y.WaitForPolicy
 import ru.vox.feature.a11y.vision.SecureScreenshotCapturer
 
 /**
@@ -165,6 +174,9 @@ class DefaultAssistRuntimeHost(
                     argsJson = """{"package":"$query","display":"${preLabel ?: spokenName}"}""",
                     spokenOverride = ActionStepSpeechFormatter.openApp(spokenName, agentLocale),
                 )
+                val tracker = AssistRuntime.actionTransparency?.tracker
+                val service = VoxAccessibilityService.instance
+                val before = NavigationToolSupport.capture(service)
                 val result = AppLauncher.open(appContext, query)
                 val resolvedPkg = result.packageName?.trim().orEmpty().ifBlank { query }
                 val label = ru.vox.assistant.data.actionmemory.AppPackageVersions
@@ -192,13 +204,23 @@ class DefaultAssistRuntimeHost(
                     appVersionCode = version,
                     success = result.ok,
                 )
-                if (result.ok) {
-                    // Give the target activity time to publish a11y nodes (weather/WebView apps are slow).
+                val settleMode = ScreenSettleMode.NORMAL
+                val after = if (result.ok) {
+                    // Give the target activity time to publish a11y nodes, then settle.
                     delay(700)
-                    ToolResult.Ok(result.message)
+                    NavigationToolSupport.settleAndCapture(service, settleMode, tracker)
                 } else {
-                    ToolResult.Err(result.message)
+                    NavigationToolSupport.capture(service)
                 }
+                val outcome = if (result.ok) DeliveryOutcome.SENT else DeliveryOutcome.NOT_SENT
+                NavigationToolSupport.wrapResult(
+                    humanMessage = result.message,
+                    outcome = outcome,
+                    before = before,
+                    after = after,
+                    includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
+                    ok = result.ok,
+                )
             },
             sendTelegram = { chat, text ->
                 AssistRuntime.actionTransparency?.noteToolStep(
@@ -211,21 +233,42 @@ class DefaultAssistRuntimeHost(
             uiAction = { args ->
                 val service = VoxAccessibilityService.instance
                     ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
-                val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
-                val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
-                val tapX = Regex("\"x\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)")
-                    .find(args)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt()
-                val tapY = Regex("\"y\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)")
-                    .find(args)?.groupValues?.get(1)?.toDoubleOrNull()?.toInt()
-                val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
-                val direction = Regex("\"direction\"\\s*:\\s*\"(\\w+)\"")
-                    .find(args)?.groupValues?.get(1)
-                val distilled = service.currentDistilledNodes()
+                val tracker = AssistRuntime.actionTransparency?.tracker
+                val parsed = UiActionArgsParser.parse(args)
+                val action = parsed.action
+                val node = parsed.nodeId
+                val tapX = parsed.tapX
+                val tapY = parsed.tapY
+                val text = parsed.text
+                val direction = parsed.direction
+                val settleMode = parsed.settle
+                val before = NavigationToolSupport.capture(service)
+                val distilled = before.nodes
                 val scrollBackward = isScrollBackward(action, direction)
-                val isScrollAction = isScrollAction(action, direction)
+                val isScrollUntil = action in setOf("scroll_until_text", "scroll_until")
+                val isScrollAction = !isScrollUntil && isScrollAction(action, direction)
                 val isPointTap = action in setOf("click", "tap", "tap_node") &&
                     tapX != null && tapY != null
+                val clickSelector = when {
+                    parsed.selector != null -> parsed.selector
+                    node == null &&
+                        action in setOf("click", "tap", "tap_node") &&
+                        !text.isNullOrBlank() &&
+                        !isPointTap ->
+                        UiNodeSelector.fromFlat(text = text)
+                    else -> parsed.selector
+                }
+                val selectorMatched = if (
+                    action in setOf("click", "tap", "tap_node", "set_text", "input_text", "type") &&
+                    node == null &&
+                    clickSelector != null
+                ) {
+                    UiNodeSelectorMatcher.find(distilled, clickSelector)
+                } else {
+                    null
+                }
                 val resolvedNodeId = node
+                    ?: selectorMatched?.id
                     ?: if (isScrollAction) {
                         ScreenDistiller.largestScrollableNodeId(distilled)
                     } else {
@@ -233,15 +276,25 @@ class DefaultAssistRuntimeHost(
                     }
                 val matchedNode = resolvedNodeId?.let { id ->
                     distilled.firstOrNull { it.id == id }
-                }
+                } ?: selectorMatched
                 if (
                     action in setOf("click", "tap", "tap_node") &&
-                    node != null &&
+                    !isPointTap &&
                     matchedNode == null &&
-                    !isPointTap
+                    (node != null || clickSelector != null)
                 ) {
-                    return@defaultRegistry ToolResult.Err(
-                        "node $node not found — call read_screen again",
+                    val after = before
+                    val msg = when {
+                        node != null -> "node $node not found — call read_screen again"
+                        else -> "selector not found — call read_screen again"
+                    }
+                    return@defaultRegistry NavigationToolSupport.wrapResult(
+                        humanMessage = msg,
+                        outcome = DeliveryOutcome.NOT_SENT,
+                        before = before,
+                        after = after,
+                        includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
+                        ok = false,
                     )
                 }
                 val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
@@ -249,7 +302,7 @@ class DefaultAssistRuntimeHost(
                 if (action in setOf("click", "tap", "tap_node") && !matchedNode?.row.isNullOrBlank()) {
                     VoxDebugLog.i(
                         "A11y",
-                        "click target id=$node row=${matchedNode?.row} " +
+                        "click target id=${matchedNode?.id} row=${matchedNode?.row} " +
                             "bounds=[${matchedNode?.left},${matchedNode?.top}," +
                             "${matchedNode?.right},${matchedNode?.bottom}]",
                     )
@@ -260,7 +313,8 @@ class DefaultAssistRuntimeHost(
                         ActionStepSpeechFormatter.clickElement(nodeLabel, agentLocale)
                     action in setOf("set_text", "input_text", "type") ->
                         ActionStepSpeechFormatter.enterText(text, agentLocale)
-                    isScrollAction -> ActionStepSpeechFormatter.scroll(agentLocale)
+                    isScrollUntil || isScrollAction ->
+                        ActionStepSpeechFormatter.scroll(agentLocale)
                     action in setOf("navigate_back", "back") ->
                         ActionStepSpeechFormatter.goBack(agentLocale)
                     else -> null
@@ -280,83 +334,220 @@ class DefaultAssistRuntimeHost(
                     argsJson = argsForSpeech,
                     spokenOverride = spoken,
                 )
-                val toolResult = when (action) {
+
+                if (isScrollUntil) {
+                    val targetSelector = UiActionArgsParser.selectorForScrollOrWait(parsed)
+                        ?: return@defaultRegistry ToolResult.Err(
+                            "scroll_until_text requires text / text_contains / selector",
+                        )
+                    val scrollResult = ScrollUntilTextPolicy.scrollUntil(
+                        selector = targetSelector,
+                        maxScrolls = ScrollUntilTextPolicy.clampMaxScrolls(parsed.maxScrolls),
+                        scrollBackward = scrollBackward ||
+                            direction.equals("up", ignoreCase = true),
+                        shouldAbort = { NavigationToolSupport.shouldAbort(tracker) },
+                        read = { NavigationToolSupport.scrollUntilSnapshot(service) },
+                        scrollOnce = { backward ->
+                            val nodes = service.currentDistilledNodes()
+                            val id = ScreenDistiller.largestScrollableNodeId(nodes)
+                                ?: return@scrollUntil false
+                            if (backward) {
+                                service.performScrollBackward(id)
+                            } else {
+                                service.performScrollForward(id)
+                            }
+                        },
+                        settleAfterScroll = suspend {
+                            NavigationToolSupport.settleAndCapture(
+                                service,
+                                if (settleMode == ScreenSettleMode.NONE) {
+                                    ScreenSettleMode.FAST
+                                } else {
+                                    settleMode
+                                },
+                                tracker,
+                            )
+                            Unit
+                        },
+                    )
+                    val human = when {
+                        scrollResult.aborted -> "Прокрутка прервана (пауза)"
+                        scrollResult.matched ->
+                            spoken ?: ActionStepSpeechFormatter.scroll(agentLocale)
+                        scrollResult.endOfList ->
+                            "Конец списка — цель не найдена"
+                        else -> "Цель не найдена после прокрутки"
+                    }
+                    val outcome = when {
+                        scrollResult.matched -> DeliveryOutcome.SENT
+                        scrollResult.aborted -> DeliveryOutcome.UNKNOWN
+                        else -> DeliveryOutcome.NOT_SENT
+                    }
+                    val payload = PostActionScreenPayload.formatScrollUntil(
+                        message = human,
+                        outcome = outcome,
+                        matched = scrollResult.matched,
+                        scrollsPerformed = scrollResult.scrollsPerformed,
+                        matchedNodeId = scrollResult.matchedNodeId,
+                        windowChanged = scrollResult.windowChanged,
+                        appChanged = scrollResult.appChanged,
+                        screenJson = scrollResult.screenJson.takeIf {
+                            NavigationToolSupport.includeScreen(settleMode, tracker)
+                        },
+                        aborted = scrollResult.aborted,
+                        endOfList = scrollResult.endOfList,
+                    )
+                    AssistRuntime.actionRecipeRecorder?.onUiAction(
+                        action = action.orEmpty(),
+                        node = scrollResult.matchedNodeId?.let { id ->
+                            distilled.firstOrNull { it.id == id }
+                        },
+                        textArg = text,
+                        success = scrollResult.matched,
+                    )
+                    return@defaultRegistry if (scrollResult.matched || scrollResult.aborted) {
+                        ToolResult.Ok(payload)
+                    } else {
+                        ToolResult.Err(payload)
+                    }
+                }
+
+                data class RawUi(
+                    val ok: Boolean,
+                    val message: String,
+                    val targetFound: Boolean,
+                )
+                val raw: RawUi = when (action) {
                     "click", "tap", "tap_node" -> {
                         when {
                             isPointTap -> {
                                 val x = tapX!!
                                 val y = tapY!!
                                 VoxDebugLog.i("A11y", "vision/point tap ($x,$y)")
-                                if (service.performGestureTapAtPoint(x, y)) {
-                                    ToolResult.Ok(
+                                val ok = service.performGestureTapAtPoint(x, y)
+                                RawUi(
+                                    ok = ok,
+                                    message = if (ok) {
                                         spoken
                                             ?: ActionStepSpeechFormatter.clickElement(
                                                 nodeLabel ?: "($x,$y)",
                                                 agentLocale,
-                                            ),
-                                    )
-                                } else {
-                                    ToolResult.Err("tap at ($x,$y) failed")
-                                }
+                                            )
+                                    } else {
+                                        "tap at ($x,$y) failed"
+                                    },
+                                    targetFound = true,
+                                )
                             }
-                            node != null -> {
-                                if (service.performSemanticClick(node)) {
-                                    ToolResult.Ok(
+                            resolvedNodeId != null -> {
+                                val ok = service.performSemanticClick(resolvedNodeId)
+                                RawUi(
+                                    ok = ok,
+                                    message = if (ok) {
                                         spoken ?: ActionStepSpeechFormatter.clickElement(
                                             nodeLabel,
                                             agentLocale,
-                                        ),
-                                    )
-                                } else {
-                                    ToolResult.Err("click failed")
-                                }
+                                        )
+                                    } else {
+                                        "click failed"
+                                    },
+                                    targetFound = true,
+                                )
                             }
-                            else -> ToolResult.Err("node or x/y required")
+                            else -> RawUi(
+                                ok = false,
+                                message = "node, selector, or x/y required",
+                                targetFound = false,
+                            )
                         }
                     }
-                    "set_text" -> {
-                        val id = node ?: return@defaultRegistry ToolResult.Err("node required")
-                        if (service.performSetText(id, text.orEmpty())) {
-                            ToolResult.Ok(
-                                spoken ?: ActionStepSpeechFormatter.enterText(text, agentLocale),
-                            )
+                    "set_text", "input_text", "type" -> {
+                        val id = resolvedNodeId
+                        if (id == null) {
+                            RawUi(ok = false, message = "node or selector required", targetFound = false)
                         } else {
-                            ToolResult.Err("set_text failed")
+                            val ok = service.performSetText(id, text.orEmpty())
+                            RawUi(
+                                ok = ok,
+                                message = if (ok) {
+                                    spoken ?: ActionStepSpeechFormatter.enterText(text, agentLocale)
+                                } else {
+                                    "set_text failed"
+                                },
+                                targetFound = true,
+                            )
                         }
                     }
                     else -> {
                         if (isScrollAction) {
                             val id = resolvedNodeId
-                                ?: return@defaultRegistry ToolResult.Err("scroll failed: no scrollable node")
-                            val ok = if (scrollBackward) {
-                                service.performScrollBackward(id)
+                            if (id == null) {
+                                RawUi(
+                                    ok = false,
+                                    message = "scroll failed: no scrollable node",
+                                    targetFound = false,
+                                )
                             } else {
-                                service.performScrollForward(id)
-                            }
-                            if (ok) {
-                                ToolResult.Ok(spoken ?: ActionStepSpeechFormatter.scroll(agentLocale))
-                            } else {
-                                ToolResult.Err("scroll failed")
+                                val ok = if (scrollBackward) {
+                                    service.performScrollBackward(id)
+                                } else {
+                                    service.performScrollForward(id)
+                                }
+                                RawUi(
+                                    ok = ok,
+                                    message = if (ok) {
+                                        spoken ?: ActionStepSpeechFormatter.scroll(agentLocale)
+                                    } else {
+                                        "scroll failed"
+                                    },
+                                    targetFound = true,
+                                )
                             }
                         } else when (action) {
                             "navigate_back", "back" -> {
-                                if (service.performGlobalBack()) {
-                                    ToolResult.Ok(
-                                        spoken ?: ActionStepSpeechFormatter.goBack(agentLocale),
-                                    )
-                                } else {
-                                    ToolResult.Err("navigate_back failed")
-                                }
+                                val ok = service.performGlobalBack()
+                                RawUi(
+                                    ok = ok,
+                                    message = if (ok) {
+                                        spoken ?: ActionStepSpeechFormatter.goBack(agentLocale)
+                                    } else {
+                                        "navigate_back failed"
+                                    },
+                                    targetFound = true,
+                                )
                             }
-                            else -> ToolResult.Err("Unknown action: $action")
+                            else -> RawUi(
+                                ok = false,
+                                message = "Unknown action: $action",
+                                targetFound = false,
+                            )
                         }
                     }
                 }
+
+                val after = if (raw.ok) {
+                    NavigationToolSupport.settleAndCapture(service, settleMode, tracker)
+                } else {
+                    NavigationToolSupport.capture(service)
+                }
+                val outcome = when {
+                    raw.ok && raw.targetFound -> DeliveryOutcome.SENT
+                    !raw.targetFound || !raw.ok -> DeliveryOutcome.NOT_SENT
+                    else -> DeliveryOutcome.UNKNOWN
+                }
+                val toolResult = NavigationToolSupport.wrapResult(
+                    humanMessage = raw.message,
+                    outcome = outcome,
+                    before = before,
+                    after = after,
+                    includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
+                    ok = raw.ok,
+                )
                 AssistRuntime.actionRecipeRecorder?.onUiAction(
                     action = action.orEmpty(),
                     node = matchedNode,
                     textArg = text,
-                    success = toolResult is ToolResult.Ok,
+                    success = raw.ok,
                 )
                 toolResult
             },
@@ -595,6 +786,9 @@ class DefaultAssistRuntimeHost(
                     BuiltinTools.OPEN_URL,
                     """{"url":"$url"}""",
                 )
+                val tracker = AssistRuntime.actionTransparency?.tracker
+                val service = VoxAccessibilityService.instance
+                val before = NavigationToolSupport.capture(service)
                 val browserDefault = app.defaultAppsStore
                     .get(DefaultAppCategory.BROWSER)
                     ?.packageName
@@ -603,7 +797,56 @@ class DefaultAssistRuntimeHost(
                     url = url,
                     preferredPackageName = browserDefault,
                 )
-                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+                val settleMode = ScreenSettleMode.NORMAL
+                val after = if (result.ok) {
+                    delay(500)
+                    NavigationToolSupport.settleAndCapture(service, settleMode, tracker)
+                } else {
+                    NavigationToolSupport.capture(service)
+                }
+                NavigationToolSupport.wrapResult(
+                    humanMessage = result.message,
+                    outcome = if (result.ok) DeliveryOutcome.SENT else DeliveryOutcome.NOT_SENT,
+                    before = before,
+                    after = after,
+                    includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
+                    ok = result.ok,
+                )
+            },
+            waitFor = { args ->
+                val service = VoxAccessibilityService.instance
+                    ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
+                val tracker = AssistRuntime.actionTransparency?.tracker
+                val parsed = UiActionArgsParser.parse(args)
+                val selector = UiActionArgsParser.selectorForScrollOrWait(parsed)
+                    ?: parsed.selector
+                if (parsed.packageName.isNullOrBlank() &&
+                    (selector == null || !selector.hasIdentifyingField())
+                ) {
+                    return@defaultRegistry ToolResult.Err(
+                        "wait_for requires package_name and/or text/text_contains/content_desc/resource_id",
+                    )
+                }
+                AssistRuntime.actionTransparency?.noteToolStep(
+                    BuiltinTools.WAIT_FOR,
+                    args,
+                )
+                val result = WaitForPolicy.await(
+                    packageName = parsed.packageName,
+                    selector = selector,
+                    timeoutMs = parsed.timeoutMs ?: WaitForPolicy.DEFAULT_TIMEOUT_MS,
+                    shouldAbort = { NavigationToolSupport.shouldAbort(tracker) },
+                    read = { NavigationToolSupport.waitForSnapshot(service) },
+                )
+                val payload = PostActionScreenPayload.formatWaitFor(
+                    matched = result.matched,
+                    elapsedMs = result.elapsedMs,
+                    packageName = result.packageName,
+                    matchedNodeId = result.matchedNodeId,
+                    screenJson = result.screenJson,
+                    aborted = result.aborted,
+                )
+                ToolResult.Ok(payload)
             },
             listPlanTasks = {
                 AssistRuntime.actionTransparency?.listPlanTasks()

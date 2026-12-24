@@ -516,8 +516,8 @@ class AgentOrchestrator(
                             content = logged,
                         ),
                     )
-                    if (tool.name == BuiltinTools.READ_SCREEN) {
-                        ScreenHistoryCompactor.compactStaleReadScreens(history)
+                    if (tool.name in SCREEN_HISTORY_TOOLS) {
+                        ScreenHistoryCompactor.compactStaleScreens(history)
                     }
                     val stall = observeStall(tool.name, call.function.arguments, result, logged)
                     if (stall != null) {
@@ -597,9 +597,18 @@ class AgentOrchestrator(
         val isError = result is ToolResult.Err || logged.startsWith("error:")
         val fingerprint = when (toolName) {
             BuiltinTools.READ_SCREEN -> StallDetector.fingerprint(logged)
-            BuiltinTools.UI_ACTION -> {
-                // Prefer live post-action snapshot when available.
-                StallDetector.fingerprint(screenSnapshotProvider() ?: screenJsonFallback(logged))
+            BuiltinTools.UI_ACTION,
+            BuiltinTools.WAIT_FOR,
+            BuiltinTools.OPEN_APP,
+            BuiltinTools.OPEN_URL,
+            -> {
+                // Prefer embedded settled screen from the tool payload, then live snapshot.
+                val embedded = ScreenHistoryCompactor.extractScreenPayload(logged, toolName)
+                StallDetector.fingerprint(
+                    embedded
+                        ?: screenSnapshotProvider()
+                        ?: screenJsonFallback(logged),
+                )
             }
             else -> StallDetector.fingerprint(screenSnapshotProvider())
         }
@@ -619,11 +628,14 @@ class AgentOrchestrator(
     private fun latestReadScreenFromHistory(history: List<ChatMessage>): String? {
         for (i in history.indices.reversed()) {
             val msg = history[i]
-            if (msg.role == "tool" && msg.name == BuiltinTools.READ_SCREEN) {
-                val content = msg.content ?: continue
-                if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(content)) continue
-                return content
-            }
+            if (msg.role != "tool") continue
+            val name = msg.name ?: continue
+            if (name !in SCREEN_HISTORY_TOOLS) continue
+            val content = msg.content ?: continue
+            if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(content)) continue
+            val screen = ScreenHistoryCompactor.extractScreenPayload(content, name) ?: continue
+            if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(screen)) continue
+            return screen
         }
         return null
     }
@@ -779,6 +791,14 @@ class AgentOrchestrator(
         private const val TAG = "Agent"
         const val DEFAULT_MAX_REACT_STEPS = 100
 
+        private val SCREEN_HISTORY_TOOLS = setOf(
+            BuiltinTools.READ_SCREEN,
+            BuiltinTools.UI_ACTION,
+            BuiltinTools.WAIT_FOR,
+            BuiltinTools.OPEN_APP,
+            BuiltinTools.OPEN_URL,
+        )
+
         const val DEFAULT_SYSTEM_PROMPT =
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
                 "Работай вместе с TalkBack. Отвечай кратко по-русски естественным языком. " +
@@ -795,9 +815,19 @@ class AgentOrchestrator(
                 "send_telegram_message, read_screen, ui_action и т. д.) И инструмент не подтвердил завершение. " +
                 "Без реального tool call действие на устройстве НЕ выполняется. " +
                 "Если инструмент пишет, что действие ещё не завершено / нужно продолжить через экран — " +
-                "НЕ рапортуй успех: продолжай read_screen / ui_action или честно скажи о неудаче. " +
+                "НЕ рапортуй успех: продолжай по screen из ответа / read_screen / ui_action " +
+                "или честно скажи о неудаче. " +
+                "НАВИГАЦИЯ UI: ui_action / open_app / open_url уже возвращают settled screen, " +
+                "outcome (sent|not_sent|unknown), window_changed и app_changed — " +
+                "НЕ вызывай сразу read_screen, если этот screen уже отвечает на вопрос. " +
+                "Для загрузки/диалогов/запуска приложений предпочитай wait_for " +
+                "(текст/selector/package_name), а не слепые клики и циклы read_screen. " +
+                "Когда node_id может сдвинуться — используй selector " +
+                "(text / text_contains / content_desc / resource_id). " +
+                "В длинных списках — ui_action scroll_until_text / scroll_until. " +
                 "Если инструмент или ui_action сообщает о неожиданном окне, блокирующем диалоге " +
-                "или даёт «Контекст экрана» после неудачи — сначала оцени экран (read_screen), " +
+                "или даёт «Контекст экрана» после неудачи — сначала оцени экран " +
+                "(screen из ответа или read_screen), " +
                 "попробуй закрыть окно (ui_action navigate_back или клик «Закрыть»/«Отмена»/«Назад») " +
                 "либо перезапустить приложение (open_app), и только после неудачной попытки " +
                 "сообщай пользователю об ошибке. " +
