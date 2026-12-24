@@ -72,4 +72,21 @@ class PseudoToolNarrationTest {
     fun humanizeDropsTechnicalErrors() {
         assertEquals("", PseudoToolNarration.humanizeToolOutput("error: node required", AgentLocale.RU))
     }
+
+    @Test
+    fun looksLikeRawJsonDump_detectsOpenUrlPayloadAndEmptyScreen() {
+        val payload =
+            """{"message":"Открыл https://yandex.ru/search/?text=курс+доллара в com.yandex.browser",""" +
+                """"outcome":"sent","window_changed":false,"app_changed":false,"screen":[]}"""
+        assertTrue(PseudoToolNarration.looksLikeRawJsonDump(payload))
+        assertTrue(PseudoToolNarration.looksLikeRawJsonDump("[]"))
+        assertTrue(PseudoToolNarration.containsToolResultJson("$payload []"))
+        val human = PseudoToolNarration.humanizeToolOutput("$payload []", AgentLocale.RU)
+        assertTrue(human.contains("Открыл"))
+        assertFalse(human.contains("\"screen\""))
+        assertFalse(human.contains("[]"))
+        val chat = PseudoToolNarration.sanitizeForChat("$payload []", AgentLocale.RU)
+        assertFalse(chat.contains("\"outcome\""))
+        assertTrue(chat.contains("Открыл"))
+    }
 }

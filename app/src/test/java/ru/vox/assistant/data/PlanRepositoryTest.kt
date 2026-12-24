@@ -66,4 +66,24 @@ class PlanRepositoryTest {
         assertTrue(text.contains("Завтра"))
         assertTrue(text.contains("последний шаг: Ввожу текст"))
     }
+
+    @Test
+    fun orphanedInProgress_recoveredToPausedOnReload() {
+        val file = File(tmp.root, "plan_tasks.json")
+        val first = PlanRepository(file)
+        val active = first.add(
+            title = "Время",
+            details = "Скажи сколько сейчас времени",
+            status = PlanTaskStatus.IN_PROGRESS,
+        )
+        assertEquals(PlanTaskStatus.IN_PROGRESS, active.status)
+
+        val reloaded = PlanRepository(file)
+        val found = reloaded.find(active.id)
+        assertNotNull(found)
+        assertEquals(PlanTaskStatus.PAUSED, found!!.status)
+        assertTrue(
+            found.lastCompletedStep!!.contains(PlanRepository.ORPHAN_RESTART_NOTE),
+        )
+    }
 }

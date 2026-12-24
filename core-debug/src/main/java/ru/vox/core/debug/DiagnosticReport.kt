@@ -13,10 +13,14 @@ object DiagnosticReport {
         val model: String,
         val digitalAssistant: String,
         val accessibilityEnabled: Boolean,
+        /** Live bind: [VoxAccessibilityService.instance] != null when known. */
+        val accessibilityServiceActive: Boolean? = null,
         val micPermissionGranted: Boolean,
         val sttProvider: String,
         val llmProvider: String,
         val onDeviceLlm: OnDeviceLlmStatus? = null,
+        /** Pre-formatted `--- Last crash ---` section, if any. */
+        val lastCrashSection: String? = null,
     )
 
     data class OnDeviceLlmStatus(
@@ -28,13 +32,30 @@ object DiagnosticReport {
         val lastLatencyMs: Long?,
     )
 
+    fun formatAccessibilityLine(
+        settingsEnabled: Boolean,
+        serviceActive: Boolean?,
+    ): String {
+        if (!settingsEnabled) return "Accessibility: off"
+        return when (serviceActive) {
+            true -> "Accessibility: on (service=active)"
+            false -> "Accessibility: on (service=NOT_ACTIVE — rebound needed)"
+            null -> "Accessibility: on"
+        }
+    }
+
     fun format(header: Header, logLines: String = VoxDebugLog.formatLines()): String = buildString {
         appendLine("=== Vox diagnostics ===")
         appendLine("Vox ${header.versionName} (${header.versionCode})")
         appendLine("Android ${header.androidRelease} (API ${header.sdkInt})")
         appendLine("Device: ${header.manufacturer} ${header.model}")
         appendLine("Digital assistant: ${header.digitalAssistant.ifBlank { "не задан" }}")
-        appendLine("Accessibility: ${if (header.accessibilityEnabled) "on" else "off"}")
+        appendLine(
+            formatAccessibilityLine(
+                settingsEnabled = header.accessibilityEnabled,
+                serviceActive = header.accessibilityServiceActive,
+            ),
+        )
         appendLine("Mic permission: ${if (header.micPermissionGranted) "granted" else "denied"}")
         appendLine("STT: ${header.sttProvider}")
         appendLine("LLM: ${header.llmProvider}")
@@ -57,6 +78,11 @@ object DiagnosticReport {
         } else {
             append(logLines)
             if (!logLines.endsWith("\n")) appendLine()
+        }
+        header.lastCrashSection?.takeIf { it.isNotBlank() }?.let { section ->
+            if (!endsWith("\n")) appendLine()
+            append(section)
+            if (!section.endsWith("\n")) appendLine()
         }
     }
 }

@@ -57,11 +57,11 @@ class ReleaseE2eSmokeTest {
     fun voiceLoop_noAutoListenAfterFinalReply_confirmOnly_andQuietNoMatch() = runBlocking {
         val llm = ScriptedLlm(
             LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:00.")),
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Привет!")),
             ),
         )
-        val result = AgentOrchestrator(llm, BuiltinTools.defaultRegistry()).handleUserText("который час")
-        assertEquals("Сейчас 12:00.", result.assistantText)
+        val result = AgentOrchestrator(llm, BuiltinTools.defaultRegistry()).handleUserText("привет")
+        assertEquals("Привет!", result.assistantText)
         assertFalse(result.awaitingConfirmation)
 
         // Final reply TTS must NOT auto-start STT (ambient speech ≠ new task).
@@ -299,25 +299,18 @@ class ReleaseE2eSmokeTest {
         assertFalse(r.awaitingConfirmation)
         assertTrue(r.assistantText!!.contains("ясно"))
 
-        // get_current_time
+        // get_current_time — local fast-path, no LLM
         llm = ScriptedLlm(
             LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(
-                            toolCall("t1", BuiltinTools.GET_CURRENT_TIME, "{}"),
-                        ),
-                    ),
-                ),
-            ),
-            LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:00.")),
+                LlmResponse(message = ChatMessage(role = "assistant", content = "should not run")),
             ),
         )
         r = AgentOrchestrator(llm, registry).handleUserText("который час")
         assertEquals(1, timeHits.get())
+        assertEquals(0, llm.completionCount)
+        assertTrue(r.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
         assertFalse(r.awaitingConfirmation)
+        assertTrue(r.assistantText!!.contains("2026-12-18") || r.assistantText!!.contains("12:00"))
     }
 
     // -------------------------------------------------------------------------
@@ -470,25 +463,15 @@ class ReleaseE2eSmokeTest {
 
         llm = ScriptedLlm(
             LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 11:38.")),
-            ),
-            LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(toolCall("t1", BuiltinTools.GET_CURRENT_TIME, "{}")),
-                    ),
-                ),
-            ),
-            LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:31.")),
+                LlmResponse(message = ChatMessage(role = "assistant", content = "should not run")),
             ),
         )
         history = mutableListOf(ChatMessage(role = "assistant", content = "Сейчас 11:38."))
         r = AgentOrchestrator(llm, registry).handleUserText("который час", history = history)
         assertEquals(1, timeHits.get())
+        assertEquals(0, llm.completionCount)
         assertTrue(r.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
-        assertTrue(history.any { it.content == CallActionHeuristics.TIME_TOOL_REMINDER })
+        assertEquals("Сейчас 12:31.", r.assistantText)
     }
 
     @Test

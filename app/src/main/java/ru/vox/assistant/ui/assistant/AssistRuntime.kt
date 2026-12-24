@@ -232,7 +232,9 @@ class DefaultAssistRuntimeHost(
             },
             uiAction = { args ->
                 val service = VoxAccessibilityService.instance
-                    ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
+                    ?: return@defaultRegistry ToolResult.Err(
+                        ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
+                    )
                 val tracker = AssistRuntime.actionTransparency?.tracker
                 val parsed = UiActionArgsParser.parse(args)
                 val action = parsed.action
@@ -626,6 +628,12 @@ class DefaultAssistRuntimeHost(
             },
             readScreen = { ctx ->
                 AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.READ_SCREEN, "{}")
+                val service = VoxAccessibilityService.instance
+                if (service == null) {
+                    return@defaultRegistry ToolResult.Err(
+                        ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
+                    )
+                }
                 val json = ScreenSnapshotWaiter.awaitNonEmpty(
                     read = {
                         VoxAccessibilityService.instance?.currentScreenJson()
@@ -634,11 +642,10 @@ class DefaultAssistRuntimeHost(
                     },
                 )
                 val nodeCount = ScreenSnapshotWaiter.nodeCount(json)
-                val svc = VoxAccessibilityService.instance
                 VoxDebugLog.d(
                     "A11y",
-                    "read_screen pkg=${svc?.lastSnapshotPackage() ?: "?"} " +
-                        "windows=${svc?.interactiveWindowCount() ?: 0} " +
+                    "read_screen pkg=${service.lastSnapshotPackage() ?: "?"} " +
+                        "windows=${service.interactiveWindowCount()} " +
                         "nodes≈$nodeCount bytes=${json.length}",
                 )
                 ToolResult.Ok(json)
@@ -798,24 +805,47 @@ class DefaultAssistRuntimeHost(
                     preferredPackageName = browserDefault,
                 )
                 val settleMode = ScreenSettleMode.NORMAL
-                val after = if (result.ok) {
-                    delay(500)
-                    NavigationToolSupport.settleAndCapture(service, settleMode, tracker)
+                val after = if (result.ok && service != null) {
+                    delay(700)
+                    val settled = NavigationToolSupport.settleAndCapture(
+                        service,
+                        settleMode,
+                        tracker,
+                    )
+                    // Prefer a non-empty tree after browser launch (same as read_screen).
+                    val filled = ScreenSnapshotWaiter.awaitNonEmpty(
+                        read = { service.currentScreenJson() },
+                        timeoutMs = 2_500L,
+                    )
+                    if (!ScreenSnapshotWaiter.isEmptySnapshot(filled)) {
+                        NavigationToolSupport.capture(service)
+                    } else {
+                        settled
+                    }
                 } else {
                     NavigationToolSupport.capture(service)
                 }
+                val humanMessage = when {
+                    result.ok && service == null ->
+                        "${result.message}. Экран прочитать не удалось: " +
+                            ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED
+                    else -> result.message
+                }
                 NavigationToolSupport.wrapResult(
-                    humanMessage = result.message,
+                    humanMessage = humanMessage,
                     outcome = if (result.ok) DeliveryOutcome.SENT else DeliveryOutcome.NOT_SENT,
                     before = before,
                     after = after,
-                    includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
+                    includeScreen = service != null &&
+                        NavigationToolSupport.includeScreen(settleMode, tracker),
                     ok = result.ok,
                 )
             },
             waitFor = { args ->
                 val service = VoxAccessibilityService.instance
-                    ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
+                    ?: return@defaultRegistry ToolResult.Err(
+                        ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
+                    )
                 val tracker = AssistRuntime.actionTransparency?.tracker
                 val parsed = UiActionArgsParser.parse(args)
                 val selector = UiActionArgsParser.selectorForScrollOrWait(parsed)

@@ -166,7 +166,40 @@ class AgentOrchestrator(
         history.add(ChatMessage(role = "user", content = userText))
         VoxDebugLog.i(TAG, "handleUserText len=${userText.length} llm=${llm.id}")
 
+        // Pure time/date questions: answer locally — never wait on cloud/MediaPipe.
+        if (CallActionHeuristics.looksLikeTimeRequest(userText)) {
+            return answerTimeLocally(history, screenJson)
+        }
+
         return runReactLoop(userText, screenJson, history)
+    }
+
+    private suspend fun answerTimeLocally(
+        history: MutableList<ChatMessage>,
+        screenJson: String?,
+    ): TurnResult {
+        val tool = registry.get(BuiltinTools.GET_CURRENT_TIME)
+        val result = try {
+            tool?.execute("{}", ToolContext(screenJson = screenJson))
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            VoxDebugLog.w(TAG, "get_current_time failed: ${t.message}")
+            null
+        }
+        val text = when (result) {
+            is ToolResult.Ok -> result.output
+            is ToolResult.Err -> result.message
+            else -> CurrentTimeFormatter.formatForTool(clock())
+        }
+        history.add(ChatMessage(role = "assistant", content = text))
+        VoxDebugLog.i(TAG, "time fast-path local answer len=${text.length}")
+        return TurnResult(
+            assistantText = text,
+            toolOutputs = listOf(text),
+            toolsUsed = listOf(BuiltinTools.GET_CURRENT_TIME),
+            recordActionMemory = false,
+        )
     }
 
     /** Drop legacy / hallucinated meta tags from any role content before LLM sees them. */
@@ -238,8 +271,15 @@ class AgentOrchestrator(
                     if (toolCalls.isEmpty()) {
                         val hadMetaTags = message.content
                             ?.let { AssistantMetaTags.containsMetaTags(it) } == true
-                        val rawText = sanitizedMessage.content?.takeIf { it.isNotBlank() }
-                            ?: fallbackFromTools(allOutputs)
+                        val llmContent = sanitizedMessage.content?.takeIf { it.isNotBlank() }
+                        val rawText = when {
+                            llmContent == null -> fallbackFromTools(allOutputs)
+                            looksLikeRawJsonDump(llmContent) ||
+                                PseudoToolNarration.containsToolResultJson(llmContent) ->
+                                PseudoToolNarration.humanizeToolOutput(llmContent, agentLocale)
+                                    .ifBlank { fallbackFromTools(allOutputs) }
+                            else -> llmContent
+                        }
                         val text = rawText?.let { AssistantMetaTags.strip(it) }?.takeIf { it.isNotBlank() }
                             ?: rawText
                         // Never accept fake [tools_used:…] or action narration without tools.
@@ -725,17 +765,20 @@ class AgentOrchestrator(
         if (outputs.isEmpty()) return null
         // Prefer short human-readable tool outputs; avoid dumping large JSON trees
         // and never surface raw «click 27» / step-TTS / `error: …` glue to the user.
+        // Humanize BEFORE dropping JSON dumps so post-action `message` fields survive.
         val readable = outputs
-            .filterNot { looksLikeRawJsonDump(it) }
             .filterNot { PseudoToolNarration.isTechnicalToolNoise(it) }
             .map { PseudoToolNarration.humanizeToolOutput(it, agentLocale) }
+            .map { it.trim() }
             .filter { it.isNotBlank() }
+            .filterNot { looksLikeRawJsonDump(it) }
         if (readable.isEmpty()) return AgentUserCopy.done(agentLocale)
         val joined = readable.joinToString("\n")
         return if (
             PseudoToolNarration.looksLikePseudoExecution(joined) ||
             PseudoToolNarration.looksLikeRawStepDump(joined) ||
-            looksLikeMultiStepToolNarration(readable)
+            looksLikeMultiStepToolNarration(readable) ||
+            PseudoToolNarration.containsToolResultJson(joined)
         ) {
             PseudoToolNarration.humanSummary(joined, agentLocale)
         } else {
@@ -756,12 +799,8 @@ class AgentOrchestrator(
         return stepish >= 2
     }
 
-    private fun looksLikeRawJsonDump(text: String): Boolean {
-        val trimmed = text.trim()
-        return (trimmed.startsWith("[") || trimmed.startsWith("{")) &&
-            trimmed.length > 120 &&
-            trimmed.contains("\"cls\"")
-    }
+    private fun looksLikeRawJsonDump(text: String): Boolean =
+        PseudoToolNarration.looksLikeRawJsonDump(text)
 
     private fun summarizeTools(outputs: List<String>): String? {
         if (outputs.isEmpty()) return null

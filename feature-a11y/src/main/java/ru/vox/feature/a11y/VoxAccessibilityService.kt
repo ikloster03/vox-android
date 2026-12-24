@@ -72,6 +72,9 @@ class VoxAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         tearDownOverlay()
+        // Clear live bind state immediately — Settings may still show Accessibility on.
+        if (instance === this) instance = null
+        VoxDebugLog.i(TAG, "onUnbind — service instance cleared")
         return super.onUnbind(intent)
     }
 
