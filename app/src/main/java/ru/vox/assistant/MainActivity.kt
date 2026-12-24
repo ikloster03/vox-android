@@ -275,16 +275,7 @@ internal fun VoxRoot(
                     )
                 }
                 composable(VoxNavigation.NOTES) {
-                    NotesScreen(
-                        onOpenNote = { noteId ->
-                            navController.navigate(VoxNavigation.voxNoteRoute(noteId))
-                        },
-                        onCreateNote = {
-                            navController.navigate(
-                                VoxNavigation.voxNoteRoute(VoxNavigation.NEW_ITEM_ID),
-                            )
-                        },
-                    )
+                    NotesScreen()
                 }
                 composable(
                     route = VoxNavigation.VOX_NOTE,

@@ -550,5 +550,37 @@
     <string name="notes_announced_deleted">Удалена: %1$s</string>
     <string name="notes_announced_created">Создана: %1$s</string>
     <string name="notes_announced_notebook_created">Создан блокнот: %1$s</string>
+    <string name="notes_untitled">Без названия</string>
+    <string name="notes_title_placeholder">Как пожелаете</string>
+    <string name="notes_body_placeholder">Начните писать…</string>
+    <string name="notes_open_drawer_a11y">Открыть список заметок</string>
+    <string name="notes_close_drawer_a11y">Закрыть список заметок</string>
+    <string name="notes_overflow_a11y">Действия с заметкой</string>
+    <string name="notes_word_counter_a11y">Слово %1$d из %2$d</string>
+    <string name="notes_word_counter_total_a11y">Всего слов: %1$d</string>
+    <string name="notes_notebook_pill_a11y">Блокнот: %1$s</string>
+    <string name="notes_new_note_a11y">Новая заметка</string>
+    <string name="notes_notebooks_sheet_title">Блокноты</string>
+    <string name="notes_notebooks_all">Все</string>
+    <string name="notes_notebooks_all_label">Все заметки</string>
+    <string name="notes_notebook_row_a11y">Блокнот %1$s, заметок: %2$d</string>
+    <string name="notes_notebook_row_selected_a11y">Блокнот %1$s выбран, заметок: %2$d</string>
+    <string name="notes_notebook_rename">Переименовать</string>
+    <string name="notes_notebook_rename_title">Переименовать блокнот</string>
+    <string name="notes_notebook_delete">Удалить блокнот</string>
+    <string name="notes_notebook_delete_confirm_title">Удалить блокнот?</string>
+    <string name="notes_notebook_delete_confirm_body">Блокнот «%1$s» будет удалён. Заметки останутся без блокнота.</string>
+    <string name="notes_notebook_delete_a11y">Удалить блокнот %1$s</string>
+    <string name="notes_drawer_title">Заметки (%1$d)</string>
+    <string name="notes_drawer_sort_a11y">Сортировка заметок</string>
+    <string name="notes_drawer_sort_newest">Сначала новые</string>
+    <string name="notes_drawer_sort_title">По названию</string>
+    <string name="notes_drawer_menu_a11y">Меню списка заметок</string>
+    <string name="notes_drawer_row_a11y">Заметка %1$s, %2$s, слов: %3$d</string>
+    <string name="notes_drawer_row_active_a11y">Активная заметка %1$s, %2$s, слов: %3$d</string>
+    <string name="notes_drawer_meta">Обновлено %1$s · Слов: %2$d</string>
+    <string name="notes_drawer_empty">В этом блокноте нет заметок</string>
+    <string name="notes_announced_notebook_deleted">Удалён блокнот: %1$s</string>
+    <string name="notes_announced_notebook_renamed">Блокнот переименован: %1$s</string>
 
 </resources>
