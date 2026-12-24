@@ -23,4 +23,4 @@
 ## 5. Verification
 - [x] 5.1 `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] 5.2 `./gradlew releaseE2eSmokeTest` twice (both green)
-- [ ] 5.3 Conventional Commits + PR against `main` (do not merge)
+- [x] 5.3 Conventional Commits + PR against `main` (do not merge)
