@@ -299,30 +299,7 @@ class SqliteVoxTasksStore(
                 .joinToString(" ")
             if (!hay.contains(q, ignoreCase = true)) return false
         }
-        return matchesDue(task, filter.dueFilter, filter.nowMs)
-    }
-
-    private fun matchesDue(task: VoxTask, due: TaskDueFilter, nowMs: Long): Boolean {
-        val deadline = task.deadlineMs
-        return when (due) {
-            TaskDueFilter.ANY -> true
-            TaskDueFilter.HAS_DEADLINE -> deadline != null
-            TaskDueFilter.NO_DEADLINE -> deadline == null
-            TaskDueFilter.OVERDUE -> deadline != null && deadline < nowMs && !task.isCompleted
-            TaskDueFilter.DUE_TODAY -> deadline != null && isSameDay(deadline, nowMs)
-            TaskDueFilter.DUE_THIS_WEEK -> {
-                if (deadline == null) false
-                else {
-                    val weekEnd = nowMs + 7L * 24 * 60 * 60 * 1000
-                    deadline in nowMs..weekEnd
-                }
-            }
-        }
-    }
-
-    private fun isSameDay(aMs: Long, bMs: Long): Boolean {
-        val day = 24L * 60 * 60 * 1000
-        return aMs / day == bMs / day
+        return TaskDueTime.matchesDue(task, filter.dueFilter, filter.nowMs)
     }
 
     private fun ContentValues.putNullableLong(key: String, value: Long?) {

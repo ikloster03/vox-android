@@ -27,6 +27,8 @@ enum class TaskDueFilter {
     HAS_DEADLINE,
     OVERDUE,
     DUE_TODAY,
+    /** Deadline strictly after the end of the local calendar day that contains [TaskListFilter.nowMs]. */
+    UPCOMING,
     DUE_THIS_WEEK,
     NO_DEADLINE,
 }

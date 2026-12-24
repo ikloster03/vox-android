@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +35,9 @@ import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.components.CompactNavLinkRow
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
+import ru.vox.assistant.ui.components.VoxQuickAddChip
+import ru.vox.assistant.ui.components.VoxQuickAddLogic
+import ru.vox.assistant.ui.components.VoxQuickAddSheet
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 
 @Composable
@@ -41,7 +45,6 @@ fun PlanScreen(
     onBack: () -> Unit,
     onOpenTask: (taskId: String) -> Unit,
     onOpenCompleted: () -> Unit,
-    onCreateTask: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
@@ -51,6 +54,8 @@ fun PlanScreen(
     val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
 
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
+    var showQuickAdd by remember { mutableStateOf(false) }
+    var quickAdd by remember { mutableStateOf(VoxQuickAddLogic.PlanQuickAddDraft()) }
 
     val open = remember(tasks) { PlanListFormatting.openTasks(tasks) }
     val doneCount = remember(tasks) { PlanListFormatting.completedTasks(tasks).size }
@@ -134,12 +139,83 @@ fun PlanScreen(
             }
 
             VoxAbovePillFab(
-                onClick = onCreateTask,
+                onClick = {
+                    quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+                    showQuickAdd = true
+                },
                 contentDescription = stringResource(R.string.plan_add_fab_a11y),
                 modifier = Modifier.align(Alignment.BottomEnd),
             )
         }
     }
+
+    VoxQuickAddSheet(
+        visible = showQuickAdd,
+        onDismiss = {
+            showQuickAdd = false
+            quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+        },
+        primaryText = quickAdd.title,
+        onPrimaryTextChange = { quickAdd = quickAdd.copy(title = it) },
+        placeholder = stringResource(R.string.plan_quick_add_placeholder),
+        primaryFieldContentDescription = stringResource(R.string.plan_field_title),
+        onSubmit = {
+            val payload = VoxQuickAddLogic.buildPlanPayload(quickAdd) ?: return@VoxQuickAddSheet
+            plan.add(
+                title = payload.title,
+                details = payload.details,
+                scheduledNote = payload.scheduledNote,
+            )
+            showQuickAdd = false
+            quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+        },
+        submitContentDescription = stringResource(R.string.plan_quick_add_submit_a11y),
+        chips = listOf(
+            VoxQuickAddChip(
+                id = VoxQuickAddLogic.CHIP_DETAILS,
+                label = stringResource(R.string.plan_quick_add_details_chip),
+                contentDescription = stringResource(R.string.plan_field_details),
+                selected = quickAdd.showDetails,
+                onClick = {
+                    quickAdd = quickAdd.copy(showDetails = !quickAdd.showDetails)
+                },
+            ),
+            VoxQuickAddChip(
+                id = VoxQuickAddLogic.CHIP_NOTE,
+                label = stringResource(R.string.plan_quick_add_note_chip),
+                contentDescription = stringResource(R.string.plan_field_note),
+                selected = quickAdd.showNote,
+                onClick = { quickAdd = quickAdd.copy(showNote = !quickAdd.showNote) },
+            ),
+        ),
+        secondaryContent = {
+            if (quickAdd.showDetails) {
+                OutlinedTextField(
+                    value = quickAdd.details,
+                    onValueChange = { quickAdd = quickAdd.copy(details = it) },
+                    label = { Text(stringResource(R.string.plan_field_details)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = context.getString(R.string.plan_field_details)
+                        },
+                )
+            }
+            if (quickAdd.showNote) {
+                OutlinedTextField(
+                    value = quickAdd.scheduledNote,
+                    onValueChange = { quickAdd = quickAdd.copy(scheduledNote = it) },
+                    label = { Text(stringResource(R.string.plan_field_note)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = context.getString(R.string.plan_field_note)
+                        },
+                )
+            }
+        },
+    )
 
     pendingDelete?.let { task ->
         PlanDeleteConfirmDialog(

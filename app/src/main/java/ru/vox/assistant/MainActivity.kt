@@ -250,16 +250,7 @@ internal fun VoxRoot(
                     )
                 }
                 composable(VoxNavigation.TASKS) {
-                    TasksScreen(
-                        onOpenTask = { taskId ->
-                            navController.navigate(VoxNavigation.voxTaskRoute(taskId))
-                        },
-                        onCreateTask = {
-                            navController.navigate(
-                                VoxNavigation.voxTaskRoute(VoxNavigation.NEW_ITEM_ID),
-                            )
-                        },
-                    )
+                    TasksScreen()
                 }
                 composable(
                     route = VoxNavigation.VOX_TASK,
@@ -308,11 +299,6 @@ internal fun VoxRoot(
                         onOpenCompleted = {
                             navController.navigate(VoxNavigation.PLAN_COMPLETED)
                         },
-                        onCreateTask = {
-                            navController.navigate(
-                                VoxNavigation.planTaskRoute(VoxNavigation.NEW_ITEM_ID),
-                            )
-                        },
                     )
                 }
                 composable(VoxNavigation.PLAN_COMPLETED) {
@@ -341,11 +327,6 @@ internal fun VoxRoot(
                         onBack = ::navigateBackToAssistant,
                         onOpenFact = { factId ->
                             navController.navigate(VoxNavigation.memoryFactRoute(factId))
-                        },
-                        onCreateFact = {
-                            navController.navigate(
-                                VoxNavigation.memoryFactRoute(VoxNavigation.NEW_ITEM_ID),
-                            )
                         },
                         onOpenAction = { recipeId ->
                             navController.navigate(VoxNavigation.memoryActionRoute(recipeId))
