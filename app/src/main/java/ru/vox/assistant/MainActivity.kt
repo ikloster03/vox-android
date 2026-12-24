@@ -149,12 +149,6 @@ internal fun VoxRoot(
         0.dp
     }
     val app = LocalContext.current.applicationContext as VoxApp
-    val planRepo = remember { app.planRepository }
-    val planTasks by planRepo.tasks.collectAsState()
-    val planBadge = planTasks.count {
-        it.status == ru.vox.assistant.data.PlanTaskStatus.PAUSED ||
-            it.status == ru.vox.assistant.data.PlanTaskStatus.IN_PROGRESS
-    }
     val pendingDeepLink by deepLinks.collectAsState()
     var explorerBanner by remember { mutableStateOf<String?>(null) }
 
@@ -179,6 +173,17 @@ internal fun VoxRoot(
         }
     }
 
+    fun navigateBackToAssistant() {
+        val popped = navController.popBackStack(VoxNavigation.CHAT, inclusive = false)
+        if (!popped) {
+            navigateRootTab(VoxNavigation.CHAT)
+        }
+    }
+
+    fun navigateFromAssistant(route: String) {
+        navController.navigate(route) { launchSingleTop = true }
+    }
+
     fun navigateToExplorerList() {
         navigateRootTab(VoxNavigation.SETTINGS)
         navController.navigate(VoxNavigation.APP_EXPLORER) {
@@ -198,6 +203,9 @@ internal fun VoxRoot(
                     navigateRootTab(link.route)
                 } else if (VoxNavigation.isNestedSettingsRoute(link.route)) {
                     navigateRootTab(VoxNavigation.SETTINGS)
+                    navController.navigate(link.route) { launchSingleTop = true }
+                } else if (VoxNavigation.isNestedPlanMemoryRoute(link.route)) {
+                    navigateRootTab(VoxNavigation.CHAT)
                     navController.navigate(link.route) { launchSingleTop = true }
                 }
             }
@@ -226,10 +234,14 @@ internal fun VoxRoot(
                     .fillMaxSize(),
             ) {
                 composable(VoxNavigation.CHAT) {
-                    ChatScreen()
+                    ChatScreen(
+                        onOpenMemory = { navigateFromAssistant(VoxNavigation.MEMORY) },
+                        onOpenPlan = { navigateFromAssistant(VoxNavigation.PLAN) },
+                    )
                 }
                 composable(VoxNavigation.PLAN) {
                     PlanScreen(
+                        onBack = ::navigateBackToAssistant,
                         onOpenTask = { taskId ->
                             navController.navigate(VoxNavigation.planTaskRoute(taskId))
                         },
@@ -266,6 +278,7 @@ internal fun VoxRoot(
                 }
                 composable(VoxNavigation.MEMORY) {
                     MemoryScreen(
+                        onBack = ::navigateBackToAssistant,
                         onOpenFact = { factId ->
                             navController.navigate(VoxNavigation.memoryFactRoute(factId))
                         },
@@ -505,7 +518,6 @@ internal fun VoxRoot(
             TelegramBottomBar(
                 currentRoute = current,
                 onTabSelected = ::navigateRootTab,
-                planBadgeCount = planBadge,
             )
         }
     }
