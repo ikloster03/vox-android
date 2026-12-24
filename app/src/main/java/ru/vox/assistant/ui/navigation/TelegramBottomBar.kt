@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SmartToy
@@ -54,10 +55,11 @@ data class BottomTab(
     val icon: ImageVector,
 )
 
-/** Root pill tabs — Assistant · Tasks · Settings (Notes can insert after Tasks later). */
+/** Root pill tabs — Assistant · Tasks · Notes · Settings. */
 val VoxBottomTabs: List<BottomTab> = listOf(
     BottomTab(VoxNavigation.CHAT, R.string.nav_assistant, Icons.Rounded.SmartToy),
     BottomTab(VoxNavigation.TASKS, R.string.nav_tasks, Icons.Rounded.Checklist),
+    BottomTab(VoxNavigation.NOTES, R.string.nav_notes, Icons.AutoMirrored.Rounded.Notes),
     BottomTab(VoxNavigation.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings),
 )
 

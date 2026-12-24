@@ -7,6 +7,7 @@ package ru.vox.assistant.ui.navigation
 object VoxNavigation {
     const val CHAT = "chat"
     const val TASKS = "tasks"
+    const val NOTES = "notes"
     const val PLAN = "plan"
     const val MEMORY = "memory"
     const val SETTINGS = "settings"
@@ -32,19 +33,20 @@ object VoxNavigation {
     const val PLAN_COMPLETED = "plan_completed"
     const val PLAN_TASK = "plan_task/{taskId}"
     const val VOX_TASK = "vox_task/{taskId}"
+    const val VOX_NOTE = "vox_note/{noteId}"
     const val MEMORY_FACT = "memory_fact/{factId}"
     const val MEMORY_ACTION = "memory_action/{recipeId}"
     const val NEW_ITEM_ID = "new"
     const val TASK_ID_ARG = "taskId"
+    const val NOTE_ID_ARG = "noteId"
     const val FACT_ID_ARG = "factId"
     const val RECIPE_ID_ARG = "recipeId"
 
     /**
      * Root bottom-bar tabs only (Telegram-style pill).
-     * Assistant uses route [CHAT]; Tasks is built-in offline todos; Plan/Memory nested.
-     * Notes can insert after [TASKS] later without renaming these routes.
+     * Assistant · Tasks · Notes · Settings. Plan/Memory nested under Assistant.
      */
-    val rootTabs: List<String> = listOf(CHAT, TASKS, SETTINGS)
+    val rootTabs: List<String> = listOf(CHAT, TASKS, NOTES, SETTINGS)
 
     /** Nested screens opened from the Settings hub. */
     val settingsHubDestinations: List<String> = listOf(
@@ -77,9 +79,14 @@ object VoxNavigation {
     /** Nested Tasks editor — hide floating pill; Back returns to [TASKS]. */
     val tasksNestedDestinations: List<String> = listOf(VOX_TASK)
 
+    /** Nested Notes editor — hide floating pill; Back returns to [NOTES]. */
+    val notesNestedDestinations: List<String> = listOf(VOX_NOTE)
+
     fun planTaskRoute(taskId: String = NEW_ITEM_ID): String = "plan_task/$taskId"
 
     fun voxTaskRoute(taskId: String = NEW_ITEM_ID): String = "vox_task/$taskId"
+
+    fun voxNoteRoute(noteId: String = NEW_ITEM_ID): String = "vox_note/$noteId"
 
     fun memoryFactRoute(factId: String = NEW_ITEM_ID): String = "memory_fact/$factId"
 
@@ -120,12 +127,18 @@ object VoxNavigation {
         return route.startsWith("vox_task/")
     }
 
-    /** Floating bottom pill is shown only on root tabs (Assistant / Tasks / Settings hub). */
+    fun isNestedNotesRoute(route: String?): Boolean {
+        if (route == null) return false
+        return route.startsWith("vox_note/")
+    }
+
+    /** Floating bottom pill is shown only on root tabs. */
     fun showsBottomBar(route: String?): Boolean = isRootTab(route)
 
     fun titleResFor(route: String): Int? = when {
         route == CHAT -> ru.vox.assistant.R.string.nav_assistant
         route == TASKS -> ru.vox.assistant.R.string.nav_tasks
+        route == NOTES -> ru.vox.assistant.R.string.nav_notes
         route == PLAN -> ru.vox.assistant.R.string.nav_plan
         route == MEMORY -> ru.vox.assistant.R.string.nav_memory
         route == SETTINGS -> ru.vox.assistant.R.string.nav_settings
@@ -144,6 +157,7 @@ object VoxNavigation {
         route == PLAN_COMPLETED -> ru.vox.assistant.R.string.plan_section_done
         route.startsWith("plan_task/") -> ru.vox.assistant.R.string.plan_dialog_edit_title
         route.startsWith("vox_task/") -> ru.vox.assistant.R.string.tasks_dialog_edit_title
+        route.startsWith("vox_note/") -> ru.vox.assistant.R.string.notes_dialog_edit_title
         route.startsWith("memory_fact/") -> ru.vox.assistant.R.string.memory_dialog_edit_title
         route.startsWith("memory_action/") -> ru.vox.assistant.R.string.memory_action_detail_title
         route.startsWith("default_app_picker/") -> ru.vox.assistant.R.string.settings_default_apps_picker

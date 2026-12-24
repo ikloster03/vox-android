@@ -18,6 +18,7 @@ import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.AppUiMapStore
 import ru.vox.assistant.data.systemapi.SystemApiPreferences
+import ru.vox.assistant.data.notes.VoxNotesAgentBridge
 import ru.vox.assistant.data.tasks.VoxTasksAgentBridge
 import ru.vox.assistant.mcp.McpServerStore
 import ru.vox.assistant.data.models.ConnectivityNetworkGuard
@@ -34,6 +35,9 @@ import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
+import ru.vox.core.data.db.VoxLocalDbHelper
+import ru.vox.core.data.notes.SqliteVoxNotesStore
+import ru.vox.core.data.notes.VoxNotesStore
 import ru.vox.core.data.tasks.SqliteVoxTasksStore
 import ru.vox.core.data.tasks.VoxTasksStore
 
@@ -65,6 +69,10 @@ class VoxApp : Application() {
     lateinit var voxTasksStore: VoxTasksStore
         private set
     lateinit var voxTasksAgentBridge: VoxTasksAgentBridge
+        private set
+    lateinit var voxNotesStore: VoxNotesStore
+        private set
+    lateinit var voxNotesAgentBridge: VoxNotesAgentBridge
         private set
     lateinit var systemApiPreferences: SystemApiPreferences
         private set
@@ -98,8 +106,11 @@ class VoxApp : Application() {
         actionRecipeRecorder = ActionRecipeRecorder(actionMemoryStore)
         planRepository = PlanRepository(this)
         defaultAppsStore = DefaultAppsStore(this)
-        voxTasksStore = SqliteVoxTasksStore(this)
+        val localDb = VoxLocalDbHelper(this)
+        voxTasksStore = SqliteVoxTasksStore(localDb)
         voxTasksAgentBridge = VoxTasksAgentBridge(voxTasksStore)
+        voxNotesStore = SqliteVoxNotesStore(localDb)
+        voxNotesAgentBridge = VoxNotesAgentBridge(voxNotesStore)
         systemApiPreferences = SystemApiPreferences(this)
         mcpServerStore = McpServerStore(this)
         appUiMapStore = AppUiMapStore(this)

@@ -512,4 +512,43 @@
     <string name="tasks_announced_created">Created: %1$s</string>
     <string name="tasks_announced_project_created">Project created: %1$s</string>
 
+    <string name="nav_notes">Notes</string>
+    <string name="notes_empty">No notes yet. Tap + to add one, or ask Vox by voice.</string>
+    <string name="notes_add_fab_a11y">Add note</string>
+    <string name="notes_filter_all">All</string>
+    <string name="notes_filter_all_a11y">All notebooks</string>
+    <string name="notes_notebook_add_chip">Notebook</string>
+    <string name="notes_notebook_add_a11y">Add notebook</string>
+    <string name="notes_notebook_add_title">New notebook</string>
+    <string name="notes_notebook_none">No notebook</string>
+    <string name="notes_search">Search notes</string>
+    <string name="notes_search_a11y">Search notes</string>
+    <string name="notes_share">Share as .txt</string>
+    <string name="notes_share_a11y">Share note %1$s as text file</string>
+    <string name="notes_delete">Delete</string>
+    <string name="notes_delete_a11y">Delete note %1$s</string>
+    <string name="notes_delete_confirm_title">Delete note?</string>
+    <string name="notes_delete_confirm_body">Note “%1$s” will be permanently deleted.</string>
+    <string name="notes_delete_confirm">Delete</string>
+    <string name="notes_cancel">Cancel</string>
+    <string name="notes_save">Save</string>
+    <string name="notes_field_title">Title</string>
+    <string name="notes_field_content">Note text</string>
+    <string name="notes_field_notebook">Notebook</string>
+    <string name="notes_field_preserve">Keep original punctuation</string>
+    <string name="notes_preserve_a11y">Keep original punctuation and spelling</string>
+    <string name="notes_preserve_on">Enabled</string>
+    <string name="notes_preserve_off">Disabled</string>
+    <string name="notes_title_required">Title is required</string>
+    <string name="notes_dialog_add_title">New note</string>
+    <string name="notes_dialog_edit_title">Edit note</string>
+    <string name="notes_fragment_status">Paragraph %1$d of %2$d</string>
+    <string name="notes_fragment_prev">Previous</string>
+    <string name="notes_fragment_next">Next</string>
+    <string name="notes_fragment_prev_a11y">Previous paragraph</string>
+    <string name="notes_fragment_next_a11y">Next paragraph</string>
+    <string name="notes_announced_deleted">Deleted: %1$s</string>
+    <string name="notes_announced_created">Created: %1$s</string>
+    <string name="notes_announced_notebook_created">Notebook created: %1$s</string>
+
 </resources>

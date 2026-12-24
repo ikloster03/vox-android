@@ -30,8 +30,12 @@ class ConfirmationGuard(
     fun beforeExecute(tool: AgentTool, arguments: String, summary: String): Decision {
         val destructiveProjectsDelete =
             tool.name == VoxTasksTools.PROJECTS && VoxTasksTools.isProjectsDelete(arguments)
+        val destructiveNotebooksDelete =
+            tool.name == VoxNotesTools.NOTEBOOKS && VoxNotesTools.isNotebooksDelete(arguments)
         val requiresConfirmation =
-            tool.sensitivity == ToolSensitivity.SENSITIVE || destructiveProjectsDelete
+            tool.sensitivity == ToolSensitivity.SENSITIVE ||
+            destructiveProjectsDelete ||
+            destructiveNotebooksDelete
         if (!requiresConfirmation) {
             return Decision.ALLOW
         }
