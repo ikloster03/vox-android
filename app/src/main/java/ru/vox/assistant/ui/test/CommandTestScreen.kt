@@ -625,7 +625,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             val result = buildOrchestrator().handleUserText(trimmed, screenJson = screen)
             if (!result.awaitingConfirmation) {
                 coord.onAgentTurnFinished(
-                    success = result.error == null && result.recordActionMemory,
+                    success = result.error == null &&
+                        !result.stepBudgetExhausted &&
+                        !result.stalled,
                 )
             }
             buildString {

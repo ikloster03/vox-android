@@ -165,4 +165,43 @@ class ActionOverlayGeometryTest {
         assertEquals(minOf(1080f - 48f * 3f, 300f * 3f), maxW, 0.01f)
         assertFalse(abs(maxW) < 1f)
     }
+
+    @Test
+    fun layoutPill_preLayoutTinyScreen_doesNotThrowEmptyCoerceRange() {
+        // Live HyperOS regression: density≈3.25, screenW=1 → max=-155 < min=26.
+        val density = 3.25f
+        val pill = ActionOverlayGeometry.layoutPill(
+            screenW = 1f,
+            screenH = 1f,
+            pillWidth = 1f,
+            density = density,
+            insetTop = 0f,
+            insetBottom = 0f,
+        )
+        assertTrue(pill.width > 0f)
+        assertTrue(pill.height > 0f)
+        assertFalse(pill.width.isNaN())
+    }
+
+    @Test
+    fun layoutPill_zeroSize_returnsFiniteSafeLayout() {
+        val pill = ActionOverlayGeometry.layoutPill(
+            screenW = 0f,
+            screenH = 0f,
+            pillWidth = 0f,
+            density = 2.75f,
+            insetTop = 100f,
+            insetBottom = 80f,
+        )
+        assertTrue(pill.width >= ActionOverlayGeometry.PILL_MIN_EDGE_DP * 2.75f - 0.01f)
+        assertTrue(pill.height > 0f)
+    }
+
+    @Test
+    fun safeCoerceIn_swapsWhenMaxLessThanMin() {
+        // Exact live exception numbers from Vox 0.22.1 diagnostics.
+        val value = ActionOverlayGeometry.safeCoerceIn(1f, minimum = 26.0f, maximum = -155.0f)
+        assertEquals(26.0f, value, 0.01f)
+        assertEquals(5f, ActionOverlayGeometry.safeCoerceIn(5f, 0f, 10f), 0.01f)
+    }
 }

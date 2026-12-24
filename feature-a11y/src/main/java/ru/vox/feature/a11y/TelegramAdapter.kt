@@ -268,43 +268,78 @@ class TelegramAdapter(
                 TAG,
                 "sendButton click failed id=${sendMatch.nodeId} method=${sendMatch.method.name.lowercase()}",
             )
-            return Result(false, "$MSG_OPENED_CONTINUE Не удалось нажать Отправить.")
+            return Result(
+                false,
+                "$MSG_OPENED_CONTINUE ${TelegramSendClickPolicy.MSG_TYPED_BUT_NOT_SENT}.",
+            )
         }
         delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
 
-        if (messageFieldStillContains(service, messageText)) {
-            if (
-                TelegramSendClickPolicy.shouldRetryGestureTap(
-                    composerStillHasText = true,
-                    gestureRetriesAlready = 0,
-                ) &&
-                sendMatch.hasBounds
-            ) {
-                VoxDebugLog.i(
-                    TAG,
-                    "sendButton composer still has text — gesture retry " +
-                        "id=${sendMatch.nodeId} bounds=" +
-                        "[${sendMatch.left},${sendMatch.top},${sendMatch.right},${sendMatch.bottom}]",
-                )
-                service.performGestureTapAt(
-                    sendMatch.left,
-                    sendMatch.top,
-                    sendMatch.right,
-                    sendMatch.bottom,
-                )
+        var composerStuck = messageFieldStillContains(service, messageText)
+        var attachOpen = attachSheetLooksOpen(service)
+        if (
+            TelegramSendClickPolicy.shouldRetrySend(
+                composerStillHasText = composerStuck,
+                attachSheetOpen = attachOpen,
+                gestureRetriesAlready = 0,
+            )
+        ) {
+            if (attachOpen) {
+                VoxDebugLog.i(TAG, "sendButton opened attach sheet — dismiss via Back")
+                runCatching {
+                    service.performGlobalAction(
+                        android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
+                    )
+                }
                 delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
             }
-            if (messageFieldStillContains(service, messageText)) {
-                return Result(
-                    false,
-                    "$MSG_OPENED_CONTINUE Нажата кнопка Отправить, но текст остался в поле ввода. " +
-                        MSG_SEND_NOT_CONFIRMED,
+            // Re-resolve Send after dismiss / failed first click (mic may have swapped).
+            val retryMatch = findSendButtonWithPolling(service) ?: sendMatch
+            VoxDebugLog.i(
+                TAG,
+                "sendButton retry after verify fail " +
+                    "composerStuck=$composerStuck attachOpen=$attachOpen " +
+                    "id=${retryMatch.nodeId} method=${retryMatch.method.name.lowercase()}",
+            )
+            if (!clickSendButton(service, retryMatch) && retryMatch.hasBounds) {
+                service.performGestureTapAt(
+                    retryMatch.left,
+                    retryMatch.top,
+                    retryMatch.right,
+                    retryMatch.bottom,
                 )
             }
+            delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
+            composerStuck = messageFieldStillContains(service, messageText)
+            attachOpen = attachSheetLooksOpen(service)
+        }
+
+        if (
+            !TelegramSendClickPolicy.sendLooksSuccessful(
+                editableTexts = liveNodes(service).map { it.text },
+                messageText = messageText,
+                nodeLabels = liveNodes(service).flatMap { listOf(it.text, it.desc) },
+            )
+        ) {
+            val detail = when {
+                attachOpen -> "открылось меню прикрепления файлов вместо Отправить"
+                composerStuck -> "текст остался в поле ввода"
+                else -> "отправка не подтверждена"
+            }
+            return Result(
+                false,
+                "$MSG_OPENED_CONTINUE ${TelegramSendClickPolicy.MSG_TYPED_BUT_NOT_SENT} ($detail). " +
+                    MSG_SEND_NOT_CONFIRMED,
+            )
         }
 
         TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
         return Result(true, MSG_SEND_VERIFIED)
+    }
+
+    private fun attachSheetLooksOpen(service: VoxAccessibilityService): Boolean {
+        val labels = liveNodes(service).flatMap { listOf(it.text, it.desc) }
+        return TelegramSendClickPolicy.looksLikeAttachSheetOpen(labels)
     }
 
     private fun clickSendButton(

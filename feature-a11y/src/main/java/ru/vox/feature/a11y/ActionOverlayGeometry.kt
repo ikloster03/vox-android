@@ -151,14 +151,20 @@ object ActionOverlayGeometry {
     ): PillLayout {
         val d = density.coerceAtLeast(0.5f)
         val height = PILL_HEIGHT_DP * d
-        val width = pillWidth.coerceIn(
-            PILL_MIN_EDGE_DP * d,
-            min(screenW - PILL_SIDE_MARGIN_DP * d, PILL_MAX_WIDTH_DP * d),
+        // Pre-layout / tiny windows (HighlightView property init uses 1×1) can make
+        // max < min — coerceIn would throw IllegalArgumentException on HyperOS.
+        val minW = PILL_MIN_EDGE_DP * d
+        val maxW = max(
+            minW,
+            min(max(0f, screenW) - PILL_SIDE_MARGIN_DP * d, PILL_MAX_WIDTH_DP * d),
         )
-        val left = max(PILL_MIN_EDGE_DP * d, (screenW - width) / 2f)
-        val bottom = screenH - max(insetBottom, PILL_MIN_EDGE_DP * d) - PILL_BOTTOM_GAP_DP * d
+        val width = safeCoerceIn(pillWidth, minW, maxW)
+        val safeScreenW = max(1f, screenW)
+        val safeScreenH = max(1f, screenH)
+        val left = max(PILL_MIN_EDGE_DP * d, (safeScreenW - width) / 2f)
+        val bottom = safeScreenH - max(insetBottom, PILL_MIN_EDGE_DP * d) - PILL_BOTTOM_GAP_DP * d
         val bottomTop = bottom - height
-        val topTop = insetTop + PILL_TOP_GAP_DP * d
+        val topTop = max(0f, insetTop) + PILL_TOP_GAP_DP * d
         return PillLayout(
             left = left,
             width = width,
@@ -166,6 +172,16 @@ object ActionOverlayGeometry {
             bottomTop = bottomTop,
             topTop = topTop,
         )
+    }
+
+    /**
+     * Like [Float.coerceIn] but never throws when [maximum] < [minimum]
+     * (empty range on tiny / pre-layout overlay sizes). Prefers [minimum]
+     * when the range is inverted — matches pill “at least min edge” intent.
+     */
+    fun safeCoerceIn(value: Float, minimum: Float, maximum: Float): Float {
+        if (maximum < minimum) return minimum
+        return value.coerceIn(minimum, maximum)
     }
 
     /**
@@ -246,7 +262,8 @@ object ActionOverlayGeometry {
 
     fun maxPillWidthPx(screenW: Float, density: Float): Float {
         val d = density.coerceAtLeast(0.5f)
-        return min(screenW - PILL_SIDE_MARGIN_DP * d, PILL_MAX_WIDTH_DP * d)
+        val raw = min(max(0f, screenW) - PILL_SIDE_MARGIN_DP * d, PILL_MAX_WIDTH_DP * d)
+        return max(PILL_MIN_EDGE_DP * d, raw)
     }
 
     fun clampFontScale(scale: Float): Float = scale.coerceIn(0.85f, 1.3f)

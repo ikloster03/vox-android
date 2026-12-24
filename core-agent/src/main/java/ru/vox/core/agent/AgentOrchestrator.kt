@@ -194,11 +194,12 @@ class AgentOrchestrator(
         }
         history.add(ChatMessage(role = "assistant", content = text))
         VoxDebugLog.i(TAG, "time fast-path local answer len=${text.length}")
+        // Successful local answer: Plan/ActionStep must COMPLETE. ActionMemory still
+        // skips recipe persistence when there are no UI steps (success=true path).
         return TurnResult(
             assistantText = text,
             toolOutputs = listOf(text),
             toolsUsed = listOf(BuiltinTools.GET_CURRENT_TIME),
-            recordActionMemory = false,
         )
     }
 

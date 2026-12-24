@@ -12,6 +12,7 @@ import kotlinx.coroutines.supervisorScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -389,6 +390,11 @@ class AgentOrchestratorTest {
         assertTrue(result.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
         assertTrue(result.assistantText!!.contains("14:26"))
         assertTrue(result.assistantText!!.contains("Сейчас"))
+        assertNull(result.error)
+        assertFalse(result.stalled)
+        assertFalse(result.stepBudgetExhausted)
+        // Must complete Plan/ActionStep — not PAUSED via recordActionMemory=false.
+        assertTrue(result.recordActionMemory)
     }
 
     @Test

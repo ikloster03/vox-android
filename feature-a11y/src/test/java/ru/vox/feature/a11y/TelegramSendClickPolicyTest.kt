@@ -23,23 +23,76 @@ class TelegramSendClickPolicyTest {
     }
 
     @Test
-    fun shouldRetryGestureTap_onceWhenTextRemains() {
+    fun shouldRetrySend_onceWhenTextRemainsOrAttachOpened() {
         assertTrue(
-            TelegramSendClickPolicy.shouldRetryGestureTap(
+            TelegramSendClickPolicy.shouldRetrySend(
                 composerStillHasText = true,
+                attachSheetOpen = false,
+                gestureRetriesAlready = 0,
+            ),
+        )
+        assertTrue(
+            TelegramSendClickPolicy.shouldRetrySend(
+                composerStillHasText = false,
+                attachSheetOpen = true,
                 gestureRetriesAlready = 0,
             ),
         )
         assertFalse(
-            TelegramSendClickPolicy.shouldRetryGestureTap(
+            TelegramSendClickPolicy.shouldRetrySend(
                 composerStillHasText = true,
+                attachSheetOpen = true,
                 gestureRetriesAlready = 1,
             ),
         )
         assertFalse(
-            TelegramSendClickPolicy.shouldRetryGestureTap(
+            TelegramSendClickPolicy.shouldRetrySend(
                 composerStillHasText = false,
+                attachSheetOpen = false,
                 gestureRetriesAlready = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun attachSheetHeuristic_detectsMediaMenu() {
+        assertTrue(
+            TelegramSendClickPolicy.looksLikeAttachSheetOpen(
+                listOf("Галерея", "Файл", "Местоположение", "Контакт"),
+            ),
+        )
+        assertTrue(
+            TelegramSendClickPolicy.looksLikeAttachSheetOpen(
+                listOf("Прикрепить медиа", "Камера"),
+            ),
+        )
+        assertFalse(
+            TelegramSendClickPolicy.looksLikeAttachSheetOpen(
+                listOf("Жена ❤️", "Сообщение", "Отправить"),
+            ),
+        )
+    }
+
+    @Test
+    fun sendLooksSuccessful_failsWhenTextRemainsOrAttachOpen() {
+        assertFalse(
+            TelegramSendClickPolicy.sendLooksSuccessful(
+                editableTexts = listOf("Я тебя люблю"),
+                messageText = "Я тебя люблю",
+            ),
+        )
+        assertFalse(
+            TelegramSendClickPolicy.sendLooksSuccessful(
+                editableTexts = listOf("Сообщение"),
+                messageText = "Я тебя люблю",
+                nodeLabels = listOf("Галерея", "Файл", "Местоположение"),
+            ),
+        )
+        assertTrue(
+            TelegramSendClickPolicy.sendLooksSuccessful(
+                editableTexts = listOf("Сообщение"),
+                messageText = "Я тебя люблю",
+                nodeLabels = listOf("Жена ❤️", "Отправить"),
             ),
         )
     }
