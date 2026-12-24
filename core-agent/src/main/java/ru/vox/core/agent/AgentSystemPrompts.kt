@@ -28,9 +28,19 @@ object AgentSystemPrompts {
             "send_telegram_message, read_screen, ui_action, etc.) AND the tool confirmed completion. " +
             "Without a real tool call, the device action does NOT happen. " +
             "If a tool says the action is incomplete / needs on-screen continuation — " +
-            "do NOT report success: continue with read_screen / ui_action or honestly say it failed. " +
+            "do NOT report success: continue from the returned screen / read_screen / ui_action " +
+            "or honestly say it failed. " +
+            "UI NAVIGATION: ui_action / open_app / open_url already return a settled screen, " +
+            "outcome (sent|not_sent|unknown), window_changed, and app_changed — " +
+            "do NOT call read_screen immediately when that screen already answers the need. " +
+            "For loading screens, dialogs, or app launches prefer wait_for " +
+            "(text/selector/package_name) instead of blind clicks or read_screen loops. " +
+            "When node_id may shift, use selector " +
+            "(text / text_contains / content_desc / resource_id). " +
+            "In long lists use ui_action scroll_until_text / scroll_until. " +
             "If a tool or ui_action reports an unexpected window, blocking dialog, " +
-            "or gives “Screen context” after a failure — first assess the screen (read_screen), " +
+            "or gives “Screen context” after a failure — first assess the screen " +
+            "(returned screen or read_screen), " +
             "try to dismiss the window (ui_action navigate_back or tap Close/Cancel/Back) " +
             "or relaunch the app (open_app), and only after a failed attempt " +
             "tell the user about the error. " +

@@ -39,6 +39,17 @@ object ToolCallFormatter {
             }
             BuiltinTools.UI_ACTION -> describeUiAction(args, argsJson)
             BuiltinTools.READ_SCREEN -> "Прочитать экран"
+            BuiltinTools.WAIT_FOR -> {
+                val target = firstArg(
+                    args,
+                    "text",
+                    "text_contains",
+                    "content_desc",
+                    "resource_id",
+                    "package_name",
+                )
+                if (target.isBlank()) "Подождать экран" else "Подождать: $target"
+            }
             BuiltinTools.GET_CURRENT_TIME -> "Узнать текущее время"
             BuiltinTools.SET_ALARM -> {
                 val hour = firstArg(args, "hour")

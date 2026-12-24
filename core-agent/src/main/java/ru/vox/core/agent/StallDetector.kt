@@ -100,7 +100,8 @@ class StallDetector(
                     consecutiveCount = uiNoChangeStreak,
                 )
             }
-        } else if (observation.toolName == BuiltinTools.READ_SCREEN &&
+        } else if (
+            observation.toolName in setOf(BuiltinTools.READ_SCREEN, BuiltinTools.WAIT_FOR) &&
             observation.screenFingerprint != null
         ) {
             if (observation.screenFingerprint != lastUiFingerprint) {
@@ -135,6 +136,7 @@ class StallDetector(
 
         private val IDENTICAL_STALL_EXEMPT = setOf(
             BuiltinTools.READ_SCREEN,
+            BuiltinTools.WAIT_FOR,
             BuiltinTools.ANALYZE_SCREEN_VISION,
             BuiltinTools.UPDATE_PROGRESS,
             BuiltinTools.GET_CURRENT_TIME,

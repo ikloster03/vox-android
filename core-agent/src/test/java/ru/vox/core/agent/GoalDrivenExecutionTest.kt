@@ -242,5 +242,12 @@ class GoalDrivenExecutionTest {
         assertTrue(AgentSystemPrompts.EN.contains("open_url"))
         assertTrue(AgentSystemPrompts.RU.contains("браузер"))
         assertTrue(AgentSystemPrompts.EN.contains("browser"))
+        assertTrue(BuiltinTools.defaultRegistry().get(BuiltinTools.WAIT_FOR) != null)
+        assertTrue(AgentSystemPrompts.RU.contains("wait_for"))
+        assertTrue(AgentSystemPrompts.EN.contains("wait_for"))
+        assertTrue(AgentSystemPrompts.RU.contains("scroll_until_text"))
+        assertTrue(AgentSystemPrompts.EN.contains("scroll_until_text"))
+        assertTrue(AgentSystemPrompts.RU.contains("selector"))
+        assertTrue(AgentSystemPrompts.EN.contains("selector"))
     }
 }
