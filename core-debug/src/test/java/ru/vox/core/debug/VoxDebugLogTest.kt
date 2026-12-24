@@ -68,6 +68,7 @@ class VoxDebugLogTest {
                 model = "23127PN0CC",
                 digitalAssistant = "ru.vox.assistant/.voice.VoxVoiceInteractionService",
                 accessibilityEnabled = true,
+                accessibilityServiceActive = true,
                 micPermissionGranted = true,
                 sttProvider = "android-speech-recognizer",
                 llmProvider = "deepseek",
@@ -76,6 +77,7 @@ class VoxDebugLogTest {
         assertTrue(report.startsWith("=== Vox diagnostics ==="))
         assertTrue(report.contains("Vox 0.2.0 (200)"))
         assertTrue(report.contains("Xiaomi"))
+        assertTrue(report.contains("Accessibility: on (service=active)"))
         assertTrue(report.contains("I/App: boot"))
         assertFalse(report.contains("Bearer "))
     }
@@ -95,11 +97,13 @@ class VoxDebugLogTest {
                 model = "25113PN0EG",
                 digitalAssistant = "ru.vox.assistant/ru.vox.feature.voice.VoxVoiceInteractionService",
                 accessibilityEnabled = true,
+                accessibilityServiceActive = false,
                 micPermissionGranted = true,
                 sttProvider = "android-speech-recognizer",
                 llmProvider = "DEEPSEEK/deepseek-chat",
             ),
         )
+        assertTrue(report.contains("Accessibility: on (service=NOT_ACTIVE — rebound needed)"))
         assertTrue(report.contains("I/ActionStep: state=RUNNING"))
         assertTrue(report.contains("I/ActionOverlay: skip — service not active"))
         assertTrue(report.contains("E/ActionOverlay: attach failed"))

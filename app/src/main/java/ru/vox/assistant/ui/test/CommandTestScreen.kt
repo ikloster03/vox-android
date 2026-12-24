@@ -147,7 +147,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             },
             uiAction = { args ->
                 val service = VoxAccessibilityService.instance
-                    ?: return@defaultRegistry ToolResult.Err("A11y сервис не активен")
+                    ?: return@defaultRegistry ToolResult.Err(
+                        ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
+                    )
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
                 val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
@@ -232,9 +234,12 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             },
             readScreen = { ctx ->
                 coord.noteToolStep(BuiltinTools.READ_SCREEN, "{}")
-                val json = VoxAccessibilityService.instance?.currentScreenJson()
-                    ?: ctx.screenJson
-                    ?: "[]"
+                val service = VoxAccessibilityService.instance
+                    ?: return@defaultRegistry ToolResult.Err(
+                        ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
+                    )
+                val json = service.currentScreenJson()
+                    .ifBlank { ctx.screenJson ?: "[]" }
                 ToolResult.Ok(json)
             },
             setAlarm = { hour, minute, message ->
@@ -585,7 +590,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 manufacturer = Build.MANUFACTURER.orEmpty(),
                 model = Build.MODEL.orEmpty(),
                 digitalAssistant = readAssistantComponent(context),
-                accessibilityEnabled = isAccessibilityEnabled(context),
+                accessibilityEnabled = isAccessibilityListedInSettings(context) ||
+                    VoxAccessibilityService.instance != null,
+                accessibilityServiceActive = VoxAccessibilityService.instance != null,
                 micPermissionGranted = hasMicPermission(context),
                 sttProvider = stt.id,
                 llmProvider = "${config.kind}/${config.model}",
@@ -598,6 +605,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     lastError = engine?.lastError,
                     lastLatencyMs = engine?.lastLatencyMs,
                 ),
+                lastCrashSection = ru.vox.core.debug.LastCrashStore.formatSection(),
             ),
         )
         return buildString {
@@ -927,6 +935,10 @@ private fun hasMicPermission(context: Context): Boolean =
 
 private fun isAccessibilityEnabled(context: Context): Boolean {
     if (VoxAccessibilityService.instance != null) return true
+    return isAccessibilityListedInSettings(context)
+}
+
+private fun isAccessibilityListedInSettings(context: Context): Boolean {
     val enabled = Secure.getString(context.contentResolver, Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
     return enabled.contains(context.packageName, ignoreCase = true) &&
         enabled.contains("VoxAccessibilityService", ignoreCase = true)

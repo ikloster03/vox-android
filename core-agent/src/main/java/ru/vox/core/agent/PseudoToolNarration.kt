@@ -114,6 +114,10 @@ object PseudoToolNarration {
      */
     fun sanitizeForChat(text: String, locale: AgentLocale = AgentLocale.RU): String {
         val stripped = AssistantMetaTags.strip(text)
+        if (looksLikeRawJsonDump(stripped) || containsToolResultJson(stripped)) {
+            val human = humanizeToolOutput(stripped, locale)
+            return human.ifBlank { humanSummary(stripped, locale) }
+        }
         if (
             !looksLikePseudoExecution(stripped) &&
             !containsRawUiCommands(stripped) &&
@@ -129,7 +133,15 @@ object PseudoToolNarration {
         val trimmed = output.trim()
         if (trimmed.isEmpty()) return trimmed
         if (isTechnicalToolNoise(trimmed)) return ""
-        if (looksLikeRawJsonDump(trimmed)) return trimmed
+        if (looksLikeRawJsonDump(trimmed) || containsToolResultJson(trimmed)) {
+            extractHumanMessages(trimmed).joinToString(" ").trim()
+                .takeIf { it.isNotBlank() }
+                ?.let { return it }
+            return when (locale) {
+                AgentLocale.RU -> "Выполнил действие на устройстве."
+                AgentLocale.EN -> "Completed a device action."
+            }
+        }
         val click = CLICK_CMD.matchEntire(trimmed.trimEnd('.'))
         if (click != null) {
             return when (locale) {
@@ -194,10 +206,45 @@ object PseudoToolNarration {
     private fun hasRawCommandLines(text: String): Boolean =
         RAW_LINE.containsMatchIn(text)
 
-    private fun looksLikeRawJsonDump(text: String): Boolean {
+    /**
+     * True for screen trees, post-action payloads, wait_for JSON, bare `[]`,
+     * and concatenations like `{"message":…,"screen":[]} []`.
+     */
+    fun looksLikeRawJsonDump(text: String): Boolean {
         val trimmed = text.trim()
-        return (trimmed.startsWith("[") || trimmed.startsWith("{")) &&
-            trimmed.length > 120 &&
-            trimmed.contains("\"cls\"")
+        if (trimmed.isEmpty()) return false
+        if (trimmed == "[]" || trimmed == "{}") return true
+        if (containsToolResultJson(trimmed)) return true
+        if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return false
+        if (trimmed.contains("\"cls\"")) return true
+        if (trimmed.contains("\"screen\"")) return true
+        if (trimmed.contains("\"message\"") && trimmed.contains("\"outcome\"")) return true
+        if (trimmed.contains("\"matched\"") && trimmed.contains("\"elapsed_ms\"")) return true
+        return trimmed.length > 80 &&
+            (trimmed.contains("\"id\"") || trimmed.contains("\"package_name\""))
+    }
+
+    fun containsToolResultJson(text: String): Boolean {
+        val t = text.trim()
+        if (t.contains("\"screen\"") && (t.contains('{') || t.contains('['))) return true
+        if (t.contains("\"message\"") && t.contains("\"outcome\"")) return true
+        if (Regex("""\[\s*\]""").containsMatchIn(t) && t.contains('{')) return true
+        return false
+    }
+
+    /** Pull human `message` fields out of one or more JSON tool payloads. */
+    fun extractHumanMessages(text: String): List<String> {
+        val out = ArrayList<String>()
+        val matcher = Regex(""""message"\s*:\s*"((?:\\.|[^"\\])*)"""").findAll(text)
+        for (m in matcher) {
+            val raw = m.groupValues.getOrNull(1) ?: continue
+            val decoded = raw
+                .replace("\\\"", "\"")
+                .replace("\\n", "\n")
+                .replace("\\\\", "\\")
+                .trim()
+            if (decoded.isNotBlank()) out.add(decoded.trimEnd('.'))
+        }
+        return out.distinct()
     }
 }

@@ -40,6 +40,7 @@ import ru.vox.core.data.notes.SqliteVoxNotesStore
 import ru.vox.core.data.notes.VoxNotesStore
 import ru.vox.core.data.tasks.SqliteVoxTasksStore
 import ru.vox.core.data.tasks.VoxTasksStore
+import ru.vox.core.debug.LastCrashStore
 
 class VoxApp : Application() {
     lateinit var settingsStore: SecureSettingsStore
@@ -94,6 +95,8 @@ class VoxApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // Persist crash stacks before anything else can throw during boot.
+        LastCrashStore.installHandler(filesDir)
         applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         languagePreferences = LanguagePreferences(this)
         AppLocaleController.applyPreference(languagePreferences.load())

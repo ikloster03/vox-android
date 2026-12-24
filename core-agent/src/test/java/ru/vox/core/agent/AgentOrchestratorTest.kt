@@ -366,31 +366,29 @@ class AgentOrchestratorTest {
 
     @Test
     fun getCurrentTimeToolWorks() = runBlocking {
-        val registry = BuiltinTools.defaultRegistry()
-        val llm = ScriptedLlm(
-            LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(
-                            ToolCall(
-                                id = "t1",
-                                function = ToolFunctionCall(
-                                    name = BuiltinTools.GET_CURRENT_TIME,
-                                    arguments = "{}",
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
+        val fixed = ZonedDateTime.of(2026, 3, 17, 14, 26, 0, 0, ZoneId.of("Europe/Moscow"))
+        var llmCalls = 0
+        val llm = object : LlmProvider {
+            override val id: String = "unused"
+            override suspend fun complete(request: LlmRequest): LlmResult {
+                llmCalls += 1
+                fail("time fast-path must not call the LLM")
+                error("unreachable")
+            }
+        }
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(
+                getCurrentTime = {
+                    ToolResult.Ok(CurrentTimeFormatter.formatForTool(fixed))
+                },
             ),
-            LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас около двух.")),
-            ),
-        )
-        val result = AgentOrchestrator(llm, registry).handleUserText("сколько времени?")
-        assertEquals("Сейчас около двух.", result.assistantText)
-        assertTrue(result.toolOutputs.any { it.contains("Сейчас") || it.contains("Часовой") })
+            clock = { fixed },
+        ).handleUserText("сколько времени?")
+        assertEquals(0, llmCalls)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
+        assertTrue(result.assistantText!!.contains("14:26"))
+        assertTrue(result.assistantText!!.contains("Сейчас"))
     }
 
     @Test
@@ -1232,7 +1230,7 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    fun retriesTimeWhenModelReusesStaleHistoryClock() = runBlocking {
+    fun timeFastPath_ignoresStaleHistoryClock() = runBlocking {
         var hits = 0
         val registry = BuiltinTools.defaultRegistry(
             getCurrentTime = {
@@ -1242,26 +1240,7 @@ class AgentOrchestratorTest {
         )
         val llm = ScriptedLlm(
             LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 11:38.")),
-            ),
-            LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(
-                            ToolCall(
-                                id = "t1",
-                                function = ToolFunctionCall(
-                                    name = BuiltinTools.GET_CURRENT_TIME,
-                                    arguments = "{}",
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:31.")),
+                LlmResponse(message = ChatMessage(role = "assistant", content = "should not run")),
             ),
         )
         val history = mutableListOf(
@@ -1270,8 +1249,12 @@ class AgentOrchestratorTest {
         )
         val result = AgentOrchestrator(llm, registry).handleUserText("который час", history = history)
         assertEquals(1, hits)
-        assertEquals("Сейчас 12:31.", result.assistantText)
-        assertTrue(history.any { it.content == CallActionHeuristics.TIME_TOOL_REMINDER })
+        assertEquals(
+            "Сейчас 12:31, пятница, 18 апреля 2026. Часовой пояс: Europe/Moscow.",
+            result.assistantText,
+        )
+        assertTrue(result.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
+        assertEquals(0, llm.completionCount)
     }
 
     @Test
@@ -1298,8 +1281,8 @@ class AgentOrchestratorTest {
                                     ToolCall(
                                         id = "t1",
                                         function = ToolFunctionCall(
-                                            name = BuiltinTools.GET_CURRENT_TIME,
-                                            arguments = "{}",
+                                            name = BuiltinTools.OPEN_APP,
+                                            arguments = """{"package":"com.android.settings"}""",
                                         ),
                                     ),
                                 ),
@@ -1317,10 +1300,69 @@ class AgentOrchestratorTest {
             llm = llm,
             registry = BuiltinTools.defaultRegistry(),
             clock = { times[clockIdx++.coerceAtMost(times.lastIndex)] },
-        ).handleUserText("который час")
+        ).handleUserText("открой настройки")
         assertTrue(captured.size >= 2)
         assertTrue(captured[0].contains("12:00"))
         assertTrue(captured[1].contains("12:31"))
+    }
+
+    @Test
+    fun fallbackFromTools_neverLeaksOpenUrlScreenJson() = runBlocking {
+        val openPayload =
+            """{"message":"Открыл https://yandex.ru/search/?text=курс+доллара в com.yandex.browser",""" +
+                """"outcome":"sent","window_changed":false,"app_changed":false,"screen":[]}"""
+        val registry = BuiltinTools.defaultRegistry(
+            openUrl = { ToolResult.Ok(openPayload) },
+            readScreen = { ToolResult.Ok("[]") },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.OPEN_URL,
+                                    arguments = """{"url":"https://yandex.ru"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.READ_SCREEN,
+                                    arguments = "{}",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            // Empty final content → fallbackFromTools must humanize, not leak JSON.
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = null)),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry)
+            .handleUserText("посмотри через браузер курс доллара")
+        assertNotNull(result.assistantText)
+        assertFalse(result.assistantText!!.contains("\"screen\""))
+        assertFalse(result.assistantText!!.trim() == "[]")
+        assertFalse(result.assistantText!!.contains("\"outcome\""))
+        assertTrue(
+            result.assistantText!!.contains("Открыл") ||
+                result.assistantText!!.contains("Выполнил"),
+        )
     }
 
     private class ScriptedLlm(

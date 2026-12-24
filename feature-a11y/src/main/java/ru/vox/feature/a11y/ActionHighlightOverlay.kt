@@ -20,6 +20,7 @@ import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.DisplayMetrics
+import android.view.ContextThemeWrapper
 import android.view.Display
 import android.view.DisplayCutout
 import android.view.Gravity
@@ -98,14 +99,32 @@ class ActionHighlightOverlay(
                 return@runOnMain
             }
 
-            val highlight = HighlightView(hostContext)
-            highlight.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            highlight.isFocusable = false
-            highlight.isClickable = false
-            highlight.isFocusableInTouchMode = false
-            highlight.isEnabled = false
-            if (Build.VERSION.SDK_INT >= 26) {
-                highlight.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            // AccessibilityService context often has no theme; HyperOS/API 36 can
+            // crash View construction / first layout without a DeviceDefault wrapper.
+            val themedContext = runCatching {
+                ContextThemeWrapper(hostContext, android.R.style.Theme_DeviceDefault_NoActionBar)
+            }.getOrDefault(hostContext)
+
+            val highlight = runCatching { HighlightView(themedContext) }.getOrElse {
+                VoxDebugLog.e(
+                    TAG,
+                    "HighlightView create failed: ${it.javaClass.simpleName}: ${it.message}",
+                )
+                return@runOnMain
+            }
+            runCatching {
+                highlight.importantForAccessibility =
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                highlight.isFocusable = false
+                highlight.isClickable = false
+                highlight.isFocusableInTouchMode = false
+                highlight.isEnabled = false
+                if (Build.VERSION.SDK_INT >= 26) {
+                    highlight.importantForAutofill =
+                        View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+                }
+            }.onFailure {
+                VoxDebugLog.w(TAG, "HighlightView flags failed: ${it.message}")
             }
 
             val flags = ActionOverlayWindowPolicy.combineWindowFlags(
@@ -115,24 +134,32 @@ class ActionHighlightOverlay(
                 flagLayoutInScreen = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 flagLayoutNoLimits = WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             )
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                flags,
-                PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                title = ActionOverlayWindowPolicy.WINDOW_TITLE
-                packageName = hostContext.packageName
-                windowAnimations = ActionOverlayWindowPolicy.WINDOW_ANIMATIONS
-                if (Build.VERSION.SDK_INT >= 28) {
-                    layoutInDisplayCutoutMode =
-                        ActionOverlayWindowPolicy.layoutInDisplayCutoutMode(Build.VERSION.SDK_INT)
+            val params = runCatching {
+                WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    flags,
+                    PixelFormat.TRANSLUCENT,
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    title = ActionOverlayWindowPolicy.WINDOW_TITLE
+                    packageName = hostContext.packageName
+                    windowAnimations = ActionOverlayWindowPolicy.WINDOW_ANIMATIONS
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        layoutInDisplayCutoutMode =
+                            ActionOverlayWindowPolicy.layoutInDisplayCutoutMode(Build.VERSION.SDK_INT)
+                    }
+                    if (ActionOverlayWindowPolicy.shouldClearFitInsetsTypes(Build.VERSION.SDK_INT)) {
+                        fitInsetsTypes = 0
+                    }
                 }
-                if (ActionOverlayWindowPolicy.shouldClearFitInsetsTypes(Build.VERSION.SDK_INT)) {
-                    fitInsetsTypes = 0
-                }
+            }.getOrElse {
+                VoxDebugLog.e(
+                    TAG,
+                    "LayoutParams failed: ${it.javaClass.simpleName}: ${it.message}",
+                )
+                return@runOnMain
             }
 
             runCatching {
@@ -148,7 +175,7 @@ class ActionHighlightOverlay(
                 highlight.invalidate()
                 VoxDebugLog.i(
                     TAG,
-                    "attach ok type=TYPE_ACCESSIBILITY_OVERLAY " +
+                    "attach ok type=TYPE_ACCESSIBILITY_OVERLAY canvasEdge=true " +
                         ActionOverlayWindowPolicy.describeHostContext(
                             hostContext.javaClass.name,
                             isService,
@@ -196,35 +223,43 @@ class ActionHighlightOverlay(
 
     fun render(state: OverlayHighlightState) {
         mainHandler.post {
-            if (!state.visible || state.paused) {
-                VoxDebugLog.i(TAG, "hide requested — detach immediate")
-                hideImmediateLocked()
-                return@post
-            }
-            cancelHide()
-            sessionVisible = true
-            if (!attached) attach()
-            val current = view
-            if (current == null) {
-                VoxDebugLog.e(TAG, "show skipped — view not attached")
-                return@post
-            }
-            current.applyState(state)
-            current.visibility =
-                if (ActionOverlaySuppressPolicy.effectiveVisible(sessionVisible, suppressed)) {
-                    View.VISIBLE
-                } else {
-                    View.INVISIBLE
+            runCatching {
+                if (!state.visible || state.paused) {
+                    VoxDebugLog.i(TAG, "hide requested — detach immediate")
+                    hideImmediateLocked()
+                    return@runCatching
                 }
-            if (current.visibility == View.VISIBLE) {
-                current.pulseActionEnergy()
-                current.postInvalidateOnAnimation()
+                cancelHide()
+                sessionVisible = true
+                if (!attached) attach()
+                val current = view
+                if (current == null) {
+                    VoxDebugLog.e(TAG, "show skipped — view not attached")
+                    return@runCatching
+                }
+                current.applyState(state)
+                current.visibility =
+                    if (ActionOverlaySuppressPolicy.effectiveVisible(sessionVisible, suppressed)) {
+                        View.VISIBLE
+                    } else {
+                        View.INVISIBLE
+                    }
+                if (current.visibility == View.VISIBLE) {
+                    current.pulseActionEnergy()
+                    current.postInvalidateOnAnimation()
+                }
+                VoxDebugLog.i(
+                    TAG,
+                    "show paused=${state.paused} label=${state.label} " +
+                        "bounds=[${state.left},${state.top},${state.right},${state.bottom}]",
+                )
+            }.onFailure {
+                VoxDebugLog.e(
+                    TAG,
+                    "render failed: ${it.javaClass.simpleName}: ${it.message}",
+                )
+                runCatching { hideImmediateLocked() }
             }
-            VoxDebugLog.i(
-                TAG,
-                "show paused=${state.paused} label=${state.label} " +
-                    "bounds=[${state.left},${state.top},${state.right},${state.bottom}]",
-            )
         }
     }
 
@@ -504,6 +539,33 @@ class ActionHighlightOverlay(
         }
 
         override fun onDraw(canvas: Canvas) {
+            // NEVER let overlay drawing kill the AccessibilityService process
+            // (Xiaomi HyperOS / API 36: AGSL / RoundedCorner / theme crashes).
+            try {
+                drawFrame(canvas)
+            } catch (t: Throwable) {
+                edgeRuntimeFailed = true
+                edgeRuntime = null
+                edgePaint.shader = null
+                VoxDebugLog.e(
+                    TAG,
+                    "onDraw failed — canvas fallback only: " +
+                        "${t.javaClass.simpleName}: ${t.message}",
+                )
+                runCatching {
+                    val w = width
+                    val h = height
+                    if (w > 0 && h > 0 && animating && !suppressed) {
+                        drawEdgeFallback(canvas, w, h, 1f, 0f)
+                    }
+                }.onFailure {
+                    animating = false
+                    VoxDebugLog.e(TAG, "canvas fallback also failed: ${it.message}")
+                }
+            }
+        }
+
+        private fun drawFrame(canvas: Canvas) {
             if (!animating || suppressed) return
             val w = width
             val h = height
@@ -562,7 +624,11 @@ class ActionHighlightOverlay(
 
         private fun drawEdge(canvas: Canvas, w: Int, h: Int, alpha: Float, head: Float) {
             if (alpha <= 0.001f) return
+            // AGSL RuntimeShader has caused hard process kills on Xiaomi HyperOS /
+            // Android 16 (API 36) inside TYPE_ACCESSIBILITY_OVERLAY — Java try/catch
+            // cannot catch native GPU faults. Canvas PathMeasure is the production path.
             if (
+                ENABLE_AGSL_EDGE &&
                 Build.VERSION.SDK_INT >= 33 &&
                 !edgeRuntimeFailed &&
                 canvas.isHardwareAccelerated
@@ -583,9 +649,12 @@ class ActionHighlightOverlay(
                             pRadii = perimeterLayout.pRadii,
                             edgeStart = perimeterLayout.edgeStart,
                             arcStart = perimeterLayout.arcStart,
-                            perimeter = perimeterLayout.perimeter,
-                            span = perimeterLayout.perimeter * ActionOverlayGeometry.SHIMMER_SPAN,
-                            density = density,
+                            perimeter = max(1f, perimeterLayout.perimeter),
+                            span = max(
+                                1f,
+                                perimeterLayout.perimeter * ActionOverlayGeometry.SHIMMER_SPAN,
+                            ),
+                            density = max(0.5f, density),
                         )
                     }
                     Api33.setFrame(shader, head, alpha, energy)
@@ -594,14 +663,17 @@ class ActionHighlightOverlay(
                     val band = min(
                         min(w, h) / 2f,
                         maxR * 0.2929f + dp(ActionOverlayGeometry.HALO_HI_DP + 2f),
-                    )
+                    ).coerceAtLeast(1f)
                     canvas.drawRect(0f, 0f, w.toFloat(), band, edgePaint)
                     canvas.drawRect(0f, h - band, w.toFloat(), h.toFloat(), edgePaint)
                     canvas.drawRect(0f, band, band, h - band, edgePaint)
                     canvas.drawRect(w - band, band, w.toFloat(), h - band, edgePaint)
                     return
                 } catch (t: Throwable) {
-                    VoxDebugLog.w(TAG, "edge shader unavailable: ${t.message}")
+                    VoxDebugLog.w(
+                        TAG,
+                        "edge shader unavailable: ${t.javaClass.simpleName}: ${t.message}",
+                    )
                     edgeRuntimeFailed = true
                     edgeRuntime = null
                     edgePaint.shader = null
@@ -752,7 +824,14 @@ class ActionHighlightOverlay(
                 val raw = FloatArray(4)
                 var fromSystem = false
                 if (Build.VERSION.SDK_INT >= 31 && insets != null) {
-                    fromSystem = Api31.readCornerRadii(insets, raw)
+                    fromSystem = runCatching { Api31.readCornerRadii(insets, raw) }
+                        .onFailure {
+                            VoxDebugLog.w(
+                                TAG,
+                                "RoundedCorner read failed: ${it.javaClass.simpleName}: ${it.message}",
+                            )
+                        }
+                        .getOrDefault(false)
                 }
                 val clamped = ActionOverlayGeometry.clampCornerRadii(
                     raw = if (fromSystem) raw else FloatArray(4),
@@ -1073,6 +1152,14 @@ class ActionHighlightOverlay(
 
     companion object {
         private const val TAG = "ActionOverlay"
+
+        /**
+         * AGSL edge glow is disabled in production: native RuntimeShader draw has
+         * hard-killed the process on Xiaomi HyperOS / Android 16 when the overlay
+         * first shows. Canvas stroke fallback is the safe perimeter renderer.
+         */
+        const val ENABLE_AGSL_EDGE = false
+
         const val HIDE_DELAY_MS = 450L
         const val PROBE_DURATION_MS = 2500L
         const val PROBE_LABEL = "Проверка подсветки"
