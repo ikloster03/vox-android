@@ -41,6 +41,10 @@ object AccessibilityWindowPicker {
         return packageName == ownPackage
     }
 
+    /** Title used by [ActionHighlightOverlay] — always excluded from distillation. */
+    fun isActionHighlightTitle(title: CharSequence?): Boolean =
+        ActionOverlayWindowPolicy.isOverlayWindowTitle(title)
+
     fun isShallowOverlayPackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
         if (packageName in SHALLOW_OVERLAY_PACKAGES) return true
