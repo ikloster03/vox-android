@@ -550,5 +550,37 @@
     <string name="notes_announced_deleted">Deleted: %1$s</string>
     <string name="notes_announced_created">Created: %1$s</string>
     <string name="notes_announced_notebook_created">Notebook created: %1$s</string>
+    <string name="notes_untitled">Untitled</string>
+    <string name="notes_title_placeholder">As you wish</string>
+    <string name="notes_body_placeholder">Start writing…</string>
+    <string name="notes_open_drawer_a11y">Open notes list</string>
+    <string name="notes_close_drawer_a11y">Close notes list</string>
+    <string name="notes_overflow_a11y">Note actions</string>
+    <string name="notes_word_counter_a11y">Word %1$d of %2$d</string>
+    <string name="notes_word_counter_total_a11y">Total words: %1$d</string>
+    <string name="notes_notebook_pill_a11y">Notebook: %1$s</string>
+    <string name="notes_new_note_a11y">New note</string>
+    <string name="notes_notebooks_sheet_title">Notebooks</string>
+    <string name="notes_notebooks_all">All</string>
+    <string name="notes_notebooks_all_label">All notes</string>
+    <string name="notes_notebook_row_a11y">Notebook %1$s, %2$d notes</string>
+    <string name="notes_notebook_row_selected_a11y">Notebook %1$s selected, %2$d notes</string>
+    <string name="notes_notebook_rename">Rename</string>
+    <string name="notes_notebook_rename_title">Rename notebook</string>
+    <string name="notes_notebook_delete">Delete notebook</string>
+    <string name="notes_notebook_delete_confirm_title">Delete notebook?</string>
+    <string name="notes_notebook_delete_confirm_body">Notebook “%1$s” will be deleted. Notes stay and become unassigned.</string>
+    <string name="notes_notebook_delete_a11y">Delete notebook %1$s</string>
+    <string name="notes_drawer_title">Notes (%1$d)</string>
+    <string name="notes_drawer_sort_a11y">Sort notes</string>
+    <string name="notes_drawer_sort_newest">Newest first</string>
+    <string name="notes_drawer_sort_title">By title</string>
+    <string name="notes_drawer_menu_a11y">Notes list menu</string>
+    <string name="notes_drawer_row_a11y">Note %1$s, %2$s, %3$d words</string>
+    <string name="notes_drawer_row_active_a11y">Active note %1$s, %2$s, %3$d words</string>
+    <string name="notes_drawer_meta">Updated %1$s · Words: %2$d</string>
+    <string name="notes_drawer_empty">No notes in this notebook</string>
+    <string name="notes_announced_notebook_deleted">Notebook deleted: %1$s</string>
+    <string name="notes_announced_notebook_renamed">Notebook renamed: %1$s</string>
 
 </resources>
