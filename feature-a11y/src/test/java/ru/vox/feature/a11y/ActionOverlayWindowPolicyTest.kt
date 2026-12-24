@@ -62,6 +62,52 @@ class ActionOverlayWindowPolicyTest {
                 flagNotFocusable = notFocusable,
             ),
         )
+        // All five bits must be present.
+        assertEquals(
+            notTouchable or notFocusable or notTouchModal or layoutInScreen or layoutNoLimits,
+            flags,
+        )
+    }
+
+    @Test
+    fun cutoutMode_alwaysOnApi30Plus_shortEdgesBelow() {
+        assertEquals(
+            ActionOverlayWindowPolicy.CUTOUT_MODE_ALWAYS,
+            ActionOverlayWindowPolicy.layoutInDisplayCutoutMode(30),
+        )
+        assertEquals(
+            ActionOverlayWindowPolicy.CUTOUT_MODE_ALWAYS,
+            ActionOverlayWindowPolicy.layoutInDisplayCutoutMode(33),
+        )
+        assertEquals(
+            ActionOverlayWindowPolicy.CUTOUT_MODE_ALWAYS,
+            ActionOverlayWindowPolicy.layoutInDisplayCutoutMode(36),
+        )
+        assertEquals(
+            ActionOverlayWindowPolicy.CUTOUT_MODE_SHORT_EDGES,
+            ActionOverlayWindowPolicy.layoutInDisplayCutoutMode(29),
+        )
+        assertEquals(
+            ActionOverlayWindowPolicy.CUTOUT_MODE_SHORT_EDGES,
+            ActionOverlayWindowPolicy.layoutInDisplayCutoutMode(28),
+        )
+    }
+
+    @Test
+    fun fitInsetsClearedOnApi30Plus_andWindowAnimationsZero() {
+        assertTrue(ActionOverlayWindowPolicy.shouldClearFitInsetsTypes(30))
+        assertTrue(ActionOverlayWindowPolicy.shouldClearFitInsetsTypes(31))
+        assertFalse(ActionOverlayWindowPolicy.shouldClearFitInsetsTypes(29))
+        assertEquals(0, ActionOverlayWindowPolicy.WINDOW_ANIMATIONS)
+    }
+
+    @Test
+    fun overlayWindowTitle_matchesVoxActionHighlight() {
+        assertEquals("VoxActionHighlight", ActionOverlayWindowPolicy.WINDOW_TITLE)
+        assertTrue(ActionOverlayWindowPolicy.isOverlayWindowTitle("VoxActionHighlight"))
+        assertFalse(ActionOverlayWindowPolicy.isOverlayWindowTitle("Other"))
+        assertFalse(ActionOverlayWindowPolicy.isOverlayWindowTitle(null))
+        assertTrue(AccessibilityWindowPicker.isActionHighlightTitle("VoxActionHighlight"))
     }
 
     @Test

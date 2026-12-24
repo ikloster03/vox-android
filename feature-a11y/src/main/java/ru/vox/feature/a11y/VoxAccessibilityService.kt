@@ -306,14 +306,33 @@ class VoxAccessibilityService : AccessibilityService() {
         callsThisTurn: Int,
         localeIsRu: Boolean,
     ): SecureScreenshotCapturer.CaptureResult {
-        return screenshotCapturer.capture(
-            service = this,
-            enabled = enabled,
-            callsThisTurn = callsThisTurn,
-            nodes = visionNodeProbes(),
-            windowPackages = visionWindowPackages(),
-            localeIsRu = localeIsRu,
-        )
+        ensureOverlay()
+        val overlay = highlightOverlay
+        val wasShowing = overlay?.isSessionVisible() == true
+        // Blank glow/pill so vision JPEG never includes overlay chrome.
+        overlay?.suppressForScreenshot(true)
+        return try {
+            screenshotCapturer.capture(
+                service = this,
+                enabled = enabled,
+                callsThisTurn = callsThisTurn,
+                nodes = visionNodeProbes(),
+                windowPackages = visionWindowPackages(),
+                localeIsRu = localeIsRu,
+            )
+        } finally {
+            // Restore only when the session still wants chrome (still RUNNING).
+            // If pause/cancel hid the overlay during capture, sessionVisible is false
+            // and suppress-clear keeps the View invisible / already detached.
+            val restore = ActionOverlaySuppressPolicy.shouldRestoreAfterCapture(
+                wasShowingBeforeSuppress = wasShowing,
+                runStillActive = overlay?.isSessionVisible() == true,
+            )
+            overlay?.suppressForScreenshot(false)
+            if (!restore && overlay?.isSessionVisible() != true) {
+                VoxDebugLog.i(TAG, "vision capture — overlay left hidden (not running)")
+            }
+        }
     }
 
     /** Small bounds around a screen point so [performGestureTapAt] can tap vision coordinates. */
