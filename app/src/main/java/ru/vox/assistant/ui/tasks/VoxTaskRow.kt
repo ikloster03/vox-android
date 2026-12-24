@@ -1,18 +1,20 @@
 package ru.vox.assistant.ui.tasks
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,11 +28,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
-import ru.vox.assistant.ui.components.CompactActionIconButton
-import ru.vox.assistant.ui.components.CompactDeleteIconButton
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.core.data.tasks.VoxTask
 
@@ -39,14 +40,10 @@ fun VoxTaskRow(
     task: VoxTask,
     onOpen: () -> Unit,
     onToggleComplete: () -> Unit,
-    onShare: () -> Unit,
-    onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val strings: (Int) -> String = { id -> context.getString(id) }
-    val deleteLabel = stringResource(R.string.tasks_delete)
-    val shareLabel = stringResource(R.string.tasks_share)
     val checkboxA11y = stringResource(R.string.tasks_checkbox_a11y, task.title)
     val stateDesc = if (task.isCompleted) {
         stringResource(R.string.tasks_state_completed)
@@ -59,45 +56,64 @@ fun VoxTaskRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = VoxCompactListStyle.MIN_TOUCH_DP.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(onClick = onOpen)
+            .semantics(mergeDescendants = false) {
+                role = Role.Button
+                contentDescription = openA11y
+            }
             .padding(
-                horizontal = VoxCompactListStyle.ROW_HORIZONTAL_DP.dp,
-                vertical = VoxCompactListStyle.ROW_VERTICAL_DP.dp,
+                horizontal = 4.dp,
+                vertical = 4.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(
-            checked = task.isCompleted,
-            onCheckedChange = { onToggleComplete() },
+        IconButton(
+            onClick = onToggleComplete,
             modifier = Modifier
-                .defaultMinSize(
-                    minWidth = VoxCompactListStyle.MIN_TOUCH_DP.dp,
-                    minHeight = VoxCompactListStyle.MIN_TOUCH_DP.dp,
-                )
+                .size(VoxCompactListStyle.MIN_TOUCH_DP.dp)
                 .semantics {
                     role = Role.Checkbox
                     contentDescription = checkboxA11y
                     stateDescription = stateDesc
                 },
-        )
+        ) {
+            Icon(
+                imageVector = if (task.isCompleted) {
+                    Icons.Rounded.CheckCircle
+                } else {
+                    Icons.Rounded.RadioButtonUnchecked
+                },
+                contentDescription = null,
+                tint = if (task.isCompleted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onOpen)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = openA11y
-                }
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(end = 12.dp, top = 8.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = task.title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                color = if (task.isCompleted) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                textDecoration = if (task.isCompleted) {
+                    TextDecoration.LineThrough
+                } else {
+                    TextDecoration.None
+                },
             )
             val subtitle = TasksListFormatting.subtitle(task, strings)
             if (subtitle.isNotBlank()) {
@@ -110,16 +126,5 @@ fun VoxTaskRow(
                 )
             }
         }
-        Spacer(modifier = Modifier.width(4.dp))
-        CompactActionIconButton(
-            icon = Icons.Rounded.Share,
-            contentDescription = "$shareLabel ${task.title}",
-            onClick = onShare,
-        )
-        CompactDeleteIconButton(
-            itemLabel = task.title,
-            onClick = onDelete,
-            contentDescriptionPrefix = deleteLabel,
-        )
     }
 }
