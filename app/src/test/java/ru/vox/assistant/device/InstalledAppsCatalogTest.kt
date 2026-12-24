@@ -104,7 +104,7 @@ class InstalledAppsCatalogTest {
             catalog.recommendedFor(DefaultAppCategory.NOTES).map { it.packageName },
         )
         assertEquals(
-            listOf("com.todoist"),
+            listOf("ru.vox.assistant", "com.todoist"),
             catalog.recommendedFor(DefaultAppCategory.TASKS).map { it.packageName },
         )
     }

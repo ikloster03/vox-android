@@ -6,6 +6,7 @@ package ru.vox.assistant.ui.navigation
  */
 object VoxNavigation {
     const val CHAT = "chat"
+    const val TASKS = "tasks"
     const val PLAN = "plan"
     const val MEMORY = "memory"
     const val SETTINGS = "settings"
@@ -30,6 +31,7 @@ object VoxNavigation {
 
     const val PLAN_COMPLETED = "plan_completed"
     const val PLAN_TASK = "plan_task/{taskId}"
+    const val VOX_TASK = "vox_task/{taskId}"
     const val MEMORY_FACT = "memory_fact/{factId}"
     const val MEMORY_ACTION = "memory_action/{recipeId}"
     const val NEW_ITEM_ID = "new"
@@ -39,10 +41,10 @@ object VoxNavigation {
 
     /**
      * Root bottom-bar tabs only (Telegram-style pill).
-     * Assistant uses route [CHAT]; Plan/Memory are nested. Extra roots (Tasks/Notes)
-     * can be appended later without renaming these two.
+     * Assistant uses route [CHAT]; Tasks is built-in offline todos; Plan/Memory nested.
+     * Notes can insert after [TASKS] later without renaming these routes.
      */
-    val rootTabs: List<String> = listOf(CHAT, SETTINGS)
+    val rootTabs: List<String> = listOf(CHAT, TASKS, SETTINGS)
 
     /** Nested screens opened from the Settings hub. */
     val settingsHubDestinations: List<String> = listOf(
@@ -72,7 +74,12 @@ object VoxNavigation {
         MEMORY_ACTION,
     )
 
+    /** Nested Tasks editor — hide floating pill; Back returns to [TASKS]. */
+    val tasksNestedDestinations: List<String> = listOf(VOX_TASK)
+
     fun planTaskRoute(taskId: String = NEW_ITEM_ID): String = "plan_task/$taskId"
+
+    fun voxTaskRoute(taskId: String = NEW_ITEM_ID): String = "vox_task/$taskId"
 
     fun memoryFactRoute(factId: String = NEW_ITEM_ID): String = "memory_fact/$factId"
 
@@ -108,11 +115,17 @@ object VoxNavigation {
         return false
     }
 
-    /** Floating bottom pill is shown only on Assistant (chat) and Settings hub. */
+    fun isNestedTasksRoute(route: String?): Boolean {
+        if (route == null) return false
+        return route.startsWith("vox_task/")
+    }
+
+    /** Floating bottom pill is shown only on root tabs (Assistant / Tasks / Settings hub). */
     fun showsBottomBar(route: String?): Boolean = isRootTab(route)
 
     fun titleResFor(route: String): Int? = when {
         route == CHAT -> ru.vox.assistant.R.string.nav_assistant
+        route == TASKS -> ru.vox.assistant.R.string.nav_tasks
         route == PLAN -> ru.vox.assistant.R.string.nav_plan
         route == MEMORY -> ru.vox.assistant.R.string.nav_memory
         route == SETTINGS -> ru.vox.assistant.R.string.nav_settings
@@ -130,6 +143,7 @@ object VoxNavigation {
         route == TEST -> ru.vox.assistant.R.string.nav_test
         route == PLAN_COMPLETED -> ru.vox.assistant.R.string.plan_section_done
         route.startsWith("plan_task/") -> ru.vox.assistant.R.string.plan_dialog_edit_title
+        route.startsWith("vox_task/") -> ru.vox.assistant.R.string.tasks_dialog_edit_title
         route.startsWith("memory_fact/") -> ru.vox.assistant.R.string.memory_dialog_edit_title
         route.startsWith("memory_action/") -> ru.vox.assistant.R.string.memory_action_detail_title
         route.startsWith("default_app_picker/") -> ru.vox.assistant.R.string.settings_default_apps_picker

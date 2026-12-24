@@ -159,6 +159,7 @@ afterEvaluate {
 
 dependencies {
     implementation(project(":core-debug"))
+    implementation(project(":core-data"))
     implementation(project(":core-llm"))
     implementation(project(":core-agent"))
     implementation(project(":core-audio-stt"))

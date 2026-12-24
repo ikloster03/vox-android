@@ -57,6 +57,8 @@ import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.assistant.ui.plan.PlanCompletedScreen
 import ru.vox.assistant.ui.plan.PlanScreen
 import ru.vox.assistant.ui.plan.PlanTaskEditorScreen
+import ru.vox.assistant.ui.tasks.TasksScreen
+import ru.vox.assistant.ui.tasks.VoxTaskEditorScreen
 import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.ui.settings.DefaultAppPickerScreen
 import ru.vox.assistant.ui.settings.DefaultAppsScreen
@@ -207,6 +209,9 @@ internal fun VoxRoot(
                 } else if (VoxNavigation.isNestedPlanMemoryRoute(link.route)) {
                     navigateRootTab(VoxNavigation.CHAT)
                     navController.navigate(link.route) { launchSingleTop = true }
+                } else if (VoxNavigation.isNestedTasksRoute(link.route)) {
+                    navigateRootTab(VoxNavigation.TASKS)
+                    navController.navigate(link.route) { launchSingleTop = true }
                 }
             }
         }
@@ -237,6 +242,31 @@ internal fun VoxRoot(
                     ChatScreen(
                         onOpenMemory = { navigateFromAssistant(VoxNavigation.MEMORY) },
                         onOpenPlan = { navigateFromAssistant(VoxNavigation.PLAN) },
+                    )
+                }
+                composable(VoxNavigation.TASKS) {
+                    TasksScreen(
+                        onOpenTask = { taskId ->
+                            navController.navigate(VoxNavigation.voxTaskRoute(taskId))
+                        },
+                        onCreateTask = {
+                            navController.navigate(
+                                VoxNavigation.voxTaskRoute(VoxNavigation.NEW_ITEM_ID),
+                            )
+                        },
+                    )
+                }
+                composable(
+                    route = VoxNavigation.VOX_TASK,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.TASK_ID_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    VoxTaskEditorScreen(
+                        taskId = entry.arguments?.getString(VoxNavigation.TASK_ID_ARG),
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable(VoxNavigation.PLAN) {

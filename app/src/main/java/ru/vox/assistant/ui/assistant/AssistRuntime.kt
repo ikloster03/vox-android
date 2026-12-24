@@ -10,6 +10,7 @@ import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.systemapi.SystemApiKind
 import ru.vox.assistant.data.systemapi.SystemApiToolGate
+import ru.vox.assistant.data.tasks.VoxTasksAgentBridge
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.CalendarRepository
 import ru.vox.assistant.device.CallLogRepository
@@ -32,6 +33,7 @@ import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.agent.VisionFallbackGate
+import ru.vox.core.agent.VoxTasksTools
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.debug.VoxDebugLog
@@ -723,7 +725,44 @@ class DefaultAssistRuntimeHost(
         )
         val mcpExecutor = McpToolExecutor(app.mcpServerStore)
         val mcpTools = McpToolBridge.buildTools(app.mcpServerStore.list(), mcpExecutor.invoker)
-        val merged = SystemApiTools.mergeRegistry(registry, systemApiTools, appFunctionTools + mcpTools)
+        val bridge = app.voxTasksAgentBridge
+        val voxTasksTools = VoxTasksTools.tools(
+            create = { title, description, project, start, end, deadline ->
+                bridge.create(title, description, project, start, end, deadline)
+            },
+            list = { project, includeCompleted, query, dueFilter ->
+                bridge.list(project, includeCompleted, query, dueFilter)
+            },
+            update = { idOrTitle, title, description, project, start, end, deadline, completed ->
+                bridge.update(
+                    idOrTitle,
+                    title,
+                    description,
+                    project,
+                    start,
+                    end,
+                    deadline,
+                    completed,
+                )
+            },
+            delete = { idOrTitle -> bridge.delete(idOrTitle) },
+            projects = { action, name, newName -> bridge.projects(action, name, newName) },
+            share = { target, channel ->
+                val shared = bridge.shareText(target)
+                    ?: return@tools ToolResult.Err("Не найдено задач для шеринга: $target")
+                VoxTasksAgentBridge.shareIntent(
+                    context = appContext,
+                    text = shared.first,
+                    channel = channel,
+                    defaultApps = app.defaultAppsStore,
+                )
+            },
+        )
+        val merged = SystemApiTools.mergeRegistry(
+            registry,
+            systemApiTools,
+            appFunctionTools + mcpTools + voxTasksTools,
+        )
         return AgentOrchestrator(
             llm = llm,
             registry = merged,

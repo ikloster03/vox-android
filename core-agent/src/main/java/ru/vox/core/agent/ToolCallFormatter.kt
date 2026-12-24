@@ -109,6 +109,35 @@ object ToolCallFormatter {
                 if (who.isBlank()) "Продолжить запаузенную задачу"
                 else "Продолжить задачу: $who"
             }
+            VoxTasksTools.CREATE -> {
+                val title = args["title"].orEmpty().ifBlank { "задача" }
+                "Создать задачу Vox: $title"
+            }
+            VoxTasksTools.LIST -> "Показать задачи Vox"
+            VoxTasksTools.UPDATE -> {
+                val who = firstArg(args, "task_id_or_title", "id_or_title", "id", "title")
+                    .ifBlank { "задача" }
+                "Изменить задачу Vox: $who"
+            }
+            VoxTasksTools.DELETE -> {
+                val who = firstArg(args, "task_id_or_title", "id_or_title", "id", "title", "query")
+                    .ifBlank { "задача" }
+                "Удалить задачу Vox: $who"
+            }
+            VoxTasksTools.PROJECTS -> {
+                val action = args["action"].orEmpty().ifBlank { "list" }
+                val name = args["name"].orEmpty()
+                when (action.lowercase()) {
+                    "delete" -> "Удалить проект задач: ${name.ifBlank { "проект" }}"
+                    "create" -> "Создать проект задач: ${name.ifBlank { "проект" }}"
+                    "rename" -> "Переименовать проект задач: ${name.ifBlank { "проект" }}"
+                    else -> "Список проектов задач Vox"
+                }
+            }
+            VoxTasksTools.SHARE -> {
+                val target = firstArg(args, "task_ids_or_project", "target").ifBlank { "задачи" }
+                "Поделиться задачами Vox: $target"
+            }
             SystemApiTools.SEARCH_CONTACTS -> {
                 val q = firstArg(args, "query", "name").ifBlank { "запрос" }
                 "Найти контакты: $q"

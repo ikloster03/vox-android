@@ -8,19 +8,21 @@ import org.junit.Test
 class VoxNavigationTest {
 
     @Test
-    fun rootTabs_areExactlyAssistantAndSettings() {
+    fun rootTabs_areAssistantTasksAndSettings() {
         assertEquals(
             listOf(
                 VoxNavigation.CHAT,
+                VoxNavigation.TASKS,
                 VoxNavigation.SETTINGS,
             ),
             VoxNavigation.rootTabs,
         )
-        assertEquals(2, VoxNavigation.rootTabs.size)
-        assertEquals(2, VoxBottomTabs.size)
+        assertEquals(3, VoxNavigation.rootTabs.size)
+        assertEquals(3, VoxBottomTabs.size)
         assertEquals(
             listOf(
                 VoxNavigation.CHAT,
+                VoxNavigation.TASKS,
                 VoxNavigation.SETTINGS,
             ),
             VoxBottomTabs.map { it.route },
@@ -28,6 +30,10 @@ class VoxNavigationTest {
         assertEquals(
             ru.vox.assistant.R.string.nav_assistant,
             VoxBottomTabs.first().labelRes,
+        )
+        assertEquals(
+            ru.vox.assistant.R.string.nav_tasks,
+            VoxBottomTabs[1].labelRes,
         )
         assertFalse(VoxNavigation.rootTabs.contains(VoxNavigation.PLAN))
         assertFalse(VoxNavigation.rootTabs.contains(VoxNavigation.MEMORY))
@@ -57,9 +63,11 @@ class VoxNavigationTest {
     @Test
     fun showsBottomBar_onlyOnRootTabs() {
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.CHAT))
+        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.TASKS))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PLAN))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.MEMORY))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.voxTaskRoute("1")))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PERMISSIONS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.SYSTEM_APIS))
         assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.APP_FUNCTIONS))
@@ -103,6 +111,7 @@ class VoxNavigationTest {
             assertFalse(VoxNavigation.isRootTab(route))
         }
         assertTrue(VoxNavigation.isRootTab(VoxNavigation.CHAT))
+        assertTrue(VoxNavigation.isRootTab(VoxNavigation.TASKS))
         assertTrue(VoxNavigation.isRootTab(VoxNavigation.SETTINGS))
         assertFalse(VoxNavigation.isRootTab(VoxNavigation.PLAN))
         assertFalse(VoxNavigation.isRootTab(VoxNavigation.MEMORY))
@@ -112,6 +121,7 @@ class VoxNavigationTest {
     fun titleResFor_coversAllDestinations() {
         listOf(
             VoxNavigation.CHAT,
+            VoxNavigation.TASKS,
             VoxNavigation.PLAN,
             VoxNavigation.MEMORY,
             VoxNavigation.SETTINGS,
@@ -129,6 +139,7 @@ class VoxNavigationTest {
             VoxNavigation.TEST,
             VoxNavigation.PLAN_COMPLETED,
             VoxNavigation.planTaskRoute("abc"),
+            VoxNavigation.voxTaskRoute("abc"),
             VoxNavigation.memoryFactRoute("abc"),
             VoxNavigation.memoryActionRoute("abc"),
             VoxNavigation.defaultAppPickerRoute("clocks"),
@@ -138,7 +149,16 @@ class VoxNavigationTest {
             assertTrue(VoxNavigation.titleResFor(route) != null)
         }
         assertEquals(ru.vox.assistant.R.string.nav_assistant, VoxNavigation.titleResFor(VoxNavigation.CHAT))
+        assertEquals(ru.vox.assistant.R.string.nav_tasks, VoxNavigation.titleResFor(VoxNavigation.TASKS))
         assertEquals(null, VoxNavigation.titleResFor("missing"))
+    }
+
+    @Test
+    fun tasksNestedEditor_hidesBottomBar() {
+        assertTrue(VoxNavigation.isNestedTasksRoute(VoxNavigation.voxTaskRoute("new")))
+        assertFalse(VoxNavigation.isNestedTasksRoute(VoxNavigation.TASKS))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.voxTaskRoute("1")))
+        assertEquals("vox_task/new", VoxNavigation.voxTaskRoute())
     }
 
     @Test
