@@ -17,6 +17,9 @@ import ru.vox.assistant.data.actionmemory.AndroidActionRecipeDeviceGateway
 import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.AppUiMapStore
+import ru.vox.assistant.data.selfcheck.AndroidSelfCheckDeps
+import ru.vox.assistant.data.selfcheck.SelfCheckRunner
+import ru.vox.assistant.data.selfcheck.SelfCheckSession
 import ru.vox.assistant.data.systemapi.SystemApiPreferences
 import ru.vox.assistant.data.notes.VoxNotesAgentBridge
 import ru.vox.assistant.data.tasks.VoxTasksAgentBridge
@@ -83,6 +86,8 @@ class VoxApp : Application() {
         private set
     lateinit var appExplorerSession: AppExplorerSession
         private set
+    lateinit var selfCheckSession: SelfCheckSession
+        private set
     lateinit var applicationScope: CoroutineScope
         private set
     lateinit var autoFactExtractor: AutoFactExtractor
@@ -121,6 +126,12 @@ class VoxApp : Application() {
             appContext = this,
             store = appUiMapStore,
             scope = applicationScope,
+        )
+        selfCheckSession = SelfCheckSession(
+            scope = applicationScope,
+            runnerFactory = {
+                SelfCheckRunner(AndroidSelfCheckDeps(this@VoxApp))
+            },
         )
         modelDownloadManager = ModelDownloadManager(
             storage = modelStorage,

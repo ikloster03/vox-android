@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="shared_notes" path="shared_notes/" />
+    <cache-path name="shared_self_check" path="shared_self_check/" />
 </paths>

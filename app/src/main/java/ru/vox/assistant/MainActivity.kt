@@ -75,6 +75,7 @@ import ru.vox.assistant.ui.settings.SystemApisScreen
 import ru.vox.assistant.ui.settings.explorer.AppExplorerDetailScreen
 import ru.vox.assistant.ui.settings.explorer.AppExplorerListScreen
 import ru.vox.assistant.ui.settings.explorer.AppExplorerPickerScreen
+import ru.vox.assistant.ui.settings.selfcheck.SelfCheckScreen
 import ru.vox.assistant.ui.setup.SetupScreen
 import ru.vox.assistant.ui.test.CommandTestScreen
 import ru.vox.assistant.ui.theme.VoxTheme
@@ -474,6 +475,14 @@ internal fun VoxRoot(
                             onStarted = { navController.popBackStack() },
                             modifier = Modifier.padding(padding),
                         )
+                    }
+                }
+                composable(VoxNavigation.SELF_CHECK) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_self_check),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        SelfCheckScreen(modifier = Modifier.padding(padding))
                     }
                 }
                 composable(VoxNavigation.LANGUAGE) {
