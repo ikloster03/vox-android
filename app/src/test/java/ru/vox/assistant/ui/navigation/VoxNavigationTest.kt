@@ -46,7 +46,7 @@ class VoxNavigationTest {
     }
 
     @Test
-    fun settingsHub_exposesElevenNestedDestinations() {
+    fun settingsHub_exposesTwelveNestedDestinations() {
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
@@ -55,6 +55,7 @@ class VoxNavigationTest {
                 VoxNavigation.MCP_SERVERS,
                 VoxNavigation.DEFAULT_APPS,
                 VoxNavigation.APP_EXPLORER,
+                VoxNavigation.SELF_CHECK,
                 VoxNavigation.LANGUAGE,
                 VoxNavigation.MODELS,
                 VoxNavigation.LLM,
@@ -63,7 +64,7 @@ class VoxNavigationTest {
             ),
             VoxNavigation.settingsHubDestinations,
         )
-        assertEquals(11, VoxNavigation.settingsHubDestinations.size)
+        assertEquals(12, VoxNavigation.settingsHubDestinations.size)
     }
 
     @Test
@@ -142,6 +143,7 @@ class VoxNavigationTest {
             VoxNavigation.DEFAULT_APPS,
             VoxNavigation.APP_EXPLORER,
             VoxNavigation.APP_EXPLORER_PICKER,
+            VoxNavigation.SELF_CHECK,
             VoxNavigation.LANGUAGE,
             VoxNavigation.MODELS,
             VoxNavigation.LLM,
