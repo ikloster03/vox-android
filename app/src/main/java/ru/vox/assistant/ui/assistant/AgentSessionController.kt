@@ -206,6 +206,9 @@ class AgentSessionController(
 
     fun isTtsSpeaking(): Boolean = tts?.isSpeaking == true
 
+    /** True after live session TTS finished init successfully (locale applied). */
+    fun isTtsReady(): Boolean = ttsReady && tts != null
+
     fun submit(userText: String, planTaskId: String? = null) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return

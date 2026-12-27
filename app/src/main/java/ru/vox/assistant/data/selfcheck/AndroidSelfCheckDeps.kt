@@ -10,9 +10,13 @@ import android.speech.tts.TextToSpeech
 import androidx.core.content.ContextCompat
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.appfunctions.AppFunctionManagerBridge
 import ru.vox.assistant.appfunctions.AppFunctionsCatalog
@@ -194,14 +198,20 @@ class AndroidSelfCheckDeps(
         return MemoryProbeResult(factCount = facts, recipeCount = recipes)
     }
 
-    override fun probeVoice(): VoiceProbeResult {
+    override suspend fun probeVoice(): VoiceProbeResult {
         val locale = Locale.getDefault()
         val localeTag = if (locale.language.startsWith("ru", ignoreCase = true)) {
             "ru_RU"
         } else {
             "en_US"
         }
-        val ttsOk = probeTtsInit(localeTag)
+        val sessionReady = runCatching { app.agentSession.isTtsReady() }.getOrDefault(false)
+        val decision = SelfCheckTtsPolicy.decide(sessionReady)
+        val ttsDecision = if (decision.path == SelfCheckTtsPolicy.ProbePath.SESSION) {
+            decision
+        } else {
+            probeTtsCold(localeTag)
+        }
         val own = appContext.packageName
         val candidates = runCatching {
             AndroidSpeechRecognizerSttEngine.queryRecognitionServices(appContext)
@@ -215,9 +225,9 @@ class AndroidSelfCheckDeps(
         val sttPkg = selected?.packageName
         val isSelf = sttPkg != null && sttPkg.equals(own, ignoreCase = true)
         return VoiceProbeResult(
-            ttsOk = ttsOk,
+            ttsOk = ttsDecision.ttsOk,
             ttsLocale = localeTag,
-            ttsNote = if (ttsOk) "init=ok" else "init=fail",
+            ttsNote = ttsDecision.ttsNote,
             sttResolvedPackage = sttPkg,
             sttIsSelfPackage = isSelf,
             sttNote = "candidates=${candidates.size} resolved=${sttPkg ?: "none"}",
@@ -238,12 +248,14 @@ class AndroidSelfCheckDeps(
         } else {
             null
         }
+        // Match Diagnostics: live engine id, else configured MediaPipe constant.
         return LlmProbeResult(
             provider = config.kind.name.lowercase(Locale.US),
             model = config.model.ifBlank { "none" },
             apiKeyConfigured = configured,
             onDeviceMode = config.executionMode.name,
-            onDeviceEngine = engine?.engineId ?: "none",
+            onDeviceEngine = SelfCheckLlmPolicy.resolveEngineId(engine?.engineId),
+            onDeviceActiveModel = SelfCheckLlmPolicy.resolveActiveModelId(onDevice.activeModelId),
             downloadedCount = onDevice.downloadedCount(),
             lastError = engine?.lastError?.take(80),
             connectivity = connectivity,
@@ -282,6 +294,7 @@ class AndroidSelfCheckDeps(
             if (launchedPkg == null) {
                 return NavProbeResult(ok = false, note = "launch=fail")
             }
+            val own = appContext.packageName
             val snapshot = ScreenSnapshotWaiter.awaitUntil(
                 read = {
                     val nodes = service.currentDistilledNodes()
@@ -290,40 +303,47 @@ class AndroidSelfCheckDeps(
                     Triple(pkg, windows, nodes.size)
                 },
                 predicate = { (pkg, windows, nodes) ->
-                    pkg.isNotBlank() &&
-                        !pkg.equals(appContext.packageName, ignoreCase = true) &&
-                        windows > 0 &&
-                        nodes > 0
+                    SelfCheckSafeNavPolicy.isSettledTarget(
+                        packageName = pkg,
+                        nodesCount = nodes,
+                        windowsCount = windows,
+                        launchedPkg = launchedPkg,
+                        ownPackage = own,
+                    )
                 },
-                timeoutMs = 4_000L,
-                pollMs = 300L,
+                timeoutMs = SelfCheckSafeNavPolicy.SETTLE_TIMEOUT_MS,
+                pollMs = SelfCheckSafeNavPolicy.SETTLE_POLL_MS,
             )
             val settleMs = System.currentTimeMillis() - t0
             val (pkg, windows, nodes) = snapshot
-            val settled = pkg.isNotBlank() &&
-                !pkg.equals(appContext.packageName, ignoreCase = true) &&
-                windows > 0 &&
-                nodes > 0
+            val outcome = SelfCheckSafeNavPolicy.evaluateSettle(
+                packageName = pkg,
+                nodesCount = nodes,
+                windowsCount = windows,
+                launchedPkg = launchedPkg,
+                ownPackage = own,
+            )
             // Structural metrics only — never raw UI text.
             val metrics = ScreenReadMetrics(
-                targetPkg = pkg.ifBlank { launchedPkg },
+                targetPkg = outcome.targetPkg,
                 windowsCount = windows,
                 nodesCount = nodes,
                 settleMs = settleMs,
-                settled = settled,
+                settled = outcome.settled,
             )
-            return NavProbeResult(ok = settled, metrics = metrics, note = "metrics_ok")
+            val note = when {
+                outcome.settled -> "metrics_ok"
+                outcome.warnOnlySystemUi -> "target=ignored_systemui_or_own"
+                else -> "settle=timeout"
+            }
+            // ok=true only for real target; systemui-only is not ok (runner → WARN).
+            return NavProbeResult(ok = outcome.settled, metrics = metrics, note = note)
         } catch (t: Throwable) {
             VoxDebugLog.e(TAG, "safe nav failed: ${t.javaClass.simpleName}")
             return NavProbeResult(ok = false, note = "exception=${t.javaClass.simpleName}")
         } finally {
             hideOverlay()
-            // Unwind with a few Back presses then return to Vox.
-            repeat(3) {
-                runCatching { service.performGlobalBack() }
-                delay(200)
-            }
-            returnToVox()
+            returnToVoxCleanly(service)
         }
     }
 
@@ -332,7 +352,7 @@ class AndroidSelfCheckDeps(
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
             )
             putExtra(
                 ru.vox.assistant.MainActivity.EXTRA_OPEN_ROUTE,
@@ -342,24 +362,68 @@ class AndroidSelfCheckDeps(
         runCatching { appContext.startActivity(intent) }
     }
 
-    private fun probeTtsInit(localeTag: String): Boolean {
-        val latch = CountDownLatch(1)
-        var ok = false
-        val engine = TextToSpeech(appContext.applicationContext) { code ->
-            ok = code == TextToSpeech.SUCCESS
-            latch.countDown()
+    /**
+     * Bring Vox forward without a Back storm. Prefer activity reorder; at most
+     * one Back while still away; never Back once foreground is already Vox.
+     */
+    private suspend fun returnToVoxCleanly(service: VoxAccessibilityService) {
+        val own = appContext.packageName
+        returnToVox()
+        delay(200)
+        val foreground = service.lastSnapshotPackage()
+        if (SelfCheckSafeNavPolicy.shouldPressBack(foreground, backsAlreadyPressed = 0, ownPackage = own)) {
+            runCatching { service.performGlobalBack() }
         }
-        val finished = latch.await(3, TimeUnit.SECONDS)
-        if (finished && ok) {
-            val locale = if (localeTag.startsWith("ru")) {
-                Locale.forLanguageTag("ru-RU")
-            } else {
-                Locale.forLanguageTag("en-US")
+    }
+
+    /**
+     * Cold TTS probe: construct on Main, await init off Main (so the Main looper
+     * can deliver the TTS callback), then shutdown on Main in finally.
+     */
+    private suspend fun probeTtsCold(localeTag: String): SelfCheckTtsPolicy.Decision {
+        val engineRef = AtomicReference<TextToSpeech?>(null)
+        return try {
+            val initOk = withTimeoutOrNull(SelfCheckTtsPolicy.COLD_INIT_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                    mainHandler.post {
+                        try {
+                            val engine = TextToSpeech(appContext.applicationContext) { code ->
+                                if (cont.isActive) {
+                                    cont.resume(code == TextToSpeech.SUCCESS)
+                                }
+                            }
+                            engineRef.set(engine)
+                        } catch (t: Throwable) {
+                            VoxDebugLog.e(TAG, "tts cold construct failed: ${t.javaClass.simpleName}")
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    }
+                }
             }
-            runCatching { engine.language = locale }
+            if (initOk == true) {
+                withContext(Dispatchers.Main.immediate) {
+                    val locale = if (localeTag.startsWith("ru")) {
+                        Locale.forLanguageTag("ru-RU")
+                    } else {
+                        Locale.forLanguageTag("en-US")
+                    }
+                    runCatching { engineRef.get()?.language = locale }
+                }
+                SelfCheckTtsPolicy.coldResult(initOk = true, timedOut = false)
+            } else if (initOk == null) {
+                SelfCheckTtsPolicy.coldResult(initOk = false, timedOut = true)
+            } else {
+                SelfCheckTtsPolicy.coldResult(initOk = false, timedOut = false)
+            }
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "tts cold probe failed: ${t.javaClass.simpleName}")
+            SelfCheckTtsPolicy.coldResult(initOk = false, timedOut = false)
+        } finally {
+            withContext(Dispatchers.Main.immediate) {
+                runCatching { engineRef.getAndSet(null)?.shutdown() }
+            }
         }
-        runCatching { engine.shutdown() }
-        return finished && ok
     }
 
     private fun granted(permission: String): Boolean =
