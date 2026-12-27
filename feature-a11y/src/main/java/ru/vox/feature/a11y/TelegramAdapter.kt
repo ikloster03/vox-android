@@ -67,6 +67,17 @@ class TelegramAdapter(
         val first = sendMessageAttempt(chat, body, normalized.swapped, cleanRelaunch = false)
         if (first.ok) return first
 
+        // After a Send click that cleared the composer, do NOT auto-retry compose
+        // (would duplicate the message — Vox 0.23.0 triple-send). Ask the model
+        // to inspect via read_screen instead.
+        if (first.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)) {
+            VoxDebugLog.w(
+                TAG,
+                "skip recovery resend — composer cleared / unconfirmed; avoid duplicate",
+            )
+            return first
+        }
+
         val service = serviceProvider()
         if (service == null) {
             // Without a11y we cannot recover — keep the original honest error.
@@ -256,6 +267,10 @@ class TelegramAdapter(
             )
         }
 
+        // Snapshot transcript occurrence count BEFORE Send so a repeat of the
+        // same text in an earlier bubble still verifies via afterCount > before.
+        val beforeCount = countMessageInChat(service, messageText)
+
         val sendMatch = findSendButtonWithPolling(service)
             ?: return Result(
                 false,
@@ -275,16 +290,27 @@ class TelegramAdapter(
         }
         delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
 
-        var composerStuck = messageFieldStillContains(service, messageText)
-        var attachOpen = attachSheetLooksOpen(service)
+        var verify = verifySendGoalState(service, messageText, beforeCount)
+        if (verify.confirmed) {
+            VoxDebugLog.i(
+                TAG,
+                "sendButton verified ok beforeCount=$beforeCount afterCount=${verify.afterCount} " +
+                    "composerStuck=${verify.composerStuck} attachOpen=${verify.attachOpen}",
+            )
+            TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
+            return Result(true, MSG_SEND_VERIFIED)
+        }
+
         if (
             TelegramSendClickPolicy.shouldRetrySend(
-                composerStillHasText = composerStuck,
-                attachSheetOpen = attachOpen,
+                composerStillHasText = verify.composerStuck,
+                attachSheetOpen = verify.attachOpen,
                 gestureRetriesAlready = 0,
+                onChatList = verify.onChatList,
+                sendAlreadyConfirmed = false,
             )
         ) {
-            if (attachOpen) {
+            if (verify.attachOpen && verify.composerStuck) {
                 VoxDebugLog.i(TAG, "sendButton opened attach sheet — dismiss via Back")
                 runCatching {
                     service.performGlobalAction(
@@ -292,54 +318,151 @@ class TelegramAdapter(
                     )
                 }
                 delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
-            }
-            // Re-resolve Send after dismiss / failed first click (mic may have swapped).
-            val retryMatch = findSendButtonWithPolling(service) ?: sendMatch
-            VoxDebugLog.i(
-                TAG,
-                "sendButton retry after verify fail " +
-                    "composerStuck=$composerStuck attachOpen=$attachOpen " +
-                    "id=${retryMatch.nodeId} method=${retryMatch.method.name.lowercase()}",
-            )
-            if (!clickSendButton(service, retryMatch) && retryMatch.hasBounds) {
-                service.performGestureTapAt(
-                    retryMatch.left,
-                    retryMatch.top,
-                    retryMatch.right,
-                    retryMatch.bottom,
+            } else if (verify.attachOpen && !verify.composerStuck) {
+                // Cleared composer + sheet flag: prefer not leaving the chat via Back
+                // unless the sheet is still covering a stuck draft. Re-check only.
+                VoxDebugLog.i(
+                    TAG,
+                    "sendButton attachOpen but composer empty — skip Back, recheck",
                 )
             }
-            delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
-            composerStuck = messageFieldStillContains(service, messageText)
-            attachOpen = attachSheetLooksOpen(service)
-        }
 
-        if (
-            !TelegramSendClickPolicy.sendLooksSuccessful(
-                editableTexts = liveNodes(service).map { it.text },
-                messageText = messageText,
-                nodeLabels = liveNodes(service).flatMap { listOf(it.text, it.desc) },
-            )
-        ) {
-            val detail = when {
-                attachOpen -> "открылось меню прикрепления файлов вместо Отправить"
-                composerStuck -> "текст остался в поле ввода"
-                else -> "отправка не подтверждена"
+            verify = verifySendGoalState(service, messageText, beforeCount)
+            if (verify.confirmed) {
+                TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
+                return Result(true, MSG_SEND_VERIFIED)
             }
-            return Result(
-                false,
-                "$MSG_OPENED_CONTINUE ${TelegramSendClickPolicy.MSG_TYPED_BUT_NOT_SENT} ($detail). " +
-                    MSG_SEND_NOT_CONFIRMED,
+
+            // Fresh rematch only — NEVER fall back to stale distilled Send bounds
+            // (chat list / profile tab false taps caused triple-sends in 0.23.0).
+            val retryMatch = findSendButtonWithPolling(service)
+            val mayClick = TelegramSendClickPolicy.mayClickStaleSendBounds(
+                freshMatchFound = retryMatch != null,
+                onChatList = verify.onChatList,
+                sendAlreadyConfirmed = false,
             )
+            if (retryMatch != null && mayClick) {
+                VoxDebugLog.i(
+                    TAG,
+                    "sendButton retry after verify fail " +
+                        "composerStuck=${verify.composerStuck} attachOpen=${verify.attachOpen} " +
+                        "id=${retryMatch.nodeId} method=${retryMatch.method.name.lowercase()}",
+                )
+                if (!clickSendButton(service, retryMatch) && retryMatch.hasBounds) {
+                    service.performGestureTapAt(
+                        retryMatch.left,
+                        retryMatch.top,
+                        retryMatch.right,
+                        retryMatch.bottom,
+                    )
+                }
+                delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
+                verify = verifySendGoalState(service, messageText, beforeCount)
+            } else {
+                VoxDebugLog.w(
+                    TAG,
+                    "sendButton retry skipped " +
+                        "freshMatch=${retryMatch != null} onChatList=${verify.onChatList} " +
+                        "composerStuck=${verify.composerStuck} attachOpen=${verify.attachOpen}",
+                )
+            }
         }
 
-        TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
-        return Result(true, MSG_SEND_VERIFIED)
+        if (verify.confirmed) {
+            TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
+            return Result(true, MSG_SEND_VERIFIED)
+        }
+
+        val detail = TelegramSendClickPolicy.failureDetail(
+            attachSheetOpen = verify.attachOpen,
+            composerStillHasText = verify.composerStuck,
+            onChatList = verify.onChatList,
+            sendClickSucceeded = true,
+            composerCleared = !verify.composerStuck,
+        )
+        val avoidBlindResend = !verify.composerStuck
+        return Result(
+            false,
+            buildString {
+                append(MSG_OPENED_CONTINUE)
+                append(' ')
+                if (verify.composerStuck) {
+                    append(TelegramSendClickPolicy.MSG_TYPED_BUT_NOT_SENT)
+                    append(" ($detail). ")
+                } else {
+                    append("Отправка не подтверждена в ленте чата ($detail). ")
+                }
+                append(MSG_SEND_NOT_CONFIRMED)
+                if (avoidBlindResend) {
+                    append(' ')
+                    append(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
+                }
+            },
+        )
     }
 
-    private fun attachSheetLooksOpen(service: VoxAccessibilityService): Boolean {
-        val labels = liveNodes(service).flatMap { listOf(it.text, it.desc) }
-        return TelegramSendClickPolicy.looksLikeAttachSheetOpen(labels)
+    private data class SendVerifyState(
+        val confirmed: Boolean,
+        val composerStuck: Boolean,
+        val attachOpen: Boolean,
+        val onChatList: Boolean,
+        val afterCount: Int,
+        val composerVisibleAndEmpty: Boolean,
+    )
+
+    private fun verifySendGoalState(
+        service: VoxAccessibilityService,
+        messageText: String,
+        beforeCount: Int,
+    ): SendVerifyState {
+        val nodes = liveNodes(service)
+        val labels = nodes.flatMap { listOf(it.text, it.desc) }
+        val editableFlags = nodes.flatMap { listOf(it.editable, it.editable) }
+        val editableTexts = nodes.map { it.text }
+        val composerStuck = TelegramSendClickPolicy.composerStillHasMessage(
+            editableTexts = editableTexts,
+            messageText = messageText,
+        )
+        val composerVisible = TelegramChatContext.findMessageComposer(nodes) != null
+        val composerVisibleAndEmpty = composerVisible && !composerStuck
+        val attachOpen = TelegramSendClickPolicy.looksLikeAttachSheetOpen(
+            nodeLabels = labels,
+            composerVisibleAndEmpty = composerVisibleAndEmpty,
+        )
+        val onChatList = TelegramSendClickPolicy.looksLikeChatListScreen(labels)
+        val afterCount = TelegramSendClickPolicy.countMessageInChat(
+            nodeLabels = labels,
+            messageText = messageText,
+            editableFlags = editableFlags,
+        )
+        val confirmed = TelegramSendClickPolicy.sendLooksSuccessful(
+            editableTexts = editableTexts,
+            messageText = messageText,
+            nodeLabels = labels,
+            editableFlags = editableFlags,
+            messageCountBefore = beforeCount,
+            messageCountAfter = afterCount,
+            composerVisibleAndEmpty = composerVisibleAndEmpty,
+        )
+        return SendVerifyState(
+            confirmed = confirmed,
+            composerStuck = composerStuck,
+            attachOpen = attachOpen,
+            onChatList = onChatList,
+            afterCount = afterCount,
+            composerVisibleAndEmpty = composerVisibleAndEmpty,
+        )
+    }
+
+    private fun countMessageInChat(service: VoxAccessibilityService, messageText: String): Int {
+        val nodes = liveNodes(service)
+        val labels = nodes.flatMap { listOf(it.text, it.desc) }
+        val editableFlags = nodes.flatMap { listOf(it.editable, it.editable) }
+        return TelegramSendClickPolicy.countMessageInChat(
+            nodeLabels = labels,
+            messageText = messageText,
+            editableFlags = editableFlags,
+        )
     }
 
     private fun clickSendButton(
@@ -437,14 +560,6 @@ class TelegramAdapter(
 
     private fun findMessageFieldId(service: VoxAccessibilityService): Int? =
         TelegramChatContext.findMessageComposer(liveNodes(service))?.id
-
-    private fun messageFieldStillContains(service: VoxAccessibilityService, text: String): Boolean {
-        val needle = text.trim()
-        if (needle.isEmpty()) return false
-        return liveNodes(service).any { node ->
-            node.editable && node.text?.contains(needle) == true
-        }
-    }
 
     private fun liveNodes(service: VoxAccessibilityService): List<ScreenDistiller.DistilledNode> {
         // Same preferred non-Vox window as clicks / read_screen — never the overlay tree.

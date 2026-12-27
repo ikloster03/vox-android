@@ -40,6 +40,18 @@ class TelegramAdapterMessagesTest {
     }
 
     @Test
+    fun doNotResendBlindlyMarkerGuardsRecoveryDuplicate() {
+        assertTrue(
+            TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY.contains(
+                "send_telegram_message",
+            ),
+        )
+        assertTrue(
+            TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY.contains("read_screen"),
+        )
+    }
+
+    @Test
     fun sendButtonPollWindowCoversTelegramMicToSendAnimation() {
         // Adapter delegates discovery to TelegramSendButtonFinder with a ~1.5–2s poll.
         assertTrue(TelegramSendButtonFinder.POLL_TIMEOUT_MS in 1500L..2000L)
