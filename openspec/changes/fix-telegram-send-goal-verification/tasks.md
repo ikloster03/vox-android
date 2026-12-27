@@ -24,4 +24,4 @@
 - [x] 5.1 `openspec validate --strict`
 - [x] 5.2 `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] 5.3 `./gradlew releaseE2eSmokeTest` twice (both green)
-- [ ] 5.4 Conventional Commit + PR against `main` (do not merge); Device Verification Checklist in PR body
+- [x] 5.4 Conventional Commit + PR against `main` (do not merge); Device Verification Checklist in PR body
