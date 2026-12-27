@@ -170,7 +170,7 @@ class SelfCheckRunner(
         )
     }
 
-    private fun checkVoice(): CheckOutcome {
+    private suspend fun checkVoice(): CheckOutcome {
         val v = deps.probeVoice()
         val sttOk = !v.sttResolvedPackage.isNullOrBlank() && !v.sttIsSelfPackage
         val status = when {
@@ -197,6 +197,7 @@ class SelfCheckRunner(
             append(" configured=").append(if (l.apiKeyConfigured) "yes" else "no")
             append(" onDeviceMode=").append(l.onDeviceMode)
             append(" engine=").append(l.onDeviceEngine)
+            append(" activeModel=").append(l.onDeviceActiveModel)
             append(" downloaded=").append(l.downloadedCount)
             append(" lastError=").append(l.lastError?.take(80) ?: "none")
             l.connectivity?.let { append(" connectivity=").append(it) }
@@ -225,9 +226,14 @@ class SelfCheckRunner(
             } else {
                 nav.note
             }
+            val realTarget = m != null &&
+                m.settled &&
+                m.nodesCount > 0 &&
+                !SelfCheckSafeNavPolicy.isIgnoredSettlePackage(m.targetPkg)
             val status = when {
-                nav.ok && m != null && m.settled && m.nodesCount > 0 &&
-                    m.targetPkg != "ru.vox.assistant" -> SelfCheckStatus.PASS
+                nav.ok && realTarget -> SelfCheckStatus.PASS
+                m != null && SelfCheckSafeNavPolicy.isIgnoredSettlePackage(m.targetPkg) ->
+                    SelfCheckStatus.WARN
                 nav.ok -> SelfCheckStatus.WARN
                 else -> SelfCheckStatus.FAIL
             }

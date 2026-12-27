@@ -72,6 +72,73 @@ class SelfCheckRunnerTest {
         assertTrue(title.endsWith("__"))
     }
 
+    @Test
+    fun voice_sessionTts_reportsOkWithSourceSession() = runBlocking {
+        val deps = FakeDeps(voice = sessionVoice())
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val voice = state.items.first { it.id == SelfCheckRunner.ID_VOICE }
+        assertEquals(SelfCheckStatus.PASS, voice.status)
+        assertTrue(voice.note.contains("tts=ok"))
+        assertTrue(voice.note.contains("source=session"))
+    }
+
+    @Test
+    fun safeNav_systemuiOnly_isWarnNotPass() = runBlocking {
+        val deps = FakeDeps(
+            nav = NavProbeResult(
+                ok = false,
+                metrics = ScreenReadMetrics(
+                    targetPkg = "com.android.systemui",
+                    windowsCount = 3,
+                    nodesCount = 23,
+                    settleMs = 13,
+                    settled = false,
+                ),
+                note = "target=ignored_systemui_or_own",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val nav = state.items.first { it.id == SelfCheckRunner.ID_NAV }
+        assertEquals(SelfCheckStatus.WARN, nav.status)
+        assertTrue(nav.note.contains("com.android.systemui"))
+        assertFalse(nav.status == SelfCheckStatus.PASS)
+    }
+
+    @Test
+    fun llm_reportsConfiguredEngineAndActiveModelBeforeLazyLoad() = runBlocking {
+        val deps = FakeDeps(
+            llm = LlmProbeResult(
+                provider = "deepseek",
+                model = "deepseek-chat",
+                apiKeyConfigured = true,
+                onDeviceMode = "HYBRID_FALLBACK",
+                onDeviceEngine = SelfCheckLlmPolicy.DEFAULT_ENGINE_ID,
+                onDeviceActiveModel = "qwen25-1.5b-instruct-q8",
+                downloadedCount = 1,
+                lastError = null,
+                connectivity = "skipped_offline_safe",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val llm = state.items.first { it.id == SelfCheckRunner.ID_LLM }
+        assertEquals(SelfCheckStatus.PASS, llm.status)
+        assertTrue(llm.note.contains("engine=mediapipe-tasks-genai"))
+        assertTrue(llm.note.contains("activeModel=qwen25-1.5b-instruct-q8"))
+        assertFalse(llm.note.contains("engine=none"))
+    }
+
+    private fun sessionVoice() = VoiceProbeResult(
+        ttsOk = true,
+        ttsLocale = "ru_RU",
+        ttsNote = "source=session init=ok",
+        sttResolvedPackage = "com.google.android.tts",
+        sttIsSelfPackage = false,
+        sttNote = "candidates=6 resolved=com.google.android.tts",
+    )
+
     private fun tickingClock(): () -> Long {
         var t = 1_000L
         return {
@@ -85,6 +152,9 @@ class SelfCheckRunnerTest {
         private val throwOnOverlay: Boolean = false,
         private val slowNav: Boolean = false,
         private val cancelAfterPermissions: Boolean = false,
+        private val voice: VoiceProbeResult? = null,
+        private val llm: LlmProbeResult? = null,
+        private val nav: NavProbeResult? = null,
     ) : SelfCheckDeps {
         val hideCount = AtomicInteger(0)
         val returnToVoxCount = AtomicInteger(0)
@@ -141,23 +211,24 @@ class SelfCheckRunnerTest {
         override fun probeMemory(): MemoryProbeResult =
             MemoryProbeResult(factCount = 3, recipeCount = 1)
 
-        override fun probeVoice(): VoiceProbeResult =
-            VoiceProbeResult(
+        override suspend fun probeVoice(): VoiceProbeResult =
+            voice ?: VoiceProbeResult(
                 ttsOk = true,
                 ttsLocale = "ru_RU",
-                ttsNote = "init=ok",
+                ttsNote = "source=session init=ok",
                 sttResolvedPackage = "com.google.android.tts",
                 sttIsSelfPackage = false,
                 sttNote = "candidates=2 resolved=com.google.android.tts",
             )
 
         override fun probeLlm(): LlmProbeResult =
-            LlmProbeResult(
+            llm ?: LlmProbeResult(
                 provider = "deepseek",
                 model = "deepseek-chat",
                 apiKeyConfigured = true,
                 onDeviceMode = "HYBRID_FALLBACK",
-                onDeviceEngine = "mediapipe",
+                onDeviceEngine = "mediapipe-tasks-genai",
+                onDeviceActiveModel = "qwen25-1.5b-instruct-q8",
                 downloadedCount = 1,
                 lastError = null,
                 connectivity = "skipped_offline_safe",
@@ -168,7 +239,7 @@ class SelfCheckRunnerTest {
             if (!a11yActive) {
                 return NavProbeResult(ok = false, note = "service=NOT_ACTIVE")
             }
-            return NavProbeResult(
+            return nav ?: NavProbeResult(
                 ok = true,
                 metrics = ScreenReadMetrics(
                     targetPkg = "com.android.settings",

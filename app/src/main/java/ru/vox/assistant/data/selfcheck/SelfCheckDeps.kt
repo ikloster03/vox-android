@@ -57,6 +57,7 @@ data class LlmProbeResult(
     val apiKeyConfigured: Boolean,
     val onDeviceMode: String,
     val onDeviceEngine: String,
+    val onDeviceActiveModel: String = "none",
     val downloadedCount: Int,
     val lastError: String?,
     val connectivity: String?,
@@ -85,7 +86,7 @@ interface SelfCheckDeps {
     fun probeNotes(): CrudProbeResult
     fun probePlan(): PlanProbeResult
     fun probeMemory(): MemoryProbeResult
-    fun probeVoice(): VoiceProbeResult
+    suspend fun probeVoice(): VoiceProbeResult
     fun probeLlm(): LlmProbeResult
     suspend fun probeSafeNavigation(): NavProbeResult
     fun returnToVox()
