@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.delay
+import ru.vox.core.data.goal.GoalTimestampVerifier
 import ru.vox.core.debug.VoxDebugLog
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * High-level Telegram automation using semantic a11y actions
@@ -277,6 +280,8 @@ class TelegramAdapter(
                 "$MSG_OPENED_CONTINUE Кнопка Отправить не найдена. $MSG_SEND_NOT_CONFIRMED",
             )
 
+        // Task/action start for timestamp correlation (messengers / notes / tasks).
+        val sendStartedAt = Instant.now()
         val clicked = clickSendButton(service, sendMatch)
         if (!clicked) {
             VoxDebugLog.w(
@@ -290,13 +295,9 @@ class TelegramAdapter(
         }
         delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
 
-        var verify = verifySendGoalState(service, messageText, beforeCount)
+        var verify = verifySendGoalState(service, messageText, beforeCount, sendStartedAt)
         if (verify.confirmed) {
-            VoxDebugLog.i(
-                TAG,
-                "sendButton verified ok beforeCount=$beforeCount afterCount=${verify.afterCount} " +
-                    "composerStuck=${verify.composerStuck} attachOpen=${verify.attachOpen}",
-            )
+            VoxDebugLog.i(TAG, "sendButton verified ok ${verify.breakdown}")
             TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
             return Result(true, MSG_SEND_VERIFIED)
         }
@@ -327,8 +328,9 @@ class TelegramAdapter(
                 )
             }
 
-            verify = verifySendGoalState(service, messageText, beforeCount)
+            verify = verifySendGoalState(service, messageText, beforeCount, sendStartedAt)
             if (verify.confirmed) {
+                VoxDebugLog.i(TAG, "sendButton verified ok after recheck ${verify.breakdown}")
                 TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
                 return Result(true, MSG_SEND_VERIFIED)
             }
@@ -344,8 +346,7 @@ class TelegramAdapter(
             if (retryMatch != null && mayClick) {
                 VoxDebugLog.i(
                     TAG,
-                    "sendButton retry after verify fail " +
-                        "composerStuck=${verify.composerStuck} attachOpen=${verify.attachOpen} " +
+                    "sendButton retry after verify fail ${verify.breakdown} " +
                         "id=${retryMatch.nodeId} method=${retryMatch.method.name.lowercase()}",
                 )
                 if (!clickSendButton(service, retryMatch) && retryMatch.hasBounds) {
@@ -357,18 +358,18 @@ class TelegramAdapter(
                     )
                 }
                 delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
-                verify = verifySendGoalState(service, messageText, beforeCount)
+                verify = verifySendGoalState(service, messageText, beforeCount, sendStartedAt)
             } else {
                 VoxDebugLog.w(
                     TAG,
                     "sendButton retry skipped " +
-                        "freshMatch=${retryMatch != null} onChatList=${verify.onChatList} " +
-                        "composerStuck=${verify.composerStuck} attachOpen=${verify.attachOpen}",
+                        "freshMatch=${retryMatch != null} ${verify.breakdown}",
                 )
             }
         }
 
         if (verify.confirmed) {
+            VoxDebugLog.i(TAG, "sendButton verified ok ${verify.breakdown}")
             TalkBackBridge.announce(service, "Текст отправлен в чат $chat")
             return Result(true, MSG_SEND_VERIFIED)
         }
@@ -408,12 +409,17 @@ class TelegramAdapter(
         val onChatList: Boolean,
         val afterCount: Int,
         val composerVisibleAndEmpty: Boolean,
+        val timeCorrelation: GoalTimestampVerifier.CorrelationResult?,
+        val breakdown: String,
     )
 
     private fun verifySendGoalState(
         service: VoxAccessibilityService,
         messageText: String,
         beforeCount: Int,
+        sendStartedAt: Instant,
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
     ): SendVerifyState {
         val nodes = liveNodes(service)
         val labels = nodes.flatMap { listOf(it.text, it.desc) }
@@ -435,6 +441,14 @@ class TelegramAdapter(
             messageText = messageText,
             editableFlags = editableFlags,
         )
+        val timeCorrelation = TelegramSendClickPolicy.correlateSendTimestamp(
+            nodeLabels = labels,
+            messageText = messageText,
+            taskStartedAt = sendStartedAt,
+            editableFlags = editableFlags,
+            now = now,
+            zone = zone,
+        )
         val confirmed = TelegramSendClickPolicy.sendLooksSuccessful(
             editableTexts = editableTexts,
             messageText = messageText,
@@ -443,7 +457,16 @@ class TelegramAdapter(
             messageCountBefore = beforeCount,
             messageCountAfter = afterCount,
             composerVisibleAndEmpty = composerVisibleAndEmpty,
+            taskStartedAt = sendStartedAt,
+            now = now,
+            zone = zone,
+            timeCorrelation = timeCorrelation,
         )
+        val breakdown = timeCorrelation.logSummary(
+            beforeCount = beforeCount,
+            afterCount = afterCount,
+            composerEmpty = composerVisibleAndEmpty,
+        ) + " composerStuck=$composerStuck attachOpen=$attachOpen onChatList=$onChatList"
         return SendVerifyState(
             confirmed = confirmed,
             composerStuck = composerStuck,
@@ -451,6 +474,8 @@ class TelegramAdapter(
             onChatList = onChatList,
             afterCount = afterCount,
             composerVisibleAndEmpty = composerVisibleAndEmpty,
+            timeCorrelation = timeCorrelation,
+            breakdown = breakdown,
         )
     }
 

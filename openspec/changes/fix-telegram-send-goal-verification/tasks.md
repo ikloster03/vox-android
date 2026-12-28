@@ -3,6 +3,7 @@
 ## 1. OpenSpec
 - [x] 1.1 Draft proposal + delta `telegram-automation` spec
 - [x] 1.2 `openspec validate --strict` for this change id
+- [x] 1.3 Extend deltas for timestamp-aware goal verification (`agent-tools` + telegram scenarios)
 
 ## 2. Attach-sheet heuristic (false positive)
 - [x] 2.1 Composer paperclip («Прикрепить» / «Прикрепить медиа» / «Attach») alone MUST NOT set `attachOpen`
@@ -20,8 +21,14 @@
 - [x] 4.3 Uncertain post-click empty-composer state MUST NOT push a blind `send_telegram_message` resend
 - [x] 4.4 Unit tests: chat-list screen detection; no stale retry decision; honest non-resend status
 
-## 5. Verification
-- [x] 5.1 `openspec validate --strict`
-- [x] 5.2 `./gradlew lintDebug testDebugUnitTest assembleDebug`
-- [x] 5.3 `./gradlew releaseE2eSmokeTest` twice (both green)
-- [x] 5.4 Conventional Commit + PR against `main` (do not merge); Device Verification Checklist in PR body
+## 5. Timestamp-aware goal verification
+- [x] 5.1 Shared `GoalTimestampVerifier` (UI cues + structured `createdAtMs`/`updatedAtMs`)
+- [x] 5.2 Telegram send: combine count with `sendStartedAt` correlation; log breakdown
+- [x] 5.3 Unit tests: virtualized fresh HH:mm, stale yesterday/earlier hour, minute boundary, structured store
+- [x] 5.4 Document in `AGENTS.md` + OpenSpec
+
+## 6. Verification
+- [x] 6.1 `openspec validate --strict`
+- [x] 6.2 `./gradlew lintDebug testDebugUnitTest assembleDebug`
+- [x] 6.3 `./gradlew releaseE2eSmokeTest` twice (both green)
+- [x] 6.4 Push to PR #67 against `main` (do not merge); Device Verification Checklist in PR body

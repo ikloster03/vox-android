@@ -14,15 +14,23 @@ After clicking Telegram Send, the adapter SHALL wait ~350–500 ms and verify 
 ## ADDED Requirements
 
 ### Requirement: Positive Chat Transcript Goal Verification
-Post-send verification SHALL count occurrences of the outgoing message text among non-editable chat nodes before the Send click and after settle. Success REQUIRES `afterCount > beforeCount` and a cleared composer, or the message text visible in the chat transcript with an empty composer on a chat screen that is not a real attach sheet.
+Post-send verification SHALL count outgoing-text occurrences before/after Send and correlate the latest match with `sendStartedAt` via `GoalTimestampVerifier`. Success REQUIRES a cleared composer plus a non-stale count increase or a task-window timestamp match.
 
 #### Scenario: Post-send success with message visible (Vox 0.23.0 regression)
 - **WHEN** Send succeeds, the composer clears, and the outgoing text is visible in the chat transcript on a normal empty-composer chat screen
 - **THEN** the tool returns success immediately with zero Back presses and zero Send retries
 
 #### Scenario: Message count increments even if text already existed
-- **WHEN** the outgoing text already appeared earlier in the same chat
+- **WHEN** the outgoing text already appeared earlier in the same chat and the latest match is not timestamp-stale
 - **THEN** success still requires `afterCount > beforeCount` together with a cleared composer
+
+#### Scenario: Virtualized list with fresh HH:mm
+- **WHEN** `afterCount == beforeCount` because an older duplicate scrolled off, the on-screen match shows `HH:mm` inside the task window, and the composer is empty
+- **THEN** send is verified successful
+
+#### Scenario: Stale yesterday or earlier-hour match rejected
+- **WHEN** the only matching bubble carries «Вчера» / an `HH:mm` two hours before `taskStartedAt`
+- **THEN** that match is not treated as fresh proof of sending
 
 ### Requirement: Strict Attach Sheet Detection
 A lone composer paperclip control SHALL NOT count as an open attach sheet. A real attach bottom sheet REQUIRES at least two distinct sheet-only action items, excluding the composer's own paperclip.

@@ -1,12 +1,17 @@
 package ru.vox.feature.a11y
 
+import ru.vox.core.data.goal.GoalTimestampVerifier
+import java.time.Instant
+import java.time.ZoneId
+
 /**
  * Pure policy for verifying Telegram Send after a click and deciding on one
  * retry when the composer still holds the outgoing text or a real Attach/media
  * sheet was opened by mistake.
  *
- * Positive goal-state (message appeared in chat + empty composer) wins over
- * negative heuristics. A lone composer paperclip is never an open attach sheet.
+ * Positive goal-state combines occurrence count with timestamp correlation
+ * against the task start (`taskStartedAt` / `sendStartedAt`). A lone composer
+ * paperclip is never an open attach sheet.
  */
 object TelegramSendClickPolicy {
 
@@ -121,8 +126,14 @@ object TelegramSendClickPolicy {
 
     /**
      * Send is confirmed when the composer no longer holds the typed text AND
-     * either the chat transcript gained a new occurrence of that text, or the
-     * message is visible with no real attach sheet covering the chat.
+     * goal evidence is fresh relative to [taskStartedAt]:
+     * - `afterCount > beforeCount` with empty composer (timestamp OK or unknown), or
+     * - latest matching bubble's time cue falls in the task window (covers
+     *   virtualized lists where an older duplicate scrolled off-screen), or
+     * - OEM settle: empty composer, no visible match, not on chat list.
+     *
+     * A matching bubble whose only time cue is **stale** (yesterday / earlier
+     * hour) MUST NOT count as fresh proof of sending.
      */
     fun sendLooksSuccessful(
         editableTexts: List<String?>,
@@ -132,20 +143,76 @@ object TelegramSendClickPolicy {
         messageCountBefore: Int = 0,
         messageCountAfter: Int? = null,
         composerVisibleAndEmpty: Boolean = false,
+        taskStartedAt: Instant? = null,
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+        timeCorrelation: GoalTimestampVerifier.CorrelationResult? = null,
     ): Boolean {
         if (composerStillHasMessage(editableTexts, messageText)) return false
         if (looksLikeAttachSheetOpen(nodeLabels, composerVisibleAndEmpty)) return false
+        if (looksLikeChatListScreen(nodeLabels)) return false
+
         val after = messageCountAfter
             ?: countMessageInChat(nodeLabels, messageText, editableFlags)
-        // Strongest signal: a new transcript occurrence after the click.
-        if (after > messageCountBefore) return true
-        // Message visible + empty composer on a chat screen (not chat list).
-        if (after > 0 && composerVisibleAndEmpty && !looksLikeChatListScreen(nodeLabels)) {
+        val correlation = timeCorrelation
+            ?: taskStartedAt?.let {
+                GoalTimestampVerifier.correlateLatestMatchingMessage(
+                    nodeLabels = nodeLabels,
+                    messageText = messageText,
+                    taskStartedAt = it,
+                    editableFlags = editableFlags,
+                    now = now,
+                    zone = zone,
+                )
+            }
+
+        val timeOk = correlation?.matchesTaskWindow == true
+        val timeParsed = correlation?.latestParsed != null
+        val timeStale = timeParsed && !timeOk
+        val countUp = after > messageCountBefore
+
+        if (!composerVisibleAndEmpty) {
+            // Without a cleared composer we never claim success.
+            return false
+        }
+
+        // A positively stale latest-match cue is never fresh proof — even when
+        // afterCount rose (old bubble scrolled in / date header «Вчера»).
+        if (timeStale) {
+            return false
+        }
+
+        // New occurrence after click with fresh or unknown time cue.
+        if (countUp) {
             return true
         }
-        // OEM settle fallback: empty visible composer, no sheet, still in chat.
-        return composerVisibleAndEmpty && !looksLikeChatListScreen(nodeLabels)
+
+        // Virtualized list: count unchanged, but latest match is inside the
+        // task window (e.g. HH:mm matches sendStartedAt).
+        if (timeOk && after > 0) {
+            return true
+        }
+
+        // OEM settle fallback: empty composer, no matching bubble on screen.
+        return after == 0
     }
+
+    fun correlateSendTimestamp(
+        nodeLabels: List<String?>,
+        messageText: String,
+        taskStartedAt: Instant,
+        editableFlags: List<Boolean> = emptyList(),
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): GoalTimestampVerifier.CorrelationResult =
+        GoalTimestampVerifier.correlateLatestMatchingMessage(
+            nodeLabels = nodeLabels,
+            messageText = messageText,
+            taskStartedAt = taskStartedAt,
+            editableFlags = editableFlags,
+            now = now,
+            zone = zone,
+        )
 
     /**
      * Decide whether a Send retry is allowed.
