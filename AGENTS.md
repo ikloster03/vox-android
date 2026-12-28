@@ -46,6 +46,7 @@ Derived from fix history (PRs #1–#63). Apply on every coding session and PR. P
 - All chat and TTS replies must pass through the output sanitizer — never leak raw JSON, `pkg=`, node IDs, screen dumps, or synthetic history markers. Add a leak regression test when changing tool result formats.
 - Never claim a device action succeeded when `tools=[]`.
 - Verify the **goal state** after UI actions (e.g. Telegram send: input box cleared **and** no attachment sheet open; alarms: verified on screen, not trusting `EXTRA_SKIP_UI`), with at most one bounded recovery retry and an honest partial status on failure.
+- For messengers, email, tasks, and notes, correlate goal evidence with the **task/action start time** (`taskStartedAt` / `sendStartedAt`): occurrence count alone is not enough when an older identical item can appear (virtualized lists, prior sends). Prefer `GoalTimestampVerifier` — UI time/date cues (`HH:mm`, «только что», «вчера», date headers) or structured `createdAtMs`/`updatedAtMs` must fall in `[taskStartedAt - 60s .. now + 60s]` (with minute-display slack). Reject stale matches from earlier hours / yesterday; log `beforeCount`, `afterCount`, `latestMsgTime`, `matchesTaskWindow`, `composerEmpty`.
 - Derive Plan task status (`COMPLETED` / `PAUSED` / `FAILED`) from explicit turn results, never side flags like `recordActionMemory`. On startup, recover orphaned `IN_PROGRESS` tasks to `PAUSED`.
 
 ### Lifecycle & Standing Vox Invariants
