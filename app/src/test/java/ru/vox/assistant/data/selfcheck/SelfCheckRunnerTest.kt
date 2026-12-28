@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.core.debug.SelfCheckRedactor
 import ru.vox.core.debug.SelfCheckStatus
 
 class SelfCheckRunnerTest {
@@ -130,6 +131,192 @@ class SelfCheckRunnerTest {
         assertFalse(llm.note.contains("engine=none"))
     }
 
+    @Test
+    fun defaultApps_allAssigned_pass() = runBlocking {
+        val deps = FakeDeps(
+            defaultApps = DefaultAppsProbeResult(
+                total = 4,
+                assigned = 4,
+                missing = emptyList(),
+                uninstalled = emptyList(),
+                note = "assigned=4/4 missing=[] uninstalled=[]",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val item = state.items.first { it.id == SelfCheckRunner.ID_DEFAULT_APPS }
+        assertEquals(SelfCheckStatus.PASS, item.status)
+        assertTrue(item.note.contains("assigned=4/4"))
+    }
+
+    @Test
+    fun defaultApps_missingCategories_warnWithSlugs() = runBlocking {
+        val deps = FakeDeps(
+            defaultApps = DefaultAppsProbeResult(
+                total = 5,
+                assigned = 3,
+                missing = listOf("mail", "sms"),
+                uninstalled = listOf("messenger"),
+                note = "assigned=3/5 missing=[mail,sms] uninstalled=[messenger]",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val item = state.items.first { it.id == SelfCheckRunner.ID_DEFAULT_APPS }
+        assertEquals(SelfCheckStatus.WARN, item.status)
+        assertTrue(item.note.contains("mail"))
+        assertTrue(item.note.contains("sms"))
+        assertTrue(item.note.contains("messenger"))
+        assertFalse(item.note.contains("@"))
+    }
+
+    @Test
+    fun onDeviceLlm_notDownloaded_skip() = runBlocking {
+        val deps = FakeDeps(
+            onDeviceLlm = OnDeviceLlmSmokeProbeResult(
+                downloadedCount = 0,
+                skipped = true,
+                note = "reason=not_downloaded downloaded=0",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val item = state.items.first { it.id == SelfCheckRunner.ID_ON_DEVICE_LLM }
+        assertEquals(SelfCheckStatus.SKIP, item.status)
+        assertTrue(item.note.contains("not_downloaded"))
+    }
+
+    @Test
+    fun onDeviceLlm_smokeSuccess_pass() = runBlocking {
+        val deps = FakeDeps(
+            onDeviceLlm = OnDeviceLlmSmokeProbeResult(
+                downloadedCount = 1,
+                ok = true,
+                modelSlug = "qwen25-1.5b-instruct-q8",
+                engineId = "mediapipe-tasks-genai",
+                latencyMs = 250,
+                responseLen = 3,
+                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai latencyMs=250 responseLen=3",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val item = state.items.first { it.id == SelfCheckRunner.ID_ON_DEVICE_LLM }
+        assertEquals(SelfCheckStatus.PASS, item.status)
+        assertTrue(item.note.contains("latencyMs=250"))
+        assertFalse(item.note.contains("Reply with OK"))
+    }
+
+    @Test
+    fun onDeviceLlm_smokeThrows_failWithoutCrashingRunner() = runBlocking {
+        val deps = FakeDeps(
+            onDeviceLlm = OnDeviceLlmSmokeProbeResult(
+                downloadedCount = 1,
+                ok = false,
+                modelSlug = "qwen25-1.5b-instruct-q8",
+                engineId = "mediapipe-tasks-genai",
+                timedOut = true,
+                errorClass = "timeout",
+                note = "reason=timeout error=timeout model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai",
+            ),
+            throwOnOnDeviceLlm = true,
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val item = state.items.first { it.id == SelfCheckRunner.ID_ON_DEVICE_LLM }
+        assertEquals(SelfCheckStatus.FAIL, item.status)
+        assertTrue(state.finished)
+        assertTrue(state.items.any { it.id == SelfCheckRunner.ID_NAV })
+    }
+
+    @Test
+    fun localStt_notDownloaded_skip() = runBlocking {
+        val deps = FakeDeps(
+            localStt = LocalSttProbeResult(
+                downloadedCount = 0,
+                skipped = true,
+                activeStt = "android-speech-recognizer",
+                note = "reason=not_downloaded activeStt=android-speech-recognizer",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val item = state.items.first { it.id == SelfCheckRunner.ID_LOCAL_STT }
+        assertEquals(SelfCheckStatus.SKIP, item.status)
+        val voice = state.items.first { it.id == SelfCheckRunner.ID_VOICE }
+        assertTrue(voice.note.contains("com.google.android.tts") || voice.status == SelfCheckStatus.PASS)
+    }
+
+    @Test
+    fun localStt_initOk_passAndReleased() = runBlocking {
+        val deps = FakeDeps(
+            localStt = LocalSttProbeResult(
+                downloadedCount = 1,
+                ok = true,
+                modelSlug = "whisper-small-int8",
+                engineId = "sherpa-onnx",
+                initMs = 12,
+                released = true,
+                note = "engine=sherpa-onnx model=whisper-small-int8 initMs=12",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val item = state.items.first { it.id == SelfCheckRunner.ID_LOCAL_STT }
+        assertEquals(SelfCheckStatus.PASS, item.status)
+        assertTrue(deps.localSttReleased.get())
+    }
+
+    @Test
+    fun localStt_corrupt_fail() = runBlocking {
+        val deps = FakeDeps(
+            localStt = LocalSttProbeResult(
+                downloadedCount = 1,
+                ok = false,
+                modelSlug = "whisper-small-int8",
+                engineId = "sherpa-onnx",
+                errorClass = "file_invalid",
+                released = true,
+                note = "reason=file_invalid error=file_invalid model=whisper-small-int8 engine=sherpa-onnx",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val item = state.items.first { it.id == SelfCheckRunner.ID_LOCAL_STT }
+        assertEquals(SelfCheckStatus.FAIL, item.status)
+        assertTrue(item.note.contains("file_invalid"))
+    }
+
+    @Test
+    fun newCheckNotes_leakNoPiiAfterRedactor() = runBlocking {
+        val deps = FakeDeps(
+            defaultApps = DefaultAppsProbeResult(
+                total = 2,
+                assigned = 1,
+                missing = listOf("mail"),
+                uninstalled = emptyList(),
+                note = "assigned=1/2 missing=[mail] uninstalled=[]",
+            ),
+            onDeviceLlm = OnDeviceLlmSmokeProbeResult(
+                downloadedCount = 1,
+                ok = true,
+                modelSlug = "qwen25-1.5b-instruct-q8",
+                engineId = "mediapipe-tasks-genai",
+                latencyMs = 100,
+                responseLen = 2,
+                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai latencyMs=100 responseLen=2",
+            ),
+        )
+        val runner = SelfCheckRunner(deps, clockMs = tickingClock())
+        val state = runner.run()
+        val dump = state.items.joinToString("\n") { "${it.id} ${it.note}" }
+        val dirty = dump + "\nuser: call +7 916 123-45-67 sk-live-abcSECRET"
+        val redacted = SelfCheckRedactor.redact(dirty)
+        assertFalse(redacted.contains("916 123"))
+        assertFalse(redacted.contains("sk-live-abcSECRET"))
+        assertTrue(redacted.contains("mail") || redacted.contains("qwen25"))
+    }
+
     private fun sessionVoice() = VoiceProbeResult(
         ttsOk = true,
         ttsLocale = "ru_RU",
@@ -150,16 +337,21 @@ class SelfCheckRunnerTest {
     private class FakeDeps(
         private val a11yActive: Boolean = true,
         private val throwOnOverlay: Boolean = false,
+        private val throwOnOnDeviceLlm: Boolean = false,
         private val slowNav: Boolean = false,
         private val cancelAfterPermissions: Boolean = false,
         private val voice: VoiceProbeResult? = null,
         private val llm: LlmProbeResult? = null,
+        private val defaultApps: DefaultAppsProbeResult? = null,
+        private val onDeviceLlm: OnDeviceLlmSmokeProbeResult? = null,
+        private val localStt: LocalSttProbeResult? = null,
         private val nav: NavProbeResult? = null,
     ) : SelfCheckDeps {
         val hideCount = AtomicInteger(0)
         val returnToVoxCount = AtomicInteger(0)
         val tasksCleaned = AtomicBoolean(false)
         val notesCleaned = AtomicBoolean(false)
+        val localSttReleased = AtomicBoolean(false)
         var onPermissions: (() -> Unit)? = null
 
         override fun permissions(): PermissionSnapshot {
@@ -179,6 +371,15 @@ class SelfCheckRunnerTest {
                 appFunctionsNote = "appFunctions=ok",
             )
         }
+
+        override fun probeDefaultApps(): DefaultAppsProbeResult =
+            defaultApps ?: DefaultAppsProbeResult(
+                total = 3,
+                assigned = 3,
+                missing = emptyList(),
+                uninstalled = emptyList(),
+                note = "assigned=3/3 missing=[] uninstalled=[]",
+            )
 
         override fun probeOverlay(): OverlayProbeResult {
             if (throwOnOverlay) error("boom")
@@ -233,6 +434,35 @@ class SelfCheckRunnerTest {
                 lastError = null,
                 connectivity = "skipped_offline_safe",
             )
+
+        override suspend fun probeOnDeviceLlmSmoke(): OnDeviceLlmSmokeProbeResult {
+            if (throwOnOnDeviceLlm) error("llm_boom")
+            return onDeviceLlm ?: OnDeviceLlmSmokeProbeResult(
+                downloadedCount = 1,
+                ok = true,
+                modelSlug = "qwen25-1.5b-instruct-q8",
+                engineId = "mediapipe-tasks-genai",
+                latencyMs = 100,
+                responseLen = 2,
+                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai latencyMs=100 responseLen=2",
+            )
+        }
+
+        override suspend fun probeLocalStt(): LocalSttProbeResult {
+            return try {
+                localStt ?: LocalSttProbeResult(
+                    downloadedCount = 1,
+                    ok = true,
+                    modelSlug = "whisper-small-int8",
+                    engineId = "sherpa-onnx",
+                    initMs = 8,
+                    released = true,
+                    note = "engine=sherpa-onnx model=whisper-small-int8 initMs=8",
+                )
+            } finally {
+                localSttReleased.set(true)
+            }
+        }
 
         override suspend fun probeSafeNavigation(): NavProbeResult {
             if (slowNav) delay(50)

@@ -168,6 +168,9 @@
     <string name="settings_self_check_status_fail">FAIL</string>
     <string name="settings_self_check_status_skip">SKIP</string>
     <string name="settings_self_check_row_a11y">%1$s. Status %2$s. Duration %3$s. %4$s</string>
+    <string name="settings_self_check_preflight_defaults">Assign default apps before a full check: %1$s</string>
+    <string name="settings_self_check_preflight_configure">Configure default apps</string>
+    <string name="settings_self_check_preflight_configure_a11y">Open default apps settings</string>
     <string name="default_apps_not_selected">Not selected (ask)</string>
     <string name="default_apps_system_default_hint">System default / ask each time</string>
     <string name="default_apps_search_hint">Search apps</string>

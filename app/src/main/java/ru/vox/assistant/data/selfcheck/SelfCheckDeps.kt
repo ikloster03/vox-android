@@ -63,6 +63,41 @@ data class LlmProbeResult(
     val connectivity: String?,
 )
 
+data class DefaultAppsProbeResult(
+    val total: Int,
+    val assigned: Int,
+    val missing: List<String>,
+    val uninstalled: List<String>,
+    val note: String,
+)
+
+data class OnDeviceLlmSmokeProbeResult(
+    val downloadedCount: Int,
+    val skipped: Boolean = false,
+    val ok: Boolean = false,
+    val modelSlug: String = "none",
+    val engineId: String = "none",
+    val latencyMs: Long? = null,
+    val responseLen: Int = 0,
+    val timedOut: Boolean = false,
+    val errorClass: String? = null,
+    val note: String,
+)
+
+data class LocalSttProbeResult(
+    val downloadedCount: Int,
+    val skipped: Boolean = false,
+    val ok: Boolean = false,
+    val warnRuntimeNotReady: Boolean = false,
+    val modelSlug: String = "none",
+    val engineId: String = "none",
+    val initMs: Long? = null,
+    val activeStt: String = "android-speech-recognizer",
+    val errorClass: String? = null,
+    val released: Boolean = true,
+    val note: String,
+)
+
 data class ScreenReadMetrics(
     val targetPkg: String,
     val windowsCount: Int,
@@ -80,6 +115,7 @@ data class NavProbeResult(
 
 interface SelfCheckDeps {
     fun permissions(): PermissionSnapshot
+    fun probeDefaultApps(): DefaultAppsProbeResult
     fun probeOverlay(): OverlayProbeResult
     fun hideOverlay()
     fun probeTasks(): CrudProbeResult
@@ -88,6 +124,8 @@ interface SelfCheckDeps {
     fun probeMemory(): MemoryProbeResult
     suspend fun probeVoice(): VoiceProbeResult
     fun probeLlm(): LlmProbeResult
+    suspend fun probeOnDeviceLlmSmoke(): OnDeviceLlmSmokeProbeResult
+    suspend fun probeLocalStt(): LocalSttProbeResult
     suspend fun probeSafeNavigation(): NavProbeResult
     fun returnToVox()
 }

@@ -17,24 +17,37 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import java.io.File
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.appfunctions.AppFunctionManagerBridge
 import ru.vox.assistant.appfunctions.AppFunctionsCatalog
 import ru.vox.assistant.appfunctions.AppFunctionsStatus
+import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.PlanTaskStatus
+import ru.vox.assistant.data.defaultapps.DefaultAppCategory
+import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
+import ru.vox.assistant.data.models.ModelCatalog
+import ru.vox.assistant.data.models.ModelSource
+import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.assistant.data.ondevice.MediaPipeOnDeviceLlmEngine
 import ru.vox.assistant.data.systemapi.SystemApiKind
 import ru.vox.assistant.data.systemapi.SystemApiToolGate
 import ru.vox.assistant.device.AppLauncher
+import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.device.ScreenSnapshotWaiter
 import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.core.agent.CurrentTimeFormatter
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.RecognitionServiceSelector
+import ru.vox.core.audio.SherpaOnnxSttEngine
 import ru.vox.core.data.notes.NoteListFilter
 import ru.vox.core.data.notes.NotePatch
 import ru.vox.core.data.notes.OptionalNoteString
 import ru.vox.core.data.tasks.TaskListFilter
+import ru.vox.core.debug.SelfCheckStatus
 import ru.vox.core.debug.VoxDebugLog
+import ru.vox.core.llm.OnDeviceGenerateOptions
+import ru.vox.core.llm.OnDeviceGenerateResult
 import ru.vox.feature.a11y.OverlayHighlightState
 import ru.vox.feature.a11y.VoxAccessibilityService
 
@@ -47,6 +60,46 @@ class AndroidSelfCheckDeps(
 ) : SelfCheckDeps {
 
     private val app: VoxApp get() = appContext.applicationContext as VoxApp
+
+    override fun probeDefaultApps(): DefaultAppsProbeResult {
+        val store = app.defaultAppsStore
+        val installed = runCatching {
+            InstalledAppsCatalog.fromContext(appContext).installedPackageNames()
+        }.getOrDefault(emptySet())
+        val categoryIds = DefaultAppCategory.entries.map { it.id }
+        val resolvedInstalled = linkedSetOf<String>()
+        val storedUninstalled = linkedSetOf<String>()
+        for (category in DefaultAppCategory.entries) {
+            val stored = store.stored(category)
+            val effective = store.get(category)
+            when {
+                effective != null &&
+                    (
+                        VoxBuiltInApps.isVoxPackage(effective.packageName) ||
+                            installed.any { it.equals(effective.packageName, ignoreCase = true) }
+                        ) -> {
+                    resolvedInstalled.add(category.id)
+                }
+                stored != null &&
+                    !VoxBuiltInApps.isVoxPackage(stored.packageName) &&
+                    installed.none { it.equals(stored.packageName, ignoreCase = true) } -> {
+                    storedUninstalled.add(category.id)
+                }
+            }
+        }
+        val evaluation = SelfCheckDefaultAppsPolicy.evaluate(
+            categoryIds = categoryIds,
+            resolvedInstalled = resolvedInstalled,
+            storedUninstalled = storedUninstalled,
+        )
+        return DefaultAppsProbeResult(
+            total = evaluation.total,
+            assigned = evaluation.assigned,
+            missing = evaluation.missing,
+            uninstalled = evaluation.uninstalled,
+            note = evaluation.note,
+        )
+    }
 
     override fun permissions(): PermissionSnapshot {
         val mic = granted(Manifest.permission.RECORD_AUDIO)
@@ -236,7 +289,7 @@ class AndroidSelfCheckDeps(
 
     override fun probeLlm(): LlmProbeResult {
         val config = app.settingsStore.loadConfig()
-        val engine = ru.vox.assistant.data.LlmFactory.sharedEngineOrNull()
+        val engine = LlmFactory.sharedEngineOrNull()
         val onDevice = app.onDeviceModelStore
         // Never touch apiKey value beyond blank check.
         val configured = config.apiKey.isNotBlank()
@@ -260,6 +313,277 @@ class AndroidSelfCheckDeps(
             lastError = engine?.lastError?.take(80),
             connectivity = connectivity,
         )
+    }
+
+    override suspend fun probeOnDeviceLlmSmoke(): OnDeviceLlmSmokeProbeResult {
+        val onDevice = app.onDeviceModelStore
+        val downloaded = onDevice.listDownloadedModels()
+        if (downloaded.isEmpty()) {
+            val outcome = SelfCheckOnDeviceLlmPolicy.notDownloaded()
+            return OnDeviceLlmSmokeProbeResult(
+                downloadedCount = 0,
+                skipped = true,
+                note = outcome.note,
+            )
+        }
+        val activeId = onDevice.activeModelId
+        val model = downloaded.firstOrNull { it.id == activeId } ?: downloaded.first()
+        val engineId = SelfCheckLlmPolicy.resolveEngineId(LlmFactory.sharedEngineOrNull()?.engineId)
+        val file = File(model.absolutePath)
+        if (!file.isFile || file.length() <= 0L) {
+            val outcome = SelfCheckOnDeviceLlmPolicy.fileMissing(model.id, engineId)
+            return OnDeviceLlmSmokeProbeResult(
+                downloadedCount = downloaded.size,
+                ok = false,
+                modelSlug = model.id,
+                engineId = engineId,
+                errorClass = "file_missing",
+                note = outcome.note,
+            )
+        }
+        val localeTag = Locale.getDefault().toLanguageTag()
+        val prompt = SelfCheckOnDeviceLlmPolicy.smokePrompt(localeTag)
+        val shared = LlmFactory.sharedEngineOrNull()
+        val engine = shared ?: MediaPipeOnDeviceLlmEngine(appContext)
+        val ownedEngine = shared == null
+        return try {
+            withContext(Dispatchers.Default) {
+                val timed = withTimeoutOrNull(SelfCheckOnDeviceLlmPolicy.SMOKE_TIMEOUT_MS) {
+                    val options = OnDeviceGenerateOptions.sanitized(
+                        maxTokens = SelfCheckOnDeviceLlmPolicy.SMOKE_MAX_TOKENS,
+                        temperature = 0.1f,
+                        contextLimit = onDevice.activeModelContextLimit(),
+                    )
+                    val loaded = runCatching {
+                        engine.ensureLoaded(model.absolutePath, options)
+                    }.getOrElse { t ->
+                        VoxDebugLog.e(TAG, "on-device LLM load failed: ${t.javaClass.simpleName}")
+                        return@withTimeoutOrNull OnDeviceLlmSmokeProbeResult(
+                            downloadedCount = downloaded.size,
+                            ok = false,
+                            modelSlug = model.id,
+                            engineId = engineId,
+                            errorClass = t.javaClass.simpleName,
+                            note = SelfCheckOnDeviceLlmPolicy.failure(
+                                model.id,
+                                engineId,
+                                t.javaClass.simpleName,
+                            ).note,
+                        )
+                    }
+                    if (!loaded) {
+                        val err = engine.lastError?.take(40) ?: "load_failed"
+                        return@withTimeoutOrNull OnDeviceLlmSmokeProbeResult(
+                            downloadedCount = downloaded.size,
+                            ok = false,
+                            modelSlug = model.id,
+                            engineId = engineId,
+                            errorClass = "load_failed",
+                            note = SelfCheckOnDeviceLlmPolicy.failure(
+                                model.id,
+                                engineId,
+                                err,
+                            ).note,
+                        )
+                    }
+                    val result = runCatching {
+                        engine.generate(prompt, options)
+                    }.getOrElse { t ->
+                        VoxDebugLog.e(TAG, "on-device LLM generate failed: ${t.javaClass.simpleName}")
+                        return@withTimeoutOrNull OnDeviceLlmSmokeProbeResult(
+                            downloadedCount = downloaded.size,
+                            ok = false,
+                            modelSlug = model.id,
+                            engineId = engineId,
+                            errorClass = t.javaClass.simpleName,
+                            note = SelfCheckOnDeviceLlmPolicy.failure(
+                                model.id,
+                                engineId,
+                                t.javaClass.simpleName,
+                            ).note,
+                        )
+                    }
+                    when (result) {
+                        is OnDeviceGenerateResult.Success -> {
+                            val outcome = SelfCheckOnDeviceLlmPolicy.success(
+                                modelSlug = model.id,
+                                engineId = engineId,
+                                latencyMs = result.latencyMs,
+                                responseLen = result.text.length,
+                            )
+                            OnDeviceLlmSmokeProbeResult(
+                                downloadedCount = downloaded.size,
+                                ok = outcome.status == SelfCheckStatus.PASS,
+                                modelSlug = model.id,
+                                engineId = engineId,
+                                latencyMs = result.latencyMs,
+                                responseLen = result.text.length,
+                                note = outcome.note,
+                            )
+                        }
+                        is OnDeviceGenerateResult.Failure -> {
+                            val err = result.message.take(40).ifBlank {
+                                result.cause?.javaClass?.simpleName ?: "generate_failed"
+                            }
+                            OnDeviceLlmSmokeProbeResult(
+                                downloadedCount = downloaded.size,
+                                ok = false,
+                                modelSlug = model.id,
+                                engineId = engineId,
+                                errorClass = err,
+                                note = SelfCheckOnDeviceLlmPolicy.failure(
+                                    model.id,
+                                    engineId,
+                                    err,
+                                ).note,
+                            )
+                        }
+                    }
+                }
+                timed ?: OnDeviceLlmSmokeProbeResult(
+                    downloadedCount = downloaded.size,
+                    ok = false,
+                    modelSlug = model.id,
+                    engineId = engineId,
+                    timedOut = true,
+                    errorClass = "timeout",
+                    note = SelfCheckOnDeviceLlmPolicy.failure(
+                        model.id,
+                        engineId,
+                        "timeout",
+                        timedOut = true,
+                    ).note,
+                )
+            }
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "on-device LLM smoke failed: ${t.javaClass.simpleName}")
+            OnDeviceLlmSmokeProbeResult(
+                downloadedCount = downloaded.size,
+                ok = false,
+                modelSlug = model.id,
+                engineId = engineId,
+                errorClass = t.javaClass.simpleName,
+                note = SelfCheckOnDeviceLlmPolicy.failure(
+                    model.id,
+                    engineId,
+                    t.javaClass.simpleName,
+                ).note,
+            )
+        } finally {
+            runCatching { engine.cancel() }
+            if (ownedEngine) {
+                runCatching { engine.unload() }
+            }
+        }
+    }
+
+    override suspend fun probeLocalStt(): LocalSttProbeResult {
+        val activeStt = runCatching {
+            SttEngineResolver.resolveActiveSttModelId(app.modelPreferences)
+        }.getOrDefault(ModelCatalog.SYSTEM_STT_ID)
+        val downloadable = ModelCatalog.sttModels().mapNotNull { model ->
+            val source = model.source as? ModelSource.Downloadable ?: return@mapNotNull null
+            model to source
+        }
+        val downloaded = downloadable.filter { (model, source) ->
+            runCatching {
+                app.modelStorage.isDownloaded(model.id, source.fileName)
+            }.getOrDefault(false)
+        }
+        if (downloaded.isEmpty()) {
+            val outcome = SelfCheckLocalSttPolicy.notDownloaded(activeStt)
+            return LocalSttProbeResult(
+                downloadedCount = 0,
+                skipped = true,
+                activeStt = activeStt,
+                note = outcome.note,
+            )
+        }
+        val (model, source) = downloaded.first()
+        val engineId = "sherpa-onnx"
+        val t0 = System.currentTimeMillis()
+        var sherpa: SherpaOnnxSttEngine? = null
+        return try {
+            val fileOk = runCatching {
+                app.modelStorage.isDownloaded(model.id, source.fileName)
+            }.getOrDefault(false)
+            if (!fileOk) {
+                val outcome = SelfCheckLocalSttPolicy.fileInvalid(model.id, engineId)
+                return LocalSttProbeResult(
+                    downloadedCount = downloaded.size,
+                    ok = false,
+                    modelSlug = model.id,
+                    engineId = engineId,
+                    activeStt = activeStt,
+                    errorClass = "file_invalid",
+                    released = true,
+                    note = outcome.note,
+                )
+            }
+            if (!SttEngineResolver.isOnDeviceSttRuntimeReady()) {
+                val initMs = System.currentTimeMillis() - t0
+                val outcome = SelfCheckLocalSttPolicy.runtimeNotReady(model.id, engineId, initMs)
+                return LocalSttProbeResult(
+                    downloadedCount = downloaded.size,
+                    ok = false,
+                    warnRuntimeNotReady = true,
+                    modelSlug = model.id,
+                    engineId = engineId,
+                    initMs = initMs,
+                    activeStt = activeStt,
+                    released = true,
+                    note = outcome.note,
+                )
+            }
+            // Runtime ready path: init without startListening; always destroy in finally.
+            sherpa = SherpaOnnxSttEngine(appContext)
+            val loaded = runCatching { sherpa!!.loadModels() }.getOrDefault(false)
+            val initMs = System.currentTimeMillis() - t0
+            if (!loaded) {
+                val outcome = SelfCheckLocalSttPolicy.initFailed(model.id, engineId, "load_failed")
+                return LocalSttProbeResult(
+                    downloadedCount = downloaded.size,
+                    ok = false,
+                    modelSlug = model.id,
+                    engineId = engineId,
+                    initMs = initMs,
+                    activeStt = activeStt,
+                    errorClass = "load_failed",
+                    released = true,
+                    note = outcome.note,
+                )
+            }
+            val outcome = SelfCheckLocalSttPolicy.success(model.id, engineId, initMs)
+            LocalSttProbeResult(
+                downloadedCount = downloaded.size,
+                ok = true,
+                modelSlug = model.id,
+                engineId = engineId,
+                initMs = initMs,
+                activeStt = activeStt,
+                released = true,
+                note = outcome.note,
+            )
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "local STT probe failed: ${t.javaClass.simpleName}")
+            LocalSttProbeResult(
+                downloadedCount = downloaded.size,
+                ok = false,
+                modelSlug = model.id,
+                engineId = engineId,
+                activeStt = activeStt,
+                errorClass = t.javaClass.simpleName,
+                released = true,
+                note = SelfCheckLocalSttPolicy.initFailed(
+                    model.id,
+                    engineId,
+                    t.javaClass.simpleName,
+                ).note,
+            )
+        } finally {
+            // Never leave recognizer/audio focus held — destroy without startListening.
+            runCatching { sherpa?.destroy() }
+        }
     }
 
     override suspend fun probeSafeNavigation(): NavProbeResult {

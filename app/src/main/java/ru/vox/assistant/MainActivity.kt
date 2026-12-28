@@ -482,7 +482,12 @@ internal fun VoxRoot(
                         title = stringResource(R.string.settings_self_check),
                         onBack = ::navigateBackToSettings,
                     ) { padding ->
-                        SelfCheckScreen(modifier = Modifier.padding(padding))
+                        SelfCheckScreen(
+                            modifier = Modifier.padding(padding),
+                            onOpenDefaultApps = {
+                                navController.navigate(VoxNavigation.DEFAULT_APPS)
+                            },
+                        )
                     }
                 }
                 composable(VoxNavigation.LANGUAGE) {
