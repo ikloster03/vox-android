@@ -94,6 +94,7 @@ class SelfCheckRunner(
 
     private suspend fun execute(id: String): CheckOutcome = when (id) {
         ID_PERMISSIONS -> checkPermissions()
+        ID_DEFAULT_APPS -> checkDefaultApps()
         ID_OVERLAY -> checkOverlay()
         ID_TASKS -> checkTasks()
         ID_NOTES -> checkNotes()
@@ -101,8 +102,29 @@ class SelfCheckRunner(
         ID_MEMORY -> checkMemory()
         ID_VOICE -> checkVoice()
         ID_LLM -> checkLlm()
+        ID_ON_DEVICE_LLM -> checkOnDeviceLlm()
+        ID_LOCAL_STT -> checkLocalStt()
         ID_NAV -> checkNav()
         else -> CheckOutcome(SelfCheckStatus.FAIL, "unknown_check")
+    }
+
+    private fun checkDefaultApps(): CheckOutcome {
+        val probe = deps.probeDefaultApps()
+        val status = if (probe.missing.isEmpty() && probe.uninstalled.isEmpty()) {
+            SelfCheckStatus.PASS
+        } else {
+            SelfCheckStatus.WARN
+        }
+        val note = probe.note.ifBlank {
+            buildString {
+                append("assigned=").append(probe.assigned).append('/').append(probe.total)
+                append(" missing=")
+                    .append(SelfCheckDefaultAppsPolicy.formatList(probe.missing))
+                append(" uninstalled=")
+                    .append(SelfCheckDefaultAppsPolicy.formatList(probe.uninstalled))
+            }
+        }
+        return CheckOutcome(status, note)
     }
 
     private fun checkPermissions(): CheckOutcome {
@@ -210,6 +232,65 @@ class SelfCheckRunner(
         return CheckOutcome(status, note)
     }
 
+    private suspend fun checkOnDeviceLlm(): CheckOutcome {
+        val smoke = deps.probeOnDeviceLlmSmoke()
+        if (smoke.skipped || smoke.downloadedCount <= 0) {
+            val outcome = SelfCheckOnDeviceLlmPolicy.notDownloaded()
+            return CheckOutcome(outcome.status, smoke.note.ifBlank { outcome.note })
+        }
+        val outcome = when {
+            smoke.ok && (smoke.responseLen > 0) -> SelfCheckOnDeviceLlmPolicy.success(
+                modelSlug = smoke.modelSlug,
+                engineId = smoke.engineId,
+                latencyMs = smoke.latencyMs ?: 0L,
+                responseLen = smoke.responseLen,
+            )
+            smoke.errorClass == "file_missing" -> SelfCheckOnDeviceLlmPolicy.fileMissing(
+                modelSlug = smoke.modelSlug,
+                engineId = smoke.engineId,
+            )
+            else -> SelfCheckOnDeviceLlmPolicy.failure(
+                modelSlug = smoke.modelSlug,
+                engineId = smoke.engineId,
+                errorClass = smoke.errorClass ?: "unknown",
+                timedOut = smoke.timedOut,
+            )
+        }
+        return CheckOutcome(outcome.status, smoke.note.ifBlank { outcome.note })
+    }
+
+    private suspend fun checkLocalStt(): CheckOutcome {
+        val probe = deps.probeLocalStt()
+        if (probe.skipped || probe.downloadedCount <= 0) {
+            val outcome = SelfCheckLocalSttPolicy.notDownloaded(probe.activeStt)
+            return CheckOutcome(outcome.status, probe.note.ifBlank { outcome.note })
+        }
+        val outcome = when {
+            probe.ok -> SelfCheckLocalSttPolicy.success(
+                modelSlug = probe.modelSlug,
+                engineId = probe.engineId,
+                initMs = probe.initMs ?: 0L,
+            )
+            probe.warnRuntimeNotReady -> SelfCheckLocalSttPolicy.runtimeNotReady(
+                modelSlug = probe.modelSlug,
+                engineId = probe.engineId,
+                initMs = probe.initMs ?: 0L,
+            )
+            probe.errorClass == "file_invalid" || probe.errorClass == "file_missing" ->
+                SelfCheckLocalSttPolicy.fileInvalid(
+                    modelSlug = probe.modelSlug,
+                    engineId = probe.engineId,
+                    errorClass = probe.errorClass ?: "file_invalid",
+                )
+            else -> SelfCheckLocalSttPolicy.initFailed(
+                modelSlug = probe.modelSlug,
+                engineId = probe.engineId,
+                errorClass = probe.errorClass ?: "init_failed",
+            )
+        }
+        return CheckOutcome(outcome.status, probe.note.ifBlank { outcome.note })
+    }
+
     private suspend fun checkNav(): CheckOutcome {
         if (!deps.permissions().a11yServiceActive) {
             return CheckOutcome(SelfCheckStatus.FAIL, "service=NOT_ACTIVE")
@@ -277,6 +358,7 @@ class SelfCheckRunner(
         private const val TAG = "SelfCheck"
 
         const val ID_PERMISSIONS = "permissions"
+        const val ID_DEFAULT_APPS = "default_apps"
         const val ID_OVERLAY = "overlay"
         const val ID_TASKS = "tasks"
         const val ID_NOTES = "notes"
@@ -284,12 +366,15 @@ class SelfCheckRunner(
         const val ID_MEMORY = "memory"
         const val ID_VOICE = "voice"
         const val ID_LLM = "llm"
+        const val ID_ON_DEVICE_LLM = "on_device_llm"
+        const val ID_LOCAL_STT = "local_stt"
         const val ID_NAV = "safe_nav"
 
         const val SYNTHETIC_PREFIX = "__vox_self_check_"
 
         fun catalog(): List<SelfCheckItem> = listOf(
             SelfCheckItem(ID_PERMISSIONS, "Permissions & readiness"),
+            SelfCheckItem(ID_DEFAULT_APPS, "Default apps"),
             SelfCheckItem(ID_OVERLAY, "Action highlight overlay"),
             SelfCheckItem(ID_TASKS, "Tasks CRUD"),
             SelfCheckItem(ID_NOTES, "Notes CRUD"),
@@ -297,6 +382,8 @@ class SelfCheckRunner(
             SelfCheckItem(ID_MEMORY, "Memory counts"),
             SelfCheckItem(ID_VOICE, "Voice STT/TTS"),
             SelfCheckItem(ID_LLM, "LLM stack"),
+            SelfCheckItem(ID_ON_DEVICE_LLM, "On-device LLM"),
+            SelfCheckItem(ID_LOCAL_STT, "Local STT"),
             SelfCheckItem(ID_NAV, "Safe nav & screen read"),
         )
 

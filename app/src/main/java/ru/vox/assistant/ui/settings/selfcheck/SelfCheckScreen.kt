@@ -30,7 +30,11 @@ import java.util.TimeZone
 import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.defaultapps.DefaultAppCategory
+import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
+import ru.vox.assistant.data.selfcheck.SelfCheckDefaultAppsPolicy
 import ru.vox.assistant.data.selfcheck.SelfCheckReportExporter
+import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.core.debug.LastCrashStore
@@ -42,6 +46,7 @@ import ru.vox.core.debug.VoxDebugLog
 @Composable
 fun SelfCheckScreen(
     modifier: Modifier = Modifier,
+    onOpenDefaultApps: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = remember { context.applicationContext as VoxApp }
@@ -49,6 +54,10 @@ fun SelfCheckScreen(
         app.selfCheckSession
     }
     val state by session.state.collectAsState()
+    val defaultAppsSelections by app.defaultAppsStore.selections.collectAsState()
+    val preflight = remember(defaultAppsSelections) {
+        evaluateDefaultAppsPreflight(app)
+    }
 
     Column(
         modifier = modifier
@@ -62,6 +71,16 @@ fun SelfCheckScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        if (preflight.showPreflight) {
+            DefaultAppsPreflightBanner(
+                slugSummary = SelfCheckDefaultAppsPolicy.preflightSlugSummary(
+                    missing = preflight.missing,
+                    uninstalled = preflight.uninstalled,
+                ),
+                onConfigure = onOpenDefaultApps,
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -140,6 +159,43 @@ fun SelfCheckScreen(
 }
 
 @Composable
+private fun DefaultAppsPreflightBanner(
+    slugSummary: String,
+    onConfigure: () -> Unit,
+) {
+    val context = LocalContext.current
+    val body = stringResource(R.string.settings_self_check_preflight_defaults, slugSummary)
+    val action = stringResource(R.string.settings_self_check_preflight_configure)
+    SettingsGroupCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.tertiary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = body },
+            )
+            OutlinedButton(
+                onClick = onConfigure,
+                modifier = Modifier.semantics {
+                    contentDescription = context.getString(
+                        R.string.settings_self_check_preflight_configure_a11y,
+                    )
+                },
+            ) {
+                Text(action)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SelfCheckRow(item: SelfCheckItem) {
     val statusLabel = statusLabel(item.status)
     val duration = item.durationMs?.let { "${it}ms" } ?: "—"
@@ -193,6 +249,35 @@ private fun statusLabel(status: SelfCheckStatus): String = when (status) {
     SelfCheckStatus.WARN -> stringResource(R.string.settings_self_check_status_warn)
     SelfCheckStatus.FAIL -> stringResource(R.string.settings_self_check_status_fail)
     SelfCheckStatus.SKIP -> stringResource(R.string.settings_self_check_status_skip)
+}
+
+private fun evaluateDefaultAppsPreflight(app: VoxApp): SelfCheckDefaultAppsPolicy.Evaluation {
+    val store = app.defaultAppsStore
+    val installed = runCatching {
+        InstalledAppsCatalog.fromContext(app).installedPackageNames()
+    }.getOrDefault(emptySet())
+    val resolvedInstalled = linkedSetOf<String>()
+    val storedUninstalled = linkedSetOf<String>()
+    for (category in DefaultAppCategory.entries) {
+        val stored = store.stored(category)
+        val effective = store.get(category)
+        when {
+            effective != null &&
+                (
+                    VoxBuiltInApps.isVoxPackage(effective.packageName) ||
+                        installed.any { it.equals(effective.packageName, ignoreCase = true) }
+                    ) -> resolvedInstalled.add(category.id)
+            stored != null &&
+                !VoxBuiltInApps.isVoxPackage(stored.packageName) &&
+                installed.none { it.equals(stored.packageName, ignoreCase = true) } ->
+                storedUninstalled.add(category.id)
+        }
+    }
+    return SelfCheckDefaultAppsPolicy.evaluate(
+        categoryIds = DefaultAppCategory.entries.map { it.id },
+        resolvedInstalled = resolvedInstalled,
+        storedUninstalled = storedUninstalled,
+    )
 }
 
 private fun buildHeader(): SelfCheckReportHeader {

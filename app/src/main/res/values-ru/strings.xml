@@ -168,6 +168,9 @@
     <string name="settings_self_check_status_fail">FAIL</string>
     <string name="settings_self_check_status_skip">SKIP</string>
     <string name="settings_self_check_row_a11y">%1$s. Статус %2$s. Длительность %3$s. %4$s</string>
+    <string name="settings_self_check_preflight_defaults">Назначьте приложения по умолчанию перед полной проверкой: %1$s</string>
+    <string name="settings_self_check_preflight_configure">Назначить приложения</string>
+    <string name="settings_self_check_preflight_configure_a11y">Открыть настройки приложений по умолчанию</string>
     <string name="default_apps_not_selected">Не выбрано (спрашивать)</string>
     <string name="default_apps_system_default_hint">Системное по умолчанию / уточнять каждый раз</string>
     <string name="default_apps_search_hint">Поиск приложения</string>
