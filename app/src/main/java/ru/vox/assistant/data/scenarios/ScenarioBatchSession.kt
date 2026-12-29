@@ -16,6 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import ru.vox.assistant.data.mediacleanup.MediaCleanupCopy
+import ru.vox.assistant.data.mediacleanup.MediaCleanupReport
+import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
+import ru.vox.assistant.data.mediacleanup.MediaCleanupSnapshot
 import ru.vox.core.debug.VoxDebugLog
 
 /**
@@ -43,6 +47,7 @@ class ScenarioBatchSession(
     private val cleanupTimeoutMs: Long = 45_000L,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val resolveCleanup: (String) -> ScenarioDefinition? = BuiltinScenarioPacks::byId,
+    private val mediaCleanup: MediaCleanupRunner? = null,
 ) {
     data class State(
         val running: Boolean = false,
@@ -95,6 +100,7 @@ class ScenarioBatchSession(
         @Volatile var cleaning = false
         @Volatile var answer: CompletableDeferred<Boolean>? = null
         @Volatile var overlayLabel: String? = null
+        @Volatile var lastMediaCleanup: MediaCleanupReport? = null
     }
 
     private val lock = Any()
@@ -258,14 +264,48 @@ class ScenarioBatchSession(
 
     private suspend fun runOne(run: Run, item: ScenarioQueueBuilder.QueueItem): ScenarioResult {
         val started = clockMs()
+        val before = mediaCleanup?.snapshotBefore() ?: MediaCleanupSnapshot.EMPTY
         val ctx = RunContext(
             artifacts = run.artifacts,
             isStopRequested = { run.stopStatus != null },
             localeIsRu = run.localeIsRu,
             askUser = { summary -> askUser(run, summary) },
         )
-        val result = guardedRun(run, item, ctx, scenarioTimeoutMs)
-        return result.copy(durationMs = (clockMs() - started).coerceAtLeast(0L))
+        val result = try {
+            guardedRun(run, item, ctx, scenarioTimeoutMs)
+        } finally {
+            // Media cleanup always runs for the tested package (any category).
+            val pkg = item.packageName
+            val runner = mediaCleanup
+            if (pkg.isNotBlank() && runner != null) {
+                val quick = run.stopStatus != null
+                val report = runCatching {
+                    runner.cleanup(pkg, before, quick = quick)
+                }.getOrElse {
+                    VoxDebugLog.e(TAG, "media cleanup threw: ${it.stackTraceToString()}")
+                    MediaCleanupReport(detail = "cleanup_exception", failed = true)
+                }
+                // Attach fields after guardedRun returns — see applyMediaCleanup below.
+                run.lastMediaCleanup = report
+            }
+        }
+        val withMedia = applyMediaCleanup(result, run.lastMediaCleanup.also { run.lastMediaCleanup = null })
+        return withMedia.copy(durationMs = (clockMs() - started).coerceAtLeast(0L))
+    }
+
+    private fun applyMediaCleanup(
+        result: ScenarioResult,
+        report: MediaCleanupReport?,
+    ): ScenarioResult {
+        if (report == null) return result
+        return result.copy(
+            mediaPaused = report.mediaPaused.wire,
+            appClosed = report.appClosed.wire,
+            pipLeft = report.pipLeft.wire,
+            mediaNotification = report.mediaNotification.wire,
+            cleanupDetail = report.wireDetail(),
+            mediaCleanupFailed = report.failed,
+        )
     }
 
     private suspend fun guardedRun(
@@ -462,10 +502,21 @@ class ScenarioBatchSession(
             return
         }
         guarded("return") { returnToList() }
+        val mediaWarn = summary.results.any { it.mediaCleanupFailed }
         if (run.stopReason != "overlay_stop" || summary.results.any { it.leftover != null }) {
             guarded("speak") { speak(banner) }
+            if (mediaWarn) {
+                guarded("speak_media") {
+                    speak(MediaCleanupCopy.cleanupFailedWarning(run.localeIsRu))
+                }
+            }
             releaseSpeech(FINAL_SPEECH_MS)
         } else {
+            if (mediaWarn) {
+                guarded("speak_media") {
+                    speak(MediaCleanupCopy.cleanupFailedWarning(run.localeIsRu))
+                }
+            }
             releaseSpeech(0L)
         }
     }

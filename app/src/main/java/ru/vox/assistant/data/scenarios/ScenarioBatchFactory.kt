@@ -11,6 +11,8 @@ import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.DefaultAppSelection
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.ExplorerBatchSpeaker
+import ru.vox.assistant.data.mediacleanup.AndroidMediaCleanupDevice
+import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.i18n.EffectiveAppLanguage
@@ -55,11 +57,13 @@ object ScenarioBatchFactory {
         val speaker = ExplorerBatchSpeaker(app, locale)
         val mainHandler = Handler(Looper.getMainLooper())
         val device = AndroidScenarioDevice(app)
+        val mediaDevice = AndroidMediaCleanupDevice(app)
         val builtin = BuiltinScenarioExecutor(
             device = device,
             tasks = app.voxTasksStore,
             notes = app.voxNotesStore,
             recipes = RecipeSink(app, ActionRecipeRecorder(app.actionMemoryStore)),
+            media = mediaDevice,
         )
         val custom = ScenarioAgentExecutor(
             device = device,
@@ -120,6 +124,7 @@ object ScenarioBatchFactory {
                     !app.agentSession.state.value.busy
             },
             localeIsRu = locale,
+            mediaCleanup = MediaCleanupRunner(mediaDevice),
         )
     }
 

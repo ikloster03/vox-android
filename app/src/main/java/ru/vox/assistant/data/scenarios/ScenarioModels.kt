@@ -105,4 +105,12 @@ data class ScenarioResult(
     val error: String? = null,
     /** Artifact left behind when cleanup did not succeed. */
     val leftover: String? = null,
+    /** Post-run media cleanup: yes|no|n/a */
+    val mediaPaused: String = "n/a",
+    val appClosed: String = "n/a",
+    val pipLeft: String = "n/a",
+    /** gone|paused|playing|n/a */
+    val mediaNotification: String = "n/a",
+    val cleanupDetail: String? = null,
+    val mediaCleanupFailed: Boolean = false,
 )

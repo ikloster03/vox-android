@@ -482,6 +482,9 @@ class SelfCheckRunnerTest {
             )
         }
 
+        override fun probeMediaSessions(): MediaSessionProbeResult =
+            MediaSessionProbeResult(listenerEnabled = true, note = "listener=yes")
+
         override fun returnToVox() {
             returnToVoxCount.incrementAndGet()
         }

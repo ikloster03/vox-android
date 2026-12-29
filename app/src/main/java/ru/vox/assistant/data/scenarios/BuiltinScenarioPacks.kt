@@ -7,7 +7,7 @@ import ru.vox.core.data.scenarios.ScenarioType
  * Each builtin id maps to a deterministic routine in [BuiltinScenarioExecutor].
  */
 object BuiltinScenarioPacks {
-    const val BUILTIN_PACK_VERSION = 2
+    const val BUILTIN_PACK_VERSION = 3
     const val VOX_TEST_LABEL = "Vox тест"
     const val WORLD_CITY = "Токио"
     const val WORLD_CITY_EN = "Tokyo"
@@ -292,6 +292,7 @@ object BuiltinScenarioPacks {
         "audiobooks",
     ).flatMap { category ->
         val id = "$category.play_pause_next"
+        val notificationId = "$category.notification_controls"
         listOf(
             def(
                 id = id,
@@ -308,6 +309,29 @@ object BuiltinScenarioPacks {
                     step("next", "Следующее", "Next"),
                 ),
                 verifierId = "media_state",
+                mutating = true,
+                artifact = ScenarioArtifactKind.MEDIA,
+                cleanupScenarioId = "$category.pause",
+            ),
+            def(
+                id = notificationId,
+                categoryId = category,
+                titleRu = "Кнопки в медиа-уведомлении",
+                titleEn = "Media notification controls",
+                prompt = "Запускает воспроизведение, открывает шторку уведомлений и проверяет " +
+                    "паузу / воспроизведение через медиа-уведомление пакета. Не читает узлы экрана вслух.",
+                promptEn = "Starts playback, opens the notification shade, and verifies pause / play " +
+                    "via the package media notification. Does not TTS-read screen nodes.",
+                steps = listOf(
+                    OPEN,
+                    step("play", "Воспроизвести", "Play"),
+                    step("shade", "Открыть шторку", "Open notification shade"),
+                    step("pause", "Пауза в уведомлении", "Pause in notification"),
+                    step("play_notif", "Воспроизвести в уведомлении", "Play in notification"),
+                    step("pause_again", "Пауза снова", "Pause again"),
+                    step("dismiss", "Закрыть шторку", "Dismiss shade"),
+                ),
+                verifierId = "media_notification",
                 mutating = true,
                 artifact = ScenarioArtifactKind.MEDIA,
                 cleanupScenarioId = "$category.pause",

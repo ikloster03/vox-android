@@ -49,6 +49,13 @@ object ScenarioBatchSummaryFormatter {
                     append(" status=").append(item.status.name)
                     append(" duration_s=").append(seconds(item.durationMs))
                     append(" cleanup=").append(item.cleanupStatus.name)
+                    append(" media_paused=").append(sanitize(item.mediaPaused, 8))
+                    append(" app_closed=").append(sanitize(item.appClosed, 8))
+                    append(" pip_left=").append(sanitize(item.pipLeft, 8))
+                    append(" media_notification=").append(sanitize(item.mediaNotification, 12))
+                    if (!item.cleanupDetail.isNullOrBlank()) {
+                        append(" cleanup_detail=").append(sanitize(item.cleanupDetail, 120))
+                    }
                     if (!item.verifierDetail.isNullOrBlank()) {
                         append(" verifier=").append(code(item.verifierDetail))
                     }

@@ -54,6 +54,13 @@ object ExplorerBatchSummaryFormatter {
                     append(" duration_s=").append(seconds(item.durationMs))
                     append(" settle_avg_ms=").append(item.settleAvgMs.coerceAtLeast(0L))
                     append(" recoveries=").append(item.recoveries.coerceAtLeast(0))
+                    append(" media_paused=").append(sanitize(item.mediaPaused, 8))
+                    append(" app_closed=").append(sanitize(item.appClosed, 8))
+                    append(" pip_left=").append(sanitize(item.pipLeft, 8))
+                    append(" media_notification=").append(sanitize(item.mediaNotification, 12))
+                    if (!item.cleanupDetail.isNullOrBlank()) {
+                        append(" cleanup_detail=").append(sanitize(item.cleanupDetail, 120))
+                    }
                     if (!item.detail.isNullOrBlank()) {
                         append(" detail=").append(sanitize(item.detail, 120))
                     }

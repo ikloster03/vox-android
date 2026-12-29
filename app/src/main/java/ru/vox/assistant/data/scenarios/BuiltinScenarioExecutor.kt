@@ -1,6 +1,8 @@
 package ru.vox.assistant.data.scenarios
 
 import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
+import ru.vox.assistant.data.mediacleanup.MediaCleanupDevice
+import ru.vox.assistant.data.mediacleanup.MediaNotificationControls
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers as V
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.Check
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.ClockTab
@@ -31,6 +33,7 @@ class BuiltinScenarioExecutor(
     private val tasks: VoxTasksStore? = null,
     private val notes: VoxNotesStore? = null,
     private val recipes: ScenarioRecipeSink? = null,
+    private val media: MediaCleanupDevice? = null,
 ) {
     private class Halt(val status: ScenarioRunStatus, val code: String) : RuntimeException(code)
 
@@ -239,6 +242,7 @@ class BuiltinScenarioExecutor(
                 id.startsWith("tasks.") -> localItem(ScenarioArtifactKind.TASK)
                 id.startsWith("notes.") -> localItem(ScenarioArtifactKind.NOTE)
                 id.endsWith(".play_pause_next") -> media()
+                id.endsWith(".notification_controls") -> mediaNotificationControls()
                 id.endsWith(".pause") && def.artifact == ScenarioArtifactKind.MEDIA -> mediaCleanup()
                 id == "weather.read_temperature" -> readOnly(V::verifyTemperature)
                 id == "health.open_read" || id == "blood_glucose.open_read" -> readOnly(V::verifyContent)
@@ -849,9 +853,94 @@ class BuiltinScenarioExecutor(
             step("pause")
             openApp()
             V.mediaPauseControl(nodes())?.let { press(it) }
+            media?.sessionsFor(pkg)?.firstOrNull { it.playing }?.let { media.pauseSession(it) }
+            media?.pauseViaMediaKey()
             val screen = waitFor(4) { V.mediaPauseControl(it) == null }
-            val still = V.mediaPauseControl(screen) != null
+            val still = V.mediaPauseControl(screen) != null ||
+                (media?.sessionsFor(pkg)?.any { it.playing } == true)
             verify(Check(!still, if (still) "media_still_playing" else "media_paused"))
+        }
+
+        suspend fun mediaNotificationControls() {
+            val bridge = media ?: unsupported("no_media_bridge")
+            step("open")
+            openApp()
+            step("play")
+            if (V.mediaPauseControl(nodes()) != null || bridge.sessionsFor(pkg).any { it.playing }) {
+                skip("already_in_use")
+            }
+            val play = V.playControl(nodes()) ?: unsupported("no_play_control")
+            val a = track(ScenarioArtifactKind.MEDIA, "media")
+            press(play)
+            val playingUi = waitFor(8) {
+                V.mediaPauseControl(it) != null || bridge.sessionsFor(pkg).any { s -> s.playing }
+            }
+            val sessionPlaying = bridge.sessionsFor(pkg).any { it.playing }
+            if (V.mediaPauseControl(playingUi) == null && !sessionPlaying && !bridge.isMusicActive()) {
+                fail("media_not_playing")
+            }
+            markVerified(a)
+
+            // Optional lock-screen check: never lock; skip when unlocked.
+            if (bridge.isDeviceLocked()) {
+                VoxDebugLog.i(TAG, "lock_screen media check skipped (optional)")
+            }
+
+            step("shade")
+            if (!bridge.openNotificationShade()) unsupported("shade_unavailable")
+            bridge.settle(700L)
+            var shade = bridge.shadeNodes()
+            var controls = MediaNotificationControls.forPackageStrict(shade, pkg)
+            if (!controls.present) {
+                controls = MediaNotificationControls.forPackage(shade, pkg)
+            }
+            if (!controls.present) {
+                bridge.dismissNotificationShade()
+                unsupported("no_media_notification")
+            }
+
+            fun sessionPlayingNow(): Boolean =
+                bridge.sessionsFor(pkg).any { it.playing } ||
+                    (bridge.isMusicActive() && controls.present)
+
+            step("pause")
+            val pauseBtn = controls.pause ?: unsupported("no_shade_pause")
+            if (!bridge.clickNode(pauseBtn, pauseBtn.packageName ?: pkg)) fail("shade_pause_click")
+            bridge.settle(800L)
+            shade = bridge.shadeNodes()
+            controls = MediaNotificationControls.forPackageStrict(shade, pkg).let {
+                if (it.present) it else MediaNotificationControls.forPackage(shade, pkg)
+            }
+            val pausedOk = !sessionPlayingNow() || controls.play != null
+            if (!pausedOk) fail("shade_not_paused")
+
+            step("play_notif")
+            val playBtn = controls.play ?: MediaNotificationControls.forPackage(shade, pkg).play
+                ?: unsupported("no_shade_play")
+            if (!bridge.clickNode(playBtn, playBtn.packageName ?: pkg)) fail("shade_play_click")
+            bridge.settle(800L)
+            shade = bridge.shadeNodes()
+            controls = MediaNotificationControls.forPackageStrict(shade, pkg).let {
+                if (it.present) it else MediaNotificationControls.forPackage(shade, pkg)
+            }
+            val playingOk = sessionPlayingNow() || controls.pause != null
+            if (!playingOk) fail("shade_not_playing")
+
+            step("pause_again")
+            val pause2 = controls.pause ?: unsupported("no_shade_pause_2")
+            if (!bridge.clickNode(pause2, pause2.packageName ?: pkg)) fail("shade_pause2_click")
+            bridge.settle(800L)
+            shade = bridge.shadeNodes()
+            controls = MediaNotificationControls.forPackageStrict(shade, pkg).let {
+                if (it.present) it else MediaNotificationControls.forPackage(shade, pkg)
+            }
+            val paused2 = !sessionPlayingNow() || controls.play != null
+            if (!paused2) fail("shade_not_paused_2")
+
+            step("dismiss")
+            bridge.dismissNotificationShade()
+            bridge.settle(400L)
+            verify(Check(true, "media_notification_ok"))
         }
 
         // ---- Vox tasks / notes ----

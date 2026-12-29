@@ -31,7 +31,11 @@ data class ScenarioBatchSummary(
 
     companion object {
         fun aggregateStatus(results: List<ScenarioResult>): ScenarioBatchStatus {
-            val hasHardError = results.any { it.status == ScenarioRunStatus.FAILED || it.leftover != null }
+            val hasHardError = results.any {
+                it.status == ScenarioRunStatus.FAILED ||
+                    it.leftover != null ||
+                    it.mediaCleanupFailed
+            }
             return if (hasHardError) {
                 ScenarioBatchStatus.COMPLETED_WITH_ERRORS
             } else {
