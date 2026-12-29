@@ -51,6 +51,8 @@ import ru.vox.core.llm.LlmProvider
 import ru.vox.core.llm.VisionLlmClient
 import ru.vox.assistant.device.NavigationToolSupport
 import ru.vox.feature.a11y.AlarmGoalTurnGate
+import ru.vox.feature.a11y.AlarmGoalVerifier
+import ru.vox.feature.a11y.AlarmSessionContext
 import ru.vox.feature.a11y.ClickOcclusionPolicy
 import ru.vox.feature.a11y.ClickTargetLabelPolicy
 import ru.vox.feature.a11y.DeliveryOutcome
@@ -88,9 +90,8 @@ object AssistRuntime {
     /** Per-task anti-flap guard for alarm/list switches. */
     val toggleFlapGuard: ToggleFlapGuard = ToggleFlapGuard()
 
-    /** HH:mm from the last completed clock/alarm task (for «отмени этот»). */
-    @Volatile
-    var lastAlarmTimeHhMm: String? = null
+    /** Alarm set by the previous task (for «отмени этот»). */
+    val alarmContext: AlarmSessionContext = AlarmSessionContext()
 
     @Volatile
     var actionRecipeRecorder: ru.vox.assistant.data.actionmemory.ActionRecipeRecorder? = null
@@ -293,21 +294,15 @@ class DefaultAssistRuntimeHost(
                 val isScrollAction = !isScrollUntil && isScrollAction(action, direction)
                 val isPointTap = action in setOf("click", "tap", "tap_node") &&
                     tapX != null && tapY != null
-                val isToggleSet = ToggleSetPolicy.isToggleAction(action)
+                val isClick = action in setOf("click", "tap", "tap_node")
                 val clickSelector = when {
                     parsed.selector != null -> parsed.selector
-                    node == null &&
-                        action in setOf("click", "tap", "tap_node") &&
-                        !text.isNullOrBlank() &&
-                        !isPointTap ->
+                    node == null && isClick && !text.isNullOrBlank() && !isPointTap ->
                         UiNodeSelector.fromFlat(text = text)
                     else -> parsed.selector
                 }
                 val selectorMatched = if (
-                    (
-                        action in setOf("click", "tap", "tap_node", "set_text", "input_text", "type") ||
-                            isToggleSet
-                        ) &&
+                    (isClick || action in setOf("set_text", "input_text", "type")) &&
                     node == null &&
                     clickSelector != null
                 ) {
@@ -316,23 +311,8 @@ class DefaultAssistRuntimeHost(
                     null
                 }
                 val scrollExcludedIds = mutableSetOf<Int>()
-                val rowTimeMatched = if (isToggleSet && node == null && selectorMatched == null) {
-                    val timeHint = parsed.rowTime ?: text
-                    if (!timeHint.isNullOrBlank()) {
-                        ToggleSetPolicy.findToggleForTime(
-                            distilled,
-                            timeHint,
-                            parsed.rowSubtitle,
-                        )
-                    } else {
-                        null
-                    }
-                } else {
-                    null
-                }
-                val resolvedNodeId = node
+                val baseNodeId = node
                     ?: selectorMatched?.id
-                    ?: rowTimeMatched?.id
                     ?: if (isScrollAction) {
                         ScrollTargetPolicy.selectVerticalTarget(
                             candidates = ScrollTargetPolicy.fromDistilled(distilled),
@@ -346,87 +326,102 @@ class DefaultAssistRuntimeHost(
                     } else {
                         null
                     }
-                val matchedNode = resolvedNodeId?.let { id ->
+                val baseNode = baseNodeId?.let { id ->
                     distilled.firstOrNull { it.id == id }
-                } ?: selectorMatched ?: rowTimeMatched
-                if (
-                    (action in setOf("click", "tap", "tap_node") || isToggleSet) &&
-                    !isPointTap &&
-                    matchedNode == null &&
-                    (node != null || clickSelector != null || isToggleSet)
-                ) {
-                    val after = before
-                    val msg = when {
-                        isToggleSet -> "set_toggle target not found — call read_screen again"
-                        node != null -> "node $node not found — call read_screen again"
-                        else -> "selector not found — call read_screen again"
-                    }
-                    return@defaultRegistry NavigationToolSupport.wrapResult(
-                        humanMessage = msg,
-                        outcome = DeliveryOutcome.NOT_SENT,
-                        before = before,
-                        after = after,
-                        includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
-                        ok = false,
+                } ?: selectorMatched
+                fun refuse(msg: String): ToolResult = NavigationToolSupport.wrapResult(
+                    humanMessage = msg,
+                    outcome = DeliveryOutcome.NOT_SENT,
+                    before = before,
+                    after = before,
+                    includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
+                    ok = false,
+                )
+                if (isClick && !isPointTap && baseNode == null && (node != null || clickSelector != null)) {
+                    return@defaultRegistry refuse(
+                        if (node != null) "node $node not found — call read_screen again"
+                        else "selector not found — call read_screen again",
                     )
                 }
-                val occlusion = if (
-                    (action in setOf("click", "tap", "tap_node") || isToggleSet) &&
-                    !isPointTap &&
-                    matchedNode != null
+                if (isClick && node == null && clickSelector != null &&
+                    ClickOcclusionPolicy.selectorCollidesWithTab(distilled, clickSelector)
                 ) {
-                    ClickOcclusionPolicy.shouldRefuse(matchedNode, distilled)
+                    return@defaultRegistry refuse(
+                        "selector matches both a navigation tab and a switch — use set_toggle with row_time",
+                    )
+                }
+                val isClockScreen = ru.vox.assistant.device.AlarmClockUiClassifier
+                    .isLikelyClockPackage(before.packageName)
+                // A blind click on an alarm switch that this task targets becomes set_toggle.
+                val goalForClick = if (isClick && !isPointTap && isClockScreen &&
+                    ToggleSetPolicy.isToggleLike(baseNode)
+                ) {
+                    AssistRuntime.alarmContext.goalFor(ToggleSetPolicy.timeOf(baseNode))
                 } else {
                     null
                 }
-                if (occlusion != null) {
-                    VoxDebugLog.w("A11y", "click refused — ${occlusion.reason}: ${occlusion.message}")
-                    return@defaultRegistry NavigationToolSupport.wrapResult(
-                        humanMessage = occlusion.message,
-                        outcome = DeliveryOutcome.NOT_SENT,
-                        before = before,
-                        after = before,
-                        includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
-                        ok = false,
+                val isToggleSet = ToggleSetPolicy.isToggleAction(action) || goalForClick != null ||
+                    (isClick && !isPointTap && parsed.desiredChecked != null &&
+                        ToggleSetPolicy.isToggleLike(baseNode))
+                val desiredChecked = parsed.desiredChecked ?: goalForClick?.desiredChecked
+                var toggleTarget: ScreenDistiller.DistilledNode? = null
+                if (isToggleSet) {
+                    if (desiredChecked == null) {
+                        return@defaultRegistry refuse("set_toggle requires checked=true|false")
+                    }
+                    val timeHint = parsed.rowTime
+                        ?: text?.takeIf { ToggleSetPolicy.isToggleAction(action) }
+                        ?: parsed.selector?.textContains?.takeIf { ToggleSetPolicy.extractTime(it) != null }
+                        ?: parsed.selector?.text?.takeIf { ToggleSetPolicy.extractTime(it) != null }
+                    val resolution = ToggleSetPolicy.resolveTarget(
+                        nodes = distilled,
+                        nodeId = if (ToggleSetPolicy.isToggleAction(action)) node else baseNodeId,
+                        selector = parsed.selector,
+                        rowTime = timeHint,
+                        rowSubtitle = parsed.rowSubtitle,
                     )
+                    toggleTarget = resolution.node
+                        ?: return@defaultRegistry refuse(
+                            resolution.error ?: "set_toggle target not found — call read_screen again",
+                        )
                 }
-                val desiredChecked = parsed.desiredChecked
-                val consistentLabel = ClickTargetLabelPolicy.overlayAndSpeechLabel(
-                    node = matchedNode,
-                    desiredChecked = if (isToggleSet) desiredChecked else null,
-                    localeRu = ru.vox.assistant.i18n.VoxLocale.agentLocale(app) == AgentLocale.RU,
-                )
-                val nodeLabel = ToggleSetPolicy.extractTime(matchedNode?.row)
-                    ?: matchedNode?.text?.takeIf {
-                        it.isNotBlank() && !ScreenDistiller.isGenericControlLabel(it)
-                    }
-                    ?: matchedNode?.desc?.takeIf {
-                        it.isNotBlank() && !ScreenDistiller.isGenericControlLabel(it)
-                    }
-                    ?: ToggleSetPolicy.extractTime(matchedNode?.text)
-                    ?: matchedNode?.text?.takeIf { it.isNotBlank() }
-                    ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
-                if (
-                    (action in setOf("click", "tap", "tap_node") || isToggleSet) &&
-                    !matchedNode?.row.isNullOrBlank()
+                var matchedNode = toggleTarget ?: baseNode
+                if ((isClick || isToggleSet) && !isPointTap && matchedNode != null &&
+                    ToggleSetPolicy.isToggleLike(matchedNode)
                 ) {
-                    VoxDebugLog.i(
-                        "A11y",
-                        "click target id=${matchedNode?.id} row=${matchedNode?.row} " +
-                            "bounds=[${matchedNode?.left},${matchedNode?.top}," +
-                            "${matchedNode?.right},${matchedNode?.bottom}] " +
-                            "label=$consistentLabel",
+                    val target = matchedNode
+                    val alreadyDesired = isToggleSet && ToggleSetPolicy.resolveChecked(target) == desiredChecked
+                    val occlusion = if (alreadyDesired) null else ClickOcclusionPolicy.shouldRefuse(
+                        target,
+                        distilled,
+                        service.occludingWindowBounds(),
+                        service.isDistilledNodeVisible(target.id),
                     )
-                }
-                val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
-                val spoken = when {
-                    isToggleSet -> consistentLabel
-                    action in setOf("click", "tap", "tap_node") ->
-                        if (ToggleSetPolicy.isToggleLike(matchedNode)) {
-                            consistentLabel
+                    if (occlusion != null) {
+                        VoxDebugLog.w("A11y", "click occluded — ${occlusion.reason}; scrolling into view")
+                        val device = alarmDevice(service, app, tracker)
+                        val revealed = if (device.scroll(down = true)) {
+                            device.settle()
+                            val moved = device.read()
+                            ToggleSetPolicy.rematch(target, moved)?.takeIf {
+                                ClickOcclusionPolicy.shouldRefuse(it, moved, device.occludingWindows()) == null
+                            }
                         } else {
-                            ActionStepSpeechFormatter.clickElement(nodeLabel, agentLocale)
+                            null
                         }
+                        matchedNode = revealed ?: return@defaultRegistry refuse(occlusion.message)
+                    }
+                }
+                val resolvedNodeId = matchedNode?.id ?: baseNodeId
+                val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+                val localeRu = agentLocale == AgentLocale.RU
+                val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
+                    ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
+                val spoken = when {
+                    isToggleSet -> ClickTargetLabelPolicy.overlayAndSpeechLabel(matchedNode, desiredChecked, localeRu)
+                    isClick && ToggleSetPolicy.isToggleLike(matchedNode) ->
+                        ClickTargetLabelPolicy.overlayAndSpeechLabel(matchedNode, null, localeRu)
+                    isClick -> ActionStepSpeechFormatter.clickElement(nodeLabel, agentLocale)
                     action in setOf("set_text", "input_text", "type") ->
                         ActionStepSpeechFormatter.enterText(text, agentLocale)
                     isScrollUntil || isScrollAction ->
@@ -434,6 +429,14 @@ class DefaultAssistRuntimeHost(
                     action in setOf("navigate_back", "back") ->
                         ActionStepSpeechFormatter.goBack(agentLocale)
                     else -> null
+                }
+                if ((isClick || isToggleSet) && !matchedNode?.row.isNullOrBlank()) {
+                    VoxDebugLog.i(
+                        "A11y",
+                        "click target id=${matchedNode?.id} row=${matchedNode?.row} " +
+                            "bounds=[${matchedNode?.left},${matchedNode?.top}," +
+                            "${matchedNode?.right},${matchedNode?.bottom}] label=$spoken",
+                    )
                 }
                 val argsForSpeech = if (nodeLabel != null) {
                     val escaped = nodeLabel.replace("\"", "'")
@@ -534,6 +537,9 @@ class DefaultAssistRuntimeHost(
                         aborted = scrollResult.aborted,
                         endOfList = scrollResult.endOfList,
                     )
+                    if (scrollResult.matched && isClockScreen) {
+                        AssistRuntime.alarmContext.noteTouched(ToggleSetPolicy.extractTime(text))
+                    }
                     AssistRuntime.actionRecipeRecorder?.onUiAction(
                         action = action.orEmpty(),
                         node = scrollResult.matchedNodeId?.let { id ->
@@ -557,114 +563,39 @@ class DefaultAssistRuntimeHost(
                 )
                 val raw: RawUi = when {
                     isToggleSet -> {
-                        val desired = desiredChecked
-                        if (desired == null) {
-                            RawUi(
-                                ok = false,
-                                message = "set_toggle requires checked=true|false",
-                                targetFound = matchedNode != null,
-                            )
-                        } else if (resolvedNodeId == null || matchedNode == null) {
-                            RawUi(
-                                ok = false,
-                                message = "set_toggle target not found — call read_screen again",
-                                targetFound = false,
-                            )
-                        } else {
-                            val beforeChecked = ToggleSetPolicy.resolveChecked(matchedNode)
-                            val rowKey = ToggleSetPolicy.rowIdentity(matchedNode).orEmpty()
-                            val decision = ToggleSetPolicy.decide(beforeChecked, desired)
-                            if (decision.shouldClick &&
-                                rowKey.isNotEmpty() &&
-                                AssistRuntime.toggleFlapGuard.wouldBlock(rowKey)
-                            ) {
-                                VoxDebugLog.w("A11y", ToggleFlapGuard.BLOCKED_LOG + " key=$rowKey")
-                                val afterSnap = NavigationToolSupport.capture(service)
-                                val afterNode = afterSnap.nodes.firstOrNull { it.id == matchedNode.id }
-                                    ?: ToggleSetPolicy.findToggleForTime(
-                                        afterSnap.nodes,
-                                        ToggleSetPolicy.extractTime(matchedNode.row)
-                                            ?: ToggleSetPolicy.extractTime(matchedNode.text)
-                                            ?: "",
-                                    )
-                                val afterChecked = ToggleSetPolicy.resolveChecked(afterNode)
-                                val verified = ToggleSetPolicy.verify(
-                                    before = beforeChecked,
-                                    after = afterChecked,
-                                    desired = desired,
-                                    clicked = false,
-                                )
-                                RawUi(
-                                    ok = false,
-                                    message = ToggleFlapGuard.BLOCKED_MESSAGE +
-                                        "; ${verified.message}",
-                                    targetFound = true,
-                                    extra = toggleResultExtra(verified),
-                                )
-                            } else if (!decision.shouldClick) {
-                                val verified = ToggleSetPolicy.verify(
-                                    before = beforeChecked,
-                                    after = beforeChecked,
-                                    desired = desired,
-                                    clicked = false,
-                                )
-                                RawUi(
-                                    ok = verified.verified,
-                                    message = spoken ?: verified.message,
-                                    targetFound = true,
-                                    extra = toggleResultExtra(verified),
-                                )
-                            } else {
-                                if (rowKey.isNotEmpty()) {
-                                    AssistRuntime.toggleFlapGuard.tryRecordFlip(rowKey)
-                                }
-                                val ok = service.performSemanticClick(
-                                    resolvedNodeId,
-                                    highlightLabel = consistentLabel,
-                                )
-                                val afterSnap = if (ok) {
-                                    NavigationToolSupport.settleAndCapture(
-                                        service,
-                                        settleMode,
-                                        tracker,
-                                    )
-                                } else {
-                                    NavigationToolSupport.capture(service)
-                                }
-                                val afterNode = afterSnap.nodes.firstOrNull { n ->
-                                    n.id == matchedNode.id ||
-                                        (
-                                            ToggleSetPolicy.rowIdentity(n) == rowKey &&
-                                                ToggleSetPolicy.isToggleLike(n)
-                                            )
-                                } ?: ToggleSetPolicy.findToggleForTime(
-                                    afterSnap.nodes,
-                                    ToggleSetPolicy.extractTime(matchedNode.row)
-                                        ?: ToggleSetPolicy.extractTime(matchedNode.text)
-                                        ?: "",
-                                )
-                                val afterChecked = ToggleSetPolicy.resolveChecked(afterNode)
-                                val verified = ToggleSetPolicy.verify(
-                                    before = beforeChecked,
-                                    after = afterChecked,
-                                    desired = desired,
-                                    clicked = ok,
-                                )
-                                // Cache successful enable times for «отмени этот».
-                                if (verified.verified && desired) {
-                                    ToggleSetPolicy.extractTime(matchedNode.row)
-                                        ?.let { AssistRuntime.lastAlarmTimeHhMm = it }
-                                }
-                                RawUi(
-                                    ok = verified.verified,
-                                    message = spoken ?: verified.message,
-                                    targetFound = true,
-                                    extra = toggleResultExtra(verified),
-                                )
-                            }
+                        val target = matchedNode!!
+                        val desired = desiredChecked!!
+                        val toggleSettle = if (settleMode == ScreenSettleMode.NONE) ScreenSettleMode.FAST else settleMode
+                        val result = ToggleSetPolicy.execute(
+                            target = target,
+                            desired = desired,
+                            guard = AssistRuntime.toggleFlapGuard,
+                            read = { service.currentDistilledNodes() },
+                            click = { n ->
+                                service.performSemanticClick(n.id, highlightLabel = spoken, toggleOnly = true)
+                            },
+                            settle = {
+                                NavigationToolSupport.settleAndCapture(service, toggleSettle, tracker)
+                                Unit
+                            },
+                            localeRu = localeRu,
+                            log = { VoxDebugLog.i("A11y", it) },
+                        )
+                        if (result.verified && desired && isClockScreen) {
+                            AssistRuntime.alarmContext.noteTouched(ToggleSetPolicy.timeOf(target))
                         }
+                        RawUi(
+                            ok = result.verified,
+                            message = if (result.blocked) {
+                                "${ToggleFlapGuard.BLOCKED_MESSAGE}; ${result.message}"
+                            } else {
+                                result.message
+                            },
+                            targetFound = true,
+                            extra = toggleResultExtra(result),
+                        )
                     }
-                    action in setOf("click", "tap", "tap_node") -> {
+                    isClick -> {
                         when {
                             isPointTap -> {
                                 val x = tapX!!
@@ -686,38 +617,30 @@ class DefaultAssistRuntimeHost(
                                 )
                             }
                             resolvedNodeId != null -> {
-                                val rowKey = ToggleSetPolicy.rowIdentity(matchedNode).orEmpty()
-                                if (
-                                    ToggleSetPolicy.isToggleLike(matchedNode) &&
-                                    rowKey.isNotEmpty() &&
-                                    AssistRuntime.toggleFlapGuard.wouldBlock(rowKey)
-                                ) {
-                                    VoxDebugLog.w(
-                                        "A11y",
-                                        ToggleFlapGuard.BLOCKED_LOG + " key=$rowKey",
+                                val toggle = ToggleSetPolicy.isToggleLike(matchedNode)
+                                val rowKey = if (toggle) ToggleSetPolicy.rowIdentity(matchedNode).orEmpty() else ""
+                                if (toggle && !AssistRuntime.toggleFlapGuard.tryRecordFlip(rowKey)) {
+                                    VoxDebugLog.w("A11y", ToggleFlapGuard.BLOCKED_LOG + " key=$rowKey")
+                                    val fresh = ToggleSetPolicy.resolveChecked(
+                                        ToggleSetPolicy.rematch(matchedNode!!, service.currentDistilledNodes()),
                                     )
                                     RawUi(
                                         ok = false,
                                         message = ToggleFlapGuard.BLOCKED_MESSAGE,
                                         targetFound = true,
+                                        extra = mapOf("after" to (fresh?.let { JsonPrimitive(it) } ?: JsonNull)),
                                     )
                                 } else {
-                                    if (
-                                        ToggleSetPolicy.isToggleLike(matchedNode) &&
-                                        rowKey.isNotEmpty()
-                                    ) {
-                                        AssistRuntime.toggleFlapGuard.tryRecordFlip(rowKey)
-                                    }
                                     val ok = service.performSemanticClick(
                                         resolvedNodeId,
-                                        highlightLabel = if (
-                                            ToggleSetPolicy.isToggleLike(matchedNode)
-                                        ) {
-                                            consistentLabel
-                                        } else {
-                                            null
-                                        },
+                                        highlightLabel = spoken,
+                                        toggleOnly = toggle,
                                     )
+                                    if (ok && toggle && isClockScreen &&
+                                        ToggleSetPolicy.resolveChecked(matchedNode) == false
+                                    ) {
+                                        AssistRuntime.alarmContext.noteTouched(ToggleSetPolicy.timeOf(matchedNode))
+                                    }
                                     RawUi(
                                         ok = ok,
                                         message = if (ok) {
@@ -840,7 +763,7 @@ class DefaultAssistRuntimeHost(
                     }
                 }
 
-                val after = if (raw.ok) {
+                val after = if (raw.ok && !isToggleSet) {
                     NavigationToolSupport.settleAndCapture(service, settleMode, tracker)
                 } else {
                     NavigationToolSupport.capture(service)
@@ -859,12 +782,21 @@ class DefaultAssistRuntimeHost(
                     ok = raw.ok,
                     extra = raw.extra,
                 )
-                AssistRuntime.actionRecipeRecorder?.onUiAction(
-                    action = action.orEmpty(),
-                    node = matchedNode,
-                    textArg = text,
-                    success = raw.ok,
-                )
+                if (isToggleSet) {
+                    AssistRuntime.actionRecipeRecorder?.onUiAction(
+                        action = "set_toggle",
+                        node = matchedNode,
+                        textArg = desiredChecked.toString(),
+                        success = raw.ok,
+                    )
+                } else {
+                    AssistRuntime.actionRecipeRecorder?.onUiAction(
+                        action = action.orEmpty(),
+                        node = matchedNode,
+                        textArg = text,
+                        success = raw.ok,
+                    )
+                }
                 toolResult
             },
             analyzeScreenVision = { question, ctx ->
@@ -994,6 +926,47 @@ class DefaultAssistRuntimeHost(
                 val clocksDefault = app.defaultAppsStore
                     .get(DefaultAppCategory.CLOCKS)
                     ?.packageName
+                val alarmTime = ru.vox.core.data.goal.GoalTimestampVerifier.formatClockTime(hour, minute)
+                if (alarmTime != null) {
+                    AssistRuntime.alarmContext.noteSetAlarm(alarmTime)
+                    if (service != null) {
+                        val nodes = service.currentDistilledNodes()
+                        val pkg = service.lastSnapshotPackage()
+                        val clockOpen = ru.vox.assistant.device.AlarmClockUiClassifier.isLikelyClockPackage(pkg) ||
+                            (clocksDefault != null && pkg.equals(clocksDefault, ignoreCase = true))
+                        val existing = if (clockOpen) AlarmGoalVerifier.existingOneOff(nodes, alarmTime, message) else null
+                        if (existing != null && ClickOcclusionPolicy.shouldRefuse(existing, nodes) == null) {
+                            val localeRu = locale == AgentLocale.RU
+                            val label = ClickTargetLabelPolicy.overlayAndSpeechLabel(existing, true, localeRu)
+                            val result = ToggleSetPolicy.execute(
+                                target = existing,
+                                desired = true,
+                                guard = AssistRuntime.toggleFlapGuard,
+                                read = { service.currentDistilledNodes() },
+                                click = { n ->
+                                    service.performSemanticClick(n.id, highlightLabel = label, toggleOnly = true)
+                                },
+                                settle = {
+                                    NavigationToolSupport.settleAndCapture(
+                                        service,
+                                        ScreenSettleMode.NORMAL,
+                                        AssistRuntime.actionTransparency?.tracker,
+                                    )
+                                    Unit
+                                },
+                                localeRu = localeRu,
+                                log = { VoxDebugLog.i("A11y", it) },
+                            )
+                            VoxDebugLog.i("AlarmClock", "reuse existing one-off $alarmTime verified=${result.verified}")
+                            val summary = AlarmGoalVerifier.verify(
+                                service.currentDistilledNodes(),
+                                AlarmGoalVerifier.Goal(alarmTime, true),
+                                localeRu,
+                            ).honestMessage
+                            return@defaultRegistry if (result.verified) ToolResult.Ok(summary) else ToolResult.Err(summary)
+                        }
+                    }
+                }
                 ru.vox.assistant.device.AlarmClockPostLaunch.setAlarmVerified(
                     hour = hour,
                     minute = minute,
@@ -1414,6 +1387,11 @@ class DefaultAssistRuntimeHost(
             visionFallbackEnabledProvider = {
                 app.settingsStore.loadVisionSettings().enabled
             },
+            sessionContextPromptProvider = {
+                AssistRuntime.alarmContext.promptBlock(
+                    localeRu = VoxLocale.agentLocale(app) == AgentLocale.RU,
+                )
+            },
             appUiMapPromptProvider = {
                 val pkg = VoxAccessibilityService.instance?.lastSnapshotPackage()
                 if (pkg.isNullOrBlank()) {
@@ -1448,71 +1426,111 @@ private fun toggleResultExtra(
     put("clicked", JsonPrimitive(verified.clicked))
 }
 
+private fun alarmDevice(
+    service: VoxAccessibilityService,
+    context: Context,
+    tracker: ru.vox.core.agent.ActionExecutionTracker?,
+    clockPackage: String? = null,
+): AlarmGoalTurnGate.Device = object : AlarmGoalTurnGate.Device {
+    private val excluded = mutableSetOf<Int>()
+
+    override suspend fun read() = service.currentDistilledNodes()
+
+    override suspend fun isClockForeground(): Boolean {
+        val pkg = service.lastSnapshotPackage()
+        return ru.vox.assistant.device.AlarmClockUiClassifier.isLikelyClockPackage(pkg) ||
+            (clockPackage != null && pkg.equals(clockPackage, ignoreCase = true))
+    }
+
+    override suspend fun openAlarmList(): Boolean {
+        val launched = ru.vox.assistant.device.AlarmClockActions.showAlarms(context, clockPackage)
+        if (!launched.ok) return false
+        ru.vox.assistant.device.AlarmClockPostLaunch.awaitClockOrTimeout(
+            readScreen = {
+                val json = service.currentScreenJson()
+                ru.vox.assistant.device.AlarmClockPostLaunch.ScreenRead(service.lastSnapshotPackage(), json)
+            },
+            knownClockPackages = ru.vox.assistant.device.AlarmClockUiClassifier.knownClockPackages +
+                listOfNotNull(clockPackage),
+        )
+        return true
+    }
+
+    override suspend fun scroll(down: Boolean): Boolean = ScrollTargetPolicy.scrollWithTabGuard(
+        direction = if (down) ScrollTargetPolicy.Direction.DOWN else ScrollTargetPolicy.Direction.UP,
+        excludedIds = excluded,
+        readNodes = { service.currentDistilledNodes() },
+        scrollNode = { id, d ->
+            val result = service.performVerticalScroll(id, d)
+            result.ok to result.method
+        },
+        clickNode = { id -> service.performSemanticClick(id) },
+        settle = { settle() },
+        log = { line -> VoxDebugLog.i("A11y", line) },
+    ).ok
+
+    override suspend fun click(node: ScreenDistiller.DistilledNode, label: String): Boolean =
+        service.performSemanticClick(
+            node.id,
+            highlightLabel = label,
+            toggleOnly = ToggleSetPolicy.isToggleLike(node),
+        )
+
+    override suspend fun settle() {
+        NavigationToolSupport.settleAndCapture(service, ScreenSettleMode.NORMAL, tracker)
+    }
+
+    override fun shouldAbort(): Boolean = NavigationToolSupport.shouldAbort(tracker)
+
+    override fun occludingWindows() = service.occludingWindowBounds()
+
+    override fun log(line: String) = VoxDebugLog.i("A11y", line)
+}
+
 /**
- * End-of-turn alarm list verification. Returns override speech + whether Plan
- * may mark COMPLETED. When verification fails, attempts one idempotent
- * set_toggle fix for rows that exist but have the wrong checked state.
+ * End-of-turn alarm list verification. Returns the reply and whether Plan may
+ * mark COMPLETED. Failed goals get one idempotent set_toggle recovery.
  */
 internal suspend fun applyAlarmGoalGate(
-    instruction: String,
-    proposedSpeech: String,
+    context: Context,
+    toolsUsed: List<String>,
+    proposedReply: String,
     proposedMarkCompleted: Boolean,
+    clockPackage: String? = null,
 ): Pair<String, Boolean> {
+    val goals = AssistRuntime.alarmContext.currentGoals()
     val service = VoxAccessibilityService.instance
-    val nodes = service?.currentDistilledNodes().orEmpty()
-    val decision = AlarmGoalTurnGate.evaluate(
-        instruction = instruction,
-        previousAlarmTime = AssistRuntime.lastAlarmTimeHhMm,
-        nodes = nodes,
-        proposedMarkCompleted = proposedMarkCompleted,
-        proposedSpeech = proposedSpeech,
-    )
-    if (!decision.applicable) {
-        return proposedSpeech to proposedMarkCompleted
+    val mutated = toolsUsed.any { it == BuiltinTools.SET_ALARM || it == BuiltinTools.UI_ACTION }
+    val acted = toolsUsed.any { it in ALARM_GATE_TOOLS } &&
+        (mutated || !proposedReply.trimEnd().endsWith("?"))
+    if (goals.isEmpty() || service == null || !acted) {
+        AssistRuntime.alarmContext.finishTask(null)
+        return proposedReply to proposedMarkCompleted
     }
-    if (decision.verification?.allPassed == true) {
-        decision.goals.firstOrNull { it.desiredChecked }?.timeHhMm
-            ?.let { AssistRuntime.lastAlarmTimeHhMm = it }
-        return (decision.spokenOverride ?: proposedSpeech) to proposedMarkCompleted
-    }
-    // One bounded recovery: set_toggle for failed goals that were found.
-    if (service != null && decision.retryGoals.isNotEmpty()) {
-        for (goal in decision.retryGoals) {
-            val target = ToggleSetPolicy.findToggleForTime(service.currentDistilledNodes(), goal.timeHhMm)
-                ?: continue
-            val beforeChecked = ToggleSetPolicy.resolveChecked(target)
-            val decide = ToggleSetPolicy.decide(beforeChecked, goal.desiredChecked)
-            if (!decide.shouldClick) continue
-            val rowKey = ToggleSetPolicy.rowIdentity(target).orEmpty()
-            if (rowKey.isNotEmpty() && AssistRuntime.toggleFlapGuard.wouldBlock(rowKey)) {
-                VoxDebugLog.w("A11y", ToggleFlapGuard.BLOCKED_LOG + " key=$rowKey (goal gate)")
-                continue
-            }
-            if (rowKey.isNotEmpty()) AssistRuntime.toggleFlapGuard.tryRecordFlip(rowKey)
-            val label = ClickTargetLabelPolicy.overlayAndSpeechLabel(
-                target,
-                desiredChecked = goal.desiredChecked,
-                localeRu = true,
-            )
-            service.performSemanticClick(target.id, highlightLabel = label)
-            kotlinx.coroutines.delay(400)
-        }
-        val recheck = AlarmGoalTurnGate.evaluate(
-            instruction = instruction,
-            previousAlarmTime = AssistRuntime.lastAlarmTimeHhMm,
-            nodes = service.currentDistilledNodes(),
-            proposedMarkCompleted = proposedMarkCompleted,
-            proposedSpeech = proposedSpeech,
-        )
-        if (recheck.verification?.allPassed == true) {
-            recheck.goals.firstOrNull { it.desiredChecked }?.timeHhMm
-                ?.let { AssistRuntime.lastAlarmTimeHhMm = it }
-            return (recheck.spokenOverride ?: proposedSpeech) to true
-        }
-        return (recheck.spokenOverride ?: decision.spokenOverride ?: proposedSpeech) to false
-    }
-    return (decision.spokenOverride ?: proposedSpeech) to false
+    val localeRu = VoxLocale.agentLocale(context) == AgentLocale.RU
+    val device = alarmDevice(service, context, AssistRuntime.actionTransparency?.tracker, clockPackage)
+    val decision = AlarmGoalTurnGate.run(goals, device, AssistRuntime.toggleFlapGuard, localeRu)
+    AssistRuntime.alarmContext.finishTask(decision.verification)
+    val verified = decision.spokenOverride ?: proposedReply
+    val mixed = toolsUsed.any { it !in ALARM_GATE_TOOLS && it !in ALARM_GATE_NEUTRAL_TOOLS }
+    val reply = if (mixed && decision.markCompleted) "$verified. $proposedReply" else verified
+    return reply to (proposedMarkCompleted && decision.markCompleted)
 }
+
+private val ALARM_GATE_NEUTRAL_TOOLS = setOf(
+    BuiltinTools.UPDATE_PROGRESS,
+    BuiltinTools.WAIT_FOR,
+    BuiltinTools.GET_CURRENT_TIME,
+    BuiltinTools.ANALYZE_SCREEN_VISION,
+)
+
+private val ALARM_GATE_TOOLS = setOf(
+    BuiltinTools.SET_ALARM,
+    BuiltinTools.UI_ACTION,
+    BuiltinTools.OPEN_APP,
+    BuiltinTools.READ_SCREEN,
+    "action_memory_replay",
+)
 
 internal fun isScrollAction(action: String?, direction: String?): Boolean {
     val a = action?.lowercase().orEmpty()

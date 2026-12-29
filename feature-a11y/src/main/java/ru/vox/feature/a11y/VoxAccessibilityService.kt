@@ -234,12 +234,13 @@ class VoxAccessibilityService : AccessibilityService() {
         fallbackRight: Int? = null,
         fallbackBottom: Int? = null,
         highlightLabel: String? = null,
+        toggleOnly: Boolean = false,
     ): Boolean {
         VoxActionMarker.markVoxAction()
         val node = findNodeByDistilledId(nodeId)
         if (node != null) {
             return try {
-                clickWithFallbacks(node, highlightLabel = highlightLabel)
+                clickWithFallbacks(node, highlightLabel = highlightLabel, allowParentWalk = !toggleOnly)
             } finally {
                 node.recycle()
             }
@@ -265,6 +266,47 @@ class VoxAccessibilityService : AccessibilityService() {
         }
         VoxDebugLog.w(TAG, "click rematch miss id=$nodeId — no valid fallback bounds")
         return false
+    }
+
+    /** Live `isVisibleToUser` for a distilled id; true when the node cannot be probed. */
+    fun isDistilledNodeVisible(nodeId: Int): Boolean {
+        val node = findNodeByDistilledId(nodeId) ?: return true
+        return try {
+            node.isVisibleToUser
+        } finally {
+            node.recycle()
+        }
+    }
+
+    /** Bounds of windows layered above the app window (excluding Vox's own overlay). */
+    fun occludingWindowBounds(): List<ClickOcclusionPolicy.Bounds> {
+        val windowList = windows ?: return emptyList()
+        val selected = preferredRootSelection() ?: return emptyList()
+        val appWindowId = selected.root.windowId
+        selected.root.recycle()
+        val appWindow = windowList.firstOrNull { it.id == appWindowId } ?: return emptyList()
+        val appLayer = appWindow.layer
+        val appBounds = Rect().also { appWindow.getBoundsInScreen(it) }
+        val appArea = appBounds.width().toLong() * appBounds.height()
+        val out = mutableListOf<ClickOcclusionPolicy.Bounds>()
+        for (window in windowList) {
+            if (window.layer <= appLayer) continue
+            if (window.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
+            val root = window.root ?: continue
+            val pkg = root.packageName?.toString()
+            root.recycle()
+            if (isOwnPackage(pkg)) continue
+            val r = Rect()
+            window.getBoundsInScreen(r)
+            val area = r.width().toLong() * r.height()
+            // Full-screen transparent system layers are not real occluders.
+            val fullScreenSystem = window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                appArea > 0 && area * 10 >= appArea * 8
+            if (r.width() > 0 && r.height() > 0 && !fullScreenSystem) {
+                out += ClickOcclusionPolicy.Bounds(r.left, r.top, r.right, r.bottom)
+            }
+        }
+        return out
     }
 
     /**
@@ -456,6 +498,7 @@ class VoxAccessibilityService : AccessibilityService() {
         start: AccessibilityNodeInfo,
         allowGestureFallback: Boolean = true,
         highlightLabel: String? = null,
+        allowParentWalk: Boolean = true,
     ): Boolean {
         val startBounds = Rect()
         start.getBoundsInScreen(startBounds)
@@ -492,7 +535,7 @@ class VoxAccessibilityService : AccessibilityService() {
                 if (allowGestureFallback) " / gesture" else " (no gesture)",
         )
 
-        var parent = start.parent
+        var parent = if (allowParentWalk) start.parent else null
         var depth = 0
         try {
             while (parent != null && depth < SemanticClickHelper.MAX_PARENT_WALK) {

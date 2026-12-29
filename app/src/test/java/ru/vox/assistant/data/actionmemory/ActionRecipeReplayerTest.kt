@@ -54,6 +54,9 @@ class ActionRecipeReplayerTest {
             bottom: Int?,
         ): Boolean {
             clicks += nodeId
+            nodes = nodes.map { n ->
+                if (n.id == nodeId && n.checked != null) n.copy(checked = !n.checked!!) else n
+            }
             return true
         }
 
@@ -342,6 +345,31 @@ class ActionRecipeReplayerTest {
         )
         assertTrue(outcome is ActionRecipeReplayer.Outcome.Success)
         assertEquals(listOf(6), device.clicks)
+
+        // Replaying again must not flip the already-off alarm back on.
+        val again = ActionRecipeReplayer(device, store).replay(
+            recipe = store.findById("alarm")!!,
+            slotValues = mapOf("time" to "16:30"),
+            userQueryHint = "Отмени будильник на 16:30",
+        )
+        assertTrue(again is ActionRecipeReplayer.Outcome.Success)
+        assertEquals(listOf(6), device.clicks)
+
+        val base = store.findById("alarm")!!
+        val setToggle = base.copy(
+            id = "toggle",
+            steps = listOf(base.steps.single().copy(actionType = "set_toggle", argValue = "true")),
+        )
+        store.upsert(setToggle)
+        repeat(2) {
+            val result = ActionRecipeReplayer(device, store).replay(
+                recipe = store.findById("toggle")!!,
+                slotValues = mapOf("time" to "16:30"),
+                userQueryHint = "Включи будильник на 16:30",
+            )
+            assertTrue(result is ActionRecipeReplayer.Outcome.Success)
+        }
+        assertEquals(listOf(6, 6), device.clicks)
     }
 
     @Test

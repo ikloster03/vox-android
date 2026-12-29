@@ -55,6 +55,11 @@ class AndroidActionRecipeDeviceGateway(
         )
     }
 
+    override fun performToggleClick(nodeId: Int, label: String): Boolean {
+        val service = VoxAccessibilityService.instance ?: return false
+        return service.performSemanticClick(nodeId, highlightLabel = label, toggleOnly = true)
+    }
+
     override fun performSetText(nodeId: Int, text: String): Boolean {
         val service = VoxAccessibilityService.instance ?: return false
         return service.performSetText(nodeId, text)

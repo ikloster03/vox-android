@@ -34,6 +34,8 @@ class AgentOrchestrator(
      * foreground / target package. Return null to omit.
      */
     private val appUiMapPromptProvider: () -> String? = { null },
+    /** Optional session context such as the alarm set by the previous task. */
+    private val sessionContextPromptProvider: () -> String? = { null },
 ) {
     private val agentLocale: AgentLocale get() = agentLocaleProvider()
     private val progressTracker = TaskProgressTracker()
@@ -755,6 +757,10 @@ class AgentOrchestrator(
                 append("\n\n")
                 append(appUiMapBlock)
             }
+            sessionContextPromptProvider()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                append("\n\n")
+                append(it)
+            }
             append("\n\n")
             append(AgentUserCopy.memoryHeader(locale))
             append("\n")
@@ -794,7 +800,7 @@ class AgentOrchestrator(
             PseudoToolNarration.looksLikeRawStepDump(line) ||
                 Regex("""(?i)^(?:Открыто|Opened)\s*:""").containsMatchIn(line) ||
                 Regex(
-                    """(?i)^(?:Прокручиваю|Scrolling|Нажимаю|Tapping|Ввожу|Entering|Возвращаюсь|Going)""",
+                    """(?i)^(?:Прокручиваю|Scrolling|Нажимаю|Tapping|Ввожу|Entering|Возвращаюсь|Going|Включаю|Выключаю|Turning)""",
                 ).containsMatchIn(line)
         }
         return stepish >= 2

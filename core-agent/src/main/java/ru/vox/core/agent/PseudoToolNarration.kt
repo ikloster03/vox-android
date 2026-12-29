@@ -25,7 +25,8 @@ object PseudoToolNarration {
     private const val ERROR_LINE_SRC = """(?i)\berror\s*:\s*\S+"""
     private const val STEP_SPEECH_SRC =
         """(?i)(?:Прокручиваю экран|Scrolling the screen|Нажимаю\s+\S+|Tapping\s+\S+|""" +
-            """Ввожу текст|Entering text|Возвращаюсь на|Going back|Открываю\s+\S+|Opening\s+\S+)"""
+            """Ввожу текст|Entering text|Возвращаюсь на|Going back|Открываю\s+\S+|Opening\s+\S+|""" +
+            """Включаю\s+\S+|Выключаю\s+\S+|Turning (?:on|off)\s+\S+)"""
 
     private val CLICK_CMD = Regex(CLICK_CMD_SRC)
     private val SCROLL_CMD = Regex(SCROLL_CMD_SRC)

@@ -32,19 +32,22 @@ of oscillating.
 - **THEN** the action is refused with `toggle flap blocked` and no additional click
 
 ### Requirement: Click Occlusion And Bottom Chrome Refusal
-`ui_action` click / `set_toggle` target resolution MUST refuse nodes whose tap
-center is occluded by a FAB/sibling or that map onto bottom navigation tabs.
-Targets MUST NOT remap an intended row switch onto a tab control.
+`ui_action` click / `set_toggle` MUST NOT tap a switch that is invisible or
+covered by a FAB, navigation bar, later sibling, or higher window. The tool MAY
+scroll the row into view once before refusing. `set_toggle` MUST NOT resolve to
+a navigation tab.
 
 #### Scenario: FAB overlapping row switch
 - **WHEN** a FAB overlaps the bottom alarm row’s switch bounds
-- **THEN** that occluded switch is refused rather than receiving a center tap
-  that hits the FAB
+- **THEN** the switch is scrolled into view or refused, and the FAB is not tapped
 
 #### Scenario: Bottom tab is not an alarm toggle
-- **WHEN** the model targets an alarm row but the resolved bounds sit in the
-  bottom tab strip
+- **WHEN** `set_toggle` is given a navigation tab, or a switch sits under the tab bar
 - **THEN** the click is refused and the tool asks for `read_screen` again
+
+#### Scenario: Intentional tab click
+- **WHEN** the model clicks the «Таймер» tab directly
+- **THEN** the tab click is allowed
 
 ### Requirement: Consistent Human Label For Toggle Steps
 TTS step speech and the action overlay highlight label for a toggle/set_toggle

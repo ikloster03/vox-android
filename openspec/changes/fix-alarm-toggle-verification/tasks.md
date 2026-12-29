@@ -21,6 +21,9 @@
 - [x] 4.3 End-of-turn gate: override false success with honest partial; one set_toggle retry path
 - [x] 4.4 Prompt + Clock guidance (dedupe existing one-off → enable; FAB/set_alarm to create)
 
+- [x] 4.5 Open and scroll the alarm list during verification; gate recipe replay
+- [x] 4.6 Reuse an existing one-off alarm in `set_alarm`; idempotent recipe replay
+
 ## 5. Label / occlusion
 - [x] 5.1 `ClickTargetLabelPolicy` — one human label (row time) for TTS + overlay
 - [x] 5.2 `ClickOcclusionPolicy` — refuse bottom tab / FAB-overlapped switch targets

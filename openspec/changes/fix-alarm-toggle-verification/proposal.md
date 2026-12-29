@@ -46,7 +46,8 @@ confirm).
 - `accessibility-snapshot` (MODIFIED) — checked state, occlusion-aware click
 - `agent-tools` (ADDED/MODIFIED) — `set_toggle`, flap guard, alarm goal verify,
   Clock prompt hints
-- `action-transparency` (MODIFIED) — consistent step labels for toggles
+- `action-transparency` (ADDED) — consistent step labels for toggles
+- `action-memory` (ADDED) — idempotent toggle replay
 
 ## Impact
 

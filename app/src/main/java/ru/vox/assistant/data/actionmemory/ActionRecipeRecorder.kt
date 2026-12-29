@@ -112,6 +112,27 @@ class ActionRecipeRecorder(
             return
         }
 
+        if (act == ACTION_SET_TOGGLE) {
+            if (node == null || (textArg != "true" && textArg != "false")) return
+            val selector = ActionNodeSelectorFactory.fromDistilled(node, "click")
+            if (buf.packageName.isEmpty()) selector.packageName?.let { buf.packageName = it }
+            val rowContext = ActionNodeSelectorFactory.rowContextFor(node, buf.userQuery, buf.slots)
+            if (rowContext.isNullOrBlank()) buf.sawUnsafeAmbiguousClick = true
+            buf.steps += ActionRecipeStep(
+                ordinal = buf.steps.size,
+                actionType = ACTION_SET_TOGGLE,
+                humanLabel = ru.vox.feature.a11y.ClickTargetLabelPolicy.overlayAndSpeechLabel(
+                    node,
+                    textArg == "true",
+                ),
+                selector = selector,
+                argValue = textArg,
+                rowContext = rowContext,
+            )
+            VoxDebugLog.i(LOG_TAG, "step ui_action=set_toggle desired=$textArg row=${rowContext ?: "-"}")
+            return
+        }
+
         val detection = ActionSlotParameterizer.detect(
             action = act,
             argText = textArg,
@@ -304,5 +325,6 @@ class ActionRecipeRecorder(
     companion object {
         const val LOG_TAG = "ActionMemory"
         const val ACTION_OPEN_APP = "open_app"
+        const val ACTION_SET_TOGGLE = "set_toggle"
     }
 }
