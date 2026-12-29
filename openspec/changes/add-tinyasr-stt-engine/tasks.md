@@ -17,7 +17,7 @@
 
 ## 4. Engine + mic lifecycle
 - [x] `TinyAsrSttEngine` implements `SttEngine` (AudioRecord 16 kHz mono, focus, partials/final/EOU)
-- [x] `AssistRuntime.createStt` wires TinyASR or Android STT; CommandTest / overlay hardReset compatible
+- [x] `AssistRuntime.createStt` wires TinyASR or Android STT; `SwitchingSttEngine`; CommandTest stops on background/typing
 - [x] Session generation: stop/destroy releases AudioRecord + native session; late callbacks dropped; no auto-restart after TTS/task
 
 ## 5. Diagnostics + Self-Check

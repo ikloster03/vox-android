@@ -4,10 +4,11 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.CoroutineDispatcher
+import java.util.zip.ZipException
+import java.io.EOFException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import ru.vox.core.audio.tinyasr.TinyAsrModelHolder
 import ru.vox.core.debug.VoxDebugLog
 
 sealed class ModelDownloadState {
@@ -26,8 +28,13 @@ sealed class ModelDownloadState {
         val percent: Int?,
     ) : ModelDownloadState()
     data object Downloaded : ModelDownloadState()
-    data class Error(val message: String) : ModelDownloadState()
+    data class Error(
+        val message: String,
+        val kind: ModelDownloadErrorKind = ModelDownloadErrorKind.OTHER,
+    ) : ModelDownloadState()
 }
+
+enum class ModelDownloadErrorKind { CANCELLED, HTTP, INTEGRITY, STORAGE, OTHER }
 
 sealed class DownloadStartResult {
     data object Started : DownloadStartResult()
@@ -39,7 +46,7 @@ sealed class DownloadStartResult {
 
 /**
  * Streams model files via OkHttp into `filesDir/models/<id>/` with atomic `.part` rename,
- * optional gzip decompress, companion files, cancellation, progress, SHA-256, and Wi-Fi guard.
+ * cancellation, progress, optional SHA-256 verification, and Wi-Fi-only guard.
  */
 class ModelDownloadManager(
     private val storage: ModelStorage,
@@ -47,10 +54,11 @@ class ModelDownloadManager(
     private val networkGuard: NetworkGuard,
     private val client: OkHttpClient = OkHttpClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val tinyAsr: TinyAsrModelHolder = TinyAsrModelHolder.shared,
 ) {
     private val states = MutableStateFlow<Map<String, ModelDownloadState>>(emptyMap())
     private val activeCalls = ConcurrentHashMap<String, Call>()
-    private val cancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
+    private val activePacks = ConcurrentHashMap<String, GzipModelPackDownloader>()
 
     val downloadStates: StateFlow<Map<String, ModelDownloadState>> = states.asStateFlow()
 
@@ -62,7 +70,7 @@ class ModelDownloadManager(
                     val current = states.value[model.id]
                     if (current is ModelDownloadState.Downloading) {
                         current
-                    } else if (isPackDownloaded(model.id, source)) {
+                    } else if (source.isDownloaded(model.id, storage)) {
                         ModelDownloadState.Downloaded
                     } else {
                         ModelDownloadState.NotDownloaded
@@ -81,33 +89,29 @@ class ModelDownloadManager(
         return !networkGuard.isActiveNetworkMetered()
     }
 
-    fun isPackDownloaded(modelId: String, source: ModelSource.Downloadable): Boolean {
-        if (!storage.isDownloaded(modelId, source.fileName)) return false
-        return source.companions.all { storage.isDownloaded(modelId, it.fileName) }
-    }
-
     suspend fun download(model: CatalogModel, urlOverride: String? = null): DownloadStartResult {
         val source = model.source
         if (source !is ModelSource.Downloadable) {
             return DownloadStartResult.Failed("Модель встроена и не требует загрузки")
         }
-        if (isPackDownloaded(model.id, source)) {
+        if (source.isDownloaded(model.id, storage)) {
             setState(model.id, ModelDownloadState.Downloaded)
             return DownloadStartResult.AlreadyDownloaded
         }
-        if (cancelFlags.containsKey(model.id) || activeCalls.containsKey(model.id)) {
+        if (activeCalls.containsKey(model.id)) {
             return DownloadStartResult.AlreadyInProgress
         }
         if (!canStartDownload()) {
             return DownloadStartResult.BlockedByWifiGuard
         }
 
+        if (source.gzipPack.isNotEmpty()) {
+            return downloadPack(model.id, source.gzipPack)
+        }
+
         val url = urlOverride?.takeIf { it.isNotBlank() }
             ?: preferences.resolveUrl(model)
             ?: source.defaultUrl
-
-        val cancelFlag = AtomicBoolean(false)
-        cancelFlags[model.id] = cancelFlag
 
         setState(
             model.id,
@@ -116,208 +120,153 @@ class ModelDownloadManager(
         VoxDebugLog.i(TAG, "download start id=${model.id}")
 
         return withContext(ioDispatcher) {
+            val part = storage.partFile(model.id, source.fileName)
+            val target = storage.targetFile(model.id, source.fileName)
+            part.parentFile?.mkdirs()
+            if (part.exists()) part.delete()
+            if (target.exists()) target.delete()
+
+            val request = Request.Builder().url(url).get().build()
+            val call = client.newCall(request)
+            activeCalls[model.id] = call
+
             try {
-                downloadOne(
-                    modelId = model.id,
-                    url = url,
-                    finalFileName = source.fileName,
-                    remoteFileName = source.remoteFileName(),
-                    sha256 = source.sha256,
-                    expectedBytes = source.expectedDownloadBytes,
-                    decompressGzip = source.decompressGzip,
-                    progressBase = 0L,
-                    progressTotalHint = source.expectedDownloadBytes?.let { main ->
-                        main + source.companions.sumOf { it.expectedDownloadBytes ?: 0L }
-                    },
-                    cancelFlag = cancelFlag,
-                )
+                call.execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IOException("HTTP ${response.code}")
+                    }
+                    val body = response.body ?: throw IOException("Пустой ответ сервера")
+                    val total = body.contentLength().takeIf { it > 0L }
+                    val digest = source.sha256?.let { MessageDigest.getInstance("SHA-256") }
+                    var downloaded = 0L
 
-                var base = source.expectedDownloadBytes ?: 0L
-                for (companion in source.companions) {
-                    downloadOne(
-                        modelId = model.id,
-                        url = companion.url,
-                        finalFileName = companion.fileName,
-                        remoteFileName = companion.remoteFileName(),
-                        sha256 = companion.sha256,
-                        expectedBytes = companion.expectedDownloadBytes,
-                        decompressGzip = companion.decompressGzip,
-                        progressBase = base,
-                        progressTotalHint = source.expectedDownloadBytes?.let { main ->
-                            main + source.companions.sumOf { it.expectedDownloadBytes ?: 0L }
-                        },
-                        cancelFlag = cancelFlag,
-                    )
-                    base += companion.expectedDownloadBytes ?: 0L
-                }
+                    body.byteStream().use { input ->
+                        part.outputStream().use { output ->
+                            val buffer = ByteArray(DEFAULT_BUFFER)
+                            while (true) {
+                                if (call.isCanceled()) {
+                                    throw IOException(CANCELLED_MESSAGE)
+                                }
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                digest?.update(buffer, 0, read)
+                                downloaded += read
+                                setState(
+                                    model.id,
+                                    ModelDownloadState.Downloading(
+                                        bytesDownloaded = downloaded,
+                                        totalBytes = total,
+                                        percent = ModelSizeFormatter.percent(downloaded, total),
+                                    ),
+                                )
+                            }
+                            output.flush()
+                        }
+                    }
 
-                if (!isPackDownloaded(model.id, source)) {
-                    throw IOException("Не удалось сохранить файлы модели")
+                    source.sha256?.let { expected ->
+                        val actual = digest!!.digest().joinToString("") { b -> "%02x".format(b) }
+                        if (!actual.equals(expected, ignoreCase = true)) {
+                            part.delete()
+                            throw IOException("Контрольная сумма SHA-256 не совпала")
+                        }
+                    }
+
+                    if (!part.renameTo(target)) {
+                        // Cross-filesystem fallback
+                        part.copyTo(target, overwrite = true)
+                        part.delete()
+                    }
+                    if (!target.isFile || target.length() <= 0L) {
+                        throw IOException("Не удалось сохранить файл модели")
+                    }
+                    setState(model.id, ModelDownloadState.Downloaded)
+                    VoxDebugLog.i(TAG, "download done id=${model.id} bytes=${target.length()}")
+                    DownloadStartResult.Started
                 }
-                setState(model.id, ModelDownloadState.Downloaded)
-                VoxDebugLog.i(TAG, "download done id=${model.id}")
-                DownloadStartResult.Started
             } catch (t: Throwable) {
+                cleanupPartial(part)
                 val message = when {
-                    cancelFlag.get() || t.message == CANCELLED_MESSAGE -> "Загрузка отменена"
+                    call.isCanceled() || t.message == CANCELLED_MESSAGE -> "Загрузка отменена"
                     else -> t.message ?: "Ошибка загрузки"
                 }
                 VoxDebugLog.e(TAG, "download fail id=${model.id}: $message")
                 setState(model.id, ModelDownloadState.Error(message))
+                if (call.isCanceled() || t.message == CANCELLED_MESSAGE) {
+                    DownloadStartResult.Failed(message)
+                } else {
+                    DownloadStartResult.Failed(message)
+                }
+            } finally {
+                activeCalls.remove(model.id, call)
+            }
+        }
+    }
+
+    private suspend fun downloadPack(modelId: String, pack: List<GzipModelFile>): DownloadStartResult {
+        val installer = GzipModelPackDownloader(client, storage, modelId, pack)
+        if (activePacks.putIfAbsent(modelId, installer) != null) {
+            return DownloadStartResult.AlreadyInProgress
+        }
+        fun progress(bytes: Long) {
+            // delete() may have detached this attempt meanwhile.
+            if (activePacks[modelId] !== installer) return
+            setState(
+                modelId,
+                ModelDownloadState.Downloading(
+                    bytesDownloaded = bytes,
+                    totalBytes = installer.totalBytes,
+                    percent = ModelSizeFormatter.percent(bytes, installer.totalBytes),
+                ),
+            )
+        }
+        progress(0L)
+        VoxDebugLog.i(TAG, "download start id=$modelId files=${pack.size}")
+        // Runs to completion so the state and files are always settled; cancel() stops it.
+        return withContext(NonCancellable + ioDispatcher) {
+            try {
+                installer.install(::progress)
+                if (activePacks.remove(modelId, installer)) {
+                    setState(modelId, ModelDownloadState.Downloaded)
+                }
+                VoxDebugLog.i(TAG, "download done id=$modelId bytes=${installer.totalBytes}")
+                DownloadStartResult.Started
+            } catch (t: Throwable) {
+                val kind = when {
+                    installer.isCancelled -> ModelDownloadErrorKind.CANCELLED
+                    t is GzipModelPackDownloader.Failure -> t.reason
+                    t is ZipException || t is EOFException -> ModelDownloadErrorKind.INTEGRITY
+                    else -> ModelDownloadErrorKind.OTHER
+                }
+                val message = if (kind == ModelDownloadErrorKind.CANCELLED) {
+                    VoxDebugLog.i(TAG, "download cancelled id=$modelId")
+                    "Загрузка отменена"
+                } else {
+                    VoxDebugLog.e(TAG, "download fail id=$modelId kind=$kind: ${t.stackTraceToString()}")
+                    t.message ?: "Ошибка загрузки"
+                }
+                if (activePacks.remove(modelId, installer)) {
+                    setState(modelId, ModelDownloadState.Error(message, kind))
+                }
                 DownloadStartResult.Failed(message)
             } finally {
-                activeCalls.remove(model.id)
-                cancelFlags.remove(model.id, cancelFlag)
+                activePacks.remove(modelId, installer)
             }
-        }
-    }
-
-    private fun downloadOne(
-        modelId: String,
-        url: String,
-        finalFileName: String,
-        remoteFileName: String,
-        sha256: String?,
-        expectedBytes: Long?,
-        decompressGzip: Boolean,
-        progressBase: Long,
-        progressTotalHint: Long?,
-        cancelFlag: AtomicBoolean,
-    ) {
-        if (storage.isDownloaded(modelId, finalFileName)) {
-            return
-        }
-        val part = storage.partFile(modelId, remoteFileName)
-        val gzOrRawTarget = storage.targetFile(modelId, remoteFileName)
-        val finalTarget = storage.targetFile(modelId, finalFileName)
-        part.parentFile?.mkdirs()
-        if (part.exists()) part.delete()
-
-        val request = Request.Builder().url(url).get().build()
-        val call = client.newCall(request)
-        activeCalls[modelId] = call
-
-        try {
-            if (cancelFlag.get()) throw IOException(CANCELLED_MESSAGE)
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("HTTP ${response.code}")
-                }
-                val body = response.body ?: throw IOException("Пустой ответ сервера")
-                val total = body.contentLength().takeIf { it > 0L } ?: expectedBytes
-                val digest = sha256?.let { MessageDigest.getInstance("SHA-256") }
-                var downloaded = 0L
-
-                body.byteStream().use { input ->
-                    part.outputStream().use { output ->
-                        val buffer = ByteArray(DEFAULT_BUFFER)
-                        while (true) {
-                            if (cancelFlag.get() || call.isCanceled()) {
-                                throw IOException(CANCELLED_MESSAGE)
-                            }
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            digest?.update(buffer, 0, read)
-                            downloaded += read
-                            val overall = progressBase + downloaded
-                            setState(
-                                modelId,
-                                ModelDownloadState.Downloading(
-                                    bytesDownloaded = overall,
-                                    totalBytes = progressTotalHint ?: total?.let { progressBase + it },
-                                    percent = ModelSizeFormatter.percent(
-                                        overall,
-                                        progressTotalHint ?: total?.let { progressBase + it },
-                                    ),
-                                ),
-                            )
-                        }
-                        output.flush()
-                    }
-                }
-
-                sha256?.let { expected ->
-                    val actual = digest!!.digest().joinToString("") { b -> "%02x".format(b) }
-                    if (!actual.equals(expected, ignoreCase = true)) {
-                        part.delete()
-                        throw IOException("Контрольная сумма SHA-256 не совпала")
-                    }
-                }
-
-                if (expectedBytes != null && part.length() != expectedBytes) {
-                    VoxDebugLog.w(
-                        TAG,
-                        "size differs id=$modelId file=$remoteFileName " +
-                            "expected=$expectedBytes actual=${part.length()}",
-                    )
-                }
-
-                if (!part.renameTo(gzOrRawTarget)) {
-                    part.copyTo(gzOrRawTarget, overwrite = true)
-                    part.delete()
-                }
-                if (!gzOrRawTarget.isFile || gzOrRawTarget.length() <= 0L) {
-                    throw IOException("Не удалось сохранить файл модели")
-                }
-
-                if (decompressGzip) {
-                    gunzipTo(gzOrRawTarget, finalTarget)
-                    if (gzOrRawTarget.absolutePath != finalTarget.absolutePath) {
-                        gzOrRawTarget.delete()
-                    }
-                    if (!finalTarget.isFile || finalTarget.length() <= 0L) {
-                        throw IOException("Не удалось распаковать gzip модели")
-                    }
-                } else if (gzOrRawTarget.absolutePath != finalTarget.absolutePath) {
-                    if (!gzOrRawTarget.renameTo(finalTarget)) {
-                        gzOrRawTarget.copyTo(finalTarget, overwrite = true)
-                        gzOrRawTarget.delete()
-                    }
-                }
-            }
-        } catch (t: Throwable) {
-            cleanupPartial(part)
-            runCatching {
-                if (gzOrRawTarget.exists() && !storage.isDownloaded(modelId, finalFileName)) {
-                    gzOrRawTarget.delete()
-                }
-            }
-            if (cancelFlag.get() || call.isCanceled() || t.message == CANCELLED_MESSAGE) {
-                throw IOException(CANCELLED_MESSAGE)
-            }
-            throw t
-        }
-    }
-
-    private fun gunzipTo(gz: File, out: File) {
-        val part = File(out.parentFile, out.name + FileModelStorage.PART_SUFFIX)
-        if (part.exists()) part.delete()
-        GZIPInputStream(gz.inputStream().buffered()).use { input ->
-            part.outputStream().buffered().use { output ->
-                input.copyTo(output)
-                output.flush()
-            }
-        }
-        if (out.exists()) out.delete()
-        if (!part.renameTo(out)) {
-            part.copyTo(out, overwrite = true)
-            part.delete()
         }
     }
 
     fun cancel(modelId: String) {
-        cancelFlags[modelId]?.set(true)
         activeCalls[modelId]?.cancel()
+        activePacks[modelId]?.cancel()
     }
 
     fun delete(model: CatalogModel): Boolean {
         cancel(model.id)
         val source = model.source
         if (source is ModelSource.Builtin) return false
-        if (model.id == ModelCatalog.TINYASR_EN_RU_UK_ID) {
-            runCatching { ru.vox.core.audio.tinyasr.TinyAsrModelHolder.release() }
-        }
+        activePacks.remove(model.id)
+        if (model.id == TinyAsrModelPack.MODEL_ID) tinyAsr.evict()
         val deleted = storage.deleteModel(model.id)
         setState(model.id, ModelDownloadState.NotDownloaded)
         if (preferences.activeSttModelId == model.id) {
@@ -335,16 +284,17 @@ class ModelDownloadManager(
     fun select(model: CatalogModel): Boolean {
         when (model.group) {
             ModelGroup.STT -> {
-                if (!SttEngineResolver.isSelectableAsActiveStt(model.id, storage)) {
+                if (!SttEngineResolver.isSelectableAsActiveStt(model.id, storage, tinyAsr.backend)) {
                     VoxDebugLog.w(
                         TAG,
-                        "refuse select STT '${model.id}' — runtime/model not ready; " +
+                        "refuse select STT '${model.id}' — native runtime not ready; " +
                             "keeping ${ModelCatalog.SYSTEM_STT_ID}",
                     )
                     preferences.activeSttModelId = ModelCatalog.SYSTEM_STT_ID
                     return false
                 }
                 preferences.activeSttModelId = model.id
+                if (model.id != TinyAsrModelPack.MODEL_ID) tinyAsr.evict()
                 return true
             }
             ModelGroup.LLM -> {

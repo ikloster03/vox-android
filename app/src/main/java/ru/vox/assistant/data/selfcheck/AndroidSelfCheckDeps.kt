@@ -26,8 +26,6 @@ import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
-import ru.vox.assistant.data.models.ModelCatalog
-import ru.vox.assistant.data.models.SttEngineResolver
 import ru.vox.assistant.data.ondevice.MediaPipeOnDeviceLlmEngine
 import ru.vox.assistant.data.systemapi.SystemApiKind
 import ru.vox.assistant.data.systemapi.SystemApiToolGate
@@ -475,81 +473,10 @@ class AndroidSelfCheckDeps(
         }
     }
 
-    override suspend fun probeLocalStt(): LocalSttProbeResult {
-        val activeStt = runCatching {
-            SttEngineResolver.resolveActiveSttModelId(app.modelPreferences, app.modelStorage)
-        }.getOrDefault(ModelCatalog.SYSTEM_STT_ID)
-        val engineId = ru.vox.core.audio.tinyasr.TinyAsrSttEngine.ENGINE_ID
-        val modelSlug = ModelCatalog.TINYASR_EN_RU_UK_ID
-        val packOk = runCatching {
-            ru.vox.assistant.data.models.TinyAsrModelPack.isDownloaded(app.modelStorage)
-        }.getOrDefault(false)
-        val downloadedCount = runCatching {
-            ru.vox.assistant.data.models.TinyAsrModelPack.downloadedSttPackCount(app.modelStorage)
-        }.getOrDefault(0)
-        if (!packOk) {
-            val outcome = SelfCheckLocalSttPolicy.notDownloaded(activeStt)
-            return LocalSttProbeResult(
-                downloadedCount = downloadedCount,
-                skipped = true,
-                activeStt = activeStt,
-                note = outcome.note,
-            )
+    override suspend fun probeLocalStt(): LocalSttProbeResult =
+        withContext(Dispatchers.Default) {
+            TinyAsrSelfCheckProbe.run(app.modelPreferences, app.modelStorage)
         }
-        val t0 = System.currentTimeMillis()
-        return try {
-            if (!SttEngineResolver.isOnDeviceSttRuntimeReady()) {
-                val initMs = System.currentTimeMillis() - t0
-                val outcome = SelfCheckLocalSttPolicy.runtimeNotReady(modelSlug, engineId, initMs)
-                return LocalSttProbeResult(
-                    downloadedCount = downloadedCount,
-                    ok = false,
-                    warnRuntimeNotReady = true,
-                    modelSlug = modelSlug,
-                    engineId = engineId,
-                    initMs = initMs,
-                    activeStt = activeStt,
-                    released = true,
-                    note = outcome.note,
-                )
-            }
-            // Mic-free probe: load + silent PCM + finish; never startListening / AudioRecord.
-            val initMs = ru.vox.core.audio.tinyasr.TinyAsrSttEngine.probeSilentPcm(
-                asrModelFile = ru.vox.assistant.data.models.TinyAsrModelPack.asrFile(app.modelStorage),
-                vadModelFile = ru.vox.assistant.data.models.TinyAsrModelPack.vadFile(app.modelStorage),
-                language = "ru",
-            )
-            val outcome = SelfCheckLocalSttPolicy.success(modelSlug, engineId, initMs)
-            LocalSttProbeResult(
-                downloadedCount = downloadedCount,
-                ok = true,
-                modelSlug = modelSlug,
-                engineId = engineId,
-                initMs = initMs,
-                activeStt = activeStt,
-                released = true,
-                note = outcome.note,
-            )
-        } catch (t: Throwable) {
-            VoxDebugLog.e(TAG, "local STT probe failed: ${t.javaClass.simpleName}")
-            val initMs = System.currentTimeMillis() - t0
-            LocalSttProbeResult(
-                downloadedCount = downloadedCount,
-                ok = false,
-                modelSlug = modelSlug,
-                engineId = engineId,
-                initMs = initMs,
-                activeStt = activeStt,
-                errorClass = t.javaClass.simpleName,
-                released = true,
-                note = SelfCheckLocalSttPolicy.initFailed(
-                    modelSlug,
-                    engineId,
-                    t.javaClass.simpleName,
-                ).note,
-            )
-        }
-    }
 
     override suspend fun probeSafeNavigation(): NavProbeResult {
         val service = VoxAccessibilityService.instance

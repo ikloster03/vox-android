@@ -37,6 +37,13 @@ import ru.vox.core.agent.VoxNotesTools
 import ru.vox.core.agent.VoxTasksTools
 import ru.vox.assistant.data.notes.VoxNotesAgentBridge
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.assistant.data.models.TinyAsrModelPack
+import ru.vox.assistant.i18n.VoxLocale
+import ru.vox.core.audio.SwitchingSttEngine
+import ru.vox.core.audio.tinyasr.TinyAsrSttEngine
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
@@ -105,39 +112,45 @@ object AssistRuntime {
         }
 }
 
+/** Everything that determines which STT engine a listen request uses. */
+private data class SttChoice(
+    val modelId: String,
+    val languageTag: String,
+    val preferredService: String?,
+)
+
 class DefaultAssistRuntimeHost(
     private val app: VoxApp,
 ) : AssistRuntime.Host {
 
     override fun createStt(context: Context): SttEngine {
-        val effectiveId = ru.vox.assistant.data.models.SttEngineResolver
-            .resolveActiveSttModelId(app.modelPreferences, app.modelStorage)
-        val preferred = app.modelPreferences.preferredRecognitionService
-            .takeIf { it.isNotBlank() }
-        val languageTag = ru.vox.assistant.i18n.VoxLocale.sttLanguageTag(app)
-        if (effectiveId == ru.vox.assistant.data.models.ModelCatalog.TINYASR_EN_RU_UK_ID) {
-            val pack = ru.vox.assistant.data.models.TinyAsrModelPack
-            val asr = pack.asrFile(app.modelStorage)
-            val vad = pack.vadFile(app.modelStorage)
-            val tinyLang = when {
-                languageTag.startsWith("en", ignoreCase = true) -> "en"
-                else -> "ru"
-            }
-            VoxDebugLog.i(
-                "SttResolver",
-                "createStt engine=tinyasr lang=$tinyLang model=${asr.name}",
-            )
-            return ru.vox.core.audio.tinyasr.TinyAsrSttEngine(
-                context = context.applicationContext,
-                asrModelFile = asr,
-                vadModelFile = vad,
-                language = tinyLang,
-            )
-        }
-        return AndroidSpeechRecognizerSttEngine(
-            context = context.applicationContext,
-            preferredRecognitionService = preferred,
-            language = languageTag,
+        val appContext = context.applicationContext
+        fun system(choice: SttChoice): SttEngine = AndroidSpeechRecognizerSttEngine(
+            context = appContext,
+            preferredRecognitionService = choice.preferredService,
+            language = choice.languageTag,
+        )
+        fun choice() = SttChoice(
+            modelId = SttEngineResolver.resolveActiveSttModelId(app.modelPreferences, app.modelStorage),
+            languageTag = VoxLocale.sttLanguageTag(app),
+            preferredService = app.modelPreferences.preferredRecognitionService.takeIf { it.isNotBlank() },
+        )
+        return SwitchingSttEngine(
+            select = ::choice,
+            create = { selected, fallBack ->
+                if (selected.modelId == TinyAsrModelPack.MODEL_ID) {
+                    TinyAsrSttEngine(
+                        context = appContext,
+                        files = TinyAsrModelPack.modelFiles(app.modelStorage),
+                        languageTag = selected.languageTag,
+                        onModelUnavailable = fallBack,
+                    )
+                } else {
+                    system(selected)
+                }
+            },
+            createFallback = { system(choice()) },
+            fallbackScope = CoroutineScope(app.applicationScope.coroutineContext + Dispatchers.Main.immediate),
         )
     }
 

@@ -21,6 +21,7 @@ object DiagnosticReport {
         val onDeviceLlm: OnDeviceLlmStatus? = null,
         /** Pre-formatted `--- Last crash ---` section, if any. */
         val lastCrashSection: String? = null,
+        val downloadedSttModels: Int? = null,
     )
 
     data class OnDeviceLlmStatus(
@@ -58,6 +59,7 @@ object DiagnosticReport {
         )
         appendLine("Mic permission: ${if (header.micPermissionGranted) "granted" else "denied"}")
         appendLine("STT: ${header.sttProvider}")
+        header.downloadedSttModels?.let { appendLine("STT models downloaded: $it") }
         appendLine("LLM: ${header.llmProvider}")
         header.onDeviceLlm?.let { status ->
             appendLine("On-device LLM mode: ${status.executionMode}")

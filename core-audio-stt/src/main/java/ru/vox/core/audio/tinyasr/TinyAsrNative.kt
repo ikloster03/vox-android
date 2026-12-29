@@ -2,123 +2,94 @@ package ru.vox.core.audio.tinyasr
 
 import ru.vox.core.debug.VoxDebugLog
 
+/** TinyASR C API behind handles; faked in unit tests. 16 kHz mono float PCM in [-1, 1]. */
+interface TinyAsrBackend {
+    fun isAvailable(): Boolean
+    val unavailableReason: String?
+
+    /** Loads the uncompressed `.tzf` and Silero VAD; throws on failure. */
+    fun load(asrPath: String, vadPath: String, threads: Int): Long
+    fun free(models: Long)
+
+    /** Throws when [language] is not supported by the model. */
+    fun newSession(models: Long, language: String, beam: Int): Long
+
+    /** Returns the events JSON array, or null when the native call failed. */
+    fun push(session: Long, pcm: FloatArray, count: Int): String?
+    fun finish(session: Long): String?
+    fun freeSession(session: Long)
+}
+
+/** Failure of the native TinyASR pipeline; [code] is stable and PII-free. */
+class TinyAsrException(val code: String, detail: String? = null, cause: Throwable? = null) :
+    Exception(if (detail.isNullOrBlank()) code else "$code: $detail", cause)
+
 /**
- * JNI façade for [libvox_tinyasr]. Load is lazy and failure-safe:
- * [isAvailable] stays false when the ABI/.so is missing — callers must fall back.
+ * JNI binding for `libvox_tinyasr.so`. The library is loaded on first use; a missing ABI or a
+ * link error only marks the backend unavailable.
  */
-object TinyAsrNative {
+object TinyAsrNative : TinyAsrBackend {
 
-    const val TAG = "TinyAsrNative"
-    const val LIBRARY_NAME = "vox_tinyasr"
+    private const val TAG = "TinyAsrNative"
+    private const val LIBRARY_NAME = "vox_tinyasr"
 
-    @Volatile
-    private var loadAttempted: Boolean = false
+    /** API version of the pinned `include/tinyasr.h`. */
+    private const val EXPECTED_VERSION = 10
 
-    @Volatile
-    private var available: Boolean = false
+    private val loadFailure: String? by lazy { loadLibrary() }
 
-    @Volatile
-    private var loadError: String? = null
-
-    fun isAvailable(): Boolean {
-        ensureLoaded()
-        return available
-    }
-
-    fun loadErrorOrNull(): String? {
-        ensureLoaded()
-        return loadError
-    }
-
-    @Synchronized
-    private fun ensureLoaded() {
-        if (loadAttempted) return
-        loadAttempted = true
-        try {
+    private fun loadLibrary(): String? {
+        val failure = try {
             System.loadLibrary(LIBRARY_NAME)
-            val ver = nativeVersion()
-            available = true
-            loadError = null
-            VoxDebugLog.i(TAG, "loaded $LIBRARY_NAME version=$ver")
+            val version = nativeVersion()
+            if (version == EXPECTED_VERSION) {
+                VoxDebugLog.i(TAG, "loaded $LIBRARY_NAME version=$version")
+                null
+            } else {
+                "unexpected TinyASR API version $version (expected $EXPECTED_VERSION)"
+            }
         } catch (t: Throwable) {
-            available = false
-            loadError = t.javaClass.simpleName + (t.message?.let { ": $it" } ?: "")
-            VoxDebugLog.w(TAG, "native library unavailable: $loadError")
+            VoxDebugLog.w(TAG, "System.loadLibrary failed: ${t.stackTraceToString()}")
+            "${t.javaClass.simpleName}: ${t.message}"
         }
+        if (failure != null) VoxDebugLog.w(TAG, "$LIBRARY_NAME unavailable: $failure")
+        return failure
     }
 
-    /** Test hook — resets load state (JVM unit tests across modules). */
-    @Synchronized
-    fun resetForTests(availableOverride: Boolean? = null, error: String? = null) {
-        loadAttempted = availableOverride != null
-        available = availableOverride ?: false
-        loadError = error
-    }
+    override fun isAvailable(): Boolean = loadFailure == null
 
-    fun version(): Int {
-        if (!isAvailable()) return -1
-        return runCatching { nativeVersion() }.getOrDefault(-1)
-    }
+    override val unavailableReason: String?
+        get() = loadFailure
 
-    fun loadFile(asrPath: String, vadPath: String): Long {
-        checkAvailable()
+    override fun load(asrPath: String, vadPath: String, threads: Int): Long {
+        requireAvailable()
         val err = arrayOfNulls<String>(1)
-        val handle = nativeLoadFile(asrPath, vadPath, err)
-        if (handle == 0L) {
-            throw IllegalStateException(err[0] ?: "tinyasr_load_file failed")
-        }
-        return handle
+        val models = nativeLoadFile(asrPath, vadPath, err)
+        if (models == 0L) throw TinyAsrException("load_failed", err[0])
+        nativeSetThreads(models, threads)
+        return models
     }
 
-    fun freeModels(handle: Long) {
-        if (handle == 0L || !available) return
-        runCatching { nativeFreeModels(handle) }
-    }
+    override fun free(models: Long) = nativeFreeModels(models)
 
-    fun setThreads(handle: Long, threads: Int) {
-        if (handle == 0L || !available) return
-        nativeSetThreads(handle, threads)
-    }
-
-    fun sessionNew(models: Long, lang: String, beam: Int = 4, lowCpu: Int = 0): Long {
-        checkAvailable()
+    override fun newSession(models: Long, language: String, beam: Int): Long {
         val err = arrayOfNulls<String>(1)
-        val session = nativeSessionNew(models, lang, beam, lowCpu, err)
-        if (session == 0L) {
-            throw IllegalStateException(err[0] ?: "tinyasr_session_new failed")
-        }
+        val session = nativeSessionNew(models, language, beam, 0, err)
+        if (session == 0L) throw TinyAsrException("session_failed", err[0])
         return session
     }
 
-    fun sessionPush(session: Long, pcm: FloatArray): String? {
-        if (session == 0L || !available) return null
-        return nativeSessionPush(session, pcm)
-    }
+    override fun push(session: Long, pcm: FloatArray, count: Int): String? =
+        nativeSessionPush(session, pcm, count)?.toString(Charsets.UTF_8)
 
-    fun sessionFinish(session: Long): String? {
-        if (session == 0L || !available) return null
-        return nativeSessionFinish(session)
-    }
+    override fun finish(session: Long): String? =
+        nativeSessionFinish(session)?.toString(Charsets.UTF_8)
 
-    fun sessionFree(session: Long) {
-        if (session == 0L || !available) return
-        runCatching { nativeSessionFree(session) }
-    }
+    override fun freeSession(session: Long) = nativeSessionFree(session)
 
-    fun langCount(models: Long): Int {
-        if (models == 0L || !available) return 0
-        return nativeLangCount(models)
-    }
-
-    fun lang(models: Long, index: Int): String? {
-        if (models == 0L || !available) return null
-        return nativeLang(models, index)
-    }
-
-    private fun checkAvailable() {
-        if (!isAvailable()) {
-            throw IllegalStateException(loadError ?: "libvox_tinyasr unavailable")
-        }
+    private fun requireAvailable() {
+        val failure = loadFailure
+        if (failure != null) throw TinyAsrException("native_unavailable", failure)
     }
 
     @JvmStatic
@@ -143,17 +114,11 @@ object TinyAsrNative {
     ): Long
 
     @JvmStatic
-    private external fun nativeSessionPush(session: Long, pcm: FloatArray): String?
+    private external fun nativeSessionPush(session: Long, pcm: FloatArray, count: Int): ByteArray?
 
     @JvmStatic
-    private external fun nativeSessionFinish(session: Long): String?
+    private external fun nativeSessionFinish(session: Long): ByteArray?
 
     @JvmStatic
     private external fun nativeSessionFree(session: Long)
-
-    @JvmStatic
-    private external fun nativeLangCount(models: Long): Int
-
-    @JvmStatic
-    private external fun nativeLang(models: Long, index: Int): String?
 }

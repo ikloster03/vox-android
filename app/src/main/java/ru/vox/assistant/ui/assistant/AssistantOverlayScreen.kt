@@ -306,14 +306,8 @@ fun AssistantOverlayScreen(
             statusLine = context.getString(R.string.assist_confirm_listen)
             partial = ""
         }
-        val restartDelayMs = when (engine) {
-            is AndroidSpeechRecognizerSttEngine -> AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS
-            is ru.vox.core.audio.tinyasr.TinyAsrSttEngine ->
-                ru.vox.core.audio.tinyasr.TinyAsrSttEngine.RESTART_DELAY_MS
-            else -> AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS
-        }
         listenJobRef[0] = scope.launch {
-            delay(restartDelayMs)
+            delay(AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS)
             if (!listenGate.shouldAccept(listenToken)) {
                 VoxDebugLog.d("Overlay", "STT: drop late result kind=start-aborted token=$listenToken")
                 return@launch

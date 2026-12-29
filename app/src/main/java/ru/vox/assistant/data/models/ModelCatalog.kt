@@ -15,8 +15,8 @@ object ModelCatalog {
     val entries: List<CatalogModel> = listOf(
         CatalogModel(
             id = SYSTEM_STT_ID,
-            title = "Системный (Google)",
-            description = "Android SpeechRecognizer / Google Speech Services. Всегда доступно, скачивание не требуется.",
+            title = "Системный Android SpeechRecognizer",
+            description = "Встроенное облачное/системное распознавание речи. Всегда доступно, скачивание не требуется.",
             group = ModelGroup.STT,
             source = ModelSource.Builtin,
             approximateBytes = 0L,
@@ -24,33 +24,21 @@ object ModelCatalog {
         CatalogModel(
             id = TINYASR_EN_RU_UK_ID,
             title = "TinyASR (на устройстве)",
-            description = "Telegram TinyASR EN/RU/UK (~32 МиБ + VAD). Скачивается по запросу; работает офлайн через libvox_tinyasr.",
+            description = "Telegram TinyASR en-ru-uk. Распознавание на устройстве без сети.",
             group = ModelGroup.STT,
             source = ModelSource.Downloadable(
-                defaultUrl = TinyAsrModelPack.ASR_URL,
-                fileName = TinyAsrModelPack.ASR_FILE,
-                sha256 = TinyAsrModelPack.ASR_GZ_SHA256,
-                downloadFileName = TinyAsrModelPack.ASR_GZ,
-                expectedDownloadBytes = TinyAsrModelPack.ASR_GZ_BYTES,
-                decompressGzip = true,
-                companions = listOf(
-                    ModelCompanionDownload(
-                        url = TinyAsrModelPack.VAD_URL,
-                        fileName = TinyAsrModelPack.VAD_FILE,
-                        downloadFileName = TinyAsrModelPack.VAD_GZ,
-                        sha256 = TinyAsrModelPack.VAD_GZ_SHA256,
-                        expectedDownloadBytes = TinyAsrModelPack.VAD_GZ_BYTES,
-                        decompressGzip = true,
-                    ),
-                ),
+                defaultUrl = TinyAsrModelPack.ASR.url,
+                fileName = TinyAsrModelPack.ASR.fileName,
+                sha256 = TinyAsrModelPack.ASR.sha256,
+                gzipPack = TinyAsrModelPack.files,
             ),
-            approximateBytes = TinyAsrModelPack.ASR_GZ_BYTES + TinyAsrModelPack.VAD_GZ_BYTES,
+            approximateBytes = TinyAsrModelPack.files.sumOf { it.downloadBytes },
         ),
         CatalogModel(
             id = GIGA_AM_ID,
             title = "GigaAM v3 CTC (int8, русский)",
             description = "Файл модели для будущего sherpa-onnx (~225 МБ). " +
-                "Можно скачать заранее; активный STT — Android SpeechRecognizer или TinyASR.",
+                "Можно скачать заранее, но нативный движок инференса ещё не встроен в APK.",
             group = ModelGroup.STT,
             source = ModelSource.Downloadable(
                 defaultUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16/resolve/main/model.int8.onnx",
@@ -63,7 +51,8 @@ object ModelCatalog {
             id = WHISPER_SMALL_ID,
             title = "Whisper Small (int8, RU+EN)",
             description = "Файл Whisper Small (Q8, ~240 МБ) для будущего sherpa-onnx / whisper.cpp. " +
-                "Скачивание сохраняет веса локально; активация как STT недоступна.",
+                "Скачивание сохраняет веса локально, но активация недоступна: " +
+                "нативный движок ещё в разработке — голос работает через Android SpeechRecognizer.",
             group = ModelGroup.STT,
             source = ModelSource.Downloadable(
                 defaultUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q8_0.bin",
@@ -126,26 +115,25 @@ sealed class ModelSource {
 
     data class Downloadable(
         val defaultUrl: String,
-        /** Final on-disk file name after optional gunzip. */
         val fileName: String,
         val sha256: String? = null,
-        /** Remote / temporary name when different from [fileName] (e.g. `.gz`). */
-        val downloadFileName: String? = null,
-        val expectedDownloadBytes: Long? = null,
-        val decompressGzip: Boolean = false,
-        val companions: List<ModelCompanionDownload> = emptyList(),
+        /** When set, the model is this fixed set of verified gzip files, installed together. */
+        val gzipPack: List<GzipModelFile> = emptyList(),
     ) : ModelSource() {
-        fun remoteFileName(): String = downloadFileName ?: fileName
+        fun isDownloaded(modelId: String, storage: ModelStorage): Boolean =
+            if (gzipPack.isEmpty()) {
+                storage.isDownloaded(modelId, fileName)
+            } else {
+                gzipPack.all { storage.targetFile(modelId, it.fileName).length() == it.unpackedBytes }
+            }
     }
 }
 
-data class ModelCompanionDownload(
+/** One gzip-compressed model file with exact sizes; [sha256] covers the compressed download. */
+data class GzipModelFile(
     val url: String,
     val fileName: String,
-    val downloadFileName: String? = null,
-    val sha256: String? = null,
-    val expectedDownloadBytes: Long? = null,
-    val decompressGzip: Boolean = false,
-) {
-    fun remoteFileName(): String = downloadFileName ?: fileName
-}
+    val downloadBytes: Long,
+    val sha256: String,
+    val unpackedBytes: Long,
+)

@@ -190,6 +190,8 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
             )
         }
 
+        SttEngineSettings(app = app, onChanged = ::refreshStorage)
+
         SettingsGroupCard {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -272,7 +274,7 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
 
         ModelGroupSection(
             title = stringResource(R.string.models_group_stt),
-            models = ModelCatalog.sttModels(),
+            models = ModelCatalog.sttModels().filterNot { it.id in STT_ENGINE_CHOICES },
             states = states,
             activeId = activeStt,
             customUrlExpanded = customUrlExpanded,
@@ -551,13 +553,7 @@ private fun ModelCard(
                             }
                         }
                         val sttRuntimeReady = model.group != ModelGroup.STT ||
-                            (
-                                SttEngineResolver.isSelectableAsActiveStt(model.id, storage = null) &&
-                                    (
-                                        model.id == ModelCatalog.SYSTEM_STT_ID ||
-                                            model.id == ModelCatalog.TINYASR_EN_RU_UK_ID
-                                        )
-                                )
+                            SttEngineResolver.isSelectableAsActiveStt(model.id)
                         if (model.group == ModelGroup.STT && !sttRuntimeReady) {
                             val pendingLabel = stringResource(R.string.models_stt_runtime_pending)
                             Text(

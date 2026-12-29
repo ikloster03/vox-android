@@ -1,338 +1,334 @@
 package ru.vox.core.audio.tinyasr
 
-import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
-import java.io.File
-import java.util.concurrent.ExecutorService
+import android.speech.SpeechRecognizer
+import java.util.Locale
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
-import ru.vox.core.audio.AudioFocusController
+import ru.vox.core.audio.SpeechRecognizerErrors
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.audio.SttListener
 import ru.vox.core.debug.VoxDebugLog
-import kotlin.coroutines.resume
 
 /**
- * On-device STT via TinyASR (Telegram). Streaming partials + end-of-turn; AudioRecord 16 kHz mono.
+ * On-device STT on TinyASR. Each [startListening] captures exactly one utterance.
  *
- * Mic invariant: capture runs only between [startListening] and stop/destroy/error;
- * AudioRecord + native session always released in `finally`; late callbacks for a stale
- * [sessionGeneration] are dropped.
+ * One worker thread owns the microphone, the native session and the model lease of a run and
+ * frees them in `finally` before the terminal callback. [stopListening] invalidates the run and
+ * stops recording at once; callbacks of an invalidated run are dropped.
+ *
+ * @param onModelUnavailable called on the callback thread when the model or session cannot be
+ *   opened and the microphone is already released, so the caller can fall back.
  */
-class TinyAsrSttEngine(
-    context: Context,
-    private val asrModelFile: File,
-    private val vadModelFile: File,
-    private val language: String = "ru",
-    private val audioFocusController: AudioFocusController = AudioFocusController(context),
-    private val eouThreshold: Double = 0.5,
+class TinyAsrSttEngine internal constructor(
+    private val files: TinyAsrModelFiles,
+    private val language: String,
+    private val holder: TinyAsrModelHolder,
+    private val focus: TinyAsrFocus,
+    private val openCapture: () -> TinyAsrCapture,
+    private val worker: Executor,
+    private val post: (() -> Unit) -> Unit,
+    private val limits: TinyAsrUtterance.Limits = TinyAsrUtterance.Limits(),
+    private val onModelUnavailable: ((SttListener) -> Unit)? = null,
 ) : SttEngine {
+
+    constructor(
+        context: Context,
+        files: TinyAsrModelFiles,
+        languageTag: String,
+        onModelUnavailable: ((SttListener) -> Unit)? = null,
+    ) : this(
+        files = files,
+        language = sessionLanguage(languageTag),
+        holder = TinyAsrModelHolder.shared,
+        focus = ExclusiveTinyAsrFocus(context.applicationContext),
+        openCapture = ::AudioRecordCapture,
+        worker = sharedWorker,
+        post = mainPoster(),
+        onModelUnavailable = onModelUnavailable,
+    )
 
     override val id: String = ENGINE_ID
 
-    private val appContext = context.applicationContext
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val sessionGeneration = AtomicInteger(0)
-    private val stopRequested = AtomicBoolean(false)
+    private enum class Stage { MODEL, AUDIO, DECODE }
 
+    private sealed interface Outcome {
+        data class Text(val text: String) : Outcome
+        data class Failure(val message: String, val modelUnavailable: Boolean = false) : Outcome
+    }
+
+    private class Run(val id: Int, val listener: SttListener, val onStarted: () -> Unit) {
+        @Volatile
+        var cancelled = false
+        var capture: TinyAsrCapture? = null
+        var holdsFocus = false
+    }
+
+    private val lock = Any()
+    private var nextRunId = 0
+
+    /** The run whose callbacks may still be delivered. */
     @Volatile
-    private var listening: Boolean = false
-
-    @Volatile
-    private var activeListener: SttListener? = null
-
-    private var worker: ExecutorService? = null
+    private var activeRun: Run? = null
 
     override val isListening: Boolean
-        get() = listening
+        get() = activeRun != null
 
+    /** Returns once capture is running, like the system engine; results arrive via [listener]. */
     override suspend fun startListening(listener: SttListener) {
-        activeListener = listener
-        listening = true
-        stopRequested.set(false)
-        val sessionId = sessionGeneration.incrementAndGet()
-        val focusGranted = audioFocusController.requestExclusive()
-        VoxDebugLog.i(TAG, "startListening session=$sessionId lang=$language audioFocus=$focusGranted")
-
+        invalidate("restart")
         suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation {
-                stopRequested.set(true)
-                invalidateSession("cancel")
+            val run = synchronized(lock) {
+                Run(++nextRunId, listener) { if (cont.isActive) cont.resume(Unit) }
+                    .also { activeRun = it }
             }
-            val exec = synchronized(this) {
-                worker?.shutdownNow()
-                Executors.newSingleThreadExecutor { r ->
-                    Thread(r, "vox-tinyasr").also { it.isDaemon = true }
-                }.also { worker = it }
-            }
-            exec.execute {
-                recognize(sessionId, listener)
-                if (cont.isActive) cont.resume(Unit)
-            }
+            cont.invokeOnCancellation { invalidate("cancel", only = run) }
+            VoxDebugLog.i(TAG, "startListening session=${run.id} lang=$language model=${files.modelName}")
+            worker.execute { recognize(run) }
         }
     }
 
     override fun stopListening() {
-        VoxDebugLog.i(TAG, "STT: stop reason=stopListening")
-        stopRequested.set(true)
-        invalidateSession("stop")
-        listening = false
-        activeListener?.onListeningStopped()
-        activeListener = null
-        audioFocusController.abandon()
+        val run = invalidate("stopListening") ?: return
+        post { run.listener.onListeningStopped() }
     }
 
     override fun destroy() {
+        invalidate("destroy")
         VoxDebugLog.i(TAG, "STT: destroy")
-        stopRequested.set(true)
-        invalidateSession("destroy")
-        listening = false
-        activeListener = null
-        audioFocusController.abandon()
-        synchronized(this) {
-            worker?.shutdownNow()
-            worker = null
-        }
     }
 
     override fun hardReset(reason: String) {
-        VoxDebugLog.i(TAG, "hardReset reason=$reason")
-        stopRequested.set(true)
-        invalidateSession("hardReset:$reason")
-        listening = false
-        audioFocusController.abandon()
+        invalidate("hardReset:$reason")
     }
 
-    @SuppressLint("MissingPermission")
-    private fun recognize(sessionId: Int, listener: SttListener) {
-        var recorder: AudioRecord? = null
-        var nativeSession = 0L
-        var partialCount = 0
-        val committed = StringBuilder()
-        var partialText = ""
-        val t0 = System.currentTimeMillis()
+    private fun invalidate(reason: String, only: Run? = null): Run? {
+        val run = synchronized(lock) {
+            val current = activeRun ?: return null
+            if (only != null && only !== current) return null
+            activeRun = null
+            current.cancelled = true
+            current.capture?.stop()
+            abandonFocus(current)
+            current
+        }
+        VoxDebugLog.i(TAG, "STT: stop reason=$reason session=${run.id}")
+        run.onStarted()
+        return run
+    }
+
+    private fun abandonFocus(run: Run) {
+        if (run.holdsFocus) {
+            run.holdsFocus = false
+            focus.abandon()
+        }
+    }
+
+    private fun recognize(run: Run) {
+        val backend = holder.backend
+        var lease: TinyAsrModelHolder.Lease? = null
+        var session = 0L
+        var capture: TinyAsrCapture? = null
+        var stage = Stage.AUDIO
+        var outcome: Outcome? = null
+        val stats = Stats()
         try {
-            if (!isSessionActive(sessionId)) return
-            val models = TinyAsrModelHolder.obtain(
-                TinyAsrModelHolder.Paths(asrModelFile, vadModelFile),
-            )
-            if (models == 0L) {
-                deliverError(sessionId, listener, "TinyASR модель не загружена (${TinyAsrModelHolder.lastError()})")
-                return
+            if (run.cancelled) return
+            val mic = openCapture()
+            capture = mic
+            synchronized(lock) {
+                if (run.cancelled) return
+                run.capture = mic
+                val granted = focus.request()
+                VoxDebugLog.i(TAG, "audioFocus granted=$granted")
+                run.holdsFocus = true
+                mic.start()
             }
-            if (!isSessionActive(sessionId)) return
-            nativeSession = TinyAsrNative.sessionNew(
-                models = models,
-                lang = language,
-                beam = 4,
-                lowCpu = 0,
-            )
-            val minBuf = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            if (minBuf <= 0) {
-                deliverError(sessionId, listener, "AudioRecord недоступен (minBuffer=$minBuf)")
-                return
-            }
-            val bufferSize = maxOf(minBuf, SAMPLE_RATE * 2)
-            recorder = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize,
-            )
-            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                deliverError(sessionId, listener, "Не удалось инициализировать микрофон")
-                return
-            }
-            recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                deliverError(sessionId, listener, "Не удалось начать запись с микрофона")
-                return
-            }
-            if (!isSessionActive(sessionId)) return
-            deliver { if (isSessionActive(sessionId)) listener.onListeningStarted() }
+            deliver(run, "started") { run.listener.onListeningStarted() }
+            run.onStarted()
 
-            val shorts = ShortArray(CHUNK_SAMPLES)
-            val floats = FloatArray(CHUNK_SAMPLES)
-            var eouSeen = false
+            // Recording starts first so speech during a cold model load stays in the buffer.
+            stage = Stage.MODEL
+            val loadStart = nowMs()
+            val held = holder.acquire(files)
+            lease = held
+            if (run.cancelled) return
+            session = backend.newSession(held.handle, language, BEAM)
+            stats.prepareMs = nowMs() - loadStart
 
-            while (isSessionActive(sessionId) && !stopRequested.get() && !eouSeen) {
-                val read = recorder.read(shorts, 0, shorts.size)
-                if (!isSessionActive(sessionId) || stopRequested.get()) break
-                if (read < 0) {
-                    deliverError(sessionId, listener, "Ошибка чтения микрофона: $read")
-                    return
-                }
-                if (read == 0) continue
-                for (i in 0 until read) {
-                    floats[i] = shorts[i] / 32768f
-                }
-                val pushPcm = if (read == floats.size) floats else floats.copyOf(read)
-                val json = TinyAsrNative.sessionPush(nativeSession, pushPcm)
-                val events = TinyAsrEventParser.parseEvents(json)
-                for (event in events) {
-                    when (event) {
-                        is TinyAsrEventParser.Event.Commit -> {
-                            appendWords(committed, event.words)
-                            partialText = ""
-                        }
-                        is TinyAsrEventParser.Event.Replace -> {
-                            committed.setLength(0)
-                            appendWords(committed, event.words)
-                            partialText = ""
-                        }
-                        is TinyAsrEventParser.Event.Partial -> {
-                            partialText = TinyAsrEventParser.wordsToText(event.open + event.tail)
-                            partialCount++
-                            val display = (committed.toString() + partialText).trim()
-                            VoxDebugLog.d(TAG, "partial len=${display.length} n=$partialCount")
-                            deliver {
-                                if (isSessionActive(sessionId)) listener.onPartialResult(display)
-                            }
-                        }
-                        is TinyAsrEventParser.Event.EndOfUtterance -> {
-                            if (event.p > eouThreshold) {
-                                VoxDebugLog.i(TAG, "eou p=${"%.2f".format(event.p)} at=${event.at}")
-                                eouSeen = true
-                            }
-                        }
-                        is TinyAsrEventParser.Event.Unknown -> Unit
-                    }
+            val utterance = TinyAsrUtterance(limits)
+            val shorts = ShortArray(TINYASR_CHUNK_SAMPLES)
+            val pcm = FloatArray(TINYASR_CHUNK_SAMPLES)
+            var shown = ""
+            var end: TinyAsrUtterance.End? = null
+            while (end == null) {
+                stage = Stage.AUDIO
+                val read = mic.read(shorts)
+                if (run.cancelled) return
+                if (read <= 0) throw TinyAsrException("audio_read_failed", "code=$read")
+                for (i in 0 until read) pcm[i] = shorts[i] / 32768f
+                val before = stats.samples * 1000L / TINYASR_SAMPLE_RATE
+                stats.samples += read
+
+                stage = Stage.DECODE
+                val pushedAt = System.nanoTime()
+                val events = TinyAsrEventParser.parse(backend.push(session, pcm, read))
+                stats.decodeNanos += System.nanoTime() - pushedAt
+                end = utterance.accept(events, stats.samples * 1000L / TINYASR_SAMPLE_RATE - before)
+
+                val text = utterance.text
+                if (text.isNotBlank() && text != shown) {
+                    shown = text
+                    stats.partials++
+                    VoxDebugLog.d(TAG, "partial len=${text.length}")
+                    deliver(run, "partial") { run.listener.onPartialResult(text) }
                 }
             }
+            if (run.cancelled) return
 
-            if (!isSessionActive(sessionId)) return
-
-            val finishJson = TinyAsrNative.sessionFinish(nativeSession)
-            for (event in TinyAsrEventParser.parseEvents(finishJson)) {
-                when (event) {
-                    is TinyAsrEventParser.Event.Commit -> appendWords(committed, event.words)
-                    is TinyAsrEventParser.Event.Replace -> {
-                        committed.setLength(0)
-                        appendWords(committed, event.words)
-                    }
-                    else -> Unit
-                }
-            }
-            val finalText = committed.toString().trim()
-            val elapsed = System.currentTimeMillis() - t0
+            // End of speech: the microphone is off before the closing full-context pass.
+            releaseCapture(run, mic)
+            capture = null
+            deliver(run, "endOfSpeech") { run.listener.onListeningStopped() }
             VoxDebugLog.i(
                 TAG,
-                "final len=${finalText.length} partials=$partialCount elapsedMs=$elapsed",
+                "onEndOfSpeech reason=$end eou=${utterance.lastEndOfTurnProbability ?: "n/a"}",
             )
-            listening = false
-            deliver {
-                if (isSessionActive(sessionId)) {
-                    listener.onFinalResult(finalText)
-                    listener.onListeningStopped()
+
+            val finishAt = System.nanoTime()
+            val transcript = utterance.finish(TinyAsrEventParser.parse(backend.finish(session)))
+            val finishNanos = System.nanoTime() - finishAt
+            stats.decodeNanos += finishNanos
+            stats.finishMs = finishNanos / 1_000_000
+            outcome = if (transcript.any { it.isLetterOrDigit() }) {
+                Outcome.Text(transcript)
+            } else {
+                val code = if (utterance.heardSpeech) {
+                    SpeechRecognizer.ERROR_NO_MATCH
+                } else {
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                }
+                Outcome.Failure(SpeechRecognizerErrors.toRussianMessage(code))
+            }
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "session=${run.id} failed stage=$stage: ${t.stackTraceToString()}")
+            outcome = failureFor(stage, t)
+        } finally {
+            capture?.let { mic -> cleanup("capture") { releaseCapture(run, mic) } }
+            synchronized(lock) { cleanup("focus") { abandonFocus(run) } }
+            if (session != 0L) cleanup("session") { backend.freeSession(session) }
+            lease?.let { held -> cleanup("lease") { held.close() } }
+            if (outcome != null) complete(run, outcome, stats)
+            run.onStarted()
+        }
+    }
+
+    private fun releaseCapture(run: Run, capture: TinyAsrCapture) {
+        synchronized(lock) { run.capture = null }
+        capture.release()
+    }
+
+    private fun failureFor(stage: Stage, t: Throwable): Outcome.Failure {
+        val message = when {
+            t is SecurityException ->
+                SpeechRecognizerErrors.toRussianMessage(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+            stage == Stage.AUDIO -> SpeechRecognizerErrors.toRussianMessage(SpeechRecognizer.ERROR_AUDIO)
+            language == "en" -> "On-device recognition (TinyASR) failed. Try again or delete and re-download the model."
+            else -> "Ошибка распознавания на устройстве (TinyASR). Повторите или скачайте модель заново."
+        }
+        return Outcome.Failure(message, modelUnavailable = stage == Stage.MODEL)
+    }
+
+    private fun complete(run: Run, outcome: Outcome, stats: Stats) {
+        if (run.cancelled) {
+            VoxDebugLog.i(TAG, "drop late result kind=result session=${run.id} $stats")
+            return
+        }
+        when (outcome) {
+            is Outcome.Text -> VoxDebugLog.i(TAG, "finalResult len=${outcome.text.length} $stats")
+            is Outcome.Failure -> VoxDebugLog.w(TAG, "onError message=${outcome.message} $stats")
+        }
+        deliver(run, "result") {
+            val fallback = onModelUnavailable
+            synchronized(lock) {
+                // A stop between the check in deliver() and here wins.
+                if (activeRun !== run) return@deliver
+                activeRun = null
+            }
+            when (outcome) {
+                is Outcome.Text -> {
+                    run.listener.onFinalResult(outcome.text)
+                    run.listener.onListeningStopped()
+                }
+                is Outcome.Failure -> if (outcome.modelUnavailable && fallback != null) {
+                    fallback(run.listener)
+                } else {
+                    run.listener.onError(outcome.message)
+                    run.listener.onListeningStopped()
                 }
             }
-            if (activeListener === listener) activeListener = null
-            audioFocusController.abandon()
-        } catch (t: Throwable) {
-            VoxDebugLog.e(TAG, "recognize failed: ${t.javaClass.simpleName}: ${t.message}")
-            deliverError(sessionId, listener, t.message ?: t.javaClass.simpleName)
-        } finally {
-            runCatching { recorder?.stop() }
-            runCatching { recorder?.release() }
-            if (nativeSession != 0L) {
-                TinyAsrNative.sessionFree(nativeSession)
+        }
+    }
+
+    private fun deliver(run: Run, kind: String, block: () -> Unit) {
+        post {
+            if (activeRun === run) {
+                block()
+            } else {
+                VoxDebugLog.d(TAG, "drop late result kind=$kind session=${run.id}")
             }
         }
     }
 
-    private fun appendWords(target: StringBuilder, words: List<TinyAsrEventParser.Word>) {
-        val piece = TinyAsrEventParser.wordsToText(words)
-        if (piece.isEmpty()) return
-        if (target.isNotEmpty() && !target.last().isWhitespace() && !piece.first().isWhitespace()) {
-            // TinyASR words usually carry spacing via join flags; still guard.
-            val firstJoin = words.firstOrNull()?.join == true
-            if (!firstJoin) target.append(' ')
-        }
-        target.append(piece)
-    }
-
-    private fun deliverError(sessionId: Int, listener: SttListener, message: String) {
-        listening = false
-        VoxDebugLog.e(TAG, "error session=$sessionId msgLen=${message.length}")
-        deliver {
-            // After stop/destroy, generation bumps — drop late errors.
-            if (sessionGeneration.get() == sessionId) {
-                listener.onError(message)
-                listener.onListeningStopped()
-            }
-        }
-        if (activeListener === listener) activeListener = null
-        audioFocusController.abandon()
-    }
-
-    private fun deliver(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+    private inline fun cleanup(what: String, block: () -> Unit) {
+        try {
             block()
-        } else {
-            mainHandler.post(block)
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "release $what failed: ${t.stackTraceToString()}")
         }
     }
 
-    private fun isSessionActive(sessionId: Int): Boolean =
-        sessionId == sessionGeneration.get() && !stopRequested.get()
+    private class Stats {
+        var prepareMs = 0L
+        var samples = 0L
+        var decodeNanos = 0L
+        var finishMs = 0L
+        var partials = 0
 
-    private fun invalidateSession(reason: String) {
-        val next = sessionGeneration.incrementAndGet()
-        VoxDebugLog.d(TAG, "invalidate session gen=$next reason=$reason")
+        override fun toString(): String {
+            val audioMs = samples * 1000 / TINYASR_SAMPLE_RATE
+            val decodeMs = decodeNanos / 1_000_000
+            val rtf = if (samples == 0L) 0.0 else decodeNanos / 1e9 / (samples.toDouble() / TINYASR_SAMPLE_RATE)
+            return "initMs=$prepareMs audioMs=$audioMs decodeMs=$decodeMs finishMs=$finishMs " +
+                "rtf=${String.format(Locale.US, "%.3f", rtf)} partials=$partials"
+        }
     }
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000
 
     companion object {
         const val ENGINE_ID = "tinyasr"
-        const val TAG = "TinyAsrStt"
-        const val SAMPLE_RATE = 16_000
-        /** ~100 ms of 16 kHz mono. */
-        const val CHUNK_SAMPLES = 1_600
-        const val RESTART_DELAY_MS = 150L
+        private const val TAG = "TinyAsrStt"
 
-        /**
-         * Mic-free readiness probe for Self-Check: load + push silence + finish.
-         * Returns init duration ms or throws.
-         */
-        fun probeSilentPcm(
-            asrModelFile: File,
-            vadModelFile: File,
-            language: String = "ru",
-        ): Long {
-            val t0 = System.currentTimeMillis()
-            var session = 0L
-            try {
-                if (!TinyAsrNative.isAvailable()) {
-                    throw IllegalStateException(TinyAsrNative.loadErrorOrNull() ?: "native_unavailable")
-                }
-                val models = TinyAsrModelHolder.obtain(
-                    TinyAsrModelHolder.Paths(asrModelFile, vadModelFile),
-                )
-                if (models == 0L) {
-                    throw IllegalStateException(TinyAsrModelHolder.lastError() ?: "load_failed")
-                }
-                session = TinyAsrNative.sessionNew(models, language, beam = 1, lowCpu = 1)
-                val silence = FloatArray(CHUNK_SAMPLES)
-                // A few chunks so VAD / decoder paths exercise without mic.
-                repeat(5) {
-                    TinyAsrNative.sessionPush(session, silence)
-                }
-                TinyAsrNative.sessionFinish(session)
-                return System.currentTimeMillis() - t0
-            } finally {
-                if (session != 0L) TinyAsrNative.sessionFree(session)
-            }
+        /** TinyASR default for its full-context pass. */
+        private const val BEAM = 0
+
+        /** Runs are serialized so two captures never overlap. */
+        private val sharedWorker: Executor by lazy {
+            Executors.newSingleThreadExecutor { r -> Thread(r, "vox-tinyasr").apply { isDaemon = true } }
         }
+
+        private fun mainPoster(): (() -> Unit) -> Unit {
+            val handler = Handler(Looper.getMainLooper())
+            return { block -> handler.post(block) }
+        }
+
+        /** TinyASR recognizes exactly one language per session. */
+        fun sessionLanguage(languageTag: String): String =
+            if (languageTag.startsWith("en", ignoreCase = true)) "en" else "ru"
     }
 }

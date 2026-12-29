@@ -1,107 +1,126 @@
 package ru.vox.core.audio.tinyasr
 
 import java.io.File
-import java.util.concurrent.atomic.AtomicLong
 import ru.vox.core.debug.VoxDebugLog
 
+data class TinyAsrModelFiles(val asr: File, val vad: File) {
+    val modelName: String
+        get() = asr.nameWithoutExtension
+}
+
 /**
- * Process-wide TinyASR model cache. Models are heavy; sessions are cheap and per listen.
+ * Keeps one TinyASR model in memory. Native sessions borrow the model, so it is freed only after
+ * every [Lease] is closed; [evict] during a live session defers the free.
  */
-object TinyAsrModelHolder {
+class TinyAsrModelHolder(
+    val backend: TinyAsrBackend = TinyAsrNative,
+    private val threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(1, 2),
+) {
+    private inner class Loaded(
+        val files: TinyAsrModelFiles,
+        val modifiedAt: Long,
+        val handle: Long,
+        val initMs: Long,
+    ) {
+        var leases = 0
+        var retired = false
+    }
 
-    private const val TAG = "TinyAsrModel"
+    /** Right to use the loaded model. Free sessions before closing the lease. */
+    class Lease internal constructor(
+        val handle: Long,
+        val initMs: Long,
+        private val onClose: () -> Unit,
+    ) : AutoCloseable {
+        private var closed = false
 
-    data class Paths(val asrTzf: File, val vadOnnx: File)
+        @Synchronized
+        override fun close() {
+            if (closed) return
+            closed = true
+            onClose()
+        }
+    }
 
-    @Volatile
-    private var modelsHandle: Long = 0L
+    /** Serializes slow loads. */
+    private val loadLock = Any()
 
-    @Volatile
-    private var loadedPaths: Paths? = null
-
-    @Volatile
-    private var lastInitMs: Long = -1L
-
-    @Volatile
-    private var lastError: String? = null
-
+    /** Guards bookkeeping only, so [evict] never waits for a load. */
     private val lock = Any()
+    private var current: Loaded? = null
+    private var generation = 0
 
-    fun lastInitMs(): Long = lastInitMs
+    val isLoaded: Boolean
+        get() = synchronized(lock) { current != null }
 
-    fun lastError(): String? = lastError
+    fun acquire(files: TinyAsrModelFiles): Lease = synchronized(loadLock) {
+        if (!backend.isAvailable()) {
+            throw TinyAsrException("native_unavailable", backend.unavailableReason)
+        }
+        if (!isUsable(files.asr) || !isUsable(files.vad)) {
+            throw TinyAsrException("model_missing")
+        }
+        val modifiedAt = files.asr.lastModified()
+        val startedGeneration = synchronized(lock) {
+            val cached = current
+            if (cached != null) {
+                if (cached.files == files && cached.modifiedAt == modifiedAt) return lease(cached)
+                retire(cached)
+                current = null
+            }
+            generation
+        }
 
-    fun isLoaded(): Boolean = modelsHandle != 0L
+        val startedAt = System.nanoTime()
+        val handle = backend.load(files.asr.absolutePath, files.vad.absolutePath, threads)
+        val initMs = (System.nanoTime() - startedAt) / 1_000_000
+        VoxDebugLog.i(TAG, "model=${files.modelName} loaded initMs=$initMs threads=$threads")
 
-    fun loadedModelName(): String? =
-        loadedPaths?.asrTzf?.nameWithoutExtension
-
-    /**
-     * Ensures models are loaded from [paths]. Returns the native models handle or 0 on failure.
-     */
-    fun obtain(paths: Paths, threads: Int = preferredThreads()): Long {
         synchronized(lock) {
-            val current = loadedPaths
-            if (modelsHandle != 0L && current != null &&
-                current.asrTzf.absolutePath == paths.asrTzf.absolutePath &&
-                current.vadOnnx.absolutePath == paths.vadOnnx.absolutePath
-            ) {
-                return modelsHandle
+            val loaded = Loaded(files, modifiedAt, handle, initMs)
+            if (generation == startedGeneration) {
+                current = loaded
+            } else {
+                loaded.retired = true
             }
-            releaseLocked()
-            if (!TinyAsrNative.isAvailable()) {
-                lastError = TinyAsrNative.loadErrorOrNull() ?: "native_unavailable"
-                VoxDebugLog.w(TAG, "obtain failed: $lastError")
-                return 0L
-            }
-            if (!paths.asrTzf.isFile || paths.asrTzf.length() <= 0L) {
-                lastError = "asr_missing"
-                return 0L
-            }
-            if (!paths.vadOnnx.isFile || paths.vadOnnx.length() <= 0L) {
-                lastError = "vad_missing"
-                return 0L
-            }
-            val t0 = System.currentTimeMillis()
-            return try {
-                val handle = TinyAsrNative.loadFile(
-                    paths.asrTzf.absolutePath,
-                    paths.vadOnnx.absolutePath,
-                )
-                TinyAsrNative.setThreads(handle, threads.coerceIn(1, 4))
-                modelsHandle = handle
-                loadedPaths = paths
-                lastInitMs = System.currentTimeMillis() - t0
-                lastError = null
-                VoxDebugLog.i(
-                    TAG,
-                    "loaded model=${paths.asrTzf.name} initMs=$lastInitMs threads=$threads",
-                )
-                handle
-            } catch (t: Throwable) {
-                lastInitMs = System.currentTimeMillis() - t0
-                lastError = t.javaClass.simpleName
-                VoxDebugLog.e(TAG, "load failed: ${t.javaClass.simpleName}: ${t.message}")
-                0L
+            lease(loaded)
+        }
+    }
+
+    fun evict() {
+        synchronized(lock) {
+            generation++
+            current?.let(::retire)
+            current = null
+        }
+    }
+
+    private fun lease(loaded: Loaded): Lease {
+        loaded.leases++
+        return Lease(loaded.handle, loaded.initMs) {
+            synchronized(lock) {
+                loaded.leases--
+                if (loaded.retired && loaded.leases == 0) free(loaded)
             }
         }
     }
 
-    fun release() {
-        synchronized(lock) { releaseLocked() }
+    private fun retire(loaded: Loaded) {
+        loaded.retired = true
+        if (loaded.leases == 0) free(loaded)
     }
 
-    private fun releaseLocked() {
-        if (modelsHandle != 0L) {
-            TinyAsrNative.freeModels(modelsHandle)
-            VoxDebugLog.i(TAG, "freed models")
-        }
-        modelsHandle = 0L
-        loadedPaths = null
+    private fun free(loaded: Loaded) {
+        backend.free(loaded.handle)
+        VoxDebugLog.i(TAG, "model=${loaded.files.modelName} unloaded")
     }
 
-    private fun preferredThreads(): Int {
-        val cpus = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-        return minOf(2, cpus)
+    private fun isUsable(file: File): Boolean = file.isFile && file.length() > 0L
+
+    companion object {
+        private const val TAG = "TinyAsrModel"
+
+        /** Process-wide cache shared by every assistant surface. */
+        val shared: TinyAsrModelHolder by lazy { TinyAsrModelHolder() }
     }
 }

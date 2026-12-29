@@ -2,7 +2,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
-#include "include/tinyasr.h"
+#include "tinyasr.h"
+
+/* Standard UTF-8 bytes; NewStringUTF only accepts modified UTF-8. */
+static jbyteArray utf8_bytes(JNIEnv *env, const char *s) {
+    if (s == NULL) return NULL;
+    jsize len = (jsize)strlen(s);
+    jbyteArray out = (*env)->NewByteArray(env, len);
+    if (out != NULL) (*env)->SetByteArrayRegion(env, out, 0, len, (const jbyte *)s);
+    return out;
+}
 
 static void set_err(JNIEnv *env, jobjectArray errOut, const char *msg) {
     if (env == NULL || errOut == NULL) return;
@@ -75,6 +84,7 @@ Java_ru_vox_core_audio_tinyasr_TinyAsrNative_nativeSessionNew(
     const char *lang_c = NULL;
     if (lang != NULL) {
         lang_c = (*env)->GetStringUTFChars(env, lang, NULL);
+        if (lang_c == NULL) return 0;
     }
     tinyasr_session *s = tinyasr_session_new(
             (const tinyasr_models *)(intptr_t)models,
@@ -94,28 +104,26 @@ Java_ru_vox_core_audio_tinyasr_TinyAsrNative_nativeSessionNew(
     return (jlong)(intptr_t)s;
 }
 
-JNIEXPORT jstring JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_ru_vox_core_audio_tinyasr_TinyAsrNative_nativeSessionPush(
-        JNIEnv *env, jclass clazz, jlong session, jfloatArray pcm) {
+        JNIEnv *env, jclass clazz, jlong session, jfloatArray pcm, jint count) {
     (void)clazz;
-    if (session == 0 || pcm == NULL) return NULL;
-    jsize n = (*env)->GetArrayLength(env, pcm);
+    if (session == 0 || pcm == NULL || count < 0) return NULL;
+    if (count > (*env)->GetArrayLength(env, pcm)) return NULL;
     jfloat *body = (*env)->GetFloatArrayElements(env, pcm, NULL);
     if (body == NULL) return NULL;
-    const char *json = tinyasr_session_push((tinyasr_session *)(intptr_t)session, body, (size_t)n);
+    const char *json = tinyasr_session_push((tinyasr_session *)(intptr_t)session, body, (size_t)count);
     (*env)->ReleaseFloatArrayElements(env, pcm, body, JNI_ABORT);
-    if (json == NULL) return NULL;
-    return (*env)->NewStringUTF(env, json);
+    return utf8_bytes(env, json);
 }
 
-JNIEXPORT jstring JNICALL
+JNIEXPORT jbyteArray JNICALL
 Java_ru_vox_core_audio_tinyasr_TinyAsrNative_nativeSessionFinish(
         JNIEnv *env, jclass clazz, jlong session) {
     (void)clazz;
     if (session == 0) return NULL;
     const char *json = tinyasr_session_finish((tinyasr_session *)(intptr_t)session);
-    if (json == NULL) return NULL;
-    return (*env)->NewStringUTF(env, json);
+    return utf8_bytes(env, json);
 }
 
 JNIEXPORT void JNICALL
@@ -123,20 +131,4 @@ Java_ru_vox_core_audio_tinyasr_TinyAsrNative_nativeSessionFree(
         JNIEnv *env, jclass clazz, jlong session) {
     (void)env; (void)clazz;
     tinyasr_session_free((tinyasr_session *)(intptr_t)session);
-}
-
-JNIEXPORT jint JNICALL
-Java_ru_vox_core_audio_tinyasr_TinyAsrNative_nativeLangCount(
-        JNIEnv *env, jclass clazz, jlong models) {
-    (void)env; (void)clazz;
-    return (jint)tinyasr_lang_count((const tinyasr_models *)(intptr_t)models);
-}
-
-JNIEXPORT jstring JNICALL
-Java_ru_vox_core_audio_tinyasr_TinyAsrNative_nativeLang(
-        JNIEnv *env, jclass clazz, jlong models, jint index) {
-    (void)clazz;
-    const char *code = tinyasr_lang((const tinyasr_models *)(intptr_t)models, (uint32_t)index);
-    if (code == NULL) return NULL;
-    return (*env)->NewStringUTF(env, code);
 }

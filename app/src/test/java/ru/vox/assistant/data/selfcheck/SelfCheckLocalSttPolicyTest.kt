@@ -20,21 +20,21 @@ class SelfCheckLocalSttPolicyTest {
     @Test
     fun success_isPassWithInitMs() {
         val outcome = SelfCheckLocalSttPolicy.success(
-            modelSlug = "tinyasr-en-ru-uk",
-            engineId = "tinyasr",
+            modelSlug = "whisper-small-int8",
+            engineId = "sherpa-onnx",
             initMs = 33,
         )
         assertEquals(SelfCheckStatus.PASS, outcome.status)
-        assertTrue(outcome.note.contains("engine=tinyasr"))
-        assertTrue(outcome.note.contains("model=tinyasr-en-ru-uk"))
+        assertTrue(outcome.note.contains("engine=sherpa-onnx"))
+        assertTrue(outcome.note.contains("model=whisper-small-int8"))
         assertTrue(outcome.note.contains("initMs=33"))
     }
 
     @Test
     fun runtimeNotReady_isWarn() {
         val outcome = SelfCheckLocalSttPolicy.runtimeNotReady(
-            modelSlug = "tinyasr-en-ru-uk",
-            engineId = "tinyasr",
+            modelSlug = "gigaam-v3-ctc-int8",
+            engineId = "sherpa-onnx",
             initMs = 5,
         )
         assertEquals(SelfCheckStatus.WARN, outcome.status)

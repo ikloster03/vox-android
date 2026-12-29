@@ -97,10 +97,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # TinyASR ships a prebuilt arm64-v8a libvox_tinyasr.so (see native/tinyasr/PINNED_COMMIT
-      # and scripts/build-tinyasr-ndk.sh). CI packages the committed .so — no NDK/Rust cross-compile.
-      - name: Verify TinyASR native artifact present
-        run: test -f core-audio-stt/src/main/jniLibs/arm64-v8a/libvox_tinyasr.so
+      # libvox_tinyasr.so is a committed prebuilt (rebuild: scripts/build-tinyasr-ndk.sh).
+      - name: Verify TinyASR native library checksum
+        working-directory: core-audio-stt/src/main/jniLibs/arm64-v8a
+        run: sha256sum -c "$GITHUB_WORKSPACE/native/tinyasr/libvox_tinyasr.so.sha256"
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
