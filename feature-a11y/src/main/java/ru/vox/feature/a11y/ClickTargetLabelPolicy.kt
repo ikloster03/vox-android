@@ -11,26 +11,20 @@ object ClickTargetLabelPolicy {
         desiredChecked: Boolean? = null,
         localeRu: Boolean = true,
     ): String {
-        val time = ToggleSetPolicy.extractTime(node?.row)
-            ?: ToggleSetPolicy.extractTime(node?.text)
-            ?: ToggleSetPolicy.extractTime(node?.desc)
-        if (time != null && desiredChecked != null) {
-            return if (localeRu) {
-                if (desiredChecked) "Включаю будильник $time" else "Выключаю будильник $time"
-            } else {
-                if (desiredChecked) "Enabling alarm $time" else "Disabling alarm $time"
-            }
-        }
+        val time = ToggleSetPolicy.timeOf(node)
         if (time != null) {
-            return if (localeRu) "Будильник $time" else "Alarm $time"
+            return when {
+                desiredChecked == null -> if (localeRu) "будильник $time" else "alarm $time"
+                desiredChecked -> if (localeRu) "Включаю будильник $time" else "Turning on alarm $time"
+                else -> if (localeRu) "Выключаю будильник $time" else "Turning off alarm $time"
+            }
         }
         val raw = node?.text?.takeIf { it.isNotBlank() && !isGeneric(it) }
             ?: node?.desc?.takeIf { it.isNotBlank() && !isGeneric(it) }
             ?: node?.row?.takeIf { it.isNotBlank() }
+            ?: node?.desc?.takeIf { it.isNotBlank() }
             ?: node?.text
-            ?: node?.desc
-        val cleaned = raw?.trim()?.replace(Regex("""\s+"""), " ")?.take(40).orEmpty()
-        return cleaned
+        return raw?.trim()?.replace(Regex("""\s+"""), " ")?.take(40).orEmpty()
     }
 
     fun overlayAndSpeechLabel(
@@ -39,16 +33,22 @@ object ClickTargetLabelPolicy {
         localeRu: Boolean = true,
     ): String {
         val core = humanLabel(node, desiredChecked, localeRu)
-        if (core.isBlank()) {
-            return if (localeRu) "Нажимаю на элемент" else "Tapping a control"
+        if (desiredChecked != null) {
+            if (ToggleSetPolicy.timeOf(node) != null) return core
+            val verb = when {
+                localeRu && desiredChecked -> "Включаю"
+                localeRu -> "Выключаю"
+                desiredChecked -> "Turning on"
+                else -> "Turning off"
+            }
+            val name = core.ifBlank { if (localeRu) "переключатель" else "switch" }
+            return "$verb $name"
         }
-        // set_toggle phrases already include enable/disable intent.
-        if (desiredChecked != null && ToggleSetPolicy.extractTime(core) != null) {
-            return core
-        }
+        if (core.isBlank()) return if (localeRu) "Нажимаю на элемент" else "Tapping a control"
         return if (localeRu) "Нажимаю $core" else "Tapping $core"
     }
 
     private fun isGeneric(label: String): Boolean =
-        ScreenDistiller.isGenericControlLabel(label)
+        ScreenDistiller.isGenericControlLabel(label) ||
+            ToggleSetPolicy.inferCheckedFromLabels(listOf(label)) != null
 }

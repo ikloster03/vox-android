@@ -18,6 +18,8 @@ interface ActionRecipeDeviceGateway {
 
     fun performClick(nodeId: Int, left: Int?, top: Int?, right: Int?, bottom: Int?): Boolean
 
+    fun performToggleClick(nodeId: Int, label: String): Boolean = performClick(nodeId, null, null, null, null)
+
     fun performSetText(nodeId: Int, text: String): Boolean
 
     fun performScroll(nodeId: Int): Boolean

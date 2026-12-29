@@ -180,6 +180,33 @@ object GoalTimestampVerifier {
         return !itemInstant.isBefore(windowStart) && !itemInstant.isAfter(windowEnd)
     }
 
+    /**
+     * Extracts a clock time (`HH:mm`, `H:mm`, `h:mm am/pm`) embedded in a UI label
+     * such as an alarm row `13:30, Однократно`. Returns normalized `HH:mm`.
+     */
+    fun extractClockTime(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val m = EMBEDDED_CLOCK.find(text.lowercase(Locale.ROOT)) ?: return null
+        var hour = m.groupValues[1].toInt()
+        val minute = m.groupValues[2].toInt()
+        val ampm = m.groupValues[3].replace(".", "")
+        if (ampm.isNotEmpty() && hour in 1..12) {
+            if (ampm.startsWith("p") && hour < 12) hour += 12
+            if (ampm.startsWith("a") && hour == 12) hour = 0
+        }
+        return formatClockTime(hour, minute)
+    }
+
+    fun formatClockTime(hour: Int, minute: Int): String? {
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return "%02d:%02d".format(Locale.ROOT, hour, minute)
+    }
+
+    private val EMBEDDED_CLOCK = Regex(
+        """(?<![0-9:])([01]?\d|2[0-3]):([0-5]\d)(?![0-9]|:\d)(?:\s*([ap]\.?m\.?)(?![a-z]))?""",
+    )
+
     fun parseTimeCue(
         raw: String,
         now: ZonedDateTime,

@@ -62,6 +62,18 @@ object AlarmClockActions {
         }
     }
 
+    /** Opens the system Clock alarm list for on-screen verification. */
+    fun showAlarms(context: Context, clockPackage: String? = null): Result {
+        val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            clockPackage?.takeIf { it.isNotBlank() }?.let { setPackage(it) }
+        }
+        if (intent.`package` != null && intent.resolveActivity(context.packageManager) == null) {
+            intent.setPackage(null)
+        }
+        return launch(context, intent) { "Открыт список будильников" }
+    }
+
     fun setTimer(
         context: Context,
         lengthSeconds: Int,

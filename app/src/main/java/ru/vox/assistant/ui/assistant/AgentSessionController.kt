@@ -366,7 +366,14 @@ class AgentSessionController(
                 host.recordTurn(role = ChatMemoryStore.ROLE_USER, text = text)
                 recordedUserTurn = true
                 actionTransparency?.beginUserTask(text, planTaskId = planTaskId)
+                AssistRuntime.toggleFlapGuard.reset()
+                AssistRuntime.alarmContext.beginTask(
+                    ActionTransparencyCoordinator.stripResumeAnnotations(text),
+                )
             }
+            val clockPackage = defaultAppsProvider()[
+                ru.vox.assistant.data.defaultapps.DefaultAppCategory.CLOCKS,
+            ]?.packageName
 
             var agentText = text
 
@@ -386,7 +393,13 @@ class AgentSessionController(
                     ) {
                         is ActionRecipeReplayer.Outcome.Success -> {
                             actionRecipeRecorder?.clear()
-                            val rawReply = "Готово."
+                            val (rawReply, replayCompleted) = applyAlarmGoalGate(
+                                context = appContext,
+                                toolsUsed = listOf("action_memory_replay"),
+                                proposedReply = "Готово.",
+                                proposedMarkCompleted = true,
+                                clockPackage = clockPackage,
+                            )
                             host.recordTurn(
                                 role = ChatMemoryStore.ROLE_ASSISTANT,
                                 text = rawReply,
@@ -394,7 +407,7 @@ class AgentSessionController(
                                 toolsUsed = listOf("action_memory_replay"),
                             )
                             emitSpeak(rawReply, UTTERANCE_ASSIST)
-                            actionTransparency?.onAgentTurnFinished(success = true)
+                            actionTransparency?.onAgentTurnFinished(success = replayCompleted)
                             _state.value = _state.value.copy(
                                 busy = false,
                                 awaitingConfirmation = false,
@@ -473,11 +486,26 @@ class AgentSessionController(
                 )
             } else {
                 val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
-                val rawReply = ru.vox.core.agent.AssistantMetaTags.strip(
+                val modelReply = ru.vox.core.agent.AssistantMetaTags.strip(
                     result.error
                         ?: result.assistantText
                         ?: ru.vox.core.agent.AgentUserCopy.done(locale),
                 )
+                val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)
+                val (rawReply, gatedCompleted) = if (!isConfirmToken && handoff.markCompleted &&
+                    !handoff.suppressPostTurnTts
+                ) {
+                    applyAlarmGoalGate(
+                        context = appContext,
+                        toolsUsed = result.toolsUsed,
+                        proposedReply = modelReply,
+                        proposedMarkCompleted = handoff.markCompleted,
+                        clockPackage = clockPackage,
+                    )
+                } else {
+                    if (!isConfirmToken) AssistRuntime.alarmContext.finishTask(null)
+                    modelReply to handoff.markCompleted
+                }
                 // Keep full technical context in history for the next ReAct turn / debugging;
                 // speak and show a short human summary without ScreenFailureContext dumps.
                 val spoken = ru.vox.core.agent.UserFacingSpeechSanitizer.forSpeech(rawReply)
@@ -495,32 +523,23 @@ class AgentSessionController(
                     actionRecipeRecorder?.commitIfSuccessful(
                         turnSuccess = result.error == null &&
                             !result.stepBudgetExhausted &&
-                            !result.stalled,
+                            !result.stalled &&
+                            gatedCompleted,
                     )
-                }
-                val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)
-                val (gatedSpeech, gatedCompleted) = if (!isConfirmToken && handoff.markCompleted) {
-                    applyAlarmGoalGate(
-                        instruction = text,
-                        proposedSpeech = spoken,
-                        proposedMarkCompleted = handoff.markCompleted,
-                    )
-                } else {
-                    spoken to handoff.markCompleted
                 }
                 if (handoff.suppressPostTurnTts) {
                     // Dialer owns audio — stop step TTS and never start post-turn speak.
                     stopSpeaking()
                     VoxDebugLog.i(TAG, "voice-call handoff — skip TTS, complete plan, dismiss overlay")
                 } else {
-                    emitSpeak(gatedSpeech, UTTERANCE_ASSIST)
+                    emitSpeak(spoken, UTTERANCE_ASSIST)
                 }
                 actionTransparency?.onAgentTurnFinished(success = gatedCompleted)
                 _state.value = _state.value.copy(
                     busy = false,
                     awaitingConfirmation = false,
                     confirmationSummary = null,
-                    responseText = gatedSpeech,
+                    responseText = spoken,
                     statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
                     dismissOverlaySeq = if (handoff.dismissOverlay) {
