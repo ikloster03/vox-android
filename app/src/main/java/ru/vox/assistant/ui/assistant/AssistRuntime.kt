@@ -111,19 +111,33 @@ class DefaultAssistRuntimeHost(
 
     override fun createStt(context: Context): SttEngine {
         val effectiveId = ru.vox.assistant.data.models.SttEngineResolver
-            .resolveActiveSttModelId(app.modelPreferences)
-        if (effectiveId != ru.vox.assistant.data.models.ModelCatalog.SYSTEM_STT_ID) {
-            VoxDebugLog.w(
-                "SttResolver",
-                "unexpected active STT '$effectiveId' — still using AndroidSpeechRecognizer",
-            )
-        }
+            .resolveActiveSttModelId(app.modelPreferences, app.modelStorage)
         val preferred = app.modelPreferences.preferredRecognitionService
             .takeIf { it.isNotBlank() }
+        val languageTag = ru.vox.assistant.i18n.VoxLocale.sttLanguageTag(app)
+        if (effectiveId == ru.vox.assistant.data.models.ModelCatalog.TINYASR_EN_RU_UK_ID) {
+            val pack = ru.vox.assistant.data.models.TinyAsrModelPack
+            val asr = pack.asrFile(app.modelStorage)
+            val vad = pack.vadFile(app.modelStorage)
+            val tinyLang = when {
+                languageTag.startsWith("en", ignoreCase = true) -> "en"
+                else -> "ru"
+            }
+            VoxDebugLog.i(
+                "SttResolver",
+                "createStt engine=tinyasr lang=$tinyLang model=${asr.name}",
+            )
+            return ru.vox.core.audio.tinyasr.TinyAsrSttEngine(
+                context = context.applicationContext,
+                asrModelFile = asr,
+                vadModelFile = vad,
+                language = tinyLang,
+            )
+        }
         return AndroidSpeechRecognizerSttEngine(
             context = context.applicationContext,
             preferredRecognitionService = preferred,
-            language = ru.vox.assistant.i18n.VoxLocale.sttLanguageTag(app),
+            language = languageTag,
         )
     }
 

@@ -115,8 +115,15 @@ API-ключ хранится в **EncryptedSharedPreferences** (Android Keystor
 
 ## Тест команд
 
-Экран **Тест**: введите текст или нажмите «Голосовая команда» (сначала работает системный `SpeechRecognizer`; Sherpa-ONNX / Parakeet Ultra INT8 + Silero VAD — scaffold в `:core-audio-stt`). В выводе — ответ ассистента, tool calls и сжатый JSON экрана от `ScreenDistiller`.
+Экран **Тест**: введите текст или нажмите «Голосовая команда». STT: системный `SpeechRecognizer` (Google) или **TinyASR** (на устройстве, модель `en-ru-uk` скачивается в Настройки → Модели). В выводе — ответ ассистента, tool calls и сжатый JSON экрана от `ScreenDistiller`.
+
+## TinyASR (on-device STT)
+
+- Выбор движка: **Настройки → Модели** — «Системный (Google)» / «TinyASR (на устройстве)».
+- Модель `en-ru-uk.tzf` (~32 МиБ gzip) и Silero VAD скачиваются с Hugging Face по запросу (не в APK).
+- Нативная библиотека: `libvox_tinyasr.so` (только `arm64-v8a`). Пересборка: `./scripts/build-tinyasr-ndk.sh`.
+- Лицензия TinyASR: GPL-3.0-or-later (+ app-store exception) — см. [NOTICE](NOTICE).
 
 ## Лицензия
 
-MIT — см. [LICENSE](LICENSE).
+MIT — см. [LICENSE](LICENSE). Сторонние компоненты — [NOTICE](NOTICE).

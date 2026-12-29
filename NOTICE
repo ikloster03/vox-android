@@ -1,0 +1,21 @@
+# Third-party notices
+
+## TinyASR
+
+This product can optionally load the TinyASR on-device speech recognition library
+and download model packs from Hugging Face (`TelegramMessenger/TinyASR`).
+
+- Project: https://github.com/dkaraush/tinyasr
+- Models: https://huggingface.co/TelegramMessenger/TinyASR
+- License: GNU General Public License v3.0 or later, with an additional
+  permission for app stores (see upstream `LICENSE` and `LICENSE-EXCEPTION.md`).
+
+Distributing Vox together with the TinyASR native library and/or model files
+is subject to that license. The ASR model pack is **not** bundled in the APK;
+users download it on demand.
+
+Silero VAD (used by TinyASR) is MIT-licensed:
+https://github.com/snakers4/silero-vad
+
+Vox application code remains under the MIT license in `LICENSE`, except where
+GPL terms apply to the combined work that includes TinyASR.

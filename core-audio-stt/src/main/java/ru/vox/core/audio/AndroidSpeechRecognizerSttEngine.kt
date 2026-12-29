@@ -386,7 +386,7 @@ class AndroidSpeechRecognizerSttEngine(
      * Public hard reset for callers that start a fresh session after an error
      * («Слушать снова»). Always cancel+destroy regardless of [isListening].
      */
-    fun hardReset(reason: String = "explicit") {
+    override fun hardReset(reason: String) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             sessionGeneration.incrementAndGet()
             listening = false

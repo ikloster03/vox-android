@@ -280,9 +280,11 @@
     <string name="provider_custom">Custom OpenAI-compatible</string>
 
     <string name="models_title">Модели</string>
-    <string name="models_note">Файлы моделей можно скачать заранее. Пока нативные движки инференса (sherpa-onnx / whisper.cpp / llama.cpp) не встроены в APK: голос всегда распознаёт Android SpeechRecognizer, а ответы даёт облачный LLM (DeepSeek/API). Выбор локального Whisper/GigaAM как активного STT недоступен.</string>
-    <string name="models_stt_runtime_pending">Движок инференса в разработке — активация недоступна. Голос работает через Android SpeechRecognizer.</string>
+    <string name="models_note">Файлы STT/LLM можно скачать заранее. TinyASR (на устройстве) выбирается после загрузки на arm64. Whisper/GigaAM можно хранить на будущее; системный Google SpeechRecognizer всегда доступен. Ответы — облачный LLM, если не настроен on-device LLM. TinyASR — GPL-3.0-or-later (см. NOTICE).</string>
+    <string name="models_stt_runtime_pending">Нативная библиотека TinyASR недоступна на этом устройстве/ABI — активация недоступна. Голос работает через Android SpeechRecognizer.</string>
     <string name="models_action_select_unavailable">Пока недоступно</string>
+    <string name="models_tinyasr_title">TinyASR (на устройстве)</string>
+    <string name="models_system_stt_title">Системный (Google)</string>
     <string name="models_wifi_only">Скачивать только по Wi-Fi</string>
     <string name="models_wifi_blocked">Сейчас мобильный интернет. Включите Wi-Fi или отключите «Скачивать только по Wi-Fi».</string>
     <string name="models_storage_summary">Свободно: %1$s · Модели Vox: %2$s</string>

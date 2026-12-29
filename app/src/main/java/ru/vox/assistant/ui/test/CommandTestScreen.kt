@@ -48,6 +48,7 @@ import ru.vox.assistant.appfunctions.AppFunctionsStatus
 import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.assistant.data.ChatMemoryStore
@@ -73,7 +74,6 @@ import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
-import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttListener
 import ru.vox.core.debug.DiagnosticReport
 import ru.vox.core.debug.VoxDebugLog
@@ -94,13 +94,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
     var logsExpanded by remember { mutableStateOf(true) }
 
     val stt = remember {
-        val preferred = app.modelPreferences.preferredRecognitionService
-            .takeIf { it.isNotBlank() }
-        AndroidSpeechRecognizerSttEngine(
-            context = context.applicationContext,
-            preferredRecognitionService = preferred,
-            language = VoxLocale.sttLanguageTag(context),
-        )
+        DefaultAssistRuntimeHost(app).createStt(context.applicationContext)
     }
     DisposableEffect(Unit) {
         onDispose { stt.destroy() }
@@ -594,7 +588,20 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     VoxAccessibilityService.instance != null,
                 accessibilityServiceActive = VoxAccessibilityService.instance != null,
                 micPermissionGranted = hasMicPermission(context),
-                sttProvider = stt.id,
+                sttProvider = buildString {
+                    append(
+                        ru.vox.assistant.data.models.SttEngineResolver.diagnosticsSttLine(
+                            app.modelPreferences,
+                            app.modelStorage,
+                        ),
+                    )
+                    append(" downloadedStt=")
+                    append(
+                        ru.vox.assistant.data.models.TinyAsrModelPack.downloadedSttPackCount(
+                            app.modelStorage,
+                        ),
+                    )
+                },
                 llmProvider = "${config.kind}/${config.model}",
                 onDeviceLlm = DiagnosticReport.OnDeviceLlmStatus(
                     executionMode = config.executionMode.name,

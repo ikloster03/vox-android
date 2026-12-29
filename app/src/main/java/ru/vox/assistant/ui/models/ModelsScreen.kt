@@ -92,7 +92,7 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) {
         // If user previously selected Whisper/GigaAM, snap back to working Android STT.
-        activeStt = SttEngineResolver.resolveActiveSttModelId(prefs)
+        activeStt = SttEngineResolver.resolveActiveSttModelId(prefs, storage)
         manager.refreshStates()
         freeBytes = storage.freeBytes()
         usedBytes = storage.usedByVoxModelsBytes()
@@ -551,7 +551,13 @@ private fun ModelCard(
                             }
                         }
                         val sttRuntimeReady = model.group != ModelGroup.STT ||
-                            SttEngineResolver.isSelectableAsActiveStt(model.id)
+                            (
+                                SttEngineResolver.isSelectableAsActiveStt(model.id, storage = null) &&
+                                    (
+                                        model.id == ModelCatalog.SYSTEM_STT_ID ||
+                                            model.id == ModelCatalog.TINYASR_EN_RU_UK_ID
+                                        )
+                                )
                         if (model.group == ModelGroup.STT && !sttRuntimeReady) {
                             val pendingLabel = stringResource(R.string.models_stt_runtime_pending)
                             Text(

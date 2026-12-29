@@ -18,6 +18,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import ru.vox.core.audio.tinyasr.TinyAsrNative
 
 class ModelDownloadManagerTest {
 
@@ -221,6 +222,74 @@ class ModelDownloadManagerTest {
         val result = manager.download(model)
         assertEquals(DownloadStartResult.Started, result)
         assertTrue(storage.isDownloaded(model.id, "model.bin"))
+    }
+
+    @Test
+    fun gzipCompanionPack_decompressesBothFiles() = runBlocking {
+        fun gzip(payload: String): ByteArray {
+            val raw = java.io.ByteArrayOutputStream()
+            java.util.zip.GZIPOutputStream(raw).use { it.write(payload.toByteArray()) }
+            return raw.toByteArray()
+        }
+        val asrGz = gzip("asr-bytes")
+        val vadGz = gzip("vad-bytes")
+        val asrSha = MessageDigest.getInstance("SHA-256")
+            .digest(asrGz)
+            .joinToString("") { "%02x".format(it) }
+        val vadSha = MessageDigest.getInstance("SHA-256")
+            .digest(vadGz)
+            .joinToString("") { "%02x".format(it) }
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(asrGz)).setResponseCode(200))
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(vadGz)).setResponseCode(200))
+
+        val model = CatalogModel(
+            id = "tinyasr-test",
+            title = "TinyASR test",
+            description = "pack",
+            group = ModelGroup.STT,
+            source = ModelSource.Downloadable(
+                defaultUrl = server.url("/en-ru-uk.tzf.gz").toString(),
+                fileName = "en-ru-uk.tzf",
+                sha256 = asrSha,
+                downloadFileName = "en-ru-uk.tzf.gz",
+                expectedDownloadBytes = asrGz.size.toLong(),
+                decompressGzip = true,
+                companions = listOf(
+                    ModelCompanionDownload(
+                        url = server.url("/silero_vad.onnx.gz").toString(),
+                        fileName = "silero_vad.onnx",
+                        downloadFileName = "silero_vad.onnx.gz",
+                        sha256 = vadSha,
+                        expectedDownloadBytes = vadGz.size.toLong(),
+                        decompressGzip = true,
+                    ),
+                ),
+            ),
+            approximateBytes = (asrGz.size + vadGz.size).toLong(),
+        )
+
+        val result = manager.download(model)
+        assertEquals(DownloadStartResult.Started, result)
+        assertTrue(manager.isPackDownloaded(model.id, model.source as ModelSource.Downloadable))
+        assertEquals("asr-bytes", storage.targetFile(model.id, "en-ru-uk.tzf").readText())
+        assertEquals("vad-bytes", storage.targetFile(model.id, "silero_vad.onnx").readText())
+        assertFalse(storage.targetFile(model.id, "en-ru-uk.tzf.gz").exists())
+    }
+
+    @Test
+    fun select_allowsTinyAsrWhenRuntimeAndPackReady() {
+        TinyAsrNative.resetForTests(availableOverride = true)
+        try {
+            storage.targetFile(ModelCatalog.TINYASR_EN_RU_UK_ID, TinyAsrModelPack.ASR_FILE)
+                .writeText("asr")
+            storage.targetFile(ModelCatalog.TINYASR_EN_RU_UK_ID, TinyAsrModelPack.VAD_FILE)
+                .writeText("vad")
+            val tiny = ModelCatalog.find(ModelCatalog.TINYASR_EN_RU_UK_ID)!!
+            assertTrue(manager.select(tiny))
+            assertEquals(ModelCatalog.TINYASR_EN_RU_UK_ID, preferences.activeSttModelId)
+        } finally {
+            TinyAsrNative.resetForTests()
+        }
     }
 
     @Test

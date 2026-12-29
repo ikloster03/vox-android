@@ -285,7 +285,7 @@ fun AssistantOverlayScreen(
             runCatching { engine.stopListening() }
         }
         // Fresh session after errors / «Слушать снова»: hard-reset so BUSY cannot stick.
-        (engine as? AndroidSpeechRecognizerSttEngine)?.hardReset("listen-again")
+        engine.hardReset("listen-again")
         val listenToken = listenGate.begin(reason = if (forConfirmation) "confirm" else "listen")
         awaitingVoiceConfirmation = forConfirmation
         autoListenAfterTts = fromAutoAfterTts && forConfirmation
@@ -306,8 +306,14 @@ fun AssistantOverlayScreen(
             statusLine = context.getString(R.string.assist_confirm_listen)
             partial = ""
         }
+        val restartDelayMs = when (engine) {
+            is AndroidSpeechRecognizerSttEngine -> AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS
+            is ru.vox.core.audio.tinyasr.TinyAsrSttEngine ->
+                ru.vox.core.audio.tinyasr.TinyAsrSttEngine.RESTART_DELAY_MS
+            else -> AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS
+        }
         listenJobRef[0] = scope.launch {
-            delay(AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS)
+            delay(restartDelayMs)
             if (!listenGate.shouldAccept(listenToken)) {
                 VoxDebugLog.d("Overlay", "STT: drop late result kind=start-aborted token=$listenToken")
                 return@launch

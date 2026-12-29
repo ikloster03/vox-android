@@ -27,7 +27,6 @@ import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
 import ru.vox.assistant.data.models.ModelCatalog
-import ru.vox.assistant.data.models.ModelSource
 import ru.vox.assistant.data.models.SttEngineResolver
 import ru.vox.assistant.data.ondevice.MediaPipeOnDeviceLlmEngine
 import ru.vox.assistant.data.systemapi.SystemApiKind
@@ -39,7 +38,6 @@ import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.core.agent.CurrentTimeFormatter
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.RecognitionServiceSelector
-import ru.vox.core.audio.SherpaOnnxSttEngine
 import ru.vox.core.data.notes.NoteListFilter
 import ru.vox.core.data.notes.NotePatch
 import ru.vox.core.data.notes.OptionalNoteString
@@ -479,55 +477,35 @@ class AndroidSelfCheckDeps(
 
     override suspend fun probeLocalStt(): LocalSttProbeResult {
         val activeStt = runCatching {
-            SttEngineResolver.resolveActiveSttModelId(app.modelPreferences)
+            SttEngineResolver.resolveActiveSttModelId(app.modelPreferences, app.modelStorage)
         }.getOrDefault(ModelCatalog.SYSTEM_STT_ID)
-        val downloadable = ModelCatalog.sttModels().mapNotNull { model ->
-            val source = model.source as? ModelSource.Downloadable ?: return@mapNotNull null
-            model to source
-        }
-        val downloaded = downloadable.filter { (model, source) ->
-            runCatching {
-                app.modelStorage.isDownloaded(model.id, source.fileName)
-            }.getOrDefault(false)
-        }
-        if (downloaded.isEmpty()) {
+        val engineId = ru.vox.core.audio.tinyasr.TinyAsrSttEngine.ENGINE_ID
+        val modelSlug = ModelCatalog.TINYASR_EN_RU_UK_ID
+        val packOk = runCatching {
+            ru.vox.assistant.data.models.TinyAsrModelPack.isDownloaded(app.modelStorage)
+        }.getOrDefault(false)
+        val downloadedCount = runCatching {
+            ru.vox.assistant.data.models.TinyAsrModelPack.downloadedSttPackCount(app.modelStorage)
+        }.getOrDefault(0)
+        if (!packOk) {
             val outcome = SelfCheckLocalSttPolicy.notDownloaded(activeStt)
             return LocalSttProbeResult(
-                downloadedCount = 0,
+                downloadedCount = downloadedCount,
                 skipped = true,
                 activeStt = activeStt,
                 note = outcome.note,
             )
         }
-        val (model, source) = downloaded.first()
-        val engineId = "sherpa-onnx"
         val t0 = System.currentTimeMillis()
-        var sherpa: SherpaOnnxSttEngine? = null
         return try {
-            val fileOk = runCatching {
-                app.modelStorage.isDownloaded(model.id, source.fileName)
-            }.getOrDefault(false)
-            if (!fileOk) {
-                val outcome = SelfCheckLocalSttPolicy.fileInvalid(model.id, engineId)
-                return LocalSttProbeResult(
-                    downloadedCount = downloaded.size,
-                    ok = false,
-                    modelSlug = model.id,
-                    engineId = engineId,
-                    activeStt = activeStt,
-                    errorClass = "file_invalid",
-                    released = true,
-                    note = outcome.note,
-                )
-            }
             if (!SttEngineResolver.isOnDeviceSttRuntimeReady()) {
                 val initMs = System.currentTimeMillis() - t0
-                val outcome = SelfCheckLocalSttPolicy.runtimeNotReady(model.id, engineId, initMs)
+                val outcome = SelfCheckLocalSttPolicy.runtimeNotReady(modelSlug, engineId, initMs)
                 return LocalSttProbeResult(
-                    downloadedCount = downloaded.size,
+                    downloadedCount = downloadedCount,
                     ok = false,
                     warnRuntimeNotReady = true,
-                    modelSlug = model.id,
+                    modelSlug = modelSlug,
                     engineId = engineId,
                     initMs = initMs,
                     activeStt = activeStt,
@@ -535,29 +513,17 @@ class AndroidSelfCheckDeps(
                     note = outcome.note,
                 )
             }
-            // Runtime ready path: init without startListening; always destroy in finally.
-            sherpa = SherpaOnnxSttEngine(appContext)
-            val loaded = runCatching { sherpa!!.loadModels() }.getOrDefault(false)
-            val initMs = System.currentTimeMillis() - t0
-            if (!loaded) {
-                val outcome = SelfCheckLocalSttPolicy.initFailed(model.id, engineId, "load_failed")
-                return LocalSttProbeResult(
-                    downloadedCount = downloaded.size,
-                    ok = false,
-                    modelSlug = model.id,
-                    engineId = engineId,
-                    initMs = initMs,
-                    activeStt = activeStt,
-                    errorClass = "load_failed",
-                    released = true,
-                    note = outcome.note,
-                )
-            }
-            val outcome = SelfCheckLocalSttPolicy.success(model.id, engineId, initMs)
+            // Mic-free probe: load + silent PCM + finish; never startListening / AudioRecord.
+            val initMs = ru.vox.core.audio.tinyasr.TinyAsrSttEngine.probeSilentPcm(
+                asrModelFile = ru.vox.assistant.data.models.TinyAsrModelPack.asrFile(app.modelStorage),
+                vadModelFile = ru.vox.assistant.data.models.TinyAsrModelPack.vadFile(app.modelStorage),
+                language = "ru",
+            )
+            val outcome = SelfCheckLocalSttPolicy.success(modelSlug, engineId, initMs)
             LocalSttProbeResult(
-                downloadedCount = downloaded.size,
+                downloadedCount = downloadedCount,
                 ok = true,
-                modelSlug = model.id,
+                modelSlug = modelSlug,
                 engineId = engineId,
                 initMs = initMs,
                 activeStt = activeStt,
@@ -566,23 +532,22 @@ class AndroidSelfCheckDeps(
             )
         } catch (t: Throwable) {
             VoxDebugLog.e(TAG, "local STT probe failed: ${t.javaClass.simpleName}")
+            val initMs = System.currentTimeMillis() - t0
             LocalSttProbeResult(
-                downloadedCount = downloaded.size,
+                downloadedCount = downloadedCount,
                 ok = false,
-                modelSlug = model.id,
+                modelSlug = modelSlug,
                 engineId = engineId,
+                initMs = initMs,
                 activeStt = activeStt,
                 errorClass = t.javaClass.simpleName,
                 released = true,
                 note = SelfCheckLocalSttPolicy.initFailed(
-                    model.id,
+                    modelSlug,
                     engineId,
                     t.javaClass.simpleName,
                 ).note,
             )
-        } finally {
-            // Never leave recognizer/audio focus held — destroy without startListening.
-            runCatching { sherpa?.destroy() }
         }
     }
 
