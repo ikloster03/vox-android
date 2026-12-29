@@ -15,9 +15,6 @@ object ExplorerStatusClassifier {
     const val REASON_STALL = "stall"
     const val REASON_CANCELLED = "cancelled"
 
-    @Deprecated("Use REASON_TIME_BUDGET", ReplaceWith("REASON_TIME_BUDGET"))
-    const val REASON_TIMEOUT = REASON_TIME_BUDGET
-
     data class Input(
         val screens: Int,
         val stepsTaken: Int,
@@ -47,17 +44,8 @@ object ExplorerStatusClassifier {
         if (input.recoveryExhausted) {
             return Outcome(ExplorationStatus.LOST_APP, REASON_RECOVERY_EXHAUSTED)
         }
-        if (input.cancelReason == REASON_STALL ||
-            (input.cancelled && input.cancelReason == REASON_STALL)
-        ) {
+        if (input.cancelReason == REASON_STALL) {
             return Outcome(ExplorationStatus.FAILED, REASON_STALL)
-        }
-        if (input.timedOut) {
-            return if (input.screens == 0) {
-                Outcome(ExplorationStatus.FAILED, REASON_TIME_BUDGET)
-            } else {
-                Outcome(ExplorationStatus.BUDGET_REACHED, REASON_TIME_BUDGET)
-            }
         }
         if (input.cancelled && input.cancelReason != null &&
             input.cancelReason != REASON_RECOVERY_EXHAUSTED
@@ -68,6 +56,9 @@ object ExplorerStatusClassifier {
             } else {
                 Outcome(ExplorationStatus.BUDGET_REACHED, input.cancelReason)
             }
+        }
+        if (input.timedOut) {
+            return Outcome(ExplorationStatus.BUDGET_REACHED, REASON_TIME_BUDGET)
         }
 
         val nothing = detectNothingToExplore(input)

@@ -70,6 +70,8 @@ data class ExplorerNode(
     val isScrollable: Boolean = false,
     /** Accessibility live region — content updates without structural navigation. */
     val isLiveRegion: Boolean = false,
+    /** Node exposes a range value (progress bar / slider). */
+    val isProgress: Boolean = false,
     val left: Int? = null,
     val top: Int? = null,
     val right: Int? = null,
@@ -124,7 +126,20 @@ interface ExplorerTreeDriver {
 
     /** Bring [packageName] to the foreground (recovery / launch). */
     fun openApp(packageName: String): Boolean = false
+
+    /** Called after a tap has settled, with the engine's progress verdict. */
+    fun onTapSettled(outcome: ExplorerTapOutcome) = Unit
 }
+
+/**
+ * Result of one settled explorer tap.
+ * [progressed] is true only for a new structural screen or a new recipe.
+ */
+data class ExplorerTapOutcome(
+    val sourceSignature: String,
+    val actionKey: String,
+    val progressed: Boolean,
+)
 
 data class ExplorerProgress(
     val stepsTaken: Int,

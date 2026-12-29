@@ -341,65 +341,87 @@ class AppExplorerEngineTest {
     }
 
     @Test
-    fun recoverySteps_doNotCountAgainstStepBudget() {
-        var away = false
-        val home = ExplorerNode(
-            id = 1,
-            text = "OpenShare",
-            isClickable = true,
-            packageName = "com.demo",
-            left = 10,
-            top = 200,
-            right = 100,
-            bottom = 260,
-        )
+    fun stepLimit30_withRecoveryOnLastStep_staysAt30() {
+        val nodes = (0 until 40).map { i ->
+            ExplorerNode(
+                id = i + 1,
+                text = "Section ${'a' + i / 26}${'a' + i % 26}",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 200,
+                right = 100,
+                bottom = 260,
+            )
+        }
         val driver = object : ExplorerTreeDriver {
             var clicks = 0
             var backs = 0
-            override fun currentSnapshot(): ExplorerScreenSnapshot {
+            var away = false
+            override fun currentSnapshot(): ExplorerScreenSnapshot =
                 if (away) {
-                    return ExplorerScreenSnapshot(
-                        packageName = "com.share.sheet",
-                        nodes = listOf(
-                            ExplorerNode(id = 9, text = "Share", packageName = "com.share.sheet"),
-                        ),
+                    ExplorerScreenSnapshot(
+                        packageName = "com.other.app",
+                        nodes = listOf(ExplorerNode(id = 1, text = "Other", packageName = "com.other.app")),
                     )
+                } else {
+                    ExplorerScreenSnapshot(packageName = "com.demo", title = "Home", nodes = nodes)
                 }
-                return ExplorerScreenSnapshot(
-                    packageName = "com.demo",
-                    title = "Home",
-                    nodes = listOf(home),
-                )
-            }
 
             override fun click(nodeId: Int): Boolean {
                 clicks += 1
-                away = true
+                if (clicks == 30) away = true
                 return true
             }
 
             override fun pressBack(): Boolean {
                 backs += 1
-                away = false
+                if (backs >= 2) away = false
                 return true
             }
 
             override fun settle() = Unit
-            override fun openApp(packageName: String): Boolean {
-                away = false
-                return true
-            }
         }
         val draft = AppExplorerEngine(
             driver = driver,
-            config = fastConfig(maxSteps = 3, maxRecoveryAttempts = 2),
+            config = fastConfig(maxSteps = 30),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
-        assertTrue(draft.stepsTaken <= 3)
-        assertTrue(
-            "expected recovery backs counted separately, got recoverySteps=${draft.recoverySteps}",
-            draft.recoverySteps >= 1 || draft.recoveries >= 1,
+        assertEquals(30, draft.stepsTaken)
+        assertEquals(30, driver.clicks)
+        assertEquals(2, draft.recoverySteps)
+        assertEquals(ExplorationStatus.BUDGET_REACHED, draft.status)
+    }
+
+    @Test
+    fun stepLimit30_withUnwindBacks_neverOvershoots() {
+        val nodes = (0 until 40).map { i ->
+            ExplorerNode(
+                id = i + 1,
+                text = "Tab ${'a' + i / 26}${'a' + i % 26}",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 200,
+                right = 100,
+                bottom = 260,
+            )
+        }
+        val graph = mutableMapOf(
+            "home" to FakeDriver.Screen("Home", nodes, nodes.associate { it.id to "s${it.id}" }),
         )
+        nodes.forEach { n ->
+            graph["s${n.id}"] = FakeDriver.Screen(n.text!!, listOf(n), emptyMap())
+        }
+        val driver = FakeDriver(graph, "home", "com.demo")
+        val draft = AppExplorerEngine(
+            driver = driver,
+            config = fastConfig(maxSteps = 30).copy(maxScreens = 100),
+            clockMs = { 0L },
+        ).explore("com.demo", "Demo", 1L, "1")
+        assertEquals(30, draft.stepsTaken)
+        assertEquals(30, driver.clickCount + driver.backCount)
+        assertEquals(ExplorationStatus.BUDGET_REACHED, draft.status)
     }
 
     @Test

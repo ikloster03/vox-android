@@ -171,12 +171,10 @@
     <string name="settings_app_explorer_batch_status_completed">Готово</string>
     <string name="settings_app_explorer_batch_status_completed_errors">Готово с ошибками</string>
     <string name="settings_app_explorer_batch_status_partial">Частично</string>
-    <string name="settings_app_explorer_batch_status_budget">Лимит шагов</string>
+    <string name="settings_app_explorer_batch_status_budget">Лимит исчерпан</string>
     <string name="settings_app_explorer_batch_status_lost_app">Потеряно приложение</string>
     <string name="settings_app_explorer_batch_status_nothing">Нечего исследовать</string>
     <string name="settings_app_explorer_batch_status_failed">Ошибка</string>
-    <!-- Legacy key; TIMEOUT maps to failed in UI. -->
-    <string name="settings_app_explorer_batch_status_timeout">Ошибка</string>
     <string name="settings_app_explorer_batch_status_cancelled">Остановлено</string>
     <string name="settings_app_explorer_batch_status_interrupted">Прервано</string>
     <string name="settings_app_explorer_step_budget">Лимит шагов на приложение</string>

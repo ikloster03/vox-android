@@ -54,6 +54,47 @@ class ExplorerBatchAggregationTest {
     }
 
     @Test
+    fun timeoutStatus_isRemovedFromEnum() {
+        assertFalse(ExplorerBatchAppStatus.entries.any { it.name == "TIMEOUT" })
+    }
+
+    @Test
+    fun aggregateStatus_deviceReportShapeWithStall() {
+        val results = (1..12).map { app("com.b$it", ExplorerBatchAppStatus.BUDGET_REACHED) } + listOf(
+            app("com.done", ExplorerBatchAppStatus.COMPLETED),
+            app("com.empty", ExplorerBatchAppStatus.NOTHING_TO_EXPLORE),
+            app("com.ottai.seas", ExplorerBatchAppStatus.FAILED).copy(detail = "stall"),
+        )
+        assertEquals(
+            ExplorerBatchStatus.COMPLETED_WITH_ERRORS,
+            ExplorerBatchSummary.aggregateStatus(results),
+        )
+        assertEquals(12, ExplorerBatchSummary.countStatuses(results)["BUDGET_REACHED"])
+    }
+
+    @Test
+    fun legacyTimeoutSummary_isMigratedOnLoad() {
+        val dir = kotlin.io.path.createTempDirectory("explorer-legacy").toFile()
+        try {
+            val file = java.io.File(dir, "summary.json")
+            file.writeText(
+                """{"batchStatus":"COMPLETED","startedAtMs":0,"finishedAtMs":1000,""" +
+                    """"statusCounts":{"TIMEOUT":2},"results":[""" +
+                    """{"packageName":"com.a","appLabel":"a","categoryId":"c","status":"TIMEOUT","detail":"stall"},""" +
+                    """{"packageName":"com.b","appLabel":"b","categoryId":"c","status":"TIMEOUT","detail":"timeout"}]}""",
+            )
+            val summary = ExplorerBatchSummaryStore(file).load()!!
+            assertEquals(ExplorerBatchAppStatus.FAILED, summary.results[0].status)
+            assertEquals(ExplorerBatchAppStatus.BUDGET_REACHED, summary.results[1].status)
+            assertEquals("time_budget_reached", summary.results[1].detail)
+            assertEquals(ExplorerBatchStatus.COMPLETED_WITH_ERRORS, summary.batchStatus)
+            assertFalse(ExplorerBatchSummaryFormatter.format(summary).contains("TIMEOUT"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun format_includesRecoveryStepsWhenPresent() {
         val summary = ExplorerBatchSummary(
             batchStatus = ExplorerBatchStatus.COMPLETED,

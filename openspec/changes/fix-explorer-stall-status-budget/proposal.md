@@ -34,7 +34,7 @@ batch. Keep the diff small (Scenarios tab lands in parallel).
 
 ## Capabilities
 
-- `app-explorer` (MODIFIED) — structural fingerprint, statuses, step/recovery
+- `app-explorer` (ADDED) — structural fingerprint, statuses, step/recovery
   accounting, batch aggregation
 
 ## Impact

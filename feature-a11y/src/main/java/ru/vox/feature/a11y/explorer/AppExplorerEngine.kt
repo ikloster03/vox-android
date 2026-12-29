@@ -64,6 +64,7 @@ class AppExplorerEngine(
         val screens = linkedMapOf<String, ExploredScreen>()
         val visitedSignatures = mutableSetOf<String>()
         val externalExits = linkedSetOf<String>()
+        val exploredActions = mutableMapOf<String, MutableSet<String>>()
         val queue = ArrayDeque<String>()
         var steps = 0
         var recoverySteps = 0
@@ -512,9 +513,7 @@ class AppExplorerEngine(
                 if (cancelled.get() || timedOut() || !budgetLeft()) break
                 val label = node.displayLabel()
                 if (label in externalExits) continue
-                if (current.transitions.any { it.elementLabel.equals(label, ignoreCase = true) }) {
-                    continue
-                }
+                val actionKey = ExplorerStructuralFingerprint.actionKey(node)
 
                 val beforeSnap = driver.currentSnapshot()
                 if (isAwayFromTarget(beforeSnap.packageName)) {
@@ -522,6 +521,12 @@ class AppExplorerEngine(
                     break
                 }
                 if (!belongsToTarget(beforeSnap.packageName)) break
+                val sourceSig = screenSignature(beforeSnap)
+                val source = screens[sourceSig] ?: current
+                if (source.transitions.any { it.elementLabel.equals(label, ignoreCase = true) }) {
+                    continue
+                }
+                if (actionKey in exploredActions[sourceSig].orEmpty()) continue
                 val gate = ExplorerActionGuard.canClickInTarget(
                     targetPackage = packageName,
                     foregroundPackage = beforeSnap.packageName,
@@ -533,7 +538,7 @@ class AppExplorerEngine(
                     continue
                 }
 
-                val beforeSig = screenSignature(beforeSnap)
+                val beforeSig = sourceSig
                 onProgress(
                     ExplorerProgress(
                         stepsTaken = steps,
@@ -547,9 +552,13 @@ class AppExplorerEngine(
                     ),
                 )
                 if (!consumeExplorationStep()) break
+                exploredActions.getOrPut(beforeSig) { mutableSetOf() } += actionKey
                 val clicked = driver.click(node.id)
                 settleAfterAction("tap:$label")
-                if (!clicked) continue
+                if (!clicked) {
+                    driver.onTapSettled(ExplorerTapOutcome(beforeSig, actionKey, progressed = false))
+                    continue
+                }
 
                 val after = driver.currentSnapshot()
                 if (isAwayFromTarget(after.packageName)) {
@@ -568,6 +577,7 @@ class AppExplorerEngine(
 
                 val afterSig = screenSignature(after)
                 if (afterSig == beforeSig) {
+                    driver.onTapSettled(ExplorerTapOutcome(beforeSig, actionKey, progressed = false))
                     continue
                 }
 
@@ -587,10 +597,12 @@ class AppExplorerEngine(
                     elementLabel = label,
                     targetScreenId = newScreenBase.id,
                 )
-                screens[beforeSig] = from.copy(
-                    transitions = (from.transitions + transition)
-                        .distinctBy { it.elementLabel.lowercase() to it.targetScreenId },
-                )
+                val transitions = (from.transitions + transition)
+                    .distinctBy { it.elementLabel.lowercase() to it.targetScreenId }
+                screens[beforeSig] = from.copy(transitions = transitions)
+                val progressed = afterSig !in visitedSignatures ||
+                    transitions.size > from.transitions.size
+                driver.onTapSettled(ExplorerTapOutcome(beforeSig, actionKey, progressed))
 
                 if (afterSig !in visitedSignatures) {
                     visitedSignatures += afterSig

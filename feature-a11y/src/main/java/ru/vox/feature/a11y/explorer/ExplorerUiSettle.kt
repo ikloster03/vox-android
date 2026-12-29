@@ -62,7 +62,7 @@ object ExplorerUiSettle {
                     aborted = true,
                 )
             }
-            sleepMs(poll)
+            sleepMs(poll.coerceAtMost((deadline - nowMs()).coerceAtLeast(1L)))
             if (shouldAbort()) {
                 return Result(
                     elapsedMs = nowMs() - started,
@@ -86,6 +86,7 @@ object ExplorerUiSettle {
             }
         }
 
+        // Max wait reached on a continuously animating screen: proceed anyway.
         return Result(
             elapsedMs = nowMs() - started,
             settled = last != null,

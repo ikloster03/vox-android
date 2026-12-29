@@ -3,7 +3,16 @@ package ru.vox.assistant.data.explorer
 import java.io.File
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import ru.vox.core.debug.VoxDebugLog
+import ru.vox.feature.a11y.explorer.ExplorerStatusClassifier
 
 /**
  * Durable checkpoint of the latest batch summary.
@@ -34,7 +43,12 @@ class ExplorerBatchSummaryStore(private val file: File) {
     fun load(): ExplorerBatchSummary? {
         if (!file.exists()) return null
         return try {
-            json.decodeFromString<ExplorerBatchSummary>(file.readText(Charsets.UTF_8))
+            val raw = file.readText(Charsets.UTF_8)
+            if (raw.contains(LEGACY_STATUS)) {
+                migrateLegacy(raw)
+            } else {
+                json.decodeFromString<ExplorerBatchSummary>(raw)
+            }
         } catch (t: Throwable) {
             VoxDebugLog.e(TAG, "load failed: ${t.stackTraceToString()}")
             null
@@ -52,8 +66,40 @@ class ExplorerBatchSummaryStore(private val file: File) {
         return interrupted
     }
 
+    /** Rewrites summaries saved before the retired status was removed. */
+    private fun migrateLegacy(raw: String): ExplorerBatchSummary {
+        val root = json.parseToJsonElement(raw).jsonObject
+        val results = root["results"]?.jsonArray.orEmpty().map { element ->
+            val item = element.jsonObject
+            if (item["status"]?.jsonPrimitive?.content != LEGACY_STATUS) return@map element
+            val stalled = item["detail"]?.jsonPrimitive?.contentOrNull == ExplorerBatchDriver.STALL_REASON
+            val patched = item.toMutableMap()
+            if (stalled) {
+                patched["status"] = JsonPrimitive(ExplorerBatchAppStatus.FAILED.name)
+            } else {
+                patched["status"] = JsonPrimitive(ExplorerBatchAppStatus.BUDGET_REACHED.name)
+                patched["detail"] = JsonPrimitive(ExplorerStatusClassifier.REASON_TIME_BUDGET)
+            }
+            JsonObject(patched)
+        }
+        val summary = json.decodeFromJsonElement<ExplorerBatchSummary>(
+            JsonObject(root + ("results" to JsonArray(results))),
+        )
+        val finished = summary.batchStatus == ExplorerBatchStatus.COMPLETED ||
+            summary.batchStatus == ExplorerBatchStatus.COMPLETED_WITH_ERRORS
+        return summary.copy(
+            batchStatus = if (finished) {
+                ExplorerBatchSummary.aggregateStatus(summary.results)
+            } else {
+                summary.batchStatus
+            },
+            statusCounts = ExplorerBatchSummary.countStatuses(summary.results),
+        )
+    }
+
     companion object {
         const val FILE_NAME = "explorer_batch_summary.json"
+        private const val LEGACY_STATUS = "TIMEOUT"
         private const val TAG = "ExplorerBatchStore"
     }
 }

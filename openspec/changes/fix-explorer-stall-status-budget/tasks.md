@@ -7,7 +7,8 @@
 ## 2. Structural fingerprint (`:feature-a11y`)
 - [x] `ExplorerStructuralFingerprint` ignoring numeric/time text, charts,
       liveRegion, progress bars; base on class/viewId/clickable/scrollable
-- [x] Wire into screen signature, settle fingerprint, stall observation
+- [x] Wire into screen signature and settle fingerprint
+- [x] Stall detection on settled taps; progress = new structural screen or recipe
 - [x] Populate `isLiveRegion` (and progress/chart via class) from a11y tree
 - [x] Settle: after max wait, proceed (no infinite wait on animating UI)
 - [x] Unit test: Ottai-like fixture (changing glucose + chart) → same
@@ -15,8 +16,7 @@
 
 ## 3. Status consistency (`:feature-a11y` + `:app`)
 - [x] Time budget → `BUDGET_REACHED` detail=`time_budget_reached`
-- [x] Genuine stall → `FAILED` detail=`stall` (no dedicated STALLED unless
-      documented — prefer FAILED)
+- [x] Genuine stall → `FAILED` detail=`stall`
 - [x] Remove `TIMEOUT` from enum, report paths, UI strings
 - [x] Batch `COMPLETED_WITH_ERRORS` when any FAILED or LOST_APP
 - [x] Aggregation unit tests (incl. stall → errors)

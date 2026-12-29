@@ -461,8 +461,9 @@ class AppExplorerBatchSession(
             run.engine = null
         }
         checkStop(run)
-        val timedOut = draft.status != ExplorationStatus.COMPLETED &&
-            clockMs() - engineStartedAt >= config.timeoutMs
+        val timedOut = draft.cancelReason == ExplorerStatusClassifier.REASON_TIME_BUDGET ||
+            (draft.status == ExplorationStatus.BUDGET_REACHED &&
+                clockMs() - engineStartedAt >= config.timeoutMs)
         val stalled = driver.stall != null ||
             draft.cancelReason == ExplorerBatchDriver.STALL_REASON
         val status = mapAppStatus(draft, run.stopStatus, timedOut, stalled)
@@ -507,7 +508,6 @@ class AppExplorerBatchSession(
             ExplorerBatchAppStatus.NOTHING_TO_EXPLORE
         @Suppress("DEPRECATION")
         draft.status == ExplorationStatus.PARTIAL -> ExplorerBatchAppStatus.BUDGET_REACHED
-        draft.status == ExplorationStatus.FAILED -> ExplorerBatchAppStatus.FAILED
         else -> ExplorerBatchAppStatus.FAILED
     }
 
