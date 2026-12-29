@@ -93,12 +93,15 @@ class ScreenDistiller(
     }
 
     private fun resolveChecked(snap: NodeSnapshot): Boolean? {
+        val toggleClass = isToggleClass(snap.className?.substringAfterLast('.'))
+        if (toggleClass) {
+            ToggleSetPolicy.inferCheckedFromLabels(listOf(snap.stateDescription))?.let { return it }
+        }
         if (snap.isCheckable) return snap.isChecked
-        if (!isToggleClass(snap.className?.substringAfterLast('.'))) return null
-        // MIUI SlidingButton may omit isCheckable; use stateDescription / isChecked.
-        ToggleSetPolicy.inferCheckedFromLabels(
-            listOf(snap.stateDescription, snap.text, snap.contentDescription),
-        )?.let { return it }
+        if (!toggleClass) return null
+        // MIUI SlidingButton may omit isCheckable; use On/Off labels / isChecked.
+        ToggleSetPolicy.inferCheckedFromLabels(listOf(snap.text, snap.contentDescription))
+            ?.let { return it }
         return if (snap.isChecked) true else null
     }
 

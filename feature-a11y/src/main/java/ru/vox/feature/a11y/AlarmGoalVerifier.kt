@@ -11,6 +11,7 @@ object AlarmGoalVerifier {
         val desiredChecked: Boolean,
         /** When true, «отмени этот» resolved from prior task context. */
         val fromPreviousContext: Boolean = false,
+        val subtitle: String? = null,
     )
 
     data class RowState(
@@ -28,6 +29,7 @@ object AlarmGoalVerifier {
         val honestMessage: String,
         val row: String? = null,
         val nodeId: Int? = null,
+        val ambiguous: Boolean = false,
     )
 
     data class BatchResult(
@@ -36,103 +38,125 @@ object AlarmGoalVerifier {
     ) {
         val allPassed: Boolean get() = results.isNotEmpty() && results.all { it.passed }
         val honestSummary: String
-            get() = results.joinToString("; ") { it.honestMessage }
+            get() = results.joinToString(". ") { it.honestMessage }
+    }
+
+    fun findAlarmRows(
+        nodes: List<ScreenDistiller.DistilledNode>,
+        timeHhMm: String,
+        subtitle: String? = null,
+    ): List<RowState> {
+        val needle = ToggleSetPolicy.normalizeTime(timeHhMm) ?: return emptyList()
+        val toggles = ToggleSetPolicy.togglesForTime(nodes, needle, subtitle)
+        if (toggles.isNotEmpty()) {
+            return toggles.map {
+                RowState(needle, ToggleSetPolicy.resolveChecked(it), it.row, it.id)
+            }
+        }
+        if (subtitle != null) return emptyList()
+        val textNode = nodes.firstOrNull {
+            !ToggleSetPolicy.isToggleLike(it) && ToggleSetPolicy.extractTime(it.text) == needle
+        } ?: return emptyList()
+        return listOf(RowState(needle, null, textNode.row ?: textNode.text, textNode.id))
     }
 
     fun findAlarmRow(
         nodes: List<ScreenDistiller.DistilledNode>,
         timeHhMm: String,
-    ): RowState? {
-        val needle = ToggleSetPolicy.normalizeTime(timeHhMm) ?: return null
-        val toggle = ToggleSetPolicy.findToggleForTime(nodes, needle)
-        if (toggle != null) {
-            return RowState(
-                timeHhMm = needle,
-                checked = ToggleSetPolicy.resolveChecked(toggle),
-                row = toggle.row,
-                nodeId = toggle.id,
-            )
-        }
-        // Fallback: a text node with the time (row may lack a distilled toggle).
-        val textNode = nodes.firstOrNull { ToggleSetPolicy.extractTime(it.text) == needle }
-            ?: nodes.firstOrNull { ToggleSetPolicy.extractTime(it.row) == needle }
-            ?: return null
-        val nearbyToggle = nodes
-            .filter { ToggleSetPolicy.isToggleLike(it) }
-            .minByOrNull { peer ->
-                val dy = kotlin.math.abs((peer.top ?: 0) - (textNode.top ?: 0))
-                dy
-            }
-            ?.takeIf { peer ->
-                val dy = kotlin.math.abs((peer.top ?: 0) - (textNode.top ?: 0))
-                dy <= 120
-            }
-        return RowState(
-            timeHhMm = needle,
-            checked = ToggleSetPolicy.resolveChecked(nearbyToggle),
-            row = nearbyToggle?.row ?: textNode.row ?: textNode.text,
-            nodeId = nearbyToggle?.id ?: textNode.id,
-        )
-    }
+    ): RowState? = findAlarmRows(nodes, timeHhMm).firstOrNull()
 
     fun verify(
         nodes: List<ScreenDistiller.DistilledNode>,
         goal: Goal,
+        localeRu: Boolean = true,
     ): Verification {
         val time = ToggleSetPolicy.normalizeTime(goal.timeHhMm)
             ?: return Verification(
-                goal = goal,
-                found = false,
-                checked = null,
-                passed = false,
-                honestMessage = "Некорректное время будильника",
+                goal, found = false, checked = null, passed = false,
+                honestMessage = if (localeRu) "Некорректное время будильника" else "Invalid alarm time",
             )
-        val row = findAlarmRow(nodes, time)
-        if (row == null) {
+        val g = goal.copy(timeHhMm = time)
+        val rows = findAlarmRows(nodes, time, goal.subtitle)
+        if (rows.isEmpty()) {
             return Verification(
-                goal = goal.copy(timeHhMm = time),
-                found = false,
-                checked = null,
-                passed = false,
-                honestMessage = "Будильник на $time не найден в списке",
+                g, found = false, checked = null, passed = false,
+                honestMessage = if (localeRu) "Будильник на $time не найден в списке" else "No $time alarm found in the list",
             )
         }
+        // Several rows share the time: enabling is satisfied by any ON row;
+        // disabling needs every matching row OFF.
+        val row = if (g.desiredChecked) {
+            rows.firstOrNull { it.checked == true } ?: rows.first()
+        } else {
+            rows.firstOrNull { it.checked == true } ?: rows.first()
+        }
+        val ambiguous = rows.size > 1
         val checked = row.checked
         if (checked == null) {
             return Verification(
-                goal = goal.copy(timeHhMm = time),
-                found = true,
-                checked = null,
-                passed = false,
-                honestMessage = "Будильник на $time есть, но состояние переключателя неизвестно",
-                row = row.row,
-                nodeId = row.nodeId,
+                g, found = true, checked = null, passed = false,
+                honestMessage = if (localeRu) {
+                    "Будильник на $time есть, но состояние переключателя неизвестно"
+                } else {
+                    "The $time alarm exists, but its switch state is unknown"
+                },
+                row = row.row, nodeId = row.nodeId, ambiguous = ambiguous,
             )
         }
-        val passed = checked == goal.desiredChecked
-        val honest = when {
-            passed && goal.desiredChecked -> "Будильник на $time включён"
-            passed && !goal.desiredChecked -> "Будильник на $time выключен"
-            !goal.desiredChecked && checked ->
-                "Будильник на $time всё ещё включён"
-            else -> "Будильник на $time есть, но выключен"
+        val passed = checked == g.desiredChecked
+        val honest = if (localeRu) {
+            when {
+                passed && g.desiredChecked -> "Будильник на $time включён"
+                passed -> "Будильник на $time выключен"
+                checked -> "Будильник на $time всё ещё включён"
+                else -> "Будильник на $time есть, но выключен"
+            }
+        } else {
+            when {
+                passed && g.desiredChecked -> "The $time alarm is on"
+                passed -> "The $time alarm is off"
+                checked -> "The $time alarm is still on"
+                else -> "The $time alarm exists but is off"
+            }
         }
-        return Verification(
-            goal = goal.copy(timeHhMm = time),
-            found = true,
-            checked = checked,
-            passed = passed,
-            honestMessage = honest,
-            row = row.row,
-            nodeId = row.nodeId,
-        )
+        return Verification(g, true, checked, passed, honest, row.row, row.nodeId, ambiguous)
     }
 
     fun verifyAll(
         nodes: List<ScreenDistiller.DistilledNode>,
         goals: List<Goal>,
-    ): BatchResult {
-        val results = goals.map { verify(nodes, it) }
-        return BatchResult(goals = goals, results = results)
+        localeRu: Boolean = true,
+    ): BatchResult = BatchResult(goals, goals.map { verify(nodes, it, localeRu) })
+
+    /** True when the snapshot looks like the Clock alarm list. */
+    fun looksLikeAlarmList(nodes: List<ScreenDistiller.DistilledNode>): Boolean {
+        if (nodes.any { ToggleSetPolicy.isToggleLike(it) && ToggleSetPolicy.timeOf(it) != null }) return true
+        val tab = alarmTab(nodes) ?: return false
+        return tab.selected == true || tab.checked == true
     }
+
+    fun alarmTab(nodes: List<ScreenDistiller.DistilledNode>): ScreenDistiller.DistilledNode? =
+        nodes.firstOrNull { node ->
+            ClickOcclusionPolicy.isNavigationTab(node) &&
+                (node.text ?: node.desc).orEmpty().trim().lowercase() in ALARM_TAB_LABELS
+        }
+
+    /** An existing one-off alarm at [timeHhMm] that set_alarm should reuse. */
+    fun existingOneOff(
+        nodes: List<ScreenDistiller.DistilledNode>,
+        timeHhMm: String,
+        message: String?,
+    ): ScreenDistiller.DistilledNode? {
+        val label = message?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        return ToggleSetPolicy.togglesForTime(nodes, timeHhMm).firstOrNull { node ->
+            val row = node.row.orEmpty().lowercase()
+            ONE_OFF_MARKERS.any { row.contains(it) } && (label == null || row.contains(label))
+        }
+    }
+
+    private val ALARM_TAB_LABELS = setOf("будильник", "будильники", "alarm", "alarms")
+    private val ONE_OFF_MARKERS = listOf(
+        "однократно", "один раз", "once", "one time", "one-time", "never", "никогда",
+        "не повторять", "no repeat", "today", "tomorrow", "сегодня", "завтра",
+    )
 }

@@ -3,8 +3,9 @@
 ### Requirement: Alarm List Goal Verification Before Success
 For alarm goals (set/enable/disable/cancel HH:MM), before claiming COMPLETED the
 system MUST verify the Clock Alarm list shows the target row with the expected
-`checked` state. On failure it MUST either fix once via `set_toggle` or report
-an honest partial. Spoken success MUST come from verified state.
+`checked` state, opening and scrolling the list when needed. On failure it MUST
+either fix once via `set_toggle` or report an honest partial. Spoken success MUST
+come from verified state.
 
 #### Scenario: Exists and ON passes
 - **WHEN** the goal is enable/set `13:30` and the list shows that row `checked=true`
@@ -30,6 +31,15 @@ the previous task when no explicit time is given.
 - **WHEN** the prior task set `14:32` and the user says «отмени этот будильник»
 - **THEN** the agent targets the `14:32` row with desired `checked=false` and
   does not open a delete confirmation unless the user asked to delete
+
+### Requirement: Reuse Existing One-Off Alarm
+When `set_alarm` runs while the Clock alarm list shows an identical one-off
+alarm, the tool SHALL enable that alarm with the idempotent toggle instead of
+creating a duplicate.
+
+#### Scenario: Duplicate 13:30 avoided
+- **WHEN** `set_alarm` is called for 13:30 and a one-off 13:30 row is visible
+- **THEN** that row is switched on and no new alarm intent is launched
 
 ### Requirement: Clock Alarm Tool Guidance
 Agent tool hints and system prompts (RU and EN) SHALL instruct: enable an

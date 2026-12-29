@@ -63,7 +63,11 @@ object ActionMemoryMigration {
     }
 
     fun isAmbiguousToggleStep(step: ActionRecipeStep): Boolean {
-        if (!step.actionType.equals("click", ignoreCase = true)) return false
+        if (!step.actionType.equals("click", ignoreCase = true) &&
+            !step.actionType.equals(ActionRecipeRecorder.ACTION_SET_TOGGLE, ignoreCase = true)
+        ) {
+            return false
+        }
         val sel = step.selector
         if (sel.checkable == true) return true
         if (ScreenDistiller.isToggleClass(sel.cls)) return true
