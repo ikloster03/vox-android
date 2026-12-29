@@ -37,4 +37,4 @@
 - [x] 7.1 `openspec validate --strict`
 - [x] 7.2 `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] 7.3 `./gradlew releaseE2eSmokeTest` twice (both green)
-- [ ] 7.4 PR against `main` (do not merge); Device Verification Checklist in body
+- [x] 7.4 PR against `main` (do not merge); Device Verification Checklist in body
