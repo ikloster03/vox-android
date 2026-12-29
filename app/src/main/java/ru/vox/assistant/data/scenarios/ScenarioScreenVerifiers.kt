@@ -181,12 +181,23 @@ object ScenarioScreenVerifiers {
     }
 
     /** Alarm switches carrying exactly this time and label. */
+    // HyperOS renders the schedule and label as "schedule | label".
+    // Keep the entire suffix so additional user text cannot match the test label.
+    fun matchesAlarmLabel(node: DistilledNode, label: String): Boolean {
+        val expected = norm(label)
+        return expected.isNotEmpty() && (labels(node) + norm(node.row)).any {
+            it == expected || ('|' in it && it.substringAfter('|').trim() == expected)
+        }
+    }
+
+    fun hasAlarmLabel(nodes: List<DistilledNode>, label: String): Boolean =
+        nodes.any { matchesAlarmLabel(it, label) }
+
     fun alarmMatches(nodes: List<DistilledNode>, time: String, label: String): List<DistilledNode> {
-        val direct = ToggleSetPolicy.togglesForTime(nodes, time, label)
+        val direct = ToggleSetPolicy.togglesForTime(nodes, time, label).filter { matchesAlarmLabel(it, label) }
         if (direct.isNotEmpty()) return direct
-        val needle = norm(label)
         val normalized = ToggleSetPolicy.normalizeTime(time) ?: return emptyList()
-        return nodes.filter { !ToggleSetPolicy.isToggleLike(it) && hay(it).contains(needle) }
+        return nodes.filter { !ToggleSetPolicy.isToggleLike(it) && matchesAlarmLabel(it, label) }
             .mapNotNull { ToggleSetPolicy.switchInSameRow(it, nodes) }
             .filter { sw ->
                 val swTime = ToggleSetPolicy.timeOf(sw) ?: timeNear(sw, nodes)
@@ -203,16 +214,15 @@ object ScenarioScreenVerifiers {
 
     /** Non-switch node of the alarm row used to open its editor. */
     fun alarmRowBody(nodes: List<DistilledNode>, sw: DistilledNode, time: String, label: String): DistilledNode? {
-        val needle = norm(label)
         val normalized = ToggleSetPolicy.normalizeTime(time)
         val candidates = nodes.filter { n ->
             n.id != sw.id && !ToggleSetPolicy.isToggleLike(n) && !ClickOcclusionPolicy.isNavigationTab(n) &&
                 !ClickOcclusionPolicy.looksLikeFab(n) && !n.scrollable &&
-                (hay(n).contains(needle) || ToggleSetPolicy.extractTime(n.text) == normalized) &&
+                (matchesAlarmLabel(n, label) || ToggleSetPolicy.extractTime(n.text) == normalized) &&
                 ToggleSetPolicy.switchInSameRow(n, nodes)?.id == sw.id
         }
         return candidates.firstOrNull { it.clickable }
-            ?: candidates.firstOrNull { hay(it).contains(needle) }
+            ?: candidates.firstOrNull { matchesAlarmLabel(it, label) }
             ?: candidates.firstOrNull()
     }
 
@@ -226,24 +236,23 @@ object ScenarioScreenVerifiers {
      * content only, never by list position.
      */
     fun alarmCards(nodes: List<DistilledNode>, label: String, time: String? = null): List<AlarmCard> {
-        val needle = norm(label)
-        if (needle.isEmpty()) return emptyList()
+        if (label.isBlank()) return emptyList()
         val wanted = time?.let { ToggleSetPolicy.normalizeTime(it) ?: return emptyList() }
         val usable = nodes.filter { n ->
             !n.editable && !n.scrollable && !ClickOcclusionPolicy.isNavigationTab(n) &&
                 !ClickOcclusionPolicy.looksLikeFab(n) && !isDeleteControl(n) &&
                 ClockTab.entries.none { isClockTabLabel(n, it) }
         }
-        val anchors = usable.filter { cardKey(it).contains(needle) }.sortedBy { it.top ?: 0 }
+        val anchors = usable.filter { matchesAlarmLabel(it, label) }.sortedBy { it.top ?: 0 }
         val cards = mutableListOf<AlarmCard>()
         for (anchor in anchors) {
             if (cards.any { c -> c.members.any { it.id == anchor.id } }) continue
             val members = cardMembers(usable, anchor)
             val cardTime = ToggleSetPolicy.timeOf(anchor) ?: members.firstNotNullOfOrNull { ToggleSetPolicy.timeOf(it) }
             val bodies = members.filter { !ToggleSetPolicy.isToggleLike(it) && it.checked == null }
-            val body = bodies.filter { it.clickable && cardKey(it).contains(needle) }.maxByOrNull(::area)
+            val body = bodies.filter { it.clickable && matchesAlarmLabel(it, label) }.maxByOrNull(::area)
                 ?: bodies.filter { it.clickable }.maxByOrNull(::area)
-                ?: bodies.firstOrNull { hay(it).contains(needle) }
+                ?: bodies.firstOrNull { matchesAlarmLabel(it, label) }
                 ?: bodies.firstOrNull()
                 ?: continue
             cards += AlarmCard(body, cardTime, members)

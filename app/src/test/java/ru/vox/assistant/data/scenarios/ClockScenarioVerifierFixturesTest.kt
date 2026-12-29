@@ -8,6 +8,7 @@ import org.junit.Test
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers as V
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.ClockTab
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.RunState
+import ru.vox.assistant.data.scenarios.profile.BaseClockStrategy
 import ru.vox.assistant.data.scenarios.profile.DeviceRomProfile
 import ru.vox.core.data.scenarios.ScenarioLeftoverKinds
 
@@ -17,6 +18,43 @@ class ClockScenarioVerifierFixturesTest {
 
     private fun fixture(): FakeClockDevice = FakeClockDevice().apply {
         alarms += FakeClockDevice.Alarm(10 * 60 + 30, label, true)
+    }
+
+    @Test
+    fun cleanup_preservesLongerUserLabel() = runTest {
+        val personal = FakeClockDevice.Alarm(630, "$label микрофона", true)
+        val device = FakeClockDevice().apply { alarms += personal }
+        assertTrue(V.alarmCards(device.nodes(), label).isEmpty())
+        assertTrue(V.alarmMatches(device.nodes(), "10:30", label).isEmpty())
+        BuiltinScenarioExecutor(device).execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
+        assertTrue(personal in device.alarms)
+    }
+
+    @Test
+    fun cleanup_refusesAmbiguousAlarms() = runTest {
+        val device = fixture().apply { alarms += FakeClockDevice.Alarm(680, label, true) }
+        BuiltinScenarioExecutor(device).execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
+        assertEquals(2, device.alarms.count { it.label == label })
+    }
+
+    @Test
+    fun failedCityPress_createsNoCleanupRecord() = runTest {
+        val device = FakeClockDevice().apply { rejectCityClick = true }
+        val store = InMemoryScenarioLeftoverStore()
+        val context = confirmed(ScenarioArtifactKind.WORLD_CITY)
+        val result = BuiltinScenarioExecutor(device, leftovers = store)
+            .execute(item("clocks.worldclock.add_city", device), context)
+        assertEquals("click_failed", result.error)
+        assertTrue(store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY).isEmpty())
+        assertEquals(null, context.artifacts.get(device.pkg, ScenarioArtifactKind.WORLD_CITY))
+    }
+
+    @Test
+    fun stopwatchDiagnostics_omitShortPersonalDescriptions() {
+        val button = fixture().nodes().first().copy(clickable = true, text = "Мария", desc = "Анна")
+        val line = BaseClockStrategy.candidateLines(listOf(button)).single()
+        assertTrue(line.contains("size="))
+        assertFalse(line.contains("Анна") || line.contains("Мария"))
     }
 
     @Test

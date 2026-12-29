@@ -466,7 +466,9 @@ class BuiltinScenarioExecutor(
                 openAlarmList()
                 var card: V.AlarmCard? = null
                 scanList { screen ->
-                    card = clockStrategy.alarmCards(screen, label, null).firstOrNull()
+                    val candidates = clockStrategy.alarmCards(screen, label, null)
+                    if (candidates.size > 1) fail("alarm_ambiguous")
+                    card = candidates.singleOrNull()
                     card != null
                 }
                 val stale = card ?: return
@@ -519,7 +521,7 @@ class BuiltinScenarioExecutor(
             val taken = mutableSetOf<String>()
             val exists = scanList { screen ->
                 taken += V.alarmTimes(screen)
-                V.hasLabel(screen, label)
+                V.hasAlarmLabel(screen, label)
             }
             if (exists) skip("artifact_already_exists")
             val minutes = V.freeAlarmTime(
@@ -538,7 +540,7 @@ class BuiltinScenarioExecutor(
                 awaitForeground()
                 val after = nodes()
                 if (V.looksLikeAlarmEditor(after)) {
-                    if (!V.hasLabel(after, label)) {
+                    if (!V.hasAlarmLabel(after, label)) {
                         val field = after.firstOrNull { it.editable && !isPickerInput(it) }
                             ?: run {
                                 leaveSubScreen(after)
@@ -618,7 +620,7 @@ class BuiltinScenarioExecutor(
             } else if (!typeWithFallback(field, label)) {
                 return false
             }
-            return V.hasLabel(nodes(), label)
+            return V.hasAlarmLabel(nodes(), label)
         }
 
         suspend fun setPicker(
@@ -677,7 +679,7 @@ class BuiltinScenarioExecutor(
                     editor = waitFor(4) { V.looksLikeAlarmEditor(it) || V.deleteControl(it) != null }
                 }
             }
-            if (V.hasLabel(editor, a.label)) return
+            if (V.hasAlarmLabel(editor, a.label)) return
             if (clockStrategy.trustEditorTime && editorShows(editor, time)) return
             if (V.looksLikeAlarmEditor(editor)) leaveSubScreen(editor)
             skip("artifact_unidentified")
@@ -797,7 +799,7 @@ class BuiltinScenarioExecutor(
             step("find")
             openAlarmList()
             val (screen, hits) = findAlarm(a)
-            if (hits.isEmpty() && !a.verified && !scanList { V.hasLabel(it, a.label) }) {
+            if (hits.isEmpty() && !a.verified && !scanList { V.hasAlarmLabel(it, a.label) }) {
                 if (ctx.isCleanup) {
                     verify(Check(true, "nothing_to_clean"))
                     return
@@ -818,7 +820,7 @@ class BuiltinScenarioExecutor(
 
             step("verify")
             openAlarmList()
-            val stillThere = scanList { V.hasLabel(it, a.label) }
+            val stillThere = scanList { V.hasAlarmLabel(it, a.label) }
             verify(Check(!stillThere, if (stillThere) "alarm_still_present" else "alarm_deleted"))
         }
 
@@ -833,7 +835,7 @@ class BuiltinScenarioExecutor(
             val opened = waitFor(4) { V.deleteControl(it) != null || V.looksLikeAlarmEditor(it) }
             val delete = V.deleteControl(opened)
             if (delete != null) {
-                if (!V.hasLabel(opened, a.label)) {
+                if (!V.hasAlarmLabel(opened, a.label)) {
                     leaveSubScreen(opened)
                     skip("artifact_unidentified")
                 }
@@ -852,26 +854,24 @@ class BuiltinScenarioExecutor(
                 val againBody = V.alarmRowBody(again, againHits.single(), time, a.label)
                     ?: skip("artifact_unidentified")
                 selectAndDelete(againBody) { n ->
-                    val needle = V.norm(a.label)
-                    V.hay(n).contains(needle) || V.norm(n.row).contains(needle)
+                    V.matchesAlarmLabel(n, a.label)
                 }
             }
         }
 
         /** Inline delete on an expanded card must sit right below the labelled row. */
         fun inlineDeleteBelongs(screen: List<DistilledNode>, delete: DistilledNode, label: String): Boolean {
-            val needle = V.norm(label)
-            if (V.norm(delete.row).contains(needle)) return true
+            if (V.matchesAlarmLabel(delete, label)) return true
             val deletes = screen.count { V.isDeleteControl(it) }
             if (deletes != 1) return false
-            val anchor = screen.firstOrNull { V.hay(it).contains(needle) } ?: return false
+            val anchor = screen.firstOrNull { V.matchesAlarmLabel(it, label) } ?: return false
             val top = delete.top ?: return false
             val anchorTop = anchor.top ?: return false
             if (top < anchorTop) return false
             return screen.none { n ->
                 ToggleSetPolicy.isToggleLike(n) && ToggleSetPolicy.timeOf(n) != null &&
                     (n.top ?: 0) > anchorTop + 1 && (n.top ?: 0) < top &&
-                    !V.norm(n.row).contains(needle)
+                    !V.matchesAlarmLabel(n, label)
             }
         }
 
@@ -914,11 +914,10 @@ class BuiltinScenarioExecutor(
 
         suspend fun deleteViaSelectionMode(target: DistilledNode, label: String, time: String?) {
             val screen = enterSelection(target) ?: fail("selection_mode_missing")
-            val needle = V.norm(label)
             val wanted = time?.let { ToggleSetPolicy.normalizeTime(it) }
             val ok = clockStrategy.selectionIsArtifact(screen) { n ->
                 val t = ToggleSetPolicy.timeOf(n)
-                V.cardKey(n).contains(needle) && (wanted == null || t == null || t == wanted)
+                V.matchesAlarmLabel(n, label) && (wanted == null || t == null || t == wanted)
             }
             if (!ok) {
                 leaveSelection()
@@ -1145,9 +1144,6 @@ class BuiltinScenarioExecutor(
             if (!typeWithFallback(search, city)) fail("set_text_failed")
             val results = waitFor(6) { V.cityMatches(it, city).isNotEmpty() }
             val hit = V.cityMatches(results, city).firstOrNull() ?: fail("city_not_in_results")
-            val a = track(ScenarioArtifactKind.WORLD_CITY, city)
-            // The city was absent before this press, so it is ours from here on.
-            leftovers.put(pkg, ScenarioLeftoverKinds.WORLD_CITY, city, device.nowMs())
             pressSafe(hit)
 
             step("verify")
@@ -1157,7 +1153,10 @@ class BuiltinScenarioExecutor(
                 check = V.verifyCity(s, city, present = true)
                 check.detail != "city_missing"
             }
-            if (check.passed) markVerified(a)
+            if (check.passed) {
+                markVerified(track(ScenarioArtifactKind.WORLD_CITY, city))
+                leftovers.put(pkg, ScenarioLeftoverKinds.WORLD_CITY, city, device.nowMs())
+            }
             verify(check)
         }
 

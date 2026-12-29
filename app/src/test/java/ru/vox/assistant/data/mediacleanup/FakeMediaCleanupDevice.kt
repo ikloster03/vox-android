@@ -17,6 +17,7 @@ class FakeMediaCleanupDevice(
     var quickSettingsOpen = false
     var controlCenter: List<DistilledNode> = emptyList()
     /** Packages omitted from Recents until the container is scrolled. */
+    val nextPage = linkedSetOf<String>()
     val recentsOffScreen = linkedSetOf<String>()
     var recentsScrolls = 0
     var trackedWindows = setOf<String>()
@@ -230,7 +231,9 @@ class FakeMediaCleanupDevice(
     }
 
     override fun scrollRecents(container: RecentsNode, forward: Boolean): Boolean {
-        if (recentsOffScreen.isEmpty()) return false
+        if (recentsOffScreen.isEmpty() && nextPage.isEmpty()) return false
+        recentsPackages += nextPage
+        nextPage.clear()
         recentsScrolls++
         recentsOffScreen.clear()
         return true

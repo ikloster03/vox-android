@@ -155,13 +155,15 @@ abstract class BaseClockStrategy(override val tier: ScenarioStrategyTier) : Cloc
         private val CANCEL = setOf("✕", "×", "✖", "x", "х", "отмена", "cancel", "закрыть", "close", "назад", "back")
         private val CANCEL_IDS = listOf("cancel", "close", "action_mode_close")
 
-        /** Debug dump of stopwatch control candidates; never logs node text. */
-        fun logCandidates(nodes: List<DistilledNode>) {
-            val lines = nodes.filter { it.clickable || V.norm(it.cls).contains("button") }.take(24).map { n ->
-                val desc = n.desc?.takeIf { d -> d.length <= 24 && d.none(Char::isDigit) }
-                "id=${n.viewId ?: "-"} cls=${n.cls ?: "-"} desc=${desc ?: "-"} " +
+        internal fun candidateLines(nodes: List<DistilledNode>): List<String> =
+            nodes.filter { it.clickable || V.norm(it.cls).contains("button") }.take(24).map { n ->
+                "id=${n.viewId ?: "-"} cls=${n.cls ?: "-"} " +
                     "size=${V.width(n)}x${V.height(n)} top=${n.top}"
             }
+
+        /** Debug dump of stopwatch control candidates; never logs node text. */
+        fun logCandidates(nodes: List<DistilledNode>) {
+            val lines = candidateLines(nodes)
             VoxDebugLog.d("ClockStrategy", "stopwatch candidates: ${lines.joinToString("; ")}")
         }
     }

@@ -104,6 +104,15 @@ class MediaCleanupCloseAppTest {
     }
 
     @Test
+    fun sweep_dismissesSamePackageOnNextPage() {
+        val d = device().apply { nextPage += F.VLC }
+        val closer = AppCloser(d, HyperOsRecentsStrategy(ScenarioStrategyTier.OEM_VERIFIED))
+        assertEquals(emptyList<String>(), closer.sweep(mapOf(F.VLC to null)))
+        assertEquals(listOf(F.VOX, F.YOUTUBE), d.recentsPackages.toList())
+        assertEquals(2, d.recentsActions.count { it == "swipe:${F.VLC}" })
+    }
+
+    @Test
     fun sweep_reportsCardsLeftOpen() {
         val d = device().apply { recentsStuck = true }
         assertEquals(listOf(F.VLC), AppCloser(d).sweep(mapOf(F.VLC to null)))

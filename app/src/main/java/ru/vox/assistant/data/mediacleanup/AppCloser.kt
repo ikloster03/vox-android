@@ -88,7 +88,6 @@ class AppCloser(
         walk(snap, settleMs) { current ->
             snap = current
             for ((pkg, label) in targets) {
-                if (pkg in attempted) continue
                 val card = find(snap, pkg, label) ?: continue
                 attempted += pkg
                 dismiss(card, snap, pkg, label, settleMs, mutableListOf())

@@ -19,6 +19,7 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
     var stopwatch = "idle"
     var editor: Alarm? = null
     var editorMinute = 0
+    var rejectCityClick = false
     var cityPicker = false
     var cityQuery = ""
     var selectedCity: String? = null
@@ -227,6 +228,7 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
                 "Удалить" -> confirmDelete = true
             }
             cityPicker -> {
+                if (rejectCityClick) return false
                 cities += label
                 cityPicker = false
                 cityQuery = ""
