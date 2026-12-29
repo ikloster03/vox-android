@@ -875,6 +875,7 @@ class VoxAccessibilityService : AccessibilityService() {
                     isCheckable = flags?.isCheckable == true || node.checked != null,
                     isPassword = flags?.isPassword == true,
                     isScrollable = node.scrollable,
+                    isLiveRegion = flags?.isLiveRegion == true,
                     left = node.left,
                     top = node.top,
                     right = node.right,
@@ -961,6 +962,7 @@ class VoxAccessibilityService : AccessibilityService() {
     private data class ExplorerFlags(
         val isPassword: Boolean,
         val isCheckable: Boolean,
+        val isLiveRegion: Boolean,
     )
 
     private fun explorerFlagKey(
@@ -995,6 +997,8 @@ class VoxAccessibilityService : AccessibilityService() {
                 out[key] = ExplorerFlags(
                     isPassword = node.isPassword,
                     isCheckable = snap.isCheckable,
+                    // LIVE_REGION_NONE == 0 (API 19+); avoid unresolved stub constant.
+                    isLiveRegion = node.liveRegion != 0,
                 )
             }
             for (i in 0 until node.childCount) {

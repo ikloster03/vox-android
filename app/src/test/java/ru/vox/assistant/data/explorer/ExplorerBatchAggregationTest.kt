@@ -38,6 +38,51 @@ class ExplorerBatchAggregationTest {
     }
 
     @Test
+    fun aggregateStatus_stallAsFailedFlipsBatchToErrors() {
+        val results = listOf(
+            app("com.ottai.seas", ExplorerBatchAppStatus.FAILED),
+            app("com.ok", ExplorerBatchAppStatus.COMPLETED),
+            app("com.budget", ExplorerBatchAppStatus.BUDGET_REACHED),
+        )
+        assertEquals(
+            ExplorerBatchStatus.COMPLETED_WITH_ERRORS,
+            ExplorerBatchSummary.aggregateStatus(results),
+        )
+        val counts = ExplorerBatchSummary.countStatuses(results)
+        assertEquals(1, counts["FAILED"])
+        assertFalse(counts.containsKey("TIMEOUT"))
+    }
+
+    @Test
+    fun format_includesRecoveryStepsWhenPresent() {
+        val summary = ExplorerBatchSummary(
+            batchStatus = ExplorerBatchStatus.COMPLETED,
+            results = listOf(
+                ExplorerBatchAppResult(
+                    packageName = "com.fitbit.FitbitMobile",
+                    appLabel = "Fitbit",
+                    categoryId = "health",
+                    status = ExplorerBatchAppStatus.BUDGET_REACHED,
+                    stepsTaken = 30,
+                    recoverySteps = 2,
+                    screensFound = 8,
+                    recipesFound = 6,
+                    detail = "step_budget_reached",
+                    settleAvgMs = 455,
+                    recoveries = 1,
+                ),
+            ),
+            startedAtMs = 0L,
+            finishedAtMs = 1_000L,
+            statusCounts = mapOf("BUDGET_REACHED" to 1),
+        )
+        val text = ExplorerBatchSummaryFormatter.format(summary, localeIsRu = false)
+        assertTrue(text.contains("steps=30"))
+        assertTrue(text.contains("recovery_steps=2"))
+        assertFalse(text.contains("TIMEOUT"))
+    }
+
+    @Test
     fun skipReasonWire_mapsExpectedLabels() {
         assertEquals(
             "vox_self",

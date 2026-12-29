@@ -49,6 +49,8 @@ data class AppUiMapDraft(
     val promptSummary: String,
     val externalExits: List<String> = emptyList(),
     val stepsTaken: Int = 0,
+    /** Recovery Back / relaunch actions — not counted against [stepsTaken] budget. */
+    val recoverySteps: Int = 0,
     val cancelReason: String? = null,
     val settleAvgMs: Long = 0L,
     val recoveries: Int = 0,
@@ -66,6 +68,8 @@ data class ExplorerNode(
     val isCheckable: Boolean = false,
     val isPassword: Boolean = false,
     val isScrollable: Boolean = false,
+    /** Accessibility live region — content updates without structural navigation. */
+    val isLiveRegion: Boolean = false,
     val left: Int? = null,
     val top: Int? = null,
     val right: Int? = null,

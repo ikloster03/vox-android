@@ -175,7 +175,8 @@
     <string name="settings_app_explorer_batch_status_lost_app">Lost app</string>
     <string name="settings_app_explorer_batch_status_nothing">Nothing to explore</string>
     <string name="settings_app_explorer_batch_status_failed">Failed</string>
-    <string name="settings_app_explorer_batch_status_timeout">Timed out</string>
+    <!-- Legacy key kept for older locales; TIMEOUT maps to failed in UI. -->
+    <string name="settings_app_explorer_batch_status_timeout">Failed</string>
     <string name="settings_app_explorer_batch_status_cancelled">Stopped</string>
     <string name="settings_app_explorer_batch_status_interrupted">Interrupted</string>
     <string name="settings_app_explorer_step_budget">Step budget per app</string>

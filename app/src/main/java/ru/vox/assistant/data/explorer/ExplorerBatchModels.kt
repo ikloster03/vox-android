@@ -22,13 +22,19 @@ enum class ExplorerBatchAppStatus {
     LOST_APP,
     NOTHING_TO_EXPLORE,
     FAILED,
-    TIMEOUT,
     CANCELLED,
     INTERRUPTED,
 
     /** Legacy reports; treated as BUDGET_REACHED when aggregating. */
     @Deprecated("Use BUDGET_REACHED / LOST_APP / NOTHING_TO_EXPLORE")
     PARTIAL,
+
+    /**
+     * Legacy reports only — never emit. Map to FAILED (stall) or BUDGET_REACHED
+     * (time) when reading old summaries.
+     */
+    @Deprecated("Removed: stall→FAILED, time→BUDGET_REACHED")
+    TIMEOUT,
 }
 
 @Serializable
@@ -46,6 +52,8 @@ data class ExplorerBatchAppResult(
     val categoryId: String,
     val status: ExplorerBatchAppStatus,
     val stepsTaken: Int = 0,
+    /** Recovery Back / relaunch steps — not part of the exploration step budget. */
+    val recoverySteps: Int = 0,
     val screensFound: Int = 0,
     val recipesFound: Int = 0,
     val durationMs: Long = 0L,
@@ -70,15 +78,21 @@ data class ExplorerBatchSummary(
 
     companion object {
         fun aggregateStatus(results: List<ExplorerBatchAppResult>): ExplorerBatchStatus {
-            val hasHardError = results.any {
-                it.status == ExplorerBatchAppStatus.FAILED ||
-                    it.status == ExplorerBatchAppStatus.LOST_APP
-            }
+            val hasHardError = results.any { isHardError(it.status) }
             return if (hasHardError) {
                 ExplorerBatchStatus.COMPLETED_WITH_ERRORS
             } else {
                 ExplorerBatchStatus.COMPLETED
             }
+        }
+
+        fun isHardError(status: ExplorerBatchAppStatus): Boolean = when (status) {
+            ExplorerBatchAppStatus.FAILED,
+            ExplorerBatchAppStatus.LOST_APP,
+            -> true
+            @Suppress("DEPRECATION")
+            ExplorerBatchAppStatus.TIMEOUT -> true // legacy stall/timeout rows
+            else -> false
         }
 
         fun countStatuses(results: List<ExplorerBatchAppResult>): Map<String, Int> =

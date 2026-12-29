@@ -11,8 +11,12 @@ object ExplorerStatusClassifier {
     const val REASON_EMPTY_SNAPSHOT = "empty_target_snapshot"
     const val REASON_RECOVERY_EXHAUSTED = "recovery_exhausted"
     const val REASON_BUDGET = "step_budget_reached"
-    const val REASON_TIMEOUT = "timeout"
+    const val REASON_TIME_BUDGET = "time_budget_reached"
+    const val REASON_STALL = "stall"
     const val REASON_CANCELLED = "cancelled"
+
+    @Deprecated("Use REASON_TIME_BUDGET", ReplaceWith("REASON_TIME_BUDGET"))
+    const val REASON_TIMEOUT = REASON_TIME_BUDGET
 
     data class Input(
         val screens: Int,
@@ -43,6 +47,18 @@ object ExplorerStatusClassifier {
         if (input.recoveryExhausted) {
             return Outcome(ExplorationStatus.LOST_APP, REASON_RECOVERY_EXHAUSTED)
         }
+        if (input.cancelReason == REASON_STALL ||
+            (input.cancelled && input.cancelReason == REASON_STALL)
+        ) {
+            return Outcome(ExplorationStatus.FAILED, REASON_STALL)
+        }
+        if (input.timedOut) {
+            return if (input.screens == 0) {
+                Outcome(ExplorationStatus.FAILED, REASON_TIME_BUDGET)
+            } else {
+                Outcome(ExplorationStatus.BUDGET_REACHED, REASON_TIME_BUDGET)
+            }
+        }
         if (input.cancelled && input.cancelReason != null &&
             input.cancelReason != REASON_RECOVERY_EXHAUSTED
         ) {
@@ -51,13 +67,6 @@ object ExplorerStatusClassifier {
                 Outcome(ExplorationStatus.FAILED, input.cancelReason)
             } else {
                 Outcome(ExplorationStatus.BUDGET_REACHED, input.cancelReason)
-            }
-        }
-        if (input.timedOut) {
-            return if (input.screens == 0) {
-                Outcome(ExplorationStatus.FAILED, REASON_TIMEOUT)
-            } else {
-                Outcome(ExplorationStatus.BUDGET_REACHED, REASON_TIMEOUT)
             }
         }
 

@@ -175,7 +175,8 @@
     <string name="settings_app_explorer_batch_status_lost_app">Потеряно приложение</string>
     <string name="settings_app_explorer_batch_status_nothing">Нечего исследовать</string>
     <string name="settings_app_explorer_batch_status_failed">Ошибка</string>
-    <string name="settings_app_explorer_batch_status_timeout">Таймаут</string>
+    <!-- Legacy key; TIMEOUT maps to failed in UI. -->
+    <string name="settings_app_explorer_batch_status_timeout">Ошибка</string>
     <string name="settings_app_explorer_batch_status_cancelled">Остановлено</string>
     <string name="settings_app_explorer_batch_status_interrupted">Прервано</string>
     <string name="settings_app_explorer_step_budget">Лимит шагов на приложение</string>
