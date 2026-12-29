@@ -76,12 +76,16 @@ class VoxAccessibilityService : AccessibilityService() {
         // Clear live bind state immediately — Settings may still show Accessibility on.
         if (instance === this) instance = null
         VoxDebugLog.i(TAG, "onUnbind — service instance cleared")
+        runCatching { ActionAutomationHooks.onAccessibilityDisconnected() }
+            .onFailure { VoxDebugLog.e(TAG, "disconnect hook failed: ${it.stackTraceToString()}") }
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         tearDownOverlay()
         if (instance === this) instance = null
+        runCatching { ActionAutomationHooks.onAccessibilityDisconnected() }
+            .onFailure { VoxDebugLog.e(TAG, "disconnect hook failed: ${it.stackTraceToString()}") }
         super.onDestroy()
     }
 

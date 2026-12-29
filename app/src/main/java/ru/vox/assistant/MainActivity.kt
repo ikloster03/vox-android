@@ -439,6 +439,7 @@ internal fun VoxRoot(
                             completionBanner = explorerBanner,
                             onCompletionBannerShown = {
                                 app.appExplorerSession.clearCompletionBanner()
+                                app.appExplorerBatchSession.clearCompletionBanner()
                             },
                             modifier = Modifier.padding(padding),
                         )

@@ -27,6 +27,13 @@ object ActionAutomationHooks {
     @Volatile
     var onStopRequested: () -> Unit = {}
 
+    /**
+     * Accessibility service unbound / destroyed — end explorer batch as INTERRUPTED.
+     * Must NOT auto-resume work after reconnect.
+     */
+    @Volatile
+    var onAccessibilityDisconnected: () -> Unit = {}
+
     /** Optional target highlight while a run is active (semantic click / gesture). */
     @Volatile
     var onHighlightBounds: (HighlightReport) -> Unit = {}
