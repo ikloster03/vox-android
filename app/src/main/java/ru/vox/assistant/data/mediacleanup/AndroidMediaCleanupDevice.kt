@@ -1,5 +1,6 @@
 package ru.vox.assistant.data.mediacleanup
 
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
@@ -133,6 +134,42 @@ class AndroidMediaCleanupDevice(
     override fun back(): Boolean = service()?.performGlobalBack() == true
 
     override fun home(): Boolean = service()?.performGlobalHome() == true
+
+    override fun openRecents(): Boolean = service()?.performGlobalRecents() == true
+
+    override fun recentsNodes(): List<DistilledNode> =
+        service()?.distillRecentsNodes().orEmpty()
+
+    override fun dismissRecentsCard(packageName: String, appLabel: String?): Boolean {
+        val svc = service() ?: return false
+        val nodes = recentsNodes()
+        val cards = RecentsDismissPolicy.cardNodes(nodes, packageName, appLabel)
+        val card = cards.firstOrNull { it.clickable } ?: cards.firstOrNull() ?: return false
+        // Prefer explicit dismiss/close control near the card.
+        RecentsDismissPolicy.findDismissControl(nodes, card)?.let { dismiss ->
+            if (clickNode(dismiss, dismiss.packageName ?: packageName)) return true
+        }
+        // Accessibility ACTION_DISMISS when exposed as a clickable card.
+        if (clickNode(card, card.packageName ?: packageName)) {
+            // Some OEMs treat card click as open — only count if card vanishes later.
+        }
+        val bounds = RecentsDismissPolicy.swipeUpBounds(card) ?: return false
+        return svc.performRecentsSwipeDismiss(bounds[0], bounds[1], bounds[2], bounds[3])
+    }
+
+    override fun killBackgroundProcess(packageName: String): Boolean {
+        if (RecentsDismissPolicy.isVoxPackage(packageName, ownPackageName())) return false
+        return runCatching {
+            val am = context.getSystemService(ActivityManager::class.java) ?: return false
+            am.killBackgroundProcesses(packageName)
+            true
+        }.getOrElse {
+            VoxDebugLog.w(TAG, "killBackgroundProcesses failed: ${it.message}")
+            false
+        }
+    }
+
+    override fun ownPackageName(): String = context.packageName
 
     override fun foregroundPackage(): String? = service()?.foregroundApplicationPackage()
 

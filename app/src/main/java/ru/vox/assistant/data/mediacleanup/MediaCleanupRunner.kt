@@ -65,7 +65,7 @@ class MediaCleanupRunner(
             codes += "no_own_playback"
         }
 
-        val closed = closeApp(packageName, retries, settleMs, codes)
+        val close = closeApp(packageName, retries, settleMs, codes)
         dismissPipAndMiniplayers(packageName, retries, settleMs, codes)
 
         val windows = device.packageWindows(packageName)
@@ -104,10 +104,11 @@ class MediaCleanupRunner(
         val report = MediaCleanupPolicy.buildReport(
             hadOwnPlayback = hadOwn,
             paused = paused,
-            appClosed = closed,
+            appClosed = close.closed,
             pipLeft = pipLeft,
             notification = notification,
             codes = codes,
+            closedVia = close.via,
         )
         VoxDebugLog.i(
             TAG,
@@ -156,29 +157,115 @@ class MediaCleanupRunner(
         return playing.isEmpty()
     }
 
+    private data class CloseOutcome(val closed: Boolean, val via: String)
+
+    /**
+     * Real close: HOME → Recents dismiss → HOME → killBackgroundProcesses → verify.
+     * Background alone is never treated as closed.
+     */
     private fun closeApp(
         packageName: String,
         retries: Int,
         settleMs: Long,
         codes: MutableList<String>,
-    ): Boolean {
-        repeat(retries.coerceAtLeast(1)) {
-            val fg = device.foregroundPackage()
-            if (fg == null || !fg.equals(packageName, ignoreCase = true)) {
-                codes += "already_background"
-                device.home()
-                device.settle(settleMs)
-                return true
-            }
-            device.back()
-            device.settle(settleMs)
+    ): CloseOutcome {
+        if (RecentsDismissPolicy.isVoxPackage(packageName, device.ownPackageName())) {
+            codes += RecentsDismissPolicy.REASON_VOX_SKIPPED
+            device.home()
+            device.settle(settleMs / 2)
+            return CloseOutcome(closed = true, via = RecentsDismissPolicy.CLOSED_VIA_NONE)
         }
+
+        val fg = device.foregroundPackage()
+        if (fg != null && fg.equals(packageName, ignoreCase = true)) {
+            codes += "was_foreground"
+        } else {
+            codes += "already_background"
+        }
+
         device.home()
         device.settle(settleMs)
-        val fg = device.foregroundPackage()
-        val closed = fg == null || !fg.equals(packageName, ignoreCase = true)
-        codes += if (closed) "app_closed" else "app_still_foreground"
-        return closed
+
+        var dismissed = false
+        var via = RecentsDismissPolicy.CLOSED_VIA_NONE
+        var attempts = 0
+        while (attempts < retries.coerceAtLeast(1) && !dismissed) {
+            if (!device.openRecents()) {
+                codes += "recents_unavailable"
+                break
+            }
+            device.settle(settleMs)
+            val nodes = device.recentsNodes()
+            val cards = RecentsDismissPolicy.cardNodes(nodes, packageName)
+            if (cards.isEmpty()) {
+                // Already gone from Recents — still kill + verify below.
+                codes += "recents_card_absent"
+                dismissed = true
+                via = RecentsDismissPolicy.CLOSED_VIA_RECENTS
+                device.home()
+                device.settle(settleMs / 2)
+                break
+            }
+            if (device.dismissRecentsCard(packageName, appLabel = null)) {
+                codes += "recents_dismiss"
+                dismissed = true
+                via = RecentsDismissPolicy.CLOSED_VIA_RECENTS
+                device.home()
+                device.settle(settleMs)
+                break
+            }
+            codes += "dismiss_retry_$attempts"
+            attempts++
+            device.home()
+            device.settle(settleMs / 2)
+        }
+
+        if (!dismissed) {
+            codes += RecentsDismissPolicy.REASON_DISMISS_FAILED
+        }
+
+        device.home()
+        device.settle(settleMs / 2)
+        if (device.killBackgroundProcess(packageName)) {
+            codes += "kill_bg"
+            if (via == RecentsDismissPolicy.CLOSED_VIA_NONE) {
+                via = RecentsDismissPolicy.CLOSED_VIA_KILL
+            }
+        }
+
+        // Verify: card must be absent in Recents.
+        val verified = verifyRecentsGone(packageName, settleMs, codes)
+        if (!verified) {
+            codes += RecentsDismissPolicy.REASON_VERIFY_FAILED
+            return CloseOutcome(closed = false, via = RecentsDismissPolicy.CLOSED_VIA_NONE)
+        }
+        codes += "app_closed"
+        if (via == RecentsDismissPolicy.CLOSED_VIA_NONE) {
+            via = RecentsDismissPolicy.CLOSED_VIA_KILL
+        }
+        return CloseOutcome(closed = true, via = via)
+    }
+
+    private fun verifyRecentsGone(
+        packageName: String,
+        settleMs: Long,
+        codes: MutableList<String>,
+    ): Boolean {
+        if (!device.openRecents()) {
+            // Cannot open Recents to verify — do not claim success.
+            codes += RecentsDismissPolicy.REASON_CARD_NOT_FOUND
+            device.home()
+            return false
+        }
+        device.settle(settleMs)
+        val present = RecentsDismissPolicy.cardStillPresent(device.recentsNodes(), packageName)
+        device.home()
+        device.settle(settleMs / 2)
+        if (present) {
+            codes += RecentsDismissPolicy.REASON_CARD_NOT_FOUND
+            return false
+        }
+        return true
     }
 
     private fun dismissPipAndMiniplayers(

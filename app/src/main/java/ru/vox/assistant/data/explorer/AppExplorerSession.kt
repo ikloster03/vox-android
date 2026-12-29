@@ -105,6 +105,8 @@ class AppExplorerSession(
     private val runGeneration = AtomicInteger(0)
     private var job: Job? = null
 
+    fun isRunning(): Boolean = _state.value.running
+
     fun clearCompletionBanner() {
         _state.value = _state.value.copy(completionBanner = null)
     }

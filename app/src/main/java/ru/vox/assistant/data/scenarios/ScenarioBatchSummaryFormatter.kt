@@ -51,6 +51,7 @@ object ScenarioBatchSummaryFormatter {
                     append(" cleanup=").append(item.cleanupStatus.name)
                     append(" media_paused=").append(sanitize(item.mediaPaused, 8))
                     append(" app_closed=").append(sanitize(item.appClosed, 8))
+                    append(" closed_via=").append(sanitize(item.closedVia, 20))
                     append(" pip_left=").append(sanitize(item.pipLeft, 8))
                     append(" media_notification=").append(sanitize(item.mediaNotification, 12))
                     if (!item.cleanupDetail.isNullOrBlank()) {

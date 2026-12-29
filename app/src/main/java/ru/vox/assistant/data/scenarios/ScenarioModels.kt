@@ -111,6 +111,8 @@ data class ScenarioResult(
     val pipLeft: String = "n/a",
     /** gone|paused|playing|n/a */
     val mediaNotification: String = "n/a",
+    /** recents_dismiss|kill_bg|none */
+    val closedVia: String = "none",
     val cleanupDetail: String? = null,
     val mediaCleanupFailed: Boolean = false,
 )

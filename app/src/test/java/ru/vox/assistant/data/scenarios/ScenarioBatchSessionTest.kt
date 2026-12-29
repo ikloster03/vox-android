@@ -62,6 +62,27 @@ class ScenarioBatchSessionTest {
     }
 
     @Test
+    fun prerequisiteFailed_skipsDependentScenario() = runTest {
+        val start = item("clocks.timer.start")
+        val stop = item("clocks.timer.stop")
+        val s = session(this, listOf(start, stop)) { q, _ ->
+            if (q.scenario.id == "clocks.timer.start") {
+                result(q, ScenarioRunStatus.FAILED).copy(error = "click_failed")
+            } else {
+                // Must not be invoked with PASSED — prerequisite gate skips first.
+                result(q, ScenarioRunStatus.PASSED).copy(verifierDetail = "clock_idle")
+            }
+        }
+        assertTrue(s.start())
+        advanceUntilIdle()
+        val results = s.state.value.results
+        assertEquals(2, results.size)
+        assertEquals(ScenarioRunStatus.FAILED, results[0].status)
+        assertEquals(ScenarioRunStatus.SKIPPED, results[1].status)
+        assertEquals(ScenarioBatchSession.PREREQUISITE_FAILED, results[1].error)
+    }
+
+    @Test
     fun fail_continuesAndGoesHomeBetweenApps() = runTest {
         val s = session(
             this,

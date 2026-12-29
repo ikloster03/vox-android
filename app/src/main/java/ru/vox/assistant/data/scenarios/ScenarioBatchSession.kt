@@ -272,7 +272,8 @@ class ScenarioBatchSession(
             askUser = { summary -> askUser(run, summary) },
         )
         val result = try {
-            guardedRun(run, item, ctx, scenarioTimeoutMs)
+            prerequisiteSkip(run, item)
+                ?: guardedRun(run, item, ctx, scenarioTimeoutMs)
         } finally {
             // Media cleanup always runs for the tested package (any category).
             val pkg = item.packageName
@@ -300,6 +301,30 @@ class ScenarioBatchSession(
         return withMedia.copy(durationMs = (clockMs() - started).coerceAtLeast(0L))
     }
 
+    /**
+     * Dependent scenarios (stop after start, edit after create) must not false-pass
+     * when the prerequisite failed — SKIP with [PREREQUISITE_FAILED].
+     */
+    private fun prerequisiteSkip(
+        run: Run,
+        item: ScenarioQueueBuilder.QueueItem,
+    ): ScenarioResult? {
+        val required = item.scenario.definition.requiresScenarioId ?: return null
+        val prior = run.results.lastOrNull {
+            it.scenarioId == required &&
+                it.packageName.equals(item.packageName, ignoreCase = true)
+        } ?: return null
+        if (prior.status == ScenarioRunStatus.PASSED) return null
+        return ScenarioResult(
+            scenarioId = item.scenario.id,
+            categoryId = item.categoryId,
+            packageName = item.packageName,
+            appLabel = item.appLabel,
+            status = ScenarioRunStatus.SKIPPED,
+            error = PREREQUISITE_FAILED,
+        )
+    }
+
     private fun applyMediaCleanup(
         result: ScenarioResult,
         report: MediaCleanupReport?,
@@ -310,6 +335,7 @@ class ScenarioBatchSession(
             appClosed = report.appClosed.wire,
             pipLeft = report.pipLeft.wire,
             mediaNotification = report.mediaNotification.wire,
+            closedVia = report.closedVia,
             cleanupDetail = report.wireDetail(),
             mediaCleanupFailed = report.failed,
         )
@@ -544,5 +570,6 @@ class ScenarioBatchSession(
         private const val TAG = "ScenarioBatch"
         private const val CONFIRM_TIMEOUT_MS = 90_000L
         private const val FINAL_SPEECH_MS = 12_000L
+        const val PREREQUISITE_FAILED = "prerequisite_failed"
     }
 }

@@ -12,7 +12,8 @@ object ScenarioScreenVerifiers {
 
     enum class ClockTab(val labels: Set<String>) {
         ALARM(setOf("будильник", "будильники", "alarm", "alarms")),
-        WORLD(setOf("мировые часы", "мировое время", "world clock", "world clocks", "clock")),
+        // Avoid bare "clock" — it matches unrelated labels on Xiaomi.
+        WORLD(setOf("мировые часы", "мировое время", "world clock", "world clocks")),
         STOPWATCH(setOf("секундомер", "stopwatch")),
         TIMER(setOf("таймер", "таймеры", "timer", "timers")),
     }
@@ -86,9 +87,23 @@ object ScenarioScreenVerifiers {
         val hits = nodes.filter { n ->
             !ToggleSetPolicy.isToggleLike(n) &&
                 ToggleSetPolicy.extractTime(n.row) == null &&
+                !norm(n.cls).contains("viewpager") &&
+                !norm(n.cls).contains("view_pager") &&
                 labels(n).any { l -> l.substringBefore(',').trim() in tab.labels }
         }
-        return hits.firstOrNull { it.clickable || it.selected == true } ?: hits.firstOrNull()
+        // Prefer bottom navigation tabs over list labels (Xiaomi SlidingButton desc=Будильник).
+        val nav = hits.filter { ClickOcclusionPolicy.isNavigationTab(it) }
+        val pool = nav.ifEmpty { hits }
+        val bottom = pool.maxOfOrNull { it.bottom ?: 0 } ?: 0
+        val nearBottom = if (bottom > 0) {
+            pool.filter { (it.bottom ?: 0) >= bottom - 200 || (it.top ?: 0) >= bottom - 280 }
+        } else {
+            emptyList()
+        }
+        val ranked = nearBottom.ifEmpty { pool }
+        return ranked.firstOrNull { it.selected == true }
+            ?: ranked.firstOrNull { it.clickable }
+            ?: ranked.firstOrNull()
     }
 
     fun isTabSelected(node: DistilledNode): Boolean = node.selected == true || node.checked == true
@@ -235,8 +250,22 @@ object ScenarioScreenVerifiers {
         return null
     }
 
-    fun startControl(nodes: List<DistilledNode>): DistilledNode? =
-        control(nodes, START_WORDS, listOf("start", "play"))
+    fun startControl(nodes: List<DistilledNode>): DistilledNode? {
+        control(nodes, START_WORDS, listOf("start", "play", "btn_start", "start_button"))?.let { return it }
+        // Xiaomi stopwatch/timer: large round start button often has only a short desc.
+        val rounds = nodes.filter { n ->
+            !isForbidden(n) && n.clickable && labels(n).any { it in START_WORDS } &&
+                looksLikeRoundButton(n)
+        }
+        return rounds.firstOrNull()
+    }
+
+    private fun looksLikeRoundButton(node: DistilledNode): Boolean {
+        val w = ((node.right ?: 0) - (node.left ?: 0)).coerceAtLeast(0)
+        val h = ((node.bottom ?: 0) - (node.top ?: 0)).coerceAtLeast(0)
+        if (w < 80 || h < 80) return false
+        return abs(w - h) <= maxOf(w, h) / 3
+    }
 
     fun pauseControl(nodes: List<DistilledNode>): DistilledNode? =
         control(nodes, PAUSE_WORDS, listOf("pause"))
@@ -393,7 +422,16 @@ object ScenarioScreenVerifiers {
     }
 
     fun verifyPageTitle(nodes: List<DistilledNode>): Check {
-        val ok = nodes.any { hay(it).contains("example domain") }
+        val ok = nodes.any { n ->
+            val h = hay(n) + " " + viewId(n)
+            h.contains("google.com") ||
+                h == "google" ||
+                h.startsWith("google ") ||
+                h.contains(" google") ||
+                (viewId(n).contains("url") || viewId(n).contains("omnibox") ||
+                    viewId(n).contains("title") || viewId(n).contains("address")) &&
+                h.contains("google")
+        }
         return Check(ok, if (ok) "title_found" else "title_missing")
     }
 
@@ -415,9 +453,40 @@ object ScenarioScreenVerifiers {
 
     fun playControl(nodes: List<DistilledNode>): DistilledNode? =
         nodes.firstOrNull { n ->
-            !isForbidden(n) && (labels(n).any { it in PLAY_WORDS } ||
-                viewId(n).let { it == "play" || it.endsWith("play_button") || it == "btn_play" })
+            !isForbidden(n) && (labels(n).any { l ->
+                l in PLAY_WORDS || PLAY_WORDS.any { w -> l.contains(w) }
+            } || viewId(n).let {
+                it == "play" || it.endsWith("play_button") || it == "btn_play" ||
+                    it.contains("shuffle") || it.endsWith("_play")
+            })
         }
+
+    /** First track / video / Shorts / audiobook-like row to start playback. */
+    fun playableItem(nodes: List<DistilledNode>): DistilledNode? {
+        val hits = nodes.filter { n ->
+            !isForbidden(n) && !n.editable && n.clickable &&
+                !ClickOcclusionPolicy.isNavigationTab(n) &&
+                !ClickOcclusionPolicy.looksLikeFab(n) &&
+                playControl(listOf(n)) == null &&
+                mediaPauseControl(listOf(n)) == null &&
+                labels(n).isNotEmpty() &&
+                labels(n).none { it in PLAY_WORDS || it in MEDIA_PAUSE_WORDS }
+        }
+        return hits.firstOrNull { n ->
+            val h = hay(n) + " " + viewId(n)
+            PLAYABLE_HINTS.any { h.contains(it) }
+        } ?: hits.firstOrNull()
+    }
+
+    fun mediaLibraryTab(nodes: List<DistilledNode>): DistilledNode? {
+        val hits = nodes.filter { n ->
+            !ToggleSetPolicy.isToggleLike(n) && labels(n).any { l ->
+                LIBRARY_WORDS.any { w -> l == w || l.startsWith("$w ") }
+            }
+        }
+        return hits.firstOrNull { it.clickable || ClickOcclusionPolicy.isNavigationTab(it) }
+            ?: hits.firstOrNull()
+    }
 
     fun mediaPauseControl(nodes: List<DistilledNode>): DistilledNode? =
         nodes.firstOrNull { n ->
@@ -475,8 +544,19 @@ object ScenarioScreenVerifiers {
         "ноябр", "декабр", "january", "february", "march", "april", "june", "july", "august",
         "september", "october", "november", "december",
     )
-    private val PLAY_WORDS = setOf("воспроизвести", "воспроизведение", "играть", "play", "слушать")
+    private val PLAY_WORDS = setOf(
+        "воспроизвести", "воспроизведение", "играть", "play", "слушать", "смотреть",
+        "shuffle", "перемешать", "перемешивание", "play all", "слушать всё",
+    )
     private val MEDIA_PAUSE_WORDS = setOf("пауза", "pause", "приостановить")
+    private val LIBRARY_WORDS = listOf(
+        "библиотека", "library", "коллекция", "collection", "главная", "home", "лента", "feed",
+        "музыка", "music", "видео", "video", "shorts", "аудиокниги", "audiobooks", "мой",
+    )
+    private val PLAYABLE_HINTS = listOf(
+        "track", "трек", "песня", "song", "video", "видео", "shorts", "эпизод", "episode",
+        "глава", "chapter", "audiobook", "аудиокниг", "минуты", "min", ":",
+    )
     private val NEXT_WORDS = setOf(
         "следующий", "следующая", "следующее", "далее", "next", "next track", "следующий трек",
         "следующая песня", "следующее видео", "next video",

@@ -21,6 +21,12 @@ interface MediaCleanupDevice {
     fun dismissCloseControls(packageName: String): Boolean
     fun back(): Boolean
     fun home(): Boolean
+    fun openRecents(): Boolean
+    fun recentsNodes(): List<DistilledNode>
+    /** Dismiss a11y action / close control / swipe on the card for [packageName]. */
+    fun dismissRecentsCard(packageName: String, appLabel: String?): Boolean
+    fun killBackgroundProcess(packageName: String): Boolean
+    fun ownPackageName(): String
     fun foregroundPackage(): String?
     fun openNotificationShade(): Boolean
     fun dismissNotificationShade(): Boolean

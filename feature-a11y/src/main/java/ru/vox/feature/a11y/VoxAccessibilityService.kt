@@ -63,7 +63,16 @@ class VoxAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-            -> scheduleDistill()
+            -> {
+                // Idle content churn (Telegram, clocks, …) must not distill.
+                // On-demand currentDistilledNodes / currentScreenJson still work.
+                if (SnapshotSchedulePolicy.shouldScheduleEventDistill(
+                        ActionAutomationHooks.isExecutionRunning(),
+                    )
+                ) {
+                    scheduleDistill()
+                }
+            }
         }
     }
 
@@ -1168,6 +1177,14 @@ class VoxAccessibilityService : AccessibilityService() {
         return ok
     }
 
+    /** Opens Recents / Overview for verified app close after Explorer / Scenarios. */
+    fun performGlobalRecents(): Boolean {
+        VoxActionMarker.markVoxAction()
+        val ok = performGlobalAction(GLOBAL_ACTION_RECENTS)
+        VoxDebugLog.i(TAG, "global_recents → $ok")
+        return ok
+    }
+
     /** Dismisses the shade (API 31+) or falls back to Back. */
     fun dismissNotificationShade(): Boolean {
         VoxActionMarker.markVoxAction()
@@ -1241,6 +1258,65 @@ class VoxAccessibilityService : AccessibilityService() {
             }
         }
         return collected
+    }
+
+    /**
+     * Distills Recents / Overview UI (HyperOS `com.miui.home`, AOSP launcher, SystemUI).
+     */
+    fun distillRecentsNodes(): List<ScreenDistiller.DistilledNode> {
+        val list = windows ?: return emptyList()
+        val collected = ArrayList<ScreenDistiller.DistilledNode>(64)
+        var nextId = 1
+        for (window in list) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            try {
+                val pkg = root.packageName?.toString().orEmpty().lowercase()
+                if (!isRecentsHostPackage(pkg)) continue
+                val nodes = distiller.distillNodes(root)
+                for (node in nodes) {
+                    collected += node.copy(id = nextId++)
+                }
+            } finally {
+                runCatching { root.recycle() }
+            }
+        }
+        // Fallback: preferred root when host filter matched nothing (OEM variants).
+        if (collected.isEmpty()) {
+            val selected = preferredRootSelection() ?: return emptyList()
+            val root = selected.root
+            return try {
+                distiller.distillNodes(root)
+            } finally {
+                root.recycle()
+            }
+        }
+        return collected
+    }
+
+    /** Swipe up inside [bounds] to dismiss a Recents task card. */
+    fun performRecentsSwipeDismiss(left: Int, top: Int, right: Int, bottom: Int): Boolean {
+        if (!SemanticClickHelper.isValidTapBounds(left, top, right, bottom)) return false
+        val cx = (left + right) / 2f
+        val startY = top + (bottom - top) * 0.7f
+        val endY = top + (bottom - top) * 0.15f
+        val swipe = ScrollTargetPolicy.VerticalSwipe(
+            startX = cx,
+            startY = startY,
+            endX = cx,
+            endY = endY,
+            durationMs = 280L,
+        )
+        VoxDebugLog.i(TAG, "recents_swipe_dismiss bounds=[$left,$top,$right,$bottom]")
+        return dispatchSwipeGesture(swipe)
+    }
+
+    private fun isRecentsHostPackage(pkg: String): Boolean {
+        if (pkg.isEmpty()) return false
+        return pkg == "com.miui.home" ||
+            pkg == "com.android.systemui" ||
+            pkg.contains("launcher") ||
+            pkg.contains("home") ||
+            pkg.contains("systemuishade")
     }
 
     fun foregroundApplicationPackage(): String? {

@@ -254,8 +254,8 @@ object BuiltinScenarioPacks {
             categoryId = "browser",
             titleRu = "Открыть URL и прочитать заголовок",
             titleEn = "Open URL and read title",
-            prompt = "Открывает example.com в браузере и проверяет заголовок страницы.",
-            promptEn = "Opens example.com in the browser and checks the page title.",
+            prompt = "Открывает google.com в браузере и проверяет заголовок страницы.",
+            promptEn = "Opens google.com in the browser and checks the page title.",
             steps = listOf(
                 step("open_url", "Открыть адрес", "Open URL"),
                 step("verify", "Прочитать заголовок", "Read title"),

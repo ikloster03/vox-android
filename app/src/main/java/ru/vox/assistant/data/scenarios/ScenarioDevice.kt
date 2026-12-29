@@ -12,6 +12,9 @@ interface ScenarioDevice {
     suspend fun click(node: DistilledNode, packageName: String, selfOnly: Boolean = false): Boolean
     suspend fun longClick(node: DistilledNode, packageName: String): Boolean
     suspend fun setText(node: DistilledNode, packageName: String, text: String): Boolean
+    /** Clipboard / IME paste fallback when ACTION_SET_TEXT fails (e.g. Gmail search). */
+    suspend fun pasteText(node: DistilledNode, packageName: String, text: String): Boolean =
+        setText(node, packageName, text)
     suspend fun stepPicker(node: DistilledNode, packageName: String, forward: Boolean): Boolean
     suspend fun scroll(packageName: String, down: Boolean): Boolean
     suspend fun back(): Boolean

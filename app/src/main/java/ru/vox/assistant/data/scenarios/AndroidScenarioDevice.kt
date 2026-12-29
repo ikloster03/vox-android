@@ -1,5 +1,7 @@
 package ru.vox.assistant.data.scenarios
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -42,6 +44,22 @@ class AndroidScenarioDevice(private val context: Context) : ScenarioDevice {
 
     override suspend fun setText(node: DistilledNode, packageName: String, text: String): Boolean =
         act(node, packageName, ScenarioNodeAction.SET_TEXT, text)
+
+    override suspend fun pasteText(node: DistilledNode, packageName: String, text: String): Boolean {
+        if (setText(node, packageName, text)) return true
+        return withContext(Dispatchers.Main) {
+            val svc = service() ?: return@withContext false
+            runCatching {
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("vox", text))
+                VoxActionMarker.markVoxAction()
+                // Focus then SET_TEXT again after clipboard seed (IME paste not always exposed).
+                svc.performScenarioAction(node, packageName, ScenarioNodeAction.CLICK)
+                delay(200L)
+                svc.performScenarioAction(node, packageName, ScenarioNodeAction.SET_TEXT, text)
+            }.getOrDefault(false)
+        }
+    }
 
     override suspend fun stepPicker(node: DistilledNode, packageName: String, forward: Boolean): Boolean =
         act(

@@ -220,6 +220,7 @@ class VoxApp : Application() {
         OverlayStopDispatcher.installBatchLifecycle(
             batch = appExplorerBatchSession,
             scenarios = scenarioBatchSession,
+            explorer = appExplorerSession,
         )
         agentSession.ensureTts()
         AssistRuntime.agentSession = agentSession

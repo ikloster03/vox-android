@@ -38,11 +38,15 @@ object OverlayStopDispatcher {
     fun installBatchLifecycle(
         batch: AppExplorerBatchSession,
         scenarios: ScenarioBatchSession? = null,
+        explorer: AppExplorerSession? = null,
     ) {
         val agentRunning = ActionAutomationHooks.isExecutionRunning
         val agentIntervention = ActionAutomationHooks.onUserIntervention
         ActionAutomationHooks.isExecutionRunning = {
-            agentRunning() || batch.isRunning() || scenarios?.isRunning() == true
+            agentRunning() ||
+                batch.isRunning() ||
+                scenarios?.isRunning() == true ||
+                explorer?.isRunning() == true
         }
         ActionAutomationHooks.onUserIntervention = {
             agentIntervention()

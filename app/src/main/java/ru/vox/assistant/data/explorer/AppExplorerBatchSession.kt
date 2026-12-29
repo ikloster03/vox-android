@@ -537,6 +537,7 @@ class AppExplorerBatchSession(
             appClosed = cleanup.appClosed.wire,
             pipLeft = cleanup.pipLeft.wire,
             mediaNotification = cleanup.mediaNotification.wire,
+            closedVia = cleanup.closedVia,
             cleanupDetail = cleanup.wireDetail(),
             cleanupFailed = cleanup.failed,
         )
