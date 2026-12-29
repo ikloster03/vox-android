@@ -80,6 +80,15 @@ class ExplorerStatusClassifierTest {
     }
 
     @Test
+    fun nothingToExplore_webViewHint() {
+        val out = ExplorerStatusClassifier.classify(
+            base(screens = 1, steps = 0, recipes = 0, actionable = 0).copy(hasWebViewHint = true),
+        )
+        assertEquals(ExplorationStatus.NOTHING_TO_EXPLORE, out.status)
+        assertEquals(ExplorerStatusClassifier.REASON_WEBVIEW_ONLY, out.detail)
+    }
+
+    @Test
     fun failed_emptySnapshot() {
         val out = ExplorerStatusClassifier.classify(
             base(screens = 0, steps = 0, recipes = 0).copy(emptySnapshot = true),

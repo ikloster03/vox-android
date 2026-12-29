@@ -1,5 +1,8 @@
 package ru.vox.assistant.ui.settings.explorer
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,6 +19,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -54,10 +58,6 @@ import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.feature.a11y.VoxAccessibilityService
 import ru.vox.feature.a11y.explorer.ExplorerConfig
-import androidx.compose.material3.FilterChip
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 
 @Composable
 fun AppExplorerListScreen(
@@ -451,15 +451,12 @@ private fun StepBudgetSelector(
     modifier: Modifier = Modifier,
 ) {
     val a11y = stringResource(R.string.settings_app_explorer_step_budget_a11y)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics { contentDescription = a11y },
-    ) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = stringResource(R.string.settings_app_explorer_step_budget),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { contentDescription = a11y },
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -593,7 +590,6 @@ private fun appStatusLabel(status: ExplorerBatchAppStatus): String = stringResou
         ExplorerBatchAppStatus.LOST_APP -> R.string.settings_app_explorer_batch_status_lost_app
         ExplorerBatchAppStatus.NOTHING_TO_EXPLORE ->
             R.string.settings_app_explorer_batch_status_nothing
-        @Suppress("DEPRECATION")
         ExplorerBatchAppStatus.PARTIAL -> R.string.settings_app_explorer_batch_status_partial
         ExplorerBatchAppStatus.FAILED -> R.string.settings_app_explorer_batch_status_failed
         ExplorerBatchAppStatus.TIMEOUT -> R.string.settings_app_explorer_batch_status_timeout

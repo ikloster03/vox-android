@@ -10,9 +10,6 @@ enum class ExplorationStatus {
     NOTHING_TO_EXPLORE,
     FAILED,
 
-    /** Legacy maps from before honest statuses; treated as BUDGET_REACHED when loading. */
-    @Deprecated("Use BUDGET_REACHED / LOST_APP / NOTHING_TO_EXPLORE")
-    PARTIAL,
 }
 
 data class ExplorerElement(
@@ -107,6 +104,8 @@ data class ExplorerScreenSnapshot(
     val statusBarBottomPx: Int = 0,
     /** Approximate navigation-bar top Y in screen px (Int.MAX_VALUE = unknown / ignore). */
     val navBarTopPx: Int = Int.MAX_VALUE,
+    /** A WebView or Flutter surface was seen in the raw tree. */
+    val hasWebView: Boolean = false,
 )
 
 /**
@@ -120,6 +119,15 @@ interface ExplorerTreeDriver {
 
     /** Bring [packageName] to the foreground (recovery / launch). */
     fun openApp(packageName: String): Boolean = false
+
+    /**
+     * Monotonic count of window content/state change events, or null when the
+     * driver has no event source and settle must fall back to snapshot polling.
+     */
+    fun uiEventCount(): Long? = null
+
+    /** Called while the engine waits for the UI, so late app events stay attributed to Vox. */
+    fun onWaiting() = Unit
 }
 
 data class ExplorerProgress(
@@ -138,31 +146,41 @@ data class ExplorerConfig(
     val timeoutMs: Long = 60_000L,
     val maxScreens: Int = 20,
     val maxElementsPerScreen: Int = 24,
-    /** Max wait after launch / re-open for [targetPackage] to own the foreground. */
-    val foregroundWaitMs: Long = 3_500L,
     val foregroundPollMs: Long = 150L,
-    /** Failed recoveries (still outside target after Back+openApp) before LOST_APP. */
-    val maxRecoveryAttempts: Int = 3,
+    /** Relaunch attempts inside one recovery episode. */
+    val maxRecoveryAttempts: Int = 2,
     /** Back presses while trying to return to target before relaunch. */
-    val maxBackRecovery: Int = 3,
+    val maxBackRecovery: Int = 2,
+    /** Recovery episodes allowed per app before LOST_APP. */
+    val maxRecoveriesPerApp: Int = 8,
+    /** How deep below the root screen the explorer descends. */
+    val maxDepth: Int = 3,
     /** First stable snapshot wait after launch. */
     val firstSnapshotTimeoutMs: Long = 5_000L,
     val firstSnapshotQuietMs: Long = 600L,
     /** Post-action settle bounds. */
     val settleMinMs: Long = 300L,
     val settleMaxMs: Long = 2_500L,
-    val settleQuietMs: Long = 400L,
+    val settleQuietMs: Long = 300L,
     val settlePollMs: Long = 50L,
-    /**
-     * When true (unit tests), settle/first-snapshot sleeps advance via [ExplorerConfig]
-     * explore clock helpers instead of wall-clock Thread.sleep.
-     */
-    val useExploreClockForWaits: Boolean = false,
 ) {
     companion object {
         val STEP_BUDGET_CHOICES: List<Int> = listOf(30, 60, 100)
 
         fun sanitizeMaxSteps(raw: Int): Int =
             STEP_BUDGET_CHOICES.minByOrNull { kotlin.math.abs(it - raw) } ?: 30
+
+        /**
+         * Production config for a step budget. Time and screen limits grow with the
+         * budget so settle waits do not cut the run short before the steps run out.
+         */
+        fun forStepBudget(raw: Int): ExplorerConfig {
+            val steps = sanitizeMaxSteps(raw)
+            return ExplorerConfig(
+                maxSteps = steps,
+                timeoutMs = steps * 3_000L,
+                maxScreens = (steps * 2 / 3).coerceAtLeast(20),
+            )
+        }
     }
 }

@@ -11,8 +11,10 @@ object ExplorerStatusClassifier {
     const val REASON_EMPTY_SNAPSHOT = "empty_target_snapshot"
     const val REASON_RECOVERY_EXHAUSTED = "recovery_exhausted"
     const val REASON_BUDGET = "step_budget_reached"
+    const val REASON_SCREEN_BUDGET = "screen_budget_reached"
+    const val REASON_UNREACHABLE = "unreachable_nodes"
     const val REASON_TIMEOUT = "timeout"
-    const val REASON_CANCELLED = "cancelled"
+    const val REASON_STALL = "stall"
 
     data class Input(
         val screens: Int,
@@ -20,15 +22,18 @@ object ExplorerStatusClassifier {
         val recipes: Int,
         val actionableOnRoot: Int,
         val maxSteps: Int,
-        val timedOut: Boolean,
-        val cancelled: Boolean,
-        val cancelReason: String?,
-        val recoveryExhausted: Boolean,
-        val emptySnapshot: Boolean,
-        val queueEmpty: Boolean,
+        val timedOut: Boolean = false,
+        val cancelled: Boolean = false,
+        val cancelReason: String? = null,
+        val recoveryExhausted: Boolean = false,
+        val emptySnapshot: Boolean = false,
+        /** True when no reachable actionable node is left unexplored. */
+        val queueEmpty: Boolean = true,
+        val screenBudgetReached: Boolean = false,
         val rootTitle: String = "",
         val rootLabels: List<String> = emptyList(),
         val hasWebViewHint: Boolean = false,
+        val hasPasswordField: Boolean = false,
     )
 
     data class Outcome(
@@ -43,96 +48,62 @@ object ExplorerStatusClassifier {
         if (input.recoveryExhausted) {
             return Outcome(ExplorationStatus.LOST_APP, REASON_RECOVERY_EXHAUSTED)
         }
-        if (input.cancelled && input.cancelReason != null &&
-            input.cancelReason != REASON_RECOVERY_EXHAUSTED
-        ) {
-            // User / overlay / a11y stop — keep FAILED only when nothing was mapped.
-            return if (input.screens == 0) {
-                Outcome(ExplorationStatus.FAILED, input.cancelReason)
+        if (input.cancelled) {
+            val reason = input.cancelReason ?: "cancelled"
+            return if (input.screens == 0 || reason == REASON_STALL) {
+                Outcome(ExplorationStatus.FAILED, reason)
             } else {
-                Outcome(ExplorationStatus.BUDGET_REACHED, input.cancelReason)
+                Outcome(ExplorationStatus.BUDGET_REACHED, reason)
             }
+        }
+        if (input.screens == 0) {
+            return Outcome(ExplorationStatus.FAILED, input.cancelReason ?: "no_screens")
         }
         if (input.timedOut) {
-            return if (input.screens == 0) {
-                Outcome(ExplorationStatus.FAILED, REASON_TIMEOUT)
-            } else {
-                Outcome(ExplorationStatus.BUDGET_REACHED, REASON_TIMEOUT)
-            }
+            return Outcome(ExplorationStatus.BUDGET_REACHED, REASON_TIMEOUT)
         }
-
-        val nothing = detectNothingToExplore(input)
-        if (nothing != null) {
-            return Outcome(ExplorationStatus.NOTHING_TO_EXPLORE, nothing)
-        }
-
-        if (input.stepsTaken >= input.maxSteps && !input.queueEmpty) {
+        if (!input.queueEmpty && input.stepsTaken >= input.maxSteps) {
             return Outcome(ExplorationStatus.BUDGET_REACHED, REASON_BUDGET)
         }
-        if (input.stepsTaken >= input.maxSteps) {
-            // Budget hit but queue drained — still budget if graph may be incomplete.
-            return Outcome(ExplorationStatus.BUDGET_REACHED, REASON_BUDGET)
+        if (!input.queueEmpty && input.screenBudgetReached) {
+            return Outcome(ExplorationStatus.BUDGET_REACHED, REASON_SCREEN_BUDGET)
         }
-
-        // Saturated: queue empty, still within budget.
-        if (input.queueEmpty && input.screens > 0 && input.stepsTaken > 1) {
-            return Outcome(ExplorationStatus.COMPLETED, null)
+        detectNothingToExplore(input)?.let {
+            return Outcome(ExplorationStatus.NOTHING_TO_EXPLORE, it)
         }
-        if (input.queueEmpty && input.screens > 0 && input.recipes > 0) {
-            return Outcome(ExplorationStatus.COMPLETED, null)
+        if (!input.queueEmpty) {
+            return Outcome(ExplorationStatus.BUDGET_REACHED, REASON_UNREACHABLE)
         }
-
-        // Guard: never COMPLETED with 0–1 steps and 0 recipes.
-        if (input.stepsTaken <= 1 && input.recipes == 0) {
-            return Outcome(
-                ExplorationStatus.NOTHING_TO_EXPLORE,
-                nothing ?: REASON_NO_ACTIONABLE,
-            )
-        }
-
-        return if (input.screens == 0) {
-            Outcome(ExplorationStatus.FAILED, input.cancelReason ?: "no_screens")
-        } else {
-            Outcome(ExplorationStatus.COMPLETED, null)
-        }
+        return Outcome(ExplorationStatus.COMPLETED, null)
     }
 
     fun detectNothingToExplore(input: Input): String? {
-        if (input.screens == 0) return null
-        if (input.actionableOnRoot > 0 && input.stepsTaken > 1) return null
-        if (input.hasWebViewHint && input.actionableOnRoot == 0) {
-            return REASON_WEBVIEW_ONLY
+        if (input.screens == 0 || input.recipes > 0) return null
+        val trivial = input.actionableOnRoot == 0 || input.stepsTaken <= 1 || input.screens <= 1
+        if (!trivial) return null
+        return when {
+            input.hasPasswordField || looksLikeLogin(input.rootTitle, input.rootLabels) ->
+                REASON_LOGIN_REQUIRED
+            input.hasWebViewHint -> REASON_WEBVIEW_ONLY
+            else -> REASON_NO_ACTIONABLE
         }
-        if (looksLikeLogin(input.rootTitle, input.rootLabels)) {
-            return REASON_LOGIN_REQUIRED
-        }
-        if (input.actionableOnRoot == 0 && input.stepsTaken <= 1 && input.recipes == 0) {
-            return REASON_NO_ACTIONABLE
-        }
-        if (input.stepsTaken <= 1 && input.recipes == 0 && input.queueEmpty) {
-            return REASON_NO_ACTIONABLE
-        }
-        return null
     }
 
     fun looksLikeLogin(title: String, labels: List<String>): Boolean {
-        val blob = (listOf(title) + labels)
-            .joinToString(" ")
-            .lowercase()
-        val keys = listOf(
-            "войти", "вход", "логин", "login", "sign in", "signin", "log in",
-            "зарегистрир", "sign up", "password", "пароль", "email",
-            "продолжить с google", "continue with google", "create account",
-        )
-        return keys.any { blob.contains(it) }
+        val blob = (listOf(title) + labels).joinToString(" ").lowercase()
+        return LOGIN_KEYS.any { blob.contains(it) }
     }
 
-    fun looksLikeWebView(nodes: List<ExplorerNode>): Boolean {
-        if (nodes.isEmpty()) return true
-        return nodes.any { n ->
-            val cls = n.className.orEmpty().lowercase()
-            cls.contains("webview") || cls.contains("flutter") ||
-                cls.contains("surfaceview")
-        } && nodes.none { it.isClickable && !it.isEditable }
+    fun looksLikeWebView(nodes: List<ExplorerNode>): Boolean = nodes.any { isWebViewClass(it.className) }
+
+    fun isWebViewClass(className: String?): Boolean {
+        val cls = className?.lowercase() ?: return false
+        return cls.contains("webview") || cls.contains("flutter")
     }
+
+    private val LOGIN_KEYS = listOf(
+        "войти", "вход в аккаунт", "вход в систему", "логин", "авториз",
+        "зарегистрир", "пароль", "login", "log in", "sign in", "signin",
+        "sign up", "password", "create account", "continue with google",
+    )
 }

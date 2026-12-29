@@ -46,6 +46,9 @@ data class AppUiMap(
     val promptSummary: String = "",
     val externalExits: List<String> = emptyList(),
     val stepsTaken: Int = 0,
+    val detail: String? = null,
+    val settleAvgMs: Long = 0L,
+    val recoveries: Int = 0,
 ) {
     fun explorationStatus(): ExplorationStatus = when (status) {
         "PARTIAL" -> ExplorationStatus.BUDGET_REACHED
@@ -61,10 +64,7 @@ data class AppUiMap(
     fun isInjectable(currentVersionCode: Long?): Boolean {
         if (promptSummary.isBlank()) return false
         val st = explorationStatus()
-        if (st == ExplorationStatus.FAILED ||
-            st == ExplorationStatus.NOTHING_TO_EXPLORE ||
-            st == ExplorationStatus.LOST_APP
-        ) {
+        if (st == ExplorationStatus.FAILED || st == ExplorationStatus.NOTHING_TO_EXPLORE) {
             return false
         }
         if (currentVersionCode == null || currentVersionCode <= 0L) return false
@@ -85,6 +85,9 @@ data class AppUiMap(
             },
             externalExits = draft.externalExits,
             stepsTaken = draft.stepsTaken,
+            detail = draft.cancelReason,
+            settleAvgMs = draft.settleAvgMs,
+            recoveries = draft.recoveries,
         )
     }
 }
