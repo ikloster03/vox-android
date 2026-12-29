@@ -229,7 +229,8 @@ object BuiltinTools {
                     "(click/tap/set_text/scroll/scroll_up/scroll_down/scroll_until_text/navigate_back). " +
                     "Цель: node/node_id ИЛИ selector (text/text_contains/content_desc/resource_id/" +
                     "class_name/clickable_only/index) — предпочтительнее selector, когда id может сдвинуться. " +
-                    "Для scroll* без цели — крупнейший scrollable. " +
+                    "Для scroll* без цели — вертикальный scrollable-список " +
+                    "(не горизонтальный pager/вкладки). " +
                     "scroll_until_text / scroll_until — скролл до текста/selector (direction down|up, " +
                     "max_scrolls 1..10, default 5). " +
                     "click/tap: можно x,y из vision без node. " +
@@ -255,7 +256,7 @@ object BuiltinTools {
                             put("type", "integer")
                             put(
                                 "description",
-                                "Distilled node id. Optional for scroll* — largest scrollable used. " +
+                                "Distilled node id. Optional for scroll* — vertical list target used. " +
                                     "Optional for click/tap when selector or x,y are provided.",
                             )
                         }

@@ -218,22 +218,43 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         }
                     }
                     "scroll", "scroll_down", "scroll_up", "scroll_forward", "scroll_backward" -> {
-                        val distilled = service.currentDistilledNodes()
-                        val id = node
-                            ?: ru.vox.feature.a11y.ScreenDistiller.largestScrollableNodeId(distilled)
-                            ?: return@defaultRegistry ToolResult.Err("scroll failed: no scrollable node")
                         val backward = action == "scroll_up" || action == "scroll_backward"
-                        val ok = if (backward) {
-                            service.performScrollBackward(id)
+                        val dir = if (backward) {
+                            ru.vox.feature.a11y.ScrollTargetPolicy.Direction.UP
                         } else {
-                            service.performScrollForward(id)
+                            ru.vox.feature.a11y.ScrollTargetPolicy.Direction.DOWN
                         }
-                        if (ok) {
-                            ToolResult.Ok(
-                                spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.scroll(),
-                            )
+                        if (node != null) {
+                            val ok = service.performVerticalScroll(node, down = !backward).ok
+                            if (ok) {
+                                ToolResult.Ok(
+                                    spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.scroll(),
+                                )
+                            } else {
+                                ToolResult.Err("scroll failed")
+                            }
                         } else {
-                            ToolResult.Err("scroll failed")
+                            val guarded = ru.vox.feature.a11y.ScrollTargetPolicy.scrollWithTabGuard(
+                                direction = dir,
+                                readNodes = { service.currentDistilledNodes() },
+                                scrollNode = { id, down ->
+                                    val result = service.performVerticalScroll(id, down)
+                                    result.ok to result.method
+                                },
+                                clickNode = { id -> service.performSemanticClick(id) },
+                                log = { line ->
+                                    ru.vox.core.debug.VoxDebugLog.i("A11y", line)
+                                },
+                            )
+                            if (guarded.ok) {
+                                ToolResult.Ok(
+                                    spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.scroll(),
+                                )
+                            } else {
+                                ToolResult.Err(
+                                    guarded.message ?: "scroll failed: no scrollable node",
+                                )
+                            }
                         }
                     }
                     "navigate_back", "back" -> {
