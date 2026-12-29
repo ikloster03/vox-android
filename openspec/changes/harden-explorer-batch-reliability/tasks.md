@@ -34,4 +34,4 @@
 - [x] `openspec validate harden-explorer-batch-reliability --strict`
 - [x] `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] `./gradlew releaseE2eSmokeTest` ×2
-- [ ] PR vs main with Device Verification Checklist (DO NOT merge)
+- [x] PR vs main with Device Verification Checklist (DO NOT merge)
