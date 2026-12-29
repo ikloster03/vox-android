@@ -95,4 +95,25 @@ class ExplorerStatusClassifierTest {
         assertNotEquals(ExplorationStatus.COMPLETED, out.status)
         assertEquals(ExplorationStatus.NOTHING_TO_EXPLORE, out.status)
     }
+
+    @Test
+    fun timeBudget_mapsToBudgetReached() {
+        val out = ExplorerStatusClassifier.classify(
+            base(screens = 3, steps = 11, recipes = 2, queueEmpty = false).copy(timedOut = true),
+        )
+        assertEquals(ExplorationStatus.BUDGET_REACHED, out.status)
+        assertEquals(ExplorerStatusClassifier.REASON_TIME_BUDGET, out.detail)
+    }
+
+    @Test
+    fun stall_mapsToFailed() {
+        val out = ExplorerStatusClassifier.classify(
+            base(screens = 3, steps = 11, recipes = 2).copy(
+                cancelled = true,
+                cancelReason = ExplorerStatusClassifier.REASON_STALL,
+            ),
+        )
+        assertEquals(ExplorationStatus.FAILED, out.status)
+        assertEquals(ExplorerStatusClassifier.REASON_STALL, out.detail)
+    }
 }

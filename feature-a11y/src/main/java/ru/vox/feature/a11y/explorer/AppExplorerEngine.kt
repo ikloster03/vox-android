@@ -64,8 +64,10 @@ class AppExplorerEngine(
         val screens = linkedMapOf<String, ExploredScreen>()
         val visitedSignatures = mutableSetOf<String>()
         val externalExits = linkedSetOf<String>()
+        val exploredActions = mutableMapOf<String, MutableSet<String>>()
         val queue = ArrayDeque<String>()
         var steps = 0
+        var recoverySteps = 0
         var depth = 0
         var recoveryAttempts = 0
         var recoveries = 0
@@ -79,6 +81,19 @@ class AppExplorerEngine(
         var hasWebViewHint = false
 
         fun timedOut(): Boolean = clockMs() - startedAt >= config.timeoutMs
+
+        fun budgetLeft(): Boolean = steps < config.maxSteps
+
+        /** Consume one exploration step; false when budget already exhausted. */
+        fun consumeExplorationStep(): Boolean {
+            if (!budgetLeft()) return false
+            steps += 1
+            return true
+        }
+
+        fun recordRecoveryStep() {
+            recoverySteps += 1
+        }
 
         fun belongsToTarget(pkg: String?): Boolean =
             pkg != null && pkg.equals(packageName, ignoreCase = true)
@@ -117,7 +132,7 @@ class AppExplorerEngine(
                 pollMs = config.settlePollMs,
                 readFingerprint = {
                     val snap = driver.currentSnapshot()
-                    ExplorerUiSettle.nodeCountHash(snap)
+                    ExplorerStructuralFingerprint.of(snap)
                 },
                 sleepMs = { ms ->
                     if (config.useExploreClockForWaits) Unit else doSleep(ms)
@@ -214,9 +229,19 @@ class AppExplorerEngine(
                 )
                 return false
             }
+            if (!consumeExplorationStep()) {
+                onProgress(
+                    ExplorerProgress(
+                        stepsTaken = steps,
+                        screensFound = screens.size,
+                        currentTitle = screens.values.lastOrNull()?.title.orEmpty(),
+                        message = "skip_back_budget:$reason",
+                    ),
+                )
+                return false
+            }
             val ok = driver.pressBack()
             depth = (depth - 1).coerceAtLeast(0)
-            steps += 1
             settleAfterAction("back:$reason")
             return ok
         }
@@ -275,7 +300,7 @@ class AppExplorerEngine(
                     }
                     driver.pressBack()
                     backs += 1
-                    steps += 1
+                    recordRecoveryStep()
                     settleAfterAction("recovery_back:$backs")
                     onProgress(
                         ExplorerProgress(
@@ -290,6 +315,7 @@ class AppExplorerEngine(
 
             while (recoveryAttempts < config.maxRecoveryAttempts) {
                 recoveryAttempts += 1
+                recordRecoveryStep()
                 val opened = driver.openApp(packageName)
                 settleAfterAction("recovery_open:$recoveryAttempts")
                 val ok = opened && waitStableTarget(allowRelaunch = false)
@@ -429,7 +455,7 @@ class AppExplorerEngine(
         )
 
         while (queue.isNotEmpty() &&
-            steps < config.maxSteps &&
+            budgetLeft() &&
             screens.size < config.maxScreens &&
             !cancelled.get() &&
             !timedOut()
@@ -484,12 +510,10 @@ class AppExplorerEngine(
                 ) is ExplorerActionGuard.Decision.Allow
             }
             for (node in candidates) {
-                if (cancelled.get() || timedOut() || steps >= config.maxSteps) break
+                if (cancelled.get() || timedOut() || !budgetLeft()) break
                 val label = node.displayLabel()
                 if (label in externalExits) continue
-                if (current.transitions.any { it.elementLabel.equals(label, ignoreCase = true) }) {
-                    continue
-                }
+                val actionKey = ExplorerStructuralFingerprint.actionKey(node)
 
                 val beforeSnap = driver.currentSnapshot()
                 if (isAwayFromTarget(beforeSnap.packageName)) {
@@ -497,6 +521,12 @@ class AppExplorerEngine(
                     break
                 }
                 if (!belongsToTarget(beforeSnap.packageName)) break
+                val sourceSig = screenSignature(beforeSnap)
+                val source = screens[sourceSig] ?: current
+                if (source.transitions.any { it.elementLabel.equals(label, ignoreCase = true) }) {
+                    continue
+                }
+                if (actionKey in exploredActions[sourceSig].orEmpty()) continue
                 val gate = ExplorerActionGuard.canClickInTarget(
                     targetPackage = packageName,
                     foregroundPackage = beforeSnap.packageName,
@@ -508,7 +538,7 @@ class AppExplorerEngine(
                     continue
                 }
 
-                val beforeSig = screenSignature(beforeSnap)
+                val beforeSig = sourceSig
                 onProgress(
                     ExplorerProgress(
                         stepsTaken = steps,
@@ -521,10 +551,14 @@ class AppExplorerEngine(
                         highlightBottom = node.bottom,
                     ),
                 )
+                if (!consumeExplorationStep()) break
+                exploredActions.getOrPut(beforeSig) { mutableSetOf() } += actionKey
                 val clicked = driver.click(node.id)
-                steps += 1
                 settleAfterAction("tap:$label")
-                if (!clicked) continue
+                if (!clicked) {
+                    driver.onTapSettled(ExplorerTapOutcome(beforeSig, actionKey, progressed = false))
+                    continue
+                }
 
                 val after = driver.currentSnapshot()
                 if (isAwayFromTarget(after.packageName)) {
@@ -543,6 +577,7 @@ class AppExplorerEngine(
 
                 val afterSig = screenSignature(after)
                 if (afterSig == beforeSig) {
+                    driver.onTapSettled(ExplorerTapOutcome(beforeSig, actionKey, progressed = false))
                     continue
                 }
 
@@ -562,10 +597,12 @@ class AppExplorerEngine(
                     elementLabel = label,
                     targetScreenId = newScreenBase.id,
                 )
-                screens[beforeSig] = from.copy(
-                    transitions = (from.transitions + transition)
-                        .distinctBy { it.elementLabel.lowercase() to it.targetScreenId },
-                )
+                val transitions = (from.transitions + transition)
+                    .distinctBy { it.elementLabel.lowercase() to it.targetScreenId }
+                screens[beforeSig] = from.copy(transitions = transitions)
+                val progressed = afterSig !in visitedSignatures ||
+                    transitions.size > from.transitions.size
+                driver.onTapSettled(ExplorerTapOutcome(beforeSig, actionKey, progressed))
 
                 if (afterSig !in visitedSignatures) {
                     visitedSignatures += afterSig
@@ -637,6 +674,7 @@ class AppExplorerEngine(
             promptSummary = summary,
             externalExits = externalExits.toList(),
             stepsTaken = steps,
+            recoverySteps = recoverySteps,
             cancelReason = outcome.detail ?: cancelReason ?: stopReason,
             settleAvgMs = settleAvg,
             recoveries = recoveries,
@@ -644,21 +682,9 @@ class AppExplorerEngine(
     }
 
     companion object {
-        fun screenSignature(snapshot: ExplorerScreenSnapshot): String {
-            val labels = snapshot.nodes
-                .map { it.displayLabel().lowercase() }
-                .filter { it.isNotBlank() }
-                .sorted()
-                .take(16)
-            val title = snapshot.title.trim().lowercase()
-            return buildString {
-                append(snapshot.packageName.orEmpty().lowercase())
-                append('|')
-                append(title)
-                append('|')
-                append(labels.joinToString(","))
-            }
-        }
+        /** Structural signature for progress / stall — ignores volatile text churn. */
+        fun screenSignature(snapshot: ExplorerScreenSnapshot): String =
+            ExplorerStructuralFingerprint.of(snapshot)
     }
 }
 

@@ -32,6 +32,7 @@ import ru.vox.feature.a11y.explorer.AppUiMapDraft
 import ru.vox.feature.a11y.explorer.ExplorationStatus
 import ru.vox.feature.a11y.explorer.ExplorerConfig
 import ru.vox.feature.a11y.explorer.ExplorerProgress
+import ru.vox.feature.a11y.explorer.ExplorerStatusClassifier
 import ru.vox.feature.a11y.explorer.ExplorerTreeDriver
 
 /**
@@ -460,9 +461,11 @@ class AppExplorerBatchSession(
             run.engine = null
         }
         checkStop(run)
-        val timedOut = draft.status != ExplorationStatus.COMPLETED &&
-            clockMs() - engineStartedAt >= config.timeoutMs
-        val stalled = driver.stall != null
+        val timedOut = draft.cancelReason == ExplorerStatusClassifier.REASON_TIME_BUDGET ||
+            (draft.status == ExplorationStatus.BUDGET_REACHED &&
+                clockMs() - engineStartedAt >= config.timeoutMs)
+        val stalled = driver.stall != null ||
+            draft.cancelReason == ExplorerBatchDriver.STALL_REASON
         val status = mapAppStatus(draft, run.stopStatus, timedOut, stalled)
         // A stopped run with no screens must not wipe an earlier map of this app.
         if (run.stopStatus == null || draft.screens.isNotEmpty()) {
@@ -474,12 +477,13 @@ class AppExplorerBatchSession(
             categoryId = item.categoryId,
             status = status,
             stepsTaken = draft.stepsTaken,
+            recoverySteps = draft.recoverySteps,
             screensFound = draft.screens.size,
             recipesFound = draft.screens.sumOf { it.transitions.size },
             detail = when {
                 run.stopReason != null -> run.stopReason
                 stalled -> ExplorerBatchDriver.STALL_REASON
-                timedOut -> "timeout"
+                timedOut -> ExplorerStatusClassifier.REASON_TIME_BUDGET
                 else -> draft.cancelReason
             },
             settleAvgMs = draft.settleAvgMs,
@@ -495,7 +499,8 @@ class AppExplorerBatchSession(
     ): ExplorerBatchAppStatus = when {
         stopStatus == ExplorerBatchStatus.CANCELLED -> ExplorerBatchAppStatus.CANCELLED
         stopStatus == ExplorerBatchStatus.INTERRUPTED -> ExplorerBatchAppStatus.INTERRUPTED
-        stalled || timedOut -> ExplorerBatchAppStatus.TIMEOUT
+        stalled -> ExplorerBatchAppStatus.FAILED
+        timedOut -> ExplorerBatchAppStatus.BUDGET_REACHED
         draft.status == ExplorationStatus.COMPLETED -> ExplorerBatchAppStatus.COMPLETED
         draft.status == ExplorationStatus.BUDGET_REACHED -> ExplorerBatchAppStatus.BUDGET_REACHED
         draft.status == ExplorationStatus.LOST_APP -> ExplorerBatchAppStatus.LOST_APP

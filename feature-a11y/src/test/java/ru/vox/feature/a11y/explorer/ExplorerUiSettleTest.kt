@@ -88,4 +88,25 @@ class ExplorerUiSettleTest {
         )
         assertFalse(result.settled)
     }
+
+    @Test
+    fun waitUntilSettled_capsAtMaxWhenFingerprintNeverQuiets() {
+        var now = 0L
+        var tick = 0
+        val result = ExplorerUiSettle.waitUntilSettled(
+            minMs = 50L,
+            maxMs = 300L,
+            quietMs = 500L,
+            pollMs = 50L,
+            readFingerprint = {
+                tick += 1
+                "fp-$tick"
+            },
+            sleepMs = { ms -> now += ms },
+            nowMs = { now },
+        )
+        assertTrue(result.elapsedMs >= 300L)
+        // Cap-out still returns the latest fingerprint so exploration can proceed.
+        assertEquals("fp-$tick", result.fingerprint)
+    }
 }
