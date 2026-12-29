@@ -22,7 +22,6 @@ enum class ExplorerBatchAppStatus {
     LOST_APP,
     NOTHING_TO_EXPLORE,
     FAILED,
-    TIMEOUT,
     CANCELLED,
     INTERRUPTED,
 
@@ -46,6 +45,8 @@ data class ExplorerBatchAppResult(
     val categoryId: String,
     val status: ExplorerBatchAppStatus,
     val stepsTaken: Int = 0,
+    /** Recovery Back / relaunch steps — not part of the exploration step budget. */
+    val recoverySteps: Int = 0,
     val screensFound: Int = 0,
     val recipesFound: Int = 0,
     val durationMs: Long = 0L,

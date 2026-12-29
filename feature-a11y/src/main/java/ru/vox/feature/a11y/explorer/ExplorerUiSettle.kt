@@ -62,7 +62,7 @@ object ExplorerUiSettle {
                     aborted = true,
                 )
             }
-            sleepMs(poll)
+            sleepMs(poll.coerceAtMost((deadline - nowMs()).coerceAtLeast(1L)))
             if (shouldAbort()) {
                 return Result(
                     elapsedMs = nowMs() - started,
@@ -86,6 +86,7 @@ object ExplorerUiSettle {
             }
         }
 
+        // Max wait reached on a continuously animating screen: proceed anyway.
         return Result(
             elapsedMs = nowMs() - started,
             settled = last != null,
@@ -164,13 +165,10 @@ object ExplorerUiSettle {
         )
     }
 
-    fun nodeCountHash(snapshot: ExplorerScreenSnapshot): String {
-        val count = snapshot.nodes.size
-        val labels = snapshot.nodes
-            .map { it.displayLabel().lowercase() }
-            .sorted()
-            .take(24)
-            .joinToString(",")
-        return "n=$count|${snapshot.packageName.orEmpty().lowercase()}|${labels.hashCode()}"
-    }
+    /**
+     * Settle / first-snapshot hash: structural only (ignores volatile text churn).
+     * Prefer [ExplorerStructuralFingerprint.of] for stall and screen progress too.
+     */
+    fun nodeCountHash(snapshot: ExplorerScreenSnapshot): String =
+        ExplorerStructuralFingerprint.of(snapshot)
 }

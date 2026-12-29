@@ -875,6 +875,8 @@ class VoxAccessibilityService : AccessibilityService() {
                     isCheckable = flags?.isCheckable == true || node.checked != null,
                     isPassword = flags?.isPassword == true,
                     isScrollable = node.scrollable,
+                    isLiveRegion = flags?.isLiveRegion == true,
+                    isProgress = flags?.isProgress == true,
                     left = node.left,
                     top = node.top,
                     right = node.right,
@@ -961,6 +963,8 @@ class VoxAccessibilityService : AccessibilityService() {
     private data class ExplorerFlags(
         val isPassword: Boolean,
         val isCheckable: Boolean,
+        val isLiveRegion: Boolean,
+        val isProgress: Boolean,
     )
 
     private fun explorerFlagKey(
@@ -981,9 +985,11 @@ class VoxAccessibilityService : AccessibilityService() {
         root: AccessibilityNodeInfo,
     ): Map<String, ExplorerFlags> {
         val out = linkedMapOf<String, ExplorerFlags>()
-        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+        fun walk(node: AccessibilityNodeInfo, depth: Int, inLiveRegion: Boolean = false) {
             if (out.size >= 120 || depth > 24) return
             val snap = ScreenDistiller.NodeSnapshot.from(node)
+            val ownLive = node.liveRegion != android.view.View.ACCESSIBILITY_LIVE_REGION_NONE
+            val live = ownLive || (inLiveRegion && !node.isClickable && !node.isScrollable)
             if (snap.isVisibleToUser) {
                 val key = explorerFlagKey(
                     viewId = snap.viewIdResourceName?.substringAfterLast('/'),
@@ -995,13 +1001,15 @@ class VoxAccessibilityService : AccessibilityService() {
                 out[key] = ExplorerFlags(
                     isPassword = node.isPassword,
                     isCheckable = snap.isCheckable,
+                    isLiveRegion = live,
+                    isProgress = node.rangeInfo != null,
                 )
             }
             for (i in 0 until node.childCount) {
                 if (out.size >= 120) return
                 val child = node.getChild(i) ?: continue
                 try {
-                    walk(child, depth + 1)
+                    walk(child, depth + 1, ownLive || inLiveRegion)
                 } finally {
                     child.recycle()
                 }

@@ -596,7 +596,6 @@ private fun appStatusLabel(status: ExplorerBatchAppStatus): String = stringResou
         @Suppress("DEPRECATION")
         ExplorerBatchAppStatus.PARTIAL -> R.string.settings_app_explorer_batch_status_partial
         ExplorerBatchAppStatus.FAILED -> R.string.settings_app_explorer_batch_status_failed
-        ExplorerBatchAppStatus.TIMEOUT -> R.string.settings_app_explorer_batch_status_timeout
         ExplorerBatchAppStatus.CANCELLED -> R.string.settings_app_explorer_batch_status_cancelled
         ExplorerBatchAppStatus.INTERRUPTED -> R.string.settings_app_explorer_batch_status_interrupted
     },

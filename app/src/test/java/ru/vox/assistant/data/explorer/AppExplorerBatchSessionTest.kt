@@ -408,19 +408,22 @@ class AppExplorerBatchSessionTest {
     }
 
     @Test
-    fun stall_isRecordedAsTimeoutAndQueueContinues() {
+    fun stall_isRecordedAsFailedAndBatchHasErrors() {
         val h = Harness(queueOf("com.a", "com.b"), maxSteps = 30, nodeCount = 20)
         h.batch.start()
         val results = h.batch.state.value.results
         assertEquals(2, results.size)
-        assertEquals(ExplorerBatchAppStatus.TIMEOUT, results[0].status)
+        assertEquals(ExplorerBatchAppStatus.FAILED, results[0].status)
         assertEquals(ExplorerBatchDriver.STALL_REASON, results[0].detail)
         assertTrue(h.drivers.getValue("com.a").clicks < 20)
-        assertEquals(ExplorerBatchStatus.COMPLETED, h.batch.state.value.batchStatus)
+        assertEquals(
+            ExplorerBatchStatus.COMPLETED_WITH_ERRORS,
+            h.batch.state.value.batchStatus,
+        )
     }
 
     @Test
-    fun timeout_isRecordedAndQueueContinues() {
+    fun timeBudget_isBudgetReachedAndQueueContinues() {
         var now = 1_000L
         val h = Harness(
             queueOf("com.a", "com.b"),
@@ -431,8 +434,9 @@ class AppExplorerBatchSessionTest {
         )
         h.batch.start()
         val results = h.batch.state.value.results
-        assertEquals(ExplorerBatchAppStatus.TIMEOUT, results[0].status)
-        assertEquals("timeout", results[0].detail)
+        assertEquals(ExplorerBatchAppStatus.BUDGET_REACHED, results[0].status)
+        assertEquals("time_budget_reached", results[0].detail)
         assertEquals(ExplorerBatchAppStatus.COMPLETED, results[1].status)
+        assertEquals(ExplorerBatchStatus.COMPLETED, h.batch.state.value.batchStatus)
     }
 }

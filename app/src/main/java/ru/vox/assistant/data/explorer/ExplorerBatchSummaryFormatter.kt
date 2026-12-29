@@ -46,6 +46,9 @@ object ExplorerBatchSummaryFormatter {
                     append(" category=").append(sanitize(item.categoryId, 40))
                     append(" status=").append(item.status.name)
                     append(" steps=").append(item.stepsTaken)
+                    if (item.recoverySteps > 0) {
+                        append(" recovery_steps=").append(item.recoverySteps)
+                    }
                     append(" screens=").append(item.screensFound)
                     append(" recipes=").append(item.recipesFound)
                     append(" duration_s=").append(seconds(item.durationMs))
