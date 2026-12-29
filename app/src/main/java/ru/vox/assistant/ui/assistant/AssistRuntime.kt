@@ -37,6 +37,13 @@ import ru.vox.core.agent.VoxNotesTools
 import ru.vox.core.agent.VoxTasksTools
 import ru.vox.assistant.data.notes.VoxNotesAgentBridge
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.assistant.data.models.TinyAsrModelPack
+import ru.vox.assistant.i18n.VoxLocale
+import ru.vox.core.audio.SwitchingSttEngine
+import ru.vox.core.audio.tinyasr.TinyAsrSttEngine
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
@@ -105,25 +112,45 @@ object AssistRuntime {
         }
 }
 
+/** Everything that determines which STT engine a listen request uses. */
+private data class SttChoice(
+    val modelId: String,
+    val languageTag: String,
+    val preferredService: String?,
+)
+
 class DefaultAssistRuntimeHost(
     private val app: VoxApp,
 ) : AssistRuntime.Host {
 
     override fun createStt(context: Context): SttEngine {
-        val effectiveId = ru.vox.assistant.data.models.SttEngineResolver
-            .resolveActiveSttModelId(app.modelPreferences)
-        if (effectiveId != ru.vox.assistant.data.models.ModelCatalog.SYSTEM_STT_ID) {
-            VoxDebugLog.w(
-                "SttResolver",
-                "unexpected active STT '$effectiveId' — still using AndroidSpeechRecognizer",
-            )
-        }
-        val preferred = app.modelPreferences.preferredRecognitionService
-            .takeIf { it.isNotBlank() }
-        return AndroidSpeechRecognizerSttEngine(
-            context = context.applicationContext,
-            preferredRecognitionService = preferred,
-            language = ru.vox.assistant.i18n.VoxLocale.sttLanguageTag(app),
+        val appContext = context.applicationContext
+        fun system(choice: SttChoice): SttEngine = AndroidSpeechRecognizerSttEngine(
+            context = appContext,
+            preferredRecognitionService = choice.preferredService,
+            language = choice.languageTag,
+        )
+        fun choice() = SttChoice(
+            modelId = SttEngineResolver.resolveActiveSttModelId(app.modelPreferences, app.modelStorage),
+            languageTag = VoxLocale.sttLanguageTag(app),
+            preferredService = app.modelPreferences.preferredRecognitionService.takeIf { it.isNotBlank() },
+        )
+        return SwitchingSttEngine(
+            select = ::choice,
+            create = { selected, fallBack ->
+                if (selected.modelId == TinyAsrModelPack.MODEL_ID) {
+                    TinyAsrSttEngine(
+                        context = appContext,
+                        files = TinyAsrModelPack.modelFiles(app.modelStorage),
+                        languageTag = selected.languageTag,
+                        onModelUnavailable = fallBack,
+                    )
+                } else {
+                    system(selected)
+                }
+            },
+            createFallback = { system(choice()) },
+            fallbackScope = CoroutineScope(app.applicationScope.coroutineContext + Dispatchers.Main.immediate),
         )
     }
 

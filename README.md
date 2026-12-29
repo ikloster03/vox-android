@@ -10,7 +10,7 @@ Vox — Kotlin + Jetpack Compose стартер голосового ассис�
 | `:core-debug` | Кольцевой `VoxDebugLog`, редактирование секретов, экспорт диагностики |
 | `:core-llm` | `LlmProvider`, OpenAI-compatible клиент, локальный stub, `FallbackLlmRouter` |
 | `:core-agent` | Оркестратор, реестр инструментов, `ConfirmationGuard` («да» / «отмена») |
-| `:core-audio-stt` | `SttEngine`, exclusive AudioFocus, Sherpa-ONNX scaffold, fallback `SpeechRecognizer` |
+| `:core-audio-stt` | `SttEngine`, exclusive AudioFocus, TinyASR (on-device), `SpeechRecognizer` |
 | `:feature-voice-assistant` | Digital Assistant: `VoiceInteractionService` + `ACTION_ASSIST` |
 | `:feature-a11y` | `VoxAccessibilityService`, `ScreenDistiller`, Telegram + TalkBack bridge |
 
@@ -115,8 +115,17 @@ API-ключ хранится в **EncryptedSharedPreferences** (Android Keystor
 
 ## Тест команд
 
-Экран **Тест**: введите текст или нажмите «Голосовая команда» (сначала работает системный `SpeechRecognizer`; Sherpa-ONNX / Parakeet Ultra INT8 + Silero VAD — scaffold в `:core-audio-stt`). В выводе — ответ ассистента, tool calls и сжатый JSON экрана от `ScreenDistiller`.
+Экран **Тест**: введите текст или нажмите «Голосовая команда». STT: системный `SpeechRecognizer` (Google) или **TinyASR** (на устройстве, модель `en-ru-uk` скачивается в Настройки → Модели). В выводе — ответ ассистента, tool calls и сжатый JSON экрана от `ScreenDistiller`.
+
+## TinyASR — распознавание речи на устройстве
+
+- Выбор движка: **Настройки → Модели** — «Системный (Google)» или «TinyASR (на устройстве)».
+- Модель `en-ru-uk.tzf.gz` (~32 МиБ) и Silero VAD (~2 МиБ) скачиваются с Hugging Face по запросу, проверяются по размеру и SHA-256 и распаковываются в каталог приложения (~39 МиБ). В APK модели нет.
+- Язык распознавания совпадает с языком приложения (русский или английский). Фраза завершается по детектору конца реплики TinyASR; без речи запись останавливается через 8 с, максимальная длина — 30 с.
+- Нативная библиотека `libvox_tinyasr.so` собрана только для `arm64-v8a` и хранится в репозитории. CI сверяет её SHA-256. Пересборка (нужны `rustup` и NDK, версии закреплены в `native/tinyasr/`): `./scripts/build-tinyasr-ndk.sh`.
+- Если библиотека или модель недоступна, используется системный распознаватель.
+- TinyASR: [github.com/dkaraush/tinyasr](https://github.com/dkaraush/tinyasr), модели [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR). Лицензия GPL-3.0-or-later с дополнительным разрешением для магазинов приложений. Модели обучены в основном на YODAS v3 (ESPnet, CC BY 3.0), Silero VAD — MIT. Подробности в [NOTICE](NOTICE).
 
 ## Лицензия
 
-MIT — см. [LICENSE](LICENSE).
+Исходный код Vox — MIT, см. [LICENSE](LICENSE). Распространение APK с библиотекой TinyASR подпадает под условия GPL-3.0-or-later, см. [NOTICE](NOTICE).

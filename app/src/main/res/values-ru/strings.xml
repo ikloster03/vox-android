@@ -280,7 +280,25 @@
     <string name="provider_custom">Custom OpenAI-compatible</string>
 
     <string name="models_title">Модели</string>
-    <string name="models_note">Файлы моделей можно скачать заранее. Пока нативные движки инференса (sherpa-onnx / whisper.cpp / llama.cpp) не встроены в APK: голос всегда распознаёт Android SpeechRecognizer, а ответы даёт облачный LLM (DeepSeek/API). Выбор локального Whisper/GigaAM как активного STT недоступен.</string>
+    <string name="models_note">Выберите движок распознавания речи. Чтобы распознавать без интернета, скачайте модель TinyASR. Файлы Whisper/GigaAM можно скачать заранее, но движок для них пока не встроен.</string>
+    <string name="stt_engine_title">Движок распознавания речи</string>
+    <string name="stt_engine_system">Системный (Google)</string>
+    <string name="stt_engine_system_hint">Служба Android, обычно через интернет</string>
+    <string name="stt_engine_tinyasr">TinyASR (на устройстве)</string>
+    <string name="stt_engine_tinyasr_hint">Без интернета, на языке приложения</string>
+    <string name="stt_engine_tinyasr_unavailable">Недоступен на этом устройстве</string>
+    <string name="stt_engine_tinyasr_needs_model">Сначала скачайте модель</string>
+    <string name="stt_model_title">Модель %1$s</string>
+    <string name="stt_model_status">%1$s · %2$s</string>
+    <string name="stt_model_wifi_required">Для загрузки нужен Wi-Fi</string>
+    <string name="stt_model_cancelled">Загрузка отменена</string>
+    <string name="stt_model_error_integrity">Файл повреждён, повторите</string>
+    <string name="stt_model_error_storage">Не удалось сохранить модель</string>
+    <string name="stt_model_error_network">Ошибка загрузки, повторите</string>
+    <string name="stt_model_download_a11y">Скачать: %1$s</string>
+    <string name="stt_tinyasr_license_title">TinyASR от Telegram</string>
+    <string name="stt_tinyasr_license_hint">GPL-3.0-or-later · Silero VAD (MIT)</string>
+    <string name="stt_tinyasr_source_a11y">Открыть исходный код TinyASR</string>
     <string name="models_stt_runtime_pending">Движок инференса в разработке — активация недоступна. Голос работает через Android SpeechRecognizer.</string>
     <string name="models_action_select_unavailable">Пока недоступно</string>
     <string name="models_wifi_only">Скачивать только по Wi-Fi</string>

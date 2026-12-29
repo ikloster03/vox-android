@@ -285,7 +285,7 @@ fun AssistantOverlayScreen(
             runCatching { engine.stopListening() }
         }
         // Fresh session after errors / «Слушать снова»: hard-reset so BUSY cannot stick.
-        (engine as? AndroidSpeechRecognizerSttEngine)?.hardReset("listen-again")
+        engine.hardReset("listen-again")
         val listenToken = listenGate.begin(reason = if (forConfirmation) "confirm" else "listen")
         awaitingVoiceConfirmation = forConfirmation
         autoListenAfterTts = fromAutoAfterTts && forConfirmation

@@ -280,7 +280,25 @@
     <string name="provider_custom">Custom OpenAI-compatible</string>
 
     <string name="models_title">Models</string>
-    <string name="models_note">Model files can be downloaded in advance. Native inference engines (sherpa-onnx / whisper.cpp / llama.cpp) are not yet built into the APK: voice is always recognized by Android SpeechRecognizer, and replies come from a cloud LLM (DeepSeek/API). Selecting local Whisper/GigaAM as the active STT is unavailable.</string>
+    <string name="models_note">Choose a speech recognition engine. For offline recognition, download the TinyASR model. Whisper/GigaAM files can be stored in advance, but their engine is not built in yet.</string>
+    <string name="stt_engine_title">Speech recognition engine</string>
+    <string name="stt_engine_system">System (Google)</string>
+    <string name="stt_engine_system_hint">Android speech service, usually online</string>
+    <string name="stt_engine_tinyasr">TinyASR (on-device)</string>
+    <string name="stt_engine_tinyasr_hint">Works offline in the app language</string>
+    <string name="stt_engine_tinyasr_unavailable">Unavailable on this device</string>
+    <string name="stt_engine_tinyasr_needs_model">Download the model first</string>
+    <string name="stt_model_title">Model %1$s</string>
+    <string name="stt_model_status">%1$s · %2$s</string>
+    <string name="stt_model_wifi_required">Wi-Fi required for download</string>
+    <string name="stt_model_cancelled">Download cancelled</string>
+    <string name="stt_model_error_integrity">Model file is damaged, retry</string>
+    <string name="stt_model_error_storage">Could not save the model</string>
+    <string name="stt_model_error_network">Download failed, retry</string>
+    <string name="stt_model_download_a11y">Download %1$s</string>
+    <string name="stt_tinyasr_license_title">TinyASR by Telegram</string>
+    <string name="stt_tinyasr_license_hint">GPL-3.0-or-later · Silero VAD (MIT)</string>
+    <string name="stt_tinyasr_source_a11y">Open TinyASR source code</string>
     <string name="models_stt_runtime_pending">Inference engine in development — activation unavailable. Voice works through Android SpeechRecognizer.</string>
     <string name="models_action_select_unavailable">Not available yet</string>
     <string name="models_wifi_only">Download over Wi-Fi only</string>

@@ -48,9 +48,15 @@ import ru.vox.assistant.appfunctions.AppFunctionsStatus
 import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.assistant.data.ChatMemoryStore
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.assistant.data.models.TinyAsrModelPack
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ContactCaller
@@ -73,7 +79,6 @@ import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
-import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttListener
 import ru.vox.core.debug.DiagnosticReport
 import ru.vox.core.debug.VoxDebugLog
@@ -94,16 +99,27 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
     var logsExpanded by remember { mutableStateOf(true) }
 
     val stt = remember {
-        val preferred = app.modelPreferences.preferredRecognitionService
-            .takeIf { it.isNotBlank() }
-        AndroidSpeechRecognizerSttEngine(
-            context = context.applicationContext,
-            preferredRecognitionService = preferred,
-            language = VoxLocale.sttLanguageTag(context),
-        )
+        DefaultAssistRuntimeHost(app).createStt(context.applicationContext)
     }
-    DisposableEffect(Unit) {
-        onDispose { stt.destroy() }
+    var sttPending by remember { mutableStateOf(false) }
+    fun releaseMic() {
+        stt.stopListening()
+        if (sttPending) {
+            sttPending = false
+            busy = false
+            output = ""
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && sttPending) releaseMic()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stt.destroy()
+        }
     }
 
     fun refreshLogPreview() {
@@ -594,7 +610,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     VoxAccessibilityService.instance != null,
                 accessibilityServiceActive = VoxAccessibilityService.instance != null,
                 micPermissionGranted = hasMicPermission(context),
-                sttProvider = stt.id,
+                sttProvider = SttEngineResolver.diagnosticsStt(app.modelPreferences, app.modelStorage),
+                downloadedSttModels = TinyAsrModelPack.downloadedSttCount(app.modelStorage),
                 llmProvider = "${config.kind}/${config.model}",
                 onDeviceLlm = DiagnosticReport.OnDeviceLlmStatus(
                     executionMode = config.executionMode.name,
@@ -665,7 +682,10 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             ) {
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it },
+                    onValueChange = {
+                        if (sttPending && it != input) releaseMic()
+                        input = it
+                    },
                     label = { Text(stringResource(R.string.test_input_hint)) },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -727,15 +747,20 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     onClick = {
                         if (busy) return@Button
                         busy = true
+                        sttPending = true
                         output = "Слушаю…"
                         scope.launch {
+                            if (!sttPending) return@launch
                             stt.startListening(object : SttListener {
                                 override fun onPartialResult(text: String) {
+                                    if (!sttPending) return
                                     output = "Частично: $text"
                                     refreshLogPreview()
                                 }
 
                                 override fun onFinalResult(text: String) {
+                                    if (!sttPending) return
+                                    sttPending = false
                                     input = text
                                     scope.launch {
                                         output = runCatching {
@@ -747,6 +772,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                                 }
 
                                 override fun onError(message: String) {
+                                    if (!sttPending) return
+                                    sttPending = false
                                     output = message
                                     refreshLogPreview()
                                     busy = false
