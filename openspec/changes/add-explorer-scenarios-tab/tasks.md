@@ -36,4 +36,4 @@
 - [x] `openspec validate add-explorer-scenarios-tab --strict`
 - [x] `./gradlew lintDebug testDebugUnitTest assembleDebug`
 - [x] `./gradlew releaseE2eSmokeTest` ×2
-- [ ] PR vs `main` with Device Verification Checklist; do not merge
+- [x] PR vs `main` with Device Verification Checklist; do not merge
