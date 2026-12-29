@@ -19,6 +19,7 @@ enum class PlanTaskStatus {
     IN_PROGRESS,
     PAUSED,
     COMPLETED,
+    CANCELLED,
 }
 
 @Serializable
@@ -228,6 +229,18 @@ class PlanRepository(
 
     fun markCompleted(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanTask? =
         edit(idOrTitle = idOrTitle, status = PlanTaskStatus.COMPLETED, nowMs = nowMs)
+
+    fun markCancelled(
+        idOrTitle: String,
+        lastCompletedStep: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanTask? =
+        edit(
+            idOrTitle = idOrTitle,
+            status = PlanTaskStatus.CANCELLED,
+            lastCompletedStep = lastCompletedStep,
+            nowMs = nowMs,
+        )
 
     fun formatListForTool(): String {
         val items = _tasks.value.filter {

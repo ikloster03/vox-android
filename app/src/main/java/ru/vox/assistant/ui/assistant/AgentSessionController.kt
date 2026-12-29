@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -237,6 +238,41 @@ class AgentSessionController(
         agentJob?.cancel()
         agentJob = null
         _state.value = _state.value.copy(busy = false)
+    }
+
+    /**
+     * Explicit Stop from the action-overlay button.
+     * Full cancel (CANCELLED), not auto-pause; no follow-up LLM / retry.
+     */
+    fun stopByUserOverlayButton() {
+        val coord = actionTransparency
+        VoxDebugLog.i(TAG, "agent stopped by user (overlay button)")
+        actionRecipeRecorder?.markInterrupted()
+        actionRecipeRecorder?.clear()
+        val hadRun = coord?.cancelFromOverlayStop() == true
+        stopSpeaking()
+        agentJob?.cancel()
+        agentJob = null
+        val stoppedText = appContext.getString(ru.vox.assistant.R.string.assist_stopped)
+        _state.value = _state.value.copy(
+            busy = false,
+            awaitingConfirmation = false,
+            confirmationSummary = null,
+            responseText = stoppedText,
+            statusLine = stoppedText,
+            completedSeq = seq.incrementAndGet(),
+        )
+        if (hadRun || _state.value.responseText.isNotBlank()) {
+            emitSpeak(stoppedText, UTTERANCE_ASSIST)
+        }
+        // Allow CancellationException handler to see the flag, then clear shortly after.
+        appScope.launch {
+            try {
+                kotlinx.coroutines.delay(50)
+            } finally {
+                coord?.clearUserOverlayStopFlag()
+            }
+        }
     }
 
     private fun handleControlPhrase(
