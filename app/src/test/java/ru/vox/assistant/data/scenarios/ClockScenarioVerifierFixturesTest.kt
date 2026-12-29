@@ -8,6 +8,9 @@ import org.junit.Test
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers as V
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.ClockTab
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.RunState
+import ru.vox.assistant.data.scenarios.profile.BaseClockStrategy
+import ru.vox.assistant.data.scenarios.profile.DeviceRomProfile
+import ru.vox.core.data.scenarios.ScenarioLeftoverKinds
 
 class ClockScenarioVerifierFixturesTest {
 
@@ -15,6 +18,43 @@ class ClockScenarioVerifierFixturesTest {
 
     private fun fixture(): FakeClockDevice = FakeClockDevice().apply {
         alarms += FakeClockDevice.Alarm(10 * 60 + 30, label, true)
+    }
+
+    @Test
+    fun cleanup_preservesLongerUserLabel() = runTest {
+        val personal = FakeClockDevice.Alarm(630, "$label микрофона", true)
+        val device = FakeClockDevice().apply { alarms += personal }
+        assertTrue(V.alarmCards(device.nodes(), label).isEmpty())
+        assertTrue(V.alarmMatches(device.nodes(), "10:30", label).isEmpty())
+        BuiltinScenarioExecutor(device).execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
+        assertTrue(personal in device.alarms)
+    }
+
+    @Test
+    fun cleanup_refusesAmbiguousAlarms() = runTest {
+        val device = fixture().apply { alarms += FakeClockDevice.Alarm(680, label, true) }
+        BuiltinScenarioExecutor(device).execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
+        assertEquals(2, device.alarms.count { it.label == label })
+    }
+
+    @Test
+    fun failedCityPress_createsNoCleanupRecord() = runTest {
+        val device = FakeClockDevice().apply { rejectCityClick = true }
+        val store = InMemoryScenarioLeftoverStore()
+        val context = confirmed(ScenarioArtifactKind.WORLD_CITY)
+        val result = BuiltinScenarioExecutor(device, leftovers = store)
+            .execute(item("clocks.worldclock.add_city", device), context)
+        assertEquals("click_failed", result.error)
+        assertTrue(store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY).isEmpty())
+        assertEquals(null, context.artifacts.get(device.pkg, ScenarioArtifactKind.WORLD_CITY))
+    }
+
+    @Test
+    fun stopwatchDiagnostics_omitShortPersonalDescriptions() {
+        val button = fixture().nodes().first().copy(clickable = true, text = "Мария", desc = "Анна")
+        val line = BaseClockStrategy.candidateLines(listOf(button)).single()
+        assertTrue(line.contains("size="))
+        assertFalse(line.contains("Анна") || line.contains("Мария"))
     }
 
     @Test
@@ -121,7 +161,7 @@ class ClockScenarioVerifierFixturesTest {
     @Test
     fun delete_skipsWhenEditorDoesNotShowLabel() = runTest {
         val device = FakeClockDevice()
-        val executor = BuiltinScenarioExecutor(device)
+        val executor = BuiltinScenarioExecutor(device, profile = DeviceRomProfile.EMPTY)
         val context = ctx()
         executor.execute(item("clocks.alarm.create", device), context)
         device.hideEditorLabel = true
@@ -144,5 +184,138 @@ class ClockScenarioVerifierFixturesTest {
         val result = BuiltinScenarioExecutor(device).execute(item("clocks.timer.start", device), ctx())
         assertEquals("already_in_use", result.error)
         assertEquals("running", device.timer)
+    }
+
+    @Test
+    fun hyperOs_alarmDelete_usesSelectionMode() = runTest {
+        val device = FakeClockDevice()
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        executor.execute(item("clocks.alarm.create", device), context)
+        val before = device.alarms.size
+        val result = executor.execute(item("clocks.alarm.delete", device), context)
+        assertEquals(ScenarioRunStatus.PASSED, result.status)
+        assertEquals(before - 1, device.alarms.size)
+        assertTrue(device.alarms.none { it.label == label })
+    }
+
+    @Test
+    fun selectionDelete_failsOnWrongSelection() = runTest {
+        val device = FakeClockDevice()
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        executor.execute(item("clocks.alarm.create", device), context)
+        device.corruptSelection = true
+        val result = executor.execute(item("clocks.alarm.delete", device), context)
+        assertEquals(ScenarioRunStatus.FAILED, result.status)
+        assertEquals("selection_incorrect", result.error)
+        assertEquals(3, device.alarms.size)
+        assertTrue("✕" in device.pressed)
+        assertFalse("Удалить" in device.pressed)
+    }
+
+    @Test
+    fun selectionDelete_fallsBackToGesture() = runTest {
+        val device = FakeClockDevice().apply { longClickIgnored = true }
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        executor.execute(item("clocks.alarm.create", device), context)
+        val cleanup = ctx(cleanup = true, ledger = context.artifacts)
+        val result = executor.execute(item("clocks.alarm.delete", device), cleanup)
+        assertEquals(result.error, ScenarioRunStatus.PASSED, result.status)
+        assertEquals(1, device.gestures)
+        assertEquals(2, device.alarms.size)
+    }
+
+    @Test
+    fun edit_findsCardByLabelWhenEditorHidesLabel() = runTest {
+        val device = FakeClockDevice()
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        executor.execute(item("clocks.alarm.create", device), context)
+        device.hideEditorLabel = true
+        val result = executor.execute(item("clocks.alarm.edit", device), context)
+        assertEquals(result.error, ScenarioRunStatus.PASSED, result.status)
+    }
+
+    private fun confirmed(vararg kinds: ScenarioArtifactKind) =
+        ScenarioBatchSession.RunContext(ScenarioArtifactLedger(), { false }, true, confirmedKinds = kinds.toSet())
+
+    @Test
+    fun staleTestAlarm_isRemovedAtPackStart() = runTest {
+        val device = fixture()
+        val result = BuiltinScenarioExecutor(device)
+            .execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
+        assertEquals(result.error, ScenarioRunStatus.PASSED, result.status)
+        assertEquals(1, device.alarms.count { it.label == label })
+        assertTrue(device.alarms.any { it.label == "Работа" })
+    }
+
+    @Test
+    fun timerRunning_withoutPauseLabel_verifiesAndCleansUp() = runTest {
+        val device = FakeClockDevice().apply { timerUnlabeledRunning = true }
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        val start = executor.execute(item("clocks.timer.start", device), context)
+        assertEquals(start.error, ScenarioRunStatus.PASSED, start.status)
+        assertEquals("running", device.timer)
+        val stop = executor.execute(item("clocks.timer.stop", device), ctx(true, context.artifacts))
+        assertEquals(stop.error, ScenarioRunStatus.PASSED, stop.status)
+        assertEquals("idle", device.timer)
+    }
+
+    @Test
+    fun failedTimerVerification_keepsArtifactForCleanup() = runTest {
+        val device = FakeClockDevice().apply { timerHidden = true }
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        val start = executor.execute(item("clocks.timer.start", device), context)
+        assertEquals(ScenarioRunStatus.FAILED, start.status)
+        assertTrue(context.artifacts.get(device.pkg, ScenarioArtifactKind.TIMER) != null)
+        device.timerHidden = false
+        val stop = executor.execute(item("clocks.timer.stop", device), ctx(true, context.artifacts))
+        assertEquals(stop.error, ScenarioRunStatus.PASSED, stop.status)
+        assertEquals("idle", device.timer)
+    }
+
+    @Test
+    fun stopwatch_roundStartButton() = runTest {
+        val device = FakeClockDevice().apply { stopwatchRoundStart = true }
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        val result = executor.execute(item("clocks.stopwatch.start", device), context)
+        assertEquals(result.error, ScenarioRunStatus.PASSED, result.status)
+        assertEquals("running", device.stopwatch)
+        val stop = executor.execute(item("clocks.stopwatch.stop", device), ctx(true, context.artifacts))
+        assertEquals(stop.error, ScenarioRunStatus.PASSED, stop.status)
+        assertEquals("idle", device.stopwatch)
+    }
+
+    @Test
+    fun userCity_isKeptAndAnotherCityIsUsed() = runTest {
+        val device = FakeClockDevice().apply { cities += "Токио" }
+        val store = InMemoryScenarioLeftoverStore()
+        val executor = BuiltinScenarioExecutor(device, leftovers = store)
+        val context = confirmed(ScenarioArtifactKind.WORLD_CITY)
+        val add = executor.execute(item("clocks.worldclock.add_city", device), context)
+        assertEquals(add.error, ScenarioRunStatus.PASSED, add.status)
+        assertEquals(listOf("Сеул"), store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY))
+        val remove = executor.execute(item("clocks.worldclock.remove_city", device), ctx(true, context.artifacts))
+        assertEquals(remove.error, ScenarioRunStatus.PASSED, remove.status)
+        assertEquals(listOf("Лондон", "Токио"), device.cities)
+        assertTrue(store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY).isEmpty())
+    }
+
+    @Test
+    fun leftoverCity_isRemovedAtPackStart() = runTest {
+        val device = FakeClockDevice().apply { cities += "Токио" }
+        val store = InMemoryScenarioLeftoverStore()
+        store.put(device.pkg, ScenarioLeftoverKinds.WORLD_CITY, "Токио", 1L)
+        val executor = BuiltinScenarioExecutor(device, leftovers = store)
+        val context = confirmed(ScenarioArtifactKind.WORLD_CITY)
+        val add = executor.execute(item("clocks.worldclock.add_city", device), context)
+        assertEquals(add.error, ScenarioRunStatus.PASSED, add.status)
+        assertEquals("Токио", context.artifacts.get(device.pkg, ScenarioArtifactKind.WORLD_CITY)?.label)
+        assertEquals(listOf("Лондон", "Токио"), device.cities)
     }
 }

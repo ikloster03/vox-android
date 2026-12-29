@@ -115,4 +115,10 @@ data class ScenarioResult(
     val closedVia: String = "none",
     val cleanupDetail: String? = null,
     val mediaCleanupFailed: Boolean = false,
+    /** ROM wire, e.g. `HyperOS 3.0.303.0`. */
+    val profile: String? = null,
+    /** `oem_verified` | `oem_compatible_untested` | `generic`. */
+    val strategy: String? = null,
+    /** True when a non-verified profile failed a step that may need OEM calibration. */
+    val needsCalibration: Boolean = false,
 )

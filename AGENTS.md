@@ -40,6 +40,13 @@ Derived from fix history (PRs #1–#63). Apply on every coding session and PR. P
 - All overlay/view geometry must be safe for `0px` / `1px` sizes and empty `coerceIn` ranges (`max < min`).
 - Experimental or OEM-sensitive APIs (e.g. AGSL `RuntimeShader`) must stay behind a feature flag with a working Canvas fallback.
 - Accessibility window selection must exclude own windows, SystemUI, IME, and OEM overlay plugins (e.g. MIUI / HyperOS plugins).
+- **Scenario OEM profiles** — device/ROM strategies are keyed by profile (see
+  `docs/device-rom-profiles.md`). Only **HyperOS 3.0.303.0** (Xiaomi 17) is
+  `oem_verified` for Clock / Recents / Control Center media. Same HyperOS
+  major or minor → `oem_compatible_untested`; other skins → conservative `generic`
+  (abort on ambiguity). Report `profile=`, `strategy=`, and
+  `needs_calibration=` on non-verified failures. Keep OEM routines in
+  `HyperOs*Strategy` / `Generic*Strategy` classes.
 
 ### Agent Output Contracts & Post-Action Verification
 

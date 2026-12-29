@@ -6,6 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.assistant.data.mediacleanup.profile.HyperOsRecentsStrategy
+import ru.vox.assistant.data.mediacleanup.profile.GenericRecentsStrategy
+import ru.vox.assistant.data.scenarios.profile.ScenarioStrategyTier
 import ru.vox.assistant.data.mediacleanup.HyperOsRecentsFixtures as F
 
 class RecentsDismissPolicyTest {
@@ -54,6 +57,38 @@ class RecentsDismissPolicyTest {
         val swipe = RecentsDismissPolicy.swipes(card, snap).first()
         assertEquals(swipe.startY, swipe.endY)
         assertTrue(swipe.endX > card.root.right)
+    }
+
+    @Test
+    fun hyperOsStrategy_matchesLabelAlias() {
+        val snap = F.snapshot(listOf(F.VLC))
+        val strategy = HyperOsRecentsStrategy(ScenarioStrategyTier.OEM_VERIFIED)
+        val card = strategy.findCard(snap, F.VLC, "VLC for Android")!!
+        assertEquals("task_view_wrapper", card.root.viewId)
+    }
+
+    private fun withLabel(snap: ru.vox.feature.a11y.RecentsSnapshot, from: String, to: String) =
+        snap.copy(nodes = snap.nodes.map { n ->
+            n.copy(text = n.text?.replace(from, to), desc = n.desc?.replace(from, to))
+        })
+
+    @Test
+    fun hyperOsStrategy_matchesReportedApps() {
+        val strategy = HyperOsRecentsStrategy(ScenarioStrategyTier.OEM_VERIFIED)
+        val base = F.snapshot(listOf(F.VOX, F.CLOCK))
+        val cases = listOf(
+            Triple("com.android.contacts", "Контакты", "Телефон"),
+            Triple("ru.yandex.music", "Яндекс Музыка", "музыка"),
+            Triple("ru.yandex.yandexmaps", "Яндекс Карты", "Карты"),
+            Triple("com.example.reader", "Читалка", "Читалка Pro"),
+        )
+        for ((pkg, label, shown) in cases) {
+            val snap = withLabel(base, "Часы", shown)
+            assertNotNull(pkg, strategy.findCard(snap, pkg, label))
+            assertNull(pkg, GenericRecentsStrategy().findCard(snap, pkg, label).takeIf { !label.equals(shown, true) })
+        }
+        val music = withLabel(base, "Часы", "Музыка")
+        assertNull(strategy.findCard(music, "ru.yandex.music", "Яндекс Музыка", setOf("Музыка")))
     }
 
     @Test

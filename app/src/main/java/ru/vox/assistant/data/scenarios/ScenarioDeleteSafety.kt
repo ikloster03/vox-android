@@ -33,14 +33,20 @@ object ScenarioDeleteSafety {
 
         private fun line(a: PlannedArtifact, ru: Boolean): String = when (a.kind) {
             ScenarioArtifactKind.ALARM -> if (ru) {
-                "Будет создан и затем удалён будильник «${a.label}»"
+                "Будет создан и затем удалён будильник «${a.label}». " +
+                    "Старые будильники «${a.label}» от прошлых тестов тоже будут удалены"
             } else {
-                "Alarm «${a.label}» will be created and then deleted"
+                "Alarm «${a.label}» will be created and then deleted. " +
+                    "Leftover «${a.label}» alarms from earlier tests will also be deleted"
             }
             ScenarioArtifactKind.WORLD_CITY -> if (ru) {
-                "Будет добавлен и затем удалён город «${a.label}» в мировых часах"
+                "Будет добавлен и затем удалён город «${a.label}» в мировых часах " +
+                    "(или другой тестовый город, если этот уже есть). " +
+                    "Города, оставшиеся от прошлых тестов Vox, тоже будут удалены"
             } else {
-                "World clock city «${a.label}» will be added and then removed"
+                "World clock city «${a.label}» will be added and then removed " +
+                    "(or another test city if this one exists). " +
+                    "Cities left by earlier Vox tests will also be removed"
             }
             ScenarioArtifactKind.TASK -> if (ru) {
                 "Будет создана и затем удалена задача «${a.label}»"
@@ -131,6 +137,12 @@ class ScenarioArtifactLedger {
 
     @Synchronized
     fun all(): List<ScenarioArtifact> = items.values.toList()
+
+    private val prepared = mutableSetOf<String>()
+
+    /** True the first time [key] is claimed in this run. */
+    @Synchronized
+    fun claimOnce(key: String): Boolean = prepared.add(key.lowercase())
 
     private fun key(pkg: String, kind: ScenarioArtifactKind) = pkg.lowercase() to kind
 }

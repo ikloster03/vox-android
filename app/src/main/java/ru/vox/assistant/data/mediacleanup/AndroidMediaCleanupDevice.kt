@@ -17,6 +17,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.app.NotificationManagerCompat
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.AccessibilityWindowPicker
+import ru.vox.feature.a11y.RecentsHosts
 import ru.vox.feature.a11y.RecentsNode
 import ru.vox.feature.a11y.RecentsSnapshot
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
@@ -157,6 +158,34 @@ class AndroidMediaCleanupDevice(
     override fun swipeRecents(swipe: RecentsDismissPolicy.Swipe): Boolean =
         service()?.performRecentsSwipe(swipe.startX, swipe.startY, swipe.endX, swipe.endY) == true
 
+    override fun scrollRecents(container: RecentsNode, forward: Boolean): Boolean {
+        val svc = service() ?: return false
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return svc.performRecentsAction(container, action)
+    }
+
+    override fun installedAppLabels(): Map<String, String> {
+        val pm = context.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(launcher, 0).associate { info ->
+            info.activityInfo.packageName to info.loadLabel(pm).toString()
+        }
+    }
+
+    override fun startWindowTracking() {
+        service()?.startWindowTracking()
+    }
+
+    override fun stopWindowTracking(): Set<String> {
+        val seen = service()?.stopWindowTracking().orEmpty()
+        val home = defaultHome()
+        val launchable = installedAppLabels().keys
+        return seen.filter { pkg ->
+            pkg in launchable && !RecentsHosts.isHost(pkg, home) &&
+                !RecentsDismissPolicy.isVoxPackage(pkg, ownPackageName())
+        }.toSet()
+    }
+
     override fun appLabel(packageName: String): String? = try {
         val pm = context.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
@@ -205,6 +234,18 @@ class AndroidMediaCleanupDevice(
 
     override fun shadeNodes(): List<DistilledNode> =
         service()?.distillPackageOrShadeNodes(systemShade = true).orEmpty()
+
+    override fun openQuickSettings(): Boolean =
+        service()?.performGlobalQuickSettings() == true
+
+    override fun openControlCenterGesture(): Boolean =
+        service()?.performControlCenterGesture() == true
+
+    override fun controlCenterNodes(): List<DistilledNode> =
+        service()?.distillControlCenterNodes().orEmpty()
+
+    override fun clickControlCenterNode(node: DistilledNode): Boolean =
+        service()?.clickControlCenterNode(node) == true
 
     override fun isDeviceLocked(): Boolean {
         val km = context.getSystemService(android.app.KeyguardManager::class.java)

@@ -58,19 +58,38 @@ object RecentsDismissPolicy {
     }
 
     fun findCard(snapshot: RecentsSnapshot, packageName: String, appLabel: String?): Card? {
-        val nodes = snapshot.nodes
-        val byId = nodes.associateBy { it.id }
         val pkg = norm(packageName)
         val label = norm(appLabel)
-        val candidates = nodes.filter { n ->
-            !isClearAll(n) && !n.scrollable && matchesApp(n, pkg, label) &&
-                inOverview(n, byId)
-        }
-        val hit = candidates.firstOrNull { isTitleNode(it) } ?: candidates.firstOrNull() ?: return null
-        val root = cardRoot(hit, byId, snapshot)
-        val members = nodes.filter { n -> n.id == root.id || isDescendant(n, root.id, byId) }
-        return Card(root = root, label = hit, members = members)
+        return findCards(snapshot) { matchesApp(it, pkg, label) }.firstOrNull()
     }
+
+    /** Distinct cards whose nodes satisfy [match]; title nodes are preferred. */
+    fun findCards(snapshot: RecentsSnapshot, match: (RecentsNode) -> Boolean): List<Card> {
+        val nodes = snapshot.nodes
+        val byId = nodes.associateBy { it.id }
+        val candidates = nodes.filter { n ->
+            !isClearAll(n) && !n.scrollable && match(n) && inOverview(n, byId)
+        }.sortedByDescending { isTitleNode(it) }
+        val out = linkedMapOf<Int, Card>()
+        for (hit in candidates) {
+            val root = cardRoot(hit, byId, snapshot)
+            if (root.id in out) continue
+            val members = nodes.filter { n -> n.id == root.id || isDescendant(n, root.id, byId) }
+            out[root.id] = Card(root = root, label = hit, members = members)
+        }
+        return out.values.toList()
+    }
+
+    /** Scrollable Recents container, if any. */
+    fun scrollContainer(snapshot: RecentsSnapshot): RecentsNode? =
+        snapshot.nodes.filter { n ->
+            n.scrollable && HOME_IDS.none { norm(n.viewId).contains(it) }
+        }.maxByOrNull { n ->
+            (if (OVERVIEW_IDS.any { norm(n.viewId).contains(it) }) 1L shl 40 else 0L) + n.area
+        }
+
+    fun fingerprint(snapshot: RecentsSnapshot): String =
+        snapshot.nodes.joinToString("|") { "${it.text}/${it.desc}@${it.left},${it.top}" }
 
     /** Accessibility dismiss action on the card or one of its members. */
     fun dismissAction(card: Card): Pair<RecentsNode, RecentsAction>? {
@@ -115,7 +134,7 @@ object RecentsDismissPolicy {
                 (label.isNotEmpty() && (head == label || l == label))
         }
 
-    private fun head(label: String): String {
+    fun head(label: String): String {
         val cut = label.indexOfFirst { it == ',' || it == '·' || it == '\n' || it == '|' }
         return (if (cut >= 0) label.substring(0, cut) else label).trim()
     }
@@ -194,10 +213,10 @@ object RecentsDismissPolicy {
         return labels(node).any { l -> DISMISS_WORDS.any { l == it || l.startsWith("$it ") } }
     }
 
-    private fun labels(node: RecentsNode): List<String> =
+    fun labels(node: RecentsNode): List<String> =
         listOf(norm(node.text), norm(node.desc)).filter { it.isNotEmpty() }.distinct()
 
-    private fun norm(raw: String?): String =
+    fun norm(raw: String?): String =
         raw.orEmpty().trim().lowercase(Locale.ROOT).replace('ё', 'е')
 
     private val CLEAR_ALL = listOf(

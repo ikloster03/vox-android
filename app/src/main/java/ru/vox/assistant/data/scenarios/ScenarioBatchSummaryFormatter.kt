@@ -24,6 +24,8 @@ object ScenarioBatchSummaryFormatter {
             },
         )
         sb.appendLine("batch_status=${summary.batchStatus.name}")
+        sb.appendLine("device_profile=${sanitize(summary.deviceProfile ?: "unknown", 80)}")
+        sb.appendLine("verified_profile=${sanitize(summary.verifiedProfile, 80)}")
         sb.appendLine("pack_version=${BuiltinScenarioPacks.BUILTIN_PACK_VERSION}")
         sb.appendLine("scenarios=${summary.results.size}")
         sb.appendLine("skipped=${summary.skipped.size}")
@@ -54,6 +56,9 @@ object ScenarioBatchSummaryFormatter {
                     append(" closed_via=").append(sanitize(item.closedVia, 20))
                     append(" pip_left=").append(sanitize(item.pipLeft, 8))
                     append(" media_notification=").append(sanitize(item.mediaNotification, 12))
+                    append(" profile=").append(sanitize(item.profile ?: summary.deviceProfile ?: "unknown", 48))
+                    append(" strategy=").append(sanitize(item.strategy ?: "generic", 32))
+                    append(" needs_calibration=").append(item.needsCalibration)
                     if (!item.cleanupDetail.isNullOrBlank()) {
                         append(" cleanup_detail=").append(sanitize(item.cleanupDetail, 120))
                     }
@@ -92,6 +97,7 @@ object ScenarioBatchSummaryFormatter {
             }
         }
         sb.appendLine("---")
+        sb.appendLine("apps_left_open=[${summary.appsLeftOpen.joinToString(",") { sanitize(it, 80) }}]")
         sb.appendLine("generated_at=${isoUtc(summary.finishedAtMs)}")
         return sb.toString()
     }

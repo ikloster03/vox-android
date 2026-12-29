@@ -14,6 +14,8 @@ interface ScenarioDevice {
     suspend fun tap(node: DistilledNode, packageName: String): Boolean = click(node, packageName)
     suspend fun longClick(node: DistilledNode, packageName: String): Boolean
     suspend fun longPress(node: DistilledNode, packageName: String): Boolean = longClick(node, packageName)
+    /** Long-press gesture only, used when ACTION_LONG_CLICK did not enter selection mode. */
+    suspend fun longPressGesture(node: DistilledNode, packageName: String): Boolean = longPress(node, packageName)
     suspend fun focus(node: DistilledNode, packageName: String): Boolean = false
     /** Uncapped browser title / omnibox evidence. */
     suspend fun pageEvidence(packageName: String): List<DistilledNode> = emptyList()

@@ -116,6 +116,7 @@ class ScenarioBatchSessionTest {
         assertEquals("no", r.appClosed)
         assertEquals("none", r.closedVia)
         assertTrue(r.cleanupDetail.orEmpty().startsWith("dismiss_failed"))
+        assertEquals(listOf("com.android.deskclock"), s.state.value.summary!!.appsLeftOpen)
         assertEquals(ScenarioBatchStatus.COMPLETED_WITH_ERRORS, s.state.value.batchStatus)
     }
 

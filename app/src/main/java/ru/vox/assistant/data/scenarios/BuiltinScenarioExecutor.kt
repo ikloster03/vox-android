@@ -4,6 +4,14 @@ import kotlin.math.abs
 import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
 import ru.vox.assistant.data.mediacleanup.MediaCleanupDevice
 import ru.vox.assistant.data.mediacleanup.MediaNotificationControlsRunner
+import ru.vox.assistant.data.mediacleanup.profile.MediaControlsStrategyFactory
+import ru.vox.assistant.data.scenarios.profile.BaseClockStrategy
+import ru.vox.assistant.data.scenarios.profile.ClockStrategyFactory
+import ru.vox.assistant.data.scenarios.profile.DeviceRomProfile
+import ru.vox.assistant.data.scenarios.profile.ScenarioProfileReport
+import ru.vox.assistant.data.scenarios.profile.ScenarioStrategySelector
+import ru.vox.assistant.data.scenarios.profile.ScenarioStrategyTier
+import ru.vox.assistant.data.scenarios.profile.StrategyDomain
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers as V
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.Check
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.ClockTab
@@ -17,6 +25,8 @@ import ru.vox.feature.a11y.ClickOcclusionPolicy
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
 import ru.vox.feature.a11y.ToggleFlapGuard
 import ru.vox.feature.a11y.ToggleSetPolicy
+import ru.vox.core.data.scenarios.ScenarioLeftoverKinds
+import ru.vox.core.data.scenarios.ScenarioLeftoverStore
 
 /** Records successful builtin UI steps for ActionMemory. */
 interface ScenarioRecipeSink {
@@ -35,7 +45,14 @@ class BuiltinScenarioExecutor(
     private val notes: VoxNotesStore? = null,
     private val recipes: ScenarioRecipeSink? = null,
     private val media: MediaCleanupDevice? = null,
+    /** Production wiring passes the detected profile. */
+    private val profile: DeviceRomProfile = DeviceRomProfile.VERIFIED,
+    private val leftovers: ScenarioLeftoverStore = InMemoryScenarioLeftoverStore(),
+    /** Runs a prompt through the normal agent path; used by the generic strategy only. */
+    private val agentFallback: (suspend (ScenarioQueueBuilder.QueueItem, ScenarioBatchSession.RunContext, String) -> ScenarioResult)? = null,
 ) {
+    private val mediaControlsStrategy = MediaControlsStrategyFactory.create(profile)
+
     private class Halt(val status: ScenarioRunStatus, val code: String) : RuntimeException(code)
 
     suspend fun execute(
@@ -68,16 +85,65 @@ class BuiltinScenarioExecutor(
         val done = run.steps.map { it.stepId }.toSet()
         val remaining = def.steps.filter { it.id !in done }
             .map { ScenarioStepResult(it.id, ScenarioRunStatus.SKIPPED) }
-        return ScenarioResult(
-            scenarioId = def.id,
-            categoryId = item.categoryId,
-            packageName = item.packageName,
-            appLabel = item.appLabel,
-            status = status,
-            steps = run.steps + remaining,
-            verifierDetail = run.verifier,
-            error = error,
+        val result = ScenarioResult(
+                scenarioId = def.id,
+                categoryId = item.categoryId,
+                packageName = item.packageName,
+                appLabel = item.appLabel,
+                status = status,
+                steps = run.steps + remaining,
+                verifierDetail = run.verifier,
+                error = error,
         )
+        return ScenarioProfileReport.stamp(withAgentFallback(item, ctx, result), profile)
+    }
+
+    /** Generic strategy: retry a missing control of a read-only scenario through the agent. */
+    private suspend fun withAgentFallback(
+        item: ScenarioQueueBuilder.QueueItem,
+        ctx: ScenarioBatchSession.RunContext,
+        result: ScenarioResult,
+    ): ScenarioResult {
+        val fallback = agentFallback ?: return result
+        val def = item.scenario.definition
+        if (ctx.isCleanup || def.artifact != null || def.id !in AGENT_FALLBACK_IDS) return result
+        if (result.status != ScenarioRunStatus.FAILED && result.status != ScenarioRunStatus.UNSUPPORTED) return result
+        if (ScenarioProfileReport.tierFor(profile, result) != ScenarioStrategyTier.GENERIC) return result
+        if (ctx.isStopRequested()) return result
+        val prompt = if (ctx.localeIsRu) {
+            "В приложении ${item.appLabel}: ${def.title(true)}. Ничего не отправляй, не удаляй и не изменяй."
+        } else {
+            "In ${item.appLabel}: ${def.title(false)}. Do not send, delete or change anything."
+        }
+        val safeCtx = ScenarioBatchSession.RunContext(ctx.artifacts, ctx.isStopRequested, ctx.localeIsRu)
+        val agent = fallback(item, safeCtx, prompt)
+        val screen = device.read()
+        val check = if (agent.status == ScenarioRunStatus.PASSED &&
+            screen.packageName.equals(item.packageName, ignoreCase = true)
+        ) {
+            when (def.id) {
+                "calendar.open_today" -> V.verifyCalendar(screen.nodes)
+                "weather.read_temperature" -> V.verifyTemperature(screen.nodes)
+                else -> V.verifyContent(screen.nodes)
+            }
+        } else {
+            Check(false, "agent_fallback_failed")
+        }
+        val step = ScenarioStepResult(
+            "agent_fallback",
+            if (check.passed) ScenarioRunStatus.PASSED else ScenarioRunStatus.FAILED,
+            check.detail,
+        )
+        return if (check.passed) {
+            result.copy(
+                status = ScenarioRunStatus.PASSED,
+                error = null,
+                verifierDetail = check.detail,
+                steps = result.steps + step,
+            )
+        } else {
+            result.copy(steps = result.steps + step)
+        }
     }
 
     private inner class Run(
@@ -92,6 +158,7 @@ class BuiltinScenarioExecutor(
         var completed = false
         var recording = false
         private val flap = ToggleFlapGuard()
+        val clockStrategy = ClockStrategyFactory.create(profile, pkg)
         private val ticking = def.artifact in setOf(
             ScenarioArtifactKind.TIMER,
             ScenarioArtifactKind.STOPWATCH,
@@ -233,6 +300,11 @@ class BuiltinScenarioExecutor(
 
         suspend fun dispatch() {
             val id = def.id
+            if (id.startsWith("clocks.") && ctx.cleanLeftovers && !ctx.isCleanup &&
+                ctx.artifacts.claimOnce("clocks:$pkg")
+            ) {
+                cleanClockLeftovers()
+            }
             when {
                 id == "clocks.alarm.create" -> alarmCreate()
                 id == "clocks.alarm.edit" -> alarmEdit()
@@ -257,7 +329,16 @@ class BuiltinScenarioExecutor(
                 id.endsWith(".pause") && def.artifact == ScenarioArtifactKind.MEDIA -> mediaCleanup()
                 id == "weather.read_temperature" -> readOnly(V::verifyTemperature)
                 id == "health.open_read" || id == "blood_glucose.open_read" -> readOnly(V::verifyContent)
-                else -> unsupported("no_routine")
+                else -> unsupported(
+                    if (ScenarioStrategySelector.needsCalibrationOnFailure(
+                            ScenarioStrategySelector.tierFor(profile, StrategyDomain.DEVICE),
+                        )
+                    ) {
+                        ScenarioStrategySelector.PROFILE_UNVERIFIED
+                    } else {
+                        "no_routine"
+                    },
+                )
             }
         }
 
@@ -368,6 +449,68 @@ class BuiltinScenarioExecutor(
             return screen to hits.single()
         }
 
+        /** Removes test leftovers from earlier runs before the Clock pack starts. */
+        suspend fun cleanClockLeftovers() {
+            try {
+                if (ScenarioArtifactKind.ALARM in ctx.confirmedKinds) cleanStaleAlarms()
+                if (ScenarioArtifactKind.WORLD_CITY in ctx.confirmedKinds) cleanStaleCities()
+            } catch (halt: Halt) {
+                if (halt.code == "stopped") throw halt
+                VoxDebugLog.w(TAG, "leftover cleanup stopped: ${halt.code}")
+            }
+        }
+
+        suspend fun cleanStaleAlarms() {
+            val label = BuiltinScenarioPacks.VOX_TEST_LABEL
+            repeat(MAX_STALE_ALARMS) {
+                openAlarmList()
+                var card: V.AlarmCard? = null
+                scanList { screen ->
+                    val candidates = clockStrategy.alarmCards(screen, label, null)
+                    if (candidates.size > 1) fail("alarm_ambiguous")
+                    card = candidates.singleOrNull()
+                    card != null
+                }
+                val stale = card ?: return
+                VoxDebugLog.i(TAG, "removing stale test alarm")
+                val a = ScenarioArtifact(ScenarioArtifactKind.ALARM, pkg, label, device.nowMs(), timeHhMm = stale.time)
+                if (clockStrategy.selectionModeDelete) {
+                    deleteViaSelectionMode(stale.body, label, stale.time)
+                } else {
+                    val time = stale.time ?: return
+                    val screen = nodes()
+                    val sw = V.alarmMatches(screen, time, label).singleOrNull() ?: return
+                    deleteAlarmViaEditorOrSelection(a, screen, sw, time)
+                }
+                openAlarmList()
+                val time = stale.time
+                if (time != null && scanList { clockStrategy.alarmCards(it, label, time).isNotEmpty() }) {
+                    fail("stale_alarm_still_present")
+                }
+            }
+        }
+
+        suspend fun cleanStaleCities() {
+            for (city in leftovers.list(pkg, ScenarioLeftoverKinds.WORLD_CITY)) {
+                openClockTab(ClockTab.WORLD)
+                var hits = emptyList<DistilledNode>()
+                scanList { s ->
+                    hits = V.cityMatches(s, city)
+                    hits.isNotEmpty()
+                }
+                if (hits.isEmpty()) {
+                    leftovers.remove(pkg, ScenarioLeftoverKinds.WORLD_CITY, city)
+                    continue
+                }
+                if (hits.size != 1) continue
+                VoxDebugLog.i(TAG, "removing leftover test city")
+                removeCity(city, hits.single())
+                openClockTab(ClockTab.WORLD)
+                if (scanList { V.cityMatches(it, city).isNotEmpty() }) fail("city_still_present")
+                leftovers.remove(pkg, ScenarioLeftoverKinds.WORLD_CITY, city)
+            }
+        }
+
         // ---- Alarm ----
 
         suspend fun alarmCreate() {
@@ -378,7 +521,7 @@ class BuiltinScenarioExecutor(
             val taken = mutableSetOf<String>()
             val exists = scanList { screen ->
                 taken += V.alarmTimes(screen)
-                V.hasLabel(screen, label)
+                V.hasAlarmLabel(screen, label)
             }
             if (exists) skip("artifact_already_exists")
             val minutes = V.freeAlarmTime(
@@ -390,14 +533,14 @@ class BuiltinScenarioExecutor(
             step("create")
             val a = track(ScenarioArtifactKind.ALARM, label, time)
             val m = ((minutes % 1440) + 1440) % 1440
-            if (isXiaomiClock && createAlarmViaFab(a, m, label)) {
+            if (clockStrategy.preferUi && createAlarmViaFab(a, m, label)) {
                 // Created through the system Clock editor.
             } else if (device.setAlarm(pkg, m / 60, m % 60, label)) {
                 settle(1_200L)
                 awaitForeground()
                 val after = nodes()
                 if (V.looksLikeAlarmEditor(after)) {
-                    if (!V.hasLabel(after, label)) {
+                    if (!V.hasAlarmLabel(after, label)) {
                         val field = after.firstOrNull { it.editable && !isPickerInput(it) }
                             ?: run {
                                 leaveSubScreen(after)
@@ -408,7 +551,7 @@ class BuiltinScenarioExecutor(
                     val save = V.saveControl(nodes()) ?: fail("alarm_save_missing")
                     pressSafe(save)
                 }
-            } else if (isXiaomiClock || !createAlarmViaFab(a, m, label)) {
+            } else if (clockStrategy.preferUi || !createAlarmViaFab(a, m, label)) {
                 ctx.artifacts.remove(pkg, ScenarioArtifactKind.ALARM)
                 unsupported("set_alarm_unsupported")
             }
@@ -424,8 +567,6 @@ class BuiltinScenarioExecutor(
             if (hits.size == 1) markVerified(a)
             verify(check)
         }
-
-        val isXiaomiClock: Boolean get() = pkg.equals(XIAOMI_CLOCK, ignoreCase = true)
 
         /**
          * FAB «+» → set time and label → save in the system Clock. Returns false,
@@ -479,7 +620,7 @@ class BuiltinScenarioExecutor(
             } else if (!typeWithFallback(field, label)) {
                 return false
             }
-            return V.hasLabel(nodes(), label)
+            return V.hasAlarmLabel(nodes(), label)
         }
 
         suspend fun setPicker(
@@ -511,23 +652,55 @@ class BuiltinScenarioExecutor(
             V.viewId(node).contains("numberpicker") || V.viewId(node).contains("input_hour") ||
                 V.viewId(node).contains("input_minute")
 
-        suspend fun openAlarmEditor(a: ScenarioArtifact, screen: List<DistilledNode>, sw: DistilledNode) {
-            val time = ToggleSetPolicy.timeOf(sw) ?: a.timeHhMm ?: skip("artifact_unidentified")
-            val body = V.alarmRowBody(screen, sw, time, a.label) ?: fail("alarm_row_missing")
-            press(body)
-            val editor = waitFor(4) { V.looksLikeAlarmEditor(it) || V.deleteControl(it) != null }
-            if (!V.hasLabel(editor, a.label)) {
-                if (V.looksLikeAlarmEditor(editor)) leaveSubScreen(editor)
-                skip("artifact_unidentified")
+        /** The single alarm card carrying the artifact's label and time. */
+        suspend fun uniqueCard(a: ScenarioArtifact): Pair<List<DistilledNode>, V.AlarmCard> {
+            openAlarmList()
+            val times = listOfNotNull(a.timeHhMm, a.alternateTimeHhMm).distinct()
+            var screen = emptyList<DistilledNode>()
+            var cards = emptyList<V.AlarmCard>()
+            scanList { s ->
+                cards = times.flatMap { clockStrategy.alarmCards(s, a.label, it) }.distinctBy { it.body.id }
+                screen = s
+                cards.isNotEmpty()
             }
+            return screen to (cards.singleOrNull() ?: skip("artifact_unidentified"))
+        }
+
+        suspend fun openAlarmEditor(a: ScenarioArtifact, card: V.AlarmCard) {
+            val time = card.time ?: skip("artifact_unidentified")
+            checkStop()
+            if (!device.click(card.body, pkg) && !device.tap(card.body, pkg)) fail("click_failed")
+            settle()
+            var editor = waitFor(4) { V.looksLikeAlarmEditor(it) || V.deleteControl(it) != null }
+            if (!V.looksLikeAlarmEditor(editor) && V.deleteControl(editor) == null && clockStrategy.preferUi) {
+                val (_, again) = uniqueCard(a)
+                if (device.tap(again.body, pkg)) {
+                    settle()
+                    editor = waitFor(4) { V.looksLikeAlarmEditor(it) || V.deleteControl(it) != null }
+                }
+            }
+            if (V.hasAlarmLabel(editor, a.label)) return
+            if (clockStrategy.trustEditorTime && editorShows(editor, time)) return
+            if (V.looksLikeAlarmEditor(editor)) leaveSubScreen(editor)
+            skip("artifact_unidentified")
+        }
+
+        fun editorShows(editor: List<DistilledNode>, time: String): Boolean {
+            if (!V.looksLikeAlarmEditor(editor)) return false
+            val minutes = V.parseTime(time) ?: return false
+            val hour = V.hourPicker(editor)?.let { V.pickerValue(it, editor) }
+            val minute = V.minutePicker(editor)?.let { V.pickerValue(it, editor) }
+            return hour == minutes / 60 && minute == minutes % 60
         }
 
         suspend fun alarmEdit() {
             val a = verifiedArtifact(ScenarioArtifactKind.ALARM)
             step("find")
-            val (screen, sw) = uniqueAlarm(a)
+            val (screen, card) = uniqueCard(a)
             val oldTime = a.timeHhMm ?: skip("artifact_unidentified")
             val old = V.parseTime(oldTime) ?: skip("artifact_unidentified")
+            val sw = card.members.firstOrNull { ToggleSetPolicy.isToggleLike(it) }
+                ?: V.alarmMatches(screen, oldTime, a.label).singleOrNull()
             val shift = BuiltinScenarioPacks.ALARM_EDIT_SHIFT_MINUTES
             // Stay inside the hour so only the minute wheel has to move.
             val delta = if (old % 60 + shift < 60) shift else -shift
@@ -535,7 +708,7 @@ class BuiltinScenarioExecutor(
             if (newTime in V.alarmTimes(screen)) skip("no_free_time")
 
             step("edit")
-            openAlarmEditor(a, screen, sw)
+            openAlarmEditor(a, card)
             val editor = nodes()
             if (!V.looksLikeAlarmEditor(editor)) {
                 // Inline expansion: open the time picker.
@@ -558,7 +731,7 @@ class BuiltinScenarioExecutor(
             }
             if (V.alarmMatches(list, oldTime, a.label).isNotEmpty()) fail("alarm_old_time_present")
             ctx.artifacts.put(updated)
-            val desired = ToggleSetPolicy.resolveChecked(sw) ?: true
+            val desired = sw?.let(ToggleSetPolicy::resolveChecked) ?: true
             verify(V.verifyAlarm(list, newTime, a.label, desired))
         }
 
@@ -626,24 +799,43 @@ class BuiltinScenarioExecutor(
             step("find")
             openAlarmList()
             val (screen, hits) = findAlarm(a)
-            if (hits.isEmpty() && !a.verified && !scanList { V.hasLabel(it, a.label) }) {
-                // Creation never produced an alarm.
+            if (hits.isEmpty() && !a.verified && !scanList { V.hasAlarmLabel(it, a.label) }) {
                 if (ctx.isCleanup) {
                     verify(Check(true, "nothing_to_clean"))
                     return
                 }
             }
-            requireDeletable(a, hits.size)
-            val sw = hits.single()
+            if (clockStrategy.selectionModeDelete) {
+                val (_, card) = uniqueCard(a)
+                requireDeletable(a, 1)
+                step("delete")
+                deleteViaSelectionMode(card.body, a.label, card.time)
+            } else {
+                requireDeletable(a, hits.size)
+                val sw = hits.single()
+                val time = ToggleSetPolicy.timeOf(sw) ?: a.timeHhMm ?: skip("artifact_unidentified")
+                step("delete")
+                deleteAlarmViaEditorOrSelection(a, screen, sw, time)
+            }
 
-            step("delete")
-            val time = ToggleSetPolicy.timeOf(sw) ?: a.timeHhMm ?: skip("artifact_unidentified")
+            step("verify")
+            openAlarmList()
+            val stillThere = scanList { V.hasAlarmLabel(it, a.label) }
+            verify(Check(!stillThere, if (stillThere) "alarm_still_present" else "alarm_deleted"))
+        }
+
+        suspend fun deleteAlarmViaEditorOrSelection(
+            a: ScenarioArtifact,
+            screen: List<DistilledNode>,
+            sw: DistilledNode,
+            time: String,
+        ) {
             val body = V.alarmRowBody(screen, sw, time, a.label) ?: skip("artifact_unidentified")
             press(body)
             val opened = waitFor(4) { V.deleteControl(it) != null || V.looksLikeAlarmEditor(it) }
             val delete = V.deleteControl(opened)
             if (delete != null) {
-                if (!V.hasLabel(opened, a.label)) {
+                if (!V.hasAlarmLabel(opened, a.label)) {
                     leaveSubScreen(opened)
                     skip("artifact_unidentified")
                 }
@@ -662,31 +854,24 @@ class BuiltinScenarioExecutor(
                 val againBody = V.alarmRowBody(again, againHits.single(), time, a.label)
                     ?: skip("artifact_unidentified")
                 selectAndDelete(againBody) { n ->
-                    val needle = V.norm(a.label)
-                    V.hay(n).contains(needle) || V.norm(n.row).contains(needle)
+                    V.matchesAlarmLabel(n, a.label)
                 }
             }
-
-            step("verify")
-            openAlarmList()
-            val stillThere = scanList { V.hasLabel(it, a.label) }
-            verify(Check(!stillThere, if (stillThere) "alarm_still_present" else "alarm_deleted"))
         }
 
         /** Inline delete on an expanded card must sit right below the labelled row. */
         fun inlineDeleteBelongs(screen: List<DistilledNode>, delete: DistilledNode, label: String): Boolean {
-            val needle = V.norm(label)
-            if (V.norm(delete.row).contains(needle)) return true
+            if (V.matchesAlarmLabel(delete, label)) return true
             val deletes = screen.count { V.isDeleteControl(it) }
             if (deletes != 1) return false
-            val anchor = screen.firstOrNull { V.hay(it).contains(needle) } ?: return false
+            val anchor = screen.firstOrNull { V.matchesAlarmLabel(it, label) } ?: return false
             val top = delete.top ?: return false
             val anchorTop = anchor.top ?: return false
             if (top < anchorTop) return false
             return screen.none { n ->
                 ToggleSetPolicy.isToggleLike(n) && ToggleSetPolicy.timeOf(n) != null &&
                     (n.top ?: 0) > anchorTop + 1 && (n.top ?: 0) < top &&
-                    !V.norm(n.row).contains(needle)
+                    !V.matchesAlarmLabel(n, label)
             }
         }
 
@@ -703,16 +888,60 @@ class BuiltinScenarioExecutor(
             press(confirm, allowDelete = true)
         }
 
+        /** Long-presses [target] until selection mode opens; returns the selection screen. */
+        suspend fun enterSelection(target: DistilledNode): List<DistilledNode>? {
+            checkStop()
+            if (device.longClick(target, pkg)) {
+                settle()
+                val screen = waitFor(2) { clockStrategy.inSelectionMode(it) }
+                if (clockStrategy.inSelectionMode(screen)) return screen
+                if (V.looksLikeAlarmEditor(screen)) return null
+            }
+            checkStop()
+            if (!device.longPressGesture(target, pkg)) return null
+            settle()
+            val screen = waitFor(3) { clockStrategy.inSelectionMode(it) }
+            return screen.takeIf { clockStrategy.inSelectionMode(it) }
+        }
+
+        suspend fun leaveSelection() {
+            val screen = nodes()
+            if (!clockStrategy.inSelectionMode(screen)) return
+            val cancel = clockStrategy.cancelSelection(screen)
+            if (cancel != null) pressSafe(cancel) else back()
+            if (clockStrategy.inSelectionMode(nodes())) back()
+        }
+
+        suspend fun deleteViaSelectionMode(target: DistilledNode, label: String, time: String?) {
+            val screen = enterSelection(target) ?: fail("selection_mode_missing")
+            val wanted = time?.let { ToggleSetPolicy.normalizeTime(it) }
+            val ok = clockStrategy.selectionIsArtifact(screen) { n ->
+                val t = ToggleSetPolicy.timeOf(n)
+                V.matchesAlarmLabel(n, label) && (wanted == null || t == null || t == wanted)
+            }
+            if (!ok) {
+                leaveSelection()
+                fail("selection_incorrect")
+            }
+            val delete = clockStrategy.selectionDelete(screen) ?: run {
+                leaveSelection()
+                fail("delete_control_missing")
+            }
+            press(delete, allowDelete = true)
+            confirmDeleteIfAsked()
+            if (clockStrategy.inSelectionMode(nodes())) leaveSelection()
+        }
+
         suspend fun selectAndDelete(target: DistilledNode, isArtifact: (DistilledNode) -> Boolean) {
             checkStop()
             if (!device.longClick(target, pkg)) fail("long_click_failed")
             settle()
             val screen = nodes()
-            if (!V.onlyOneSelected(screen, isArtifact)) {
+            if (!clockStrategy.selectionIsArtifact(screen, isArtifact)) {
                 back()
                 skip("artifact_unidentified")
             }
-            val delete = V.deleteControl(screen) ?: run {
+            val delete = clockStrategy.selectionDelete(screen) ?: run {
                 back()
                 fail("delete_control_missing")
             }
@@ -729,21 +958,19 @@ class BuiltinScenarioExecutor(
             openClockTab(tab)
             step("start")
             val screen = nodes()
-            val state = V.runState(screen)
-            when (state) {
-                RunState.RUNNING, RunState.PAUSED -> skip("already_in_use")
-                RunState.IDLE, RunState.UNKNOWN -> Unit
-            }
+            val state = clockStrategy.runState(screen)
+            if (state == RunState.RUNNING || state == RunState.PAUSED) skip("already_in_use")
             if (kind == ScenarioArtifactKind.TIMER && state == RunState.UNKNOWN &&
-                (V.resetControl(screen) != null || V.deleteControl(screen) != null)
+                (clockStrategy.resetControl(screen) != null || V.deleteControl(screen) != null)
             ) {
                 skip("already_in_use")
             }
             if (isTicking(screen)) skip("already_in_use")
+            idleScreen = nodes()
 
             if (kind == ScenarioArtifactKind.TIMER) {
                 val a = track(kind, BuiltinScenarioPacks.VOX_TEST_LABEL)
-                val uiFirst = isXiaomiClock
+                val uiFirst = clockStrategy.preferUi
                 var started = if (uiFirst) startTimerInUi() else startTimerByIntent(tab)
                 if (!started) {
                     openClockTab(tab)
@@ -756,11 +983,14 @@ class BuiltinScenarioExecutor(
                 finishClockStart(a)
                 return
             }
-            val go = V.startControl(nodes()) ?: unsupported("no_stopwatch_start")
+            BaseClockStrategy.logCandidates(screen)
+            val go = clockStrategy.stopwatchStart(nodes()) ?: unsupported("no_stopwatch_start")
             val a = track(kind, BuiltinScenarioPacks.VOX_TEST_LABEL)
             pressSafe(go)
             finishClockStart(a)
         }
+
+        var idleScreen: List<DistilledNode> = emptyList()
 
         suspend fun startTimerByIntent(tab: ClockTab): Boolean {
             if (!device.setTimer(pkg, TIMER_SECONDS, BuiltinScenarioPacks.VOX_TEST_LABEL)) return false
@@ -769,7 +999,7 @@ class BuiltinScenarioExecutor(
             openClockTab(tab)
             val now = nodes()
             if (isRunning(now)) return true
-            val go = V.startControl(now) ?: return false
+            val go = clockStrategy.startControl(now) ?: return false
             pressSafe(go)
             return true
         }
@@ -777,7 +1007,7 @@ class BuiltinScenarioExecutor(
         /** Picks a duration or preset on the timer page, then presses start. */
         suspend fun startTimerInUi(): Boolean {
             pickTimerDuration()
-            val go = V.startControl(nodes()) ?: return false
+            val go = clockStrategy.startControl(nodes()) ?: return false
             pressSafe(go)
             return true
         }
@@ -811,25 +1041,37 @@ class BuiltinScenarioExecutor(
         fun readouts(screen: List<DistilledNode>): List<String> =
             screen.mapNotNull { n -> V.label(n).takeIf { READOUT.containsMatchIn(it) } }
 
-        suspend fun isRunning(screen: List<DistilledNode>): Boolean {
-            val state = V.runState(screen)
-            if (state == RunState.RUNNING) return true
-            if (V.pauseControl(screen) == null && V.startControl(screen)?.let { V.roundButton(screen)?.id == it.id } == true) {
-                return isTicking(screen)
-            }
-            return false
+        suspend fun isRunning(screen: List<DistilledNode>): Boolean =
+            clockStrategy.runState(screen) == RunState.RUNNING || isTicking(screen)
+
+        /** Running evidence after a start: pause, new reset/stop controls, or a vanished start. */
+        fun startedControls(screen: List<DistilledNode>): Boolean {
+            if (clockStrategy.pauseControl(screen) != null) return true
+            if (clockStrategy.resetControl(screen) != null && clockStrategy.resetControl(idleScreen) == null) return true
+            val before = clockStrategy.startControl(idleScreen) ?: return false
+            return V.label(before).isNotEmpty() && clockStrategy.startControl(screen) == null
         }
 
         suspend fun finishClockStart(a: ScenarioArtifact) {
             step("verify")
-            val screen = waitFor(4) { V.runState(it) == RunState.RUNNING }
-            val check = V.verifyRunning(screen, true)
-            val running = check.passed || isRunning(screen)
+            var screen = waitFor(4) { startedControls(it) }
+            var running = startedControls(screen)
+            if (a.kind == ScenarioArtifactKind.STOPWATCH && readouts(screen).isNotEmpty()) {
+                running = isTicking(screen)
+                if (!running) {
+                    screen = nodes()
+                    running = isTicking(screen)
+                }
+            } else if (!running) {
+                running = isTicking(screen)
+            }
             if (running) {
                 markVerified(a)
-                verify(if (check.passed) check else Check(true, "clock_running"))
+                verify(Check(true, "clock_running"))
             } else {
-                ctx.artifacts.remove(pkg, a.kind)
+                // Keep the artifact so the batch cleanup still stops and resets it.
+                val check = V.verifyRunning(nodes(), true)
+                verifier = check.detail
                 fail(check.detail)
             }
         }
@@ -838,34 +1080,57 @@ class BuiltinScenarioExecutor(
             artifact(kind)
             step("stop")
             openClockTab(tab)
-            val current = nodes()
-            val pause = V.pauseControl(current) ?: V.roundButton(current)?.takeIf { isTicking(current) }
-            pause?.let { pressSafe(it) }
+            var current = nodes()
+            val pause = clockStrategy.pauseControl(current)
+            if (pause != null) {
+                pressSafe(pause)
+            } else if (isTicking(current)) {
+                current = nodes()
+                clockStrategy.unlabeledToggle(current)?.let { pressSafe(it) }
+            }
             step("reset")
-            val paused = nodes()
-            val reset = V.resetControl(paused)
-            if (reset != null) {
-                pressSafe(reset)
-            } else if (kind == ScenarioArtifactKind.TIMER && V.runState(paused) != RunState.IDLE) {
-                // Some clocks remove a single timer with its own delete button.
-                val labelled = V.hasLabel(paused, BuiltinScenarioPacks.VOX_TEST_LABEL)
-                val delete = paused.filter { V.isDeleteControl(it) }.singleOrNull()
-                if (labelled && delete != null) press(delete, allowDelete = true)
+            repeat(2) {
+                val paused = nodes()
+                val reset = clockStrategy.resetControl(paused)
+                if (reset != null) {
+                    pressSafe(reset)
+                } else if (kind == ScenarioArtifactKind.TIMER && clockStrategy.runState(paused) != RunState.IDLE) {
+                    // Some clocks remove a single timer with its own delete button.
+                    val labelled = V.hasLabel(paused, BuiltinScenarioPacks.VOX_TEST_LABEL)
+                    val delete = paused.filter { V.isDeleteControl(it) }.singleOrNull()
+                    if (labelled && delete != null) {
+                        press(delete, allowDelete = true)
+                        confirmDeleteIfAsked()
+                    }
+                }
+                if (clockStrategy.runState(nodes()) == RunState.IDLE) return@repeat
             }
             step("verify")
-            verify(V.verifyRunning(nodes(), false))
+            val end = nodes()
+            val state = clockStrategy.runState(end)
+            val idle = state == RunState.IDLE && !isTicking(end)
+            verify(Check(idle, if (idle) "clock_idle" else "clock_${if (state == RunState.IDLE) "running" else state.name.lowercase()}"))
         }
 
         // ---- World clock ----
 
+        suspend fun pickWorldCity(): String {
+            val candidates = V.worldCityCandidates(ctx.localeIsRu)
+            val present = mutableSetOf<String>()
+            scanList { s ->
+                candidates.filterTo(present) { V.cityMatches(s, it).isNotEmpty() }
+                false
+            }
+            return candidates.firstOrNull { it !in present } ?: skip("artifact_already_exists")
+        }
+
         suspend fun worldAdd() {
-            val city = if (ctx.localeIsRu) BuiltinScenarioPacks.WORLD_CITY else BuiltinScenarioPacks.WORLD_CITY_EN
             step("open")
             openApp()
             step("tab")
             openClockTab(ClockTab.WORLD)
             step("add")
-            if (scanList { V.cityMatches(it, city).isNotEmpty() }) skip("artifact_already_exists")
+            val city = pickWorldCity()
             val add = V.addControl(nodes()) ?: unsupported("no_add_city")
             pressSafe(add)
             var picker = waitFor(4) { s -> s.any { it.editable } || V.searchControl(s) != null }
@@ -879,7 +1144,6 @@ class BuiltinScenarioExecutor(
             if (!typeWithFallback(search, city)) fail("set_text_failed")
             val results = waitFor(6) { V.cityMatches(it, city).isNotEmpty() }
             val hit = V.cityMatches(results, city).firstOrNull() ?: fail("city_not_in_results")
-            val a = track(ScenarioArtifactKind.WORLD_CITY, city)
             pressSafe(hit)
 
             step("verify")
@@ -889,7 +1153,10 @@ class BuiltinScenarioExecutor(
                 check = V.verifyCity(s, city, present = true)
                 check.detail != "city_missing"
             }
-            if (check.passed) markVerified(a)
+            if (check.passed) {
+                markVerified(track(ScenarioArtifactKind.WORLD_CITY, city))
+                leftovers.put(pkg, ScenarioLeftoverKinds.WORLD_CITY, city, device.nowMs())
+            }
             verify(check)
         }
 
@@ -903,18 +1170,28 @@ class BuiltinScenarioExecutor(
                 hits.isNotEmpty()
             }
             if (hits.isEmpty() && !a.verified && ctx.isCleanup) {
+                leftovers.remove(pkg, ScenarioLeftoverKinds.WORLD_CITY, a.label)
                 verify(Check(true, "nothing_to_clean"))
                 return
             }
             requireDeletable(a, hits.size)
             step("delete")
-            val aliases = V.cityAliases(a.label)
+            removeCity(a.label, hits.single())
+            step("verify")
+            openClockTab(ClockTab.WORLD)
+            val present = scanList { V.cityMatches(it, a.label).isNotEmpty() }
+            if (!present) leftovers.remove(pkg, ScenarioLeftoverKinds.WORLD_CITY, a.label)
+            verify(Check(!present, if (present) "city_still_present" else "city_removed"))
+        }
+
+        suspend fun removeCity(name: String, target: DistilledNode) {
+            val aliases = V.cityAliases(name)
             val isCity = { n: DistilledNode ->
-                val key = V.hay(n) + " " + V.norm(n.row)
+                val key = V.cardKey(n)
                 aliases.any { key.contains(it) }
             }
             checkStop()
-            var selecting = device.longPress(hits.single(), pkg)
+            var selecting = device.longPress(target, pkg)
             if (selecting) {
                 settle()
                 val now = nodes()
@@ -929,7 +1206,7 @@ class BuiltinScenarioExecutor(
             if (V.selectionHeaderCount(screen).let { it == null || it == 0 } &&
                 V.selectionBoxes(screen).none { it.checked == true }
             ) {
-                val city = V.cityMatches(screen, a.label).singleOrNull() ?: run {
+                val city = V.cityMatches(screen, name).singleOrNull() ?: run {
                     back()
                     skip("artifact_unidentified")
                 }
@@ -940,20 +1217,16 @@ class BuiltinScenarioExecutor(
                 pressSafe(box)
                 screen = nodes()
             }
-            if (!V.onlyOneSelected(screen, isCity)) {
-                back()
-                skip("artifact_unidentified")
+            if (!clockStrategy.selectionIsArtifact(screen, isCity)) {
+                leaveSelection()
+                if (clockStrategy.selectionModeDelete) fail("selection_incorrect") else skip("artifact_unidentified")
             }
-            val delete = V.deleteControl(screen) ?: run {
-                back()
+            val delete = clockStrategy.selectionDelete(screen) ?: run {
+                leaveSelection()
                 fail("delete_control_missing")
             }
             press(delete, allowDelete = true)
             confirmDeleteIfAsked()
-            step("verify")
-            openClockTab(ClockTab.WORLD)
-            val present = scanList { V.cityMatches(it, a.label).isNotEmpty() }
-            verify(Check(!present, if (present) "city_still_present" else "city_removed"))
         }
 
         // ---- Communication ----
@@ -1083,8 +1356,15 @@ class BuiltinScenarioExecutor(
 
         fun sessionPlaying(): Boolean = media?.sessionsFor(pkg)?.any { it.playing } == true
 
-        fun isPlaying(screen: List<DistilledNode>): Boolean =
-            strategy.pauseControl(screen) != null || sessionPlaying()
+        /** Mini-player toggle label captured before playback was started. */
+        var toggleBefore: String? = null
+
+        fun isPlaying(screen: List<DistilledNode>): Boolean {
+            if (strategy.pauseControl(screen) != null || sessionPlaying()) return true
+            val before = toggleBefore ?: return false
+            val now = strategy.miniPlayerToggle(screen)?.let(V::label) ?: return false
+            return now.isNotEmpty() && now != before && !V.isPlayLabel(now)
+        }
 
         suspend fun media() {
             step("open")
@@ -1096,7 +1376,9 @@ class BuiltinScenarioExecutor(
             if (!isPlaying(playing)) fail("media_not_playing")
             markVerified(a)
             step("pause")
-            val pause = strategy.pauseControl(nodes())
+            val now = nodes()
+            val pause = strategy.pauseControl(now)
+                ?: strategy.miniPlayerToggle(now)?.takeIf { toggleBefore != null && isPlaying(now) }
             if (pause != null) {
                 pressSafe(pause)
             } else {
@@ -1107,6 +1389,7 @@ class BuiltinScenarioExecutor(
             }
             val paused = waitFor(4) { !isPlaying(it) }
             if (isPlaying(paused)) fail("media_not_paused")
+            toggleBefore = null
             step("next")
             val next = V.nextControl(nodes())
             if (next == null || V.isForbidden(next) || V.isDeleteControl(next)) {
@@ -1121,6 +1404,8 @@ class BuiltinScenarioExecutor(
         /** Starts playback with the app's strategy; tracks the artifact before pressing. */
         suspend fun startMediaPlayback(): ScenarioArtifact {
             VoxDebugLog.i(TAG, "media start strategy=${strategy.name}")
+            if (strategy.isVlc) return startVlc()
+            if (strategy.isYandexMusic) return startYandexMusic()
             val visited = mutableSetOf<String>()
             var screen = nodes()
             if (strategy.name != "generic" && strategy.playControl(screen) == null) {
@@ -1145,7 +1430,11 @@ class BuiltinScenarioExecutor(
                 if (isPlaying(screen)) return track(ScenarioArtifactKind.MEDIA, "media")
                 target = strategy.playControl(screen) ?: strategy.playableItem(screen)
             }
-            val first = target ?: unsupported("no_play_control")
+            return playTarget(target ?: unsupported("no_play_control"))
+        }
+
+        suspend fun playTarget(first: DistilledNode): ScenarioArtifact {
+            toggleBefore = strategy.miniPlayerToggle(nodes())?.let(V::label)?.takeIf { it.isNotEmpty() }
             val a = track(ScenarioArtifactKind.MEDIA, "media")
             pressSafe(first)
             // An album, playlist or video page may need one more press.
@@ -1158,6 +1447,64 @@ class BuiltinScenarioExecutor(
                 pressSafe(follow)
             }
             return a
+        }
+
+        suspend fun startVlc(): ScenarioArtifact {
+            var screen = nodes()
+            var skips = 0
+            while (strategy.isOnboarding(screen)) {
+                val skip = strategy.skipOnboarding(screen)
+                if (skip == null || skips++ >= 4) unsupported("no_local_media")
+                pressSafe(skip)
+                screen = nodes()
+            }
+            val tab = strategy.findTab(screen, strategy.tabs)
+            if (tab == null) {
+                // No library navigation: only an explicit play control can start playback.
+                return playTarget(strategy.playControl(screen) ?: unsupported("no_play_control"))
+            }
+            if (!V.isTabSelected(tab)) {
+                pressSafe(tab)
+                screen = waitFor(3) { s ->
+                    strategy.playableItem(s) != null || strategy.isEmptyLibrary(s) ||
+                        strategy.findTab(s, strategy.subTabs) != null
+                }
+            }
+            val sub = strategy.findTab(screen, strategy.subTabs)
+            if (sub != null && !V.isTabSelected(sub)) {
+                pressSafe(sub)
+                screen = waitFor(3) { s -> strategy.playableItem(s) != null || strategy.isEmptyLibrary(s) }
+            }
+            if (strategy.isEmptyLibrary(screen)) unsupported("no_local_media")
+            val item = strategy.playableItem(screen) ?: strategy.playControl(screen)
+                ?: unsupported("no_local_media")
+            return playTarget(item)
+        }
+
+        suspend fun startYandexMusic(): ScenarioArtifact {
+            var screen = nodes()
+            fun home(s: List<DistilledNode>) = strategy.vibeControl(s) ?: strategy.playControl(s)
+            home(screen)?.let { return playTarget(it) }
+            val main = strategy.findTab(screen, listOf("главная", "home"))
+            if (main != null && !V.isTabSelected(main)) {
+                pressSafe(main)
+                screen = waitFor(3) { home(it) != null || strategy.playableItem(it) != null }
+                if (isPlaying(screen)) return track(ScenarioArtifactKind.MEDIA, "media")
+                home(screen)?.let { return playTarget(it) }
+            }
+            val collection = strategy.findTab(screen, listOf("коллекция", "collection"))
+            if (collection != null) {
+                pressSafe(collection)
+                screen = waitFor(3) { strategy.playableItem(it) != null || strategy.playControl(it) != null }
+                val liked = strategy.findTab(screen, listOf("мне нравится", "favorites", "liked tracks"))
+                if (liked != null) {
+                    pressSafe(liked)
+                    screen = waitFor(3) { strategy.playableItem(it) != null }
+                }
+            }
+            val target = strategy.playableItem(screen) ?: strategy.playControl(screen)
+                ?: unsupported("no_play_control")
+            return playTarget(target)
         }
 
         suspend fun mediaCleanup() {
@@ -1191,7 +1538,8 @@ class BuiltinScenarioExecutor(
                 VoxDebugLog.i(TAG, "lock_screen media check skipped (optional)")
             }
 
-            val nc = MediaNotificationControlsRunner(bridge).run(pkg)
+            val nc = MediaNotificationControlsRunner(bridge, mediaControlsStrategy)
+                .run(pkg, titles = mediaTitles(playingUi))
             val recorded = nc.steps.associateBy { it.id }
             for (id in SHADE_STEPS) {
                 val r = recorded[id]
@@ -1210,6 +1558,18 @@ class BuiltinScenarioExecutor(
                 MediaNotificationControlsRunner.Outcome.FAILED ->
                     fail(nc.reason.ifBlank { "shade_controls_failed" })
             }
+        }
+
+        /** Title-like texts of the playing app, used to attribute a Control Center player. */
+        fun mediaTitles(screen: List<DistilledNode>): List<String> {
+            val pause = strategy.pauseControl(screen)
+            return screen.filter { n ->
+                val id = V.viewId(n)
+                val text = n.text.orEmpty().trim()
+                text.length >= 4 && !n.editable && n.id != pause?.id &&
+                    (id.contains("title") || id.contains("track") || id.contains("song") ||
+                        (pause != null && abs((n.top ?: 0) - (pause.top ?: 0)) < 400 && !n.clickable))
+            }.mapNotNull { it.text?.trim() }.distinct().take(6)
         }
 
         fun shadeStatus(o: MediaNotificationControlsRunner.Outcome): ScenarioRunStatus = when (o) {
@@ -1311,10 +1671,19 @@ class BuiltinScenarioExecutor(
         private const val TIMER_SECONDS = 300
         const val SEARCH_QUERY = "Vox"
         const val TEST_URL = "https://google.com"
-        private val READOUT = Regex("""\d{1,2}:\d{2}""")
+        private val READOUT = Regex("""\d{1,2}[:.,]\d{2}|\d+\s*(сек|sec|мин|min)""")
         private const val GMAIL = "com.google.android.gm"
         private const val PAGE_POLLS = 20
-        private val SHADE_STEPS = listOf("shade", "pause", "play_notif", "pause_again", "dismiss")
-        const val XIAOMI_CLOCK = "com.android.deskclock"
+        private val SHADE_STEPS = listOf(
+            "shade",
+            "pause",
+            "play_notif",
+            "pause_again",
+            "dismiss",
+        )
+        private const val MAX_STALE_ALARMS = 4
+        private val AGENT_FALLBACK_IDS = setOf(
+            "calendar.open_today", "weather.read_temperature", "health.open_read", "blood_glucose.open_read",
+        )
     }
 }

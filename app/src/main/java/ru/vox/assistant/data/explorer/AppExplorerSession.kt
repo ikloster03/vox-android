@@ -20,7 +20,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.vox.assistant.MainActivity
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
-import ru.vox.assistant.data.mediacleanup.AndroidMediaCleanupDevice
 import ru.vox.assistant.data.mediacleanup.MediaCleanupCopy
 import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
 import ru.vox.assistant.data.mediacleanup.MediaCleanupSnapshot
@@ -85,7 +84,7 @@ class AppExplorerSession(
             val steps = ExplorerStepBudgetStore(appContext).getMaxSteps()
             ExplorerConfig(maxSteps = steps)
         },
-        mediaCleanup = MediaCleanupRunner(AndroidMediaCleanupDevice(appContext)),
+        mediaCleanup = MediaCleanupRunner.forDevice(appContext),
     )
 
     data class State(
