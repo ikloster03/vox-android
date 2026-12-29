@@ -41,8 +41,56 @@ class MediaCleanupRunnerTest {
         val report = MediaCleanupRunner(device).cleanup("com.android.chrome", before)
         assertFalse(report.failed)
         assertEquals(MediaTriState.NA, report.mediaPaused)
-        assertEquals(0, device.mediaKeyPauses)
         assertTrue(device.sessions.any { it.playing && it.id.packageName == "com.spotify.music" })
+    }
+
+    @Test
+    fun cleanup_neverUsesGlobalMediaKeys_reportsNoTargetedControl() {
+        val pkg = "com.example.player"
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            foreground = pkg
+            // Own session exists but pauseSession will fail (empty controllers after clear).
+            addPlayingSession(pkg)
+        }
+        val before = MediaCleanupSnapshot.EMPTY
+        val runner = MediaCleanupRunner(object : MediaCleanupDevice by device {
+            override fun pauseSession(session: MediaSessionInfo): Boolean = false
+            override fun pauseViaA11y(packageName: String): Boolean = false
+            override fun sessionsFor(packageName: String): List<MediaSessionInfo> =
+                device.sessionsFor(packageName).map { it.copy(playing = true) }
+            override fun shadeNodes(): List<DistilledNode> = emptyList()
+            override fun openNotificationShade(): Boolean = true
+        })
+        val report = runner.cleanup(pkg, before, runNotificationControls = false)
+        assertEquals(MediaTriState.NO, report.mediaPaused)
+        assertTrue(report.detail.contains(MediaCleanupPolicy.NO_TARGETED_CONTROL))
+        assertTrue(report.failed)
+    }
+
+    @Test
+    fun cleanup_runsNotificationControlsForNonMediaPackageWithShade() {
+        val pkg = "com.android.chrome"
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            foreground = pkg
+            addPlayingSession(pkg)
+            shade = listOf(
+                MediaShadeFixtures.node(1, pkg, text = "Video"),
+                MediaShadeFixtures.node(2, pkg, desc = "Pause", viewId = "pause"),
+                MediaShadeFixtures.node(3, pkg, desc = "Play", viewId = "play"),
+            )
+        }
+        // Start with playing shade; clickNode toggles pause↔play.
+        device.shade = listOf(
+            MediaShadeFixtures.node(1, pkg, text = "Video"),
+            MediaShadeFixtures.node(2, pkg, desc = "Pause", viewId = "btn_pause"),
+        )
+        val report = MediaCleanupRunner(device).cleanup(pkg, MediaCleanupSnapshot.EMPTY)
+        assertTrue(
+            "detail=${report.detail}",
+            report.detail.contains("notification_controls=passed") ||
+                report.detail.contains("notification_controls=failed") ||
+                report.detail.contains("notification_controls=unsupported"),
+        )
     }
 
     @Test

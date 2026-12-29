@@ -279,8 +279,15 @@ class ScenarioBatchSession(
             val runner = mediaCleanup
             if (pkg.isNotBlank() && runner != null) {
                 val quick = run.stopStatus != null
+                // Scenario already exercised shade controls — skip opportunistic re-run.
+                val alreadyControls = item.scenario.id.endsWith(".notification_controls")
                 val report = runCatching {
-                    runner.cleanup(pkg, before, quick = quick)
+                    runner.cleanup(
+                        pkg,
+                        before,
+                        quick = quick,
+                        runNotificationControls = !alreadyControls,
+                    )
                 }.getOrElse {
                     VoxDebugLog.e(TAG, "media cleanup threw: ${it.stackTraceToString()}")
                     MediaCleanupReport(detail = "cleanup_exception", failed = true)

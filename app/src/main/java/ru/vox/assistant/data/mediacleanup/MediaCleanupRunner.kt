@@ -5,6 +5,11 @@ import ru.vox.core.debug.VoxDebugLog
 /**
  * Orchestrates before-snapshot + after-run cleanup for any package.
  * [quick]=true shortens retries (Overlay Stop path).
+ *
+ * Never sends global media keys. When the package posted a media notification
+ * during the test, runs shade [MediaNotificationControlsRunner] unless
+ * [runNotificationControls] is false (e.g. the scenario already was
+ * `*.notification_controls`).
  */
 class MediaCleanupRunner(
     private val device: MediaCleanupDevice,
@@ -15,26 +20,46 @@ class MediaCleanupRunner(
         packageName: String,
         before: MediaCleanupSnapshot,
         quick: Boolean = false,
+        runNotificationControls: Boolean = true,
     ): MediaCleanupReport {
         if (packageName.isBlank()) return MediaCleanupReport.skipped("no_package")
         val codes = mutableListOf<String>()
         val retries = if (quick) 1 else 3
         val settleMs = if (quick) 250L else 700L
+        val controlsRunner = MediaNotificationControlsRunner(device)
 
         val ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
             before,
             device.sessionsFor(packageName),
             packageName,
         )
-        val hadOwnPlayback = ownSessions.any { it.playing } ||
-            MediaCleanupPolicy.shouldSendMediaKey(
-                before,
-                packageSessionsPlaying = ownSessions.any { it.playing },
-                musicActiveNow = device.isMusicActive(),
-            ) && !before.musicActive
+        val a11yPause = device.windowNodes(packageName)
+            .any { MediaNotificationControls.isPause(it) }
+
+        var sawPackageShade = false
+        if (runNotificationControls) {
+            val likelyMedia = ownSessions.isNotEmpty() || a11yPause ||
+                controlsRunner.hasPackageMediaNotification(packageName, settleMs / 2)
+            if (likelyMedia) {
+                val nc = controlsRunner.run(packageName, settleMs)
+                codes += "notification_controls=${nc.outcome.wire}"
+                if (nc.reason.isNotBlank()) codes += nc.reason
+                if (nc.outcome == MediaNotificationControlsRunner.Outcome.FAILED) {
+                    codes += "notification_controls_failed"
+                }
+                sawPackageShade = nc.outcome == MediaNotificationControlsRunner.Outcome.PASSED ||
+                    nc.outcome == MediaNotificationControlsRunner.Outcome.FAILED
+            }
+        }
+
+        val hadOwn = MediaCleanupPolicy.hadOwnPlayback(
+            ownSessions = ownSessions,
+            packageA11yPauseVisible = a11yPause,
+            packageShadeNotificationPresent = sawPackageShade,
+        )
 
         var paused: Boolean? = null
-        if (hadOwnPlayback || ownSessions.isNotEmpty()) {
+        if (hadOwn) {
             paused = pauseOwnPlayback(packageName, before, ownSessions, retries, settleMs, codes)
         } else {
             codes += "no_own_playback"
@@ -51,29 +76,37 @@ class MediaCleanupRunner(
         }
         if (pipLeft) codes += "pip_left"
 
-        val notification = verifyNotification(packageName, settleMs, codes)
-        if (notification == MediaNotificationOutcome.PLAYING) {
-            // Last attempt to pause leftovers that re-surfaced after HOME.
-            pauseOwnPlayback(packageName, before, device.sessionsFor(packageName).let {
-                MediaCleanupPolicy.sessionsStartedForPackage(before, it, packageName)
-            }, retries = 1, settleMs = settleMs, codes = codes)
+        var notification = verifyNotification(packageName, before, settleMs, codes)
+        if (notification == MediaNotificationOutcome.PLAYING && hadOwn) {
+            pauseOwnPlayback(
+                packageName,
+                before,
+                MediaCleanupPolicy.sessionsStartedForPackage(
+                    before,
+                    device.sessionsFor(packageName),
+                    packageName,
+                ),
+                retries = 1,
+                settleMs = settleMs,
+                codes = codes,
+            )
+            notification = verifyNotification(packageName, before, settleMs, codes)
         }
 
-        val finalNotification = verifyNotification(packageName, settleMs, codes)
         val stillPlaying = device.sessionsFor(packageName).any {
             it.id.key !in before.sessionKeys && it.playing
-        } || finalNotification == MediaNotificationOutcome.PLAYING
+        } || notification == MediaNotificationOutcome.PLAYING
 
-        if (hadOwnPlayback || ownSessions.isNotEmpty()) {
+        if (hadOwn) {
             paused = !stillPlaying
         }
 
         val report = MediaCleanupPolicy.buildReport(
-            hadOwnPlayback = hadOwnPlayback || ownSessions.isNotEmpty(),
+            hadOwnPlayback = hadOwn,
             paused = paused,
             appClosed = closed,
             pipLeft = pipLeft,
-            notification = finalNotification,
+            notification = notification,
             codes = codes,
         )
         VoxDebugLog.i(
@@ -94,42 +127,33 @@ class MediaCleanupRunner(
         codes: MutableList<String>,
     ): Boolean {
         var playing = ownSessions.filter { it.playing }
-        repeat(retries) { attempt ->
+        var usedTargeted = false
+        repeat(retries.coerceAtLeast(1)) { attempt ->
             for (session in playing) {
-                if (device.pauseSession(session)) codes += "session_pause"
+                if (device.pauseSession(session)) {
+                    codes += "session_pause"
+                    usedTargeted = true
+                }
             }
-            val still = MediaCleanupPolicy.sessionsStartedForPackage(
-                before,
-                device.sessionsFor(packageName),
-                packageName,
-            ).filter { it.playing }
-            if (still.isEmpty()) {
-                if (!device.isMusicActive() || before.musicActive) return true
+            if (device.pauseViaA11y(packageName)) {
+                codes += "a11y_pause"
+                usedTargeted = true
             }
-            val allowKey = MediaCleanupPolicy.shouldSendMediaKey(
-                before,
-                packageSessionsPlaying = still.isNotEmpty(),
-                musicActiveNow = device.isMusicActive(),
-            )
-            if (allowKey && device.pauseViaMediaKey()) codes += "media_key_pause"
-            if (device.pauseViaA11y(packageName)) codes += "a11y_pause"
             device.settle(settleMs)
             playing = MediaCleanupPolicy.sessionsStartedForPackage(
                 before,
                 device.sessionsFor(packageName),
                 packageName,
             ).filter { it.playing }
-            if (playing.isEmpty() && (!device.isMusicActive() || before.musicActive)) {
-                return true
-            }
+            if (playing.isEmpty()) return true
             codes += "pause_retry_$attempt"
         }
-        val leftover = MediaCleanupPolicy.sessionsStartedForPackage(
-            before,
-            device.sessionsFor(packageName),
-            packageName,
-        ).any { it.playing }
-        return !leftover && (!device.isMusicActive() || before.musicActive)
+        if (playing.isNotEmpty()) {
+            codes += MediaCleanupPolicy.NO_TARGETED_CONTROL
+        } else if (!usedTargeted) {
+            codes += MediaCleanupPolicy.NO_TARGETED_CONTROL
+        }
+        return playing.isEmpty()
     }
 
     private fun closeApp(
@@ -188,33 +212,37 @@ class MediaCleanupRunner(
 
     private fun verifyNotification(
         packageName: String,
+        before: MediaCleanupSnapshot,
         settleMs: Long,
         codes: MutableList<String>,
     ): MediaNotificationOutcome {
-        val sessions = device.sessionsFor(packageName)
-        val playing = sessions.any { it.playing }
+        val ownPlaying = MediaCleanupPolicy.sessionsStartedForPackage(
+            before,
+            device.sessionsFor(packageName),
+            packageName,
+        ).any { it.playing }
         if (!device.openNotificationShade()) {
             codes += "shade_unavailable"
             return MediaCleanupPolicy.notificationOutcome(
                 notificationPresent = null,
-                playing = if (sessions.isEmpty() && !device.hasMediaSessionAccess()) null else playing,
+                playing = if (device.hasMediaSessionAccess()) ownPlaying else null,
             )
         }
         device.settle(settleMs)
-        val controls = MediaNotificationControls.forPackageStrict(device.shadeNodes(), packageName)
-            .let { strict ->
-                if (strict.present) strict
-                else MediaNotificationControls.forPackage(device.shadeNodes(), packageName)
-            }
+        val controls = MediaNotificationControls.forPackageStrict(
+            device.shadeNodes(),
+            packageName,
+        )
         device.dismissNotificationShade()
         device.settle(settleMs / 2)
         val present = controls.present
         val outcome = MediaCleanupPolicy.notificationOutcome(
             notificationPresent = present,
             playing = when {
+                !present -> false
                 controls.pause != null -> true
-                controls.play != null && controls.pause == null -> false
-                else -> playing
+                controls.play != null -> false
+                else -> ownPlaying
             },
         )
         codes += "media_notification=${outcome.wire}"

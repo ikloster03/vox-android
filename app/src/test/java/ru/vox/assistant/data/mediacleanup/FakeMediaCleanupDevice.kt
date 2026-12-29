@@ -19,7 +19,6 @@ class FakeMediaCleanupDevice(
     val pausedSessions = mutableListOf<String>()
     val playedSessions = mutableListOf<String>()
     val clicks = mutableListOf<String>()
-    var mediaKeyPauses = 0
     var a11yPauses = 0
     var backs = 0
     var homes = 0
@@ -62,23 +61,7 @@ class FakeMediaCleanupDevice(
 
     override fun nextSession(session: MediaSessionInfo): Boolean = true
 
-    override fun pauseViaMediaKey(): Boolean {
-        mediaKeyPauses++
-        if (sessions.any { it.playing }) {
-            sessions.replaceAll { if (it.playing) it.copy(playing = false) else it }
-            musicActive = false
-            markShadePaused()
-            return true
-        }
-        if (musicActive) {
-            musicActive = false
-            markShadePaused()
-            return true
-        }
-        return false
-    }
-
-    private fun markShadePaused() {
+    fun markShadePaused() {
         if (shade.isEmpty()) return
         shade = shade.map { n ->
             if (MediaNotificationControls.isPause(n) ||

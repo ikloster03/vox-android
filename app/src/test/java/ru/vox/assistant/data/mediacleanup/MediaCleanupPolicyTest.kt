@@ -26,12 +26,30 @@ class MediaCleanupPolicyTest {
     }
 
     @Test
-    fun shouldSendMediaKey_onlyWhenOwnPlayback() {
-        val quiet = MediaCleanupSnapshot(emptySet(), musicActive = false)
-        val busy = MediaCleanupSnapshot(setOf("other|1"), musicActive = true)
-        assertTrue(MediaCleanupPolicy.shouldSendMediaKey(quiet, packageSessionsPlaying = true, musicActiveNow = true))
-        assertTrue(MediaCleanupPolicy.shouldSendMediaKey(quiet, packageSessionsPlaying = false, musicActiveNow = true))
-        assertFalse(MediaCleanupPolicy.shouldSendMediaKey(busy, packageSessionsPlaying = false, musicActiveNow = true))
+    fun hadOwnPlayback_requiresPackageEvidence_notMusicAlone() {
+        assertFalse(
+            MediaCleanupPolicy.hadOwnPlayback(
+                ownSessions = emptyList(),
+                packageA11yPauseVisible = false,
+                packageShadeNotificationPresent = false,
+            ),
+        )
+        assertTrue(
+            MediaCleanupPolicy.hadOwnPlayback(
+                ownSessions = listOf(
+                    MediaSessionInfo(MediaSessionId("org.videolan.vlc", "1"), playing = true),
+                ),
+                packageA11yPauseVisible = false,
+                packageShadeNotificationPresent = false,
+            ),
+        )
+        assertTrue(
+            MediaCleanupPolicy.hadOwnPlayback(
+                ownSessions = emptyList(),
+                packageA11yPauseVisible = true,
+                packageShadeNotificationPresent = false,
+            ),
+        )
     }
 
     @Test
@@ -98,5 +116,20 @@ class MediaCleanupPolicyTest {
         )
         assertFalse(report.failed)
         assertEquals(MediaTriState.NA, report.mediaPaused)
+    }
+
+    @Test
+    fun buildReport_noTargetedControlIsNo() {
+        val report = MediaCleanupPolicy.buildReport(
+            hadOwnPlayback = true,
+            paused = false,
+            appClosed = true,
+            pipLeft = false,
+            notification = MediaNotificationOutcome.NA,
+            codes = listOf(MediaCleanupPolicy.NO_TARGETED_CONTROL),
+        )
+        assertTrue(report.failed)
+        assertEquals(MediaTriState.NO, report.mediaPaused)
+        assertTrue(report.detail.contains(MediaCleanupPolicy.NO_TARGETED_CONTROL))
     }
 }

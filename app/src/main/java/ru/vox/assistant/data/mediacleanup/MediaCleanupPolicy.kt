@@ -2,8 +2,11 @@ package ru.vox.assistant.data.mediacleanup
 
 /**
  * Pure decisions for post-run media cleanup. Never pauses pre-existing playback.
+ * Global media keys are never allowed — only package sessions and in-app a11y.
  */
 object MediaCleanupPolicy {
+
+    const val NO_TARGETED_CONTROL = "no_targeted_control"
 
     fun sessionsStartedForPackage(
         before: MediaCleanupSnapshot,
@@ -18,18 +21,19 @@ object MediaCleanupPolicy {
     }
 
     /**
-     * Global media-key pause is allowed only when we observed new package sessions
-     * or music became active after a quiet before-snapshot for this package's run.
+     * Own playback only when the tested package gained a session during the run,
+     * or the package UI still exposes a pause control. Music-active alone is never
+     * enough (would imply an untargeted global pause).
      */
-    fun shouldSendMediaKey(
-        before: MediaCleanupSnapshot,
-        packageSessionsPlaying: Boolean,
-        musicActiveNow: Boolean,
-    ): Boolean {
-        if (packageSessionsPlaying) return true
-        if (!before.musicActive && musicActiveNow) return true
-        return false
-    }
+    fun hadOwnPlayback(
+        ownSessions: List<MediaSessionInfo>,
+        packageA11yPauseVisible: Boolean,
+        packageShadeNotificationPresent: Boolean,
+    ): Boolean =
+        ownSessions.any { it.playing } ||
+            ownSessions.isNotEmpty() ||
+            packageA11yPauseVisible ||
+            packageShadeNotificationPresent
 
     fun leftoverPip(windows: List<MediaWindowInfo>): Boolean =
         windows.any { it.isPip || it.isFloating }
@@ -93,7 +97,6 @@ object MediaCleanupPolicy {
         val area = width.toLong() * height.toLong()
         val screen = screenW.toLong() * screenH.toLong()
         if (screen <= 0L) return false
-        // Mini-players are typically well under half the screen.
         return area > 0L && area * 2L < screen
     }
 

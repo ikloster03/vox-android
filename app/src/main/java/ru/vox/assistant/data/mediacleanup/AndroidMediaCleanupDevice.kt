@@ -9,10 +9,8 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.core.app.NotificationManagerCompat
-import ru.vox.assistant.device.MediaVolumeController
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.AccessibilityWindowPicker
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
@@ -84,23 +82,6 @@ class AndroidMediaCleanupDevice(
         } ?: return false
         return runCatching {
             controller.transportControls.skipToNext()
-            true
-        }.getOrDefault(false)
-    }
-
-    override fun pauseViaMediaKey(): Boolean {
-        val result = MediaVolumeController.mediaControl(context, "stop")
-        if (result.ok) return true
-        // Fallback to PLAY_PAUSE which toggles; only used when policy allows.
-        val audio = audio() ?: return false
-        return runCatching {
-            val now = SystemClock.uptimeMillis()
-            audio.dispatchMediaKeyEvent(
-                KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0),
-            )
-            audio.dispatchMediaKeyEvent(
-                KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0),
-            )
             true
         }.getOrDefault(false)
     }

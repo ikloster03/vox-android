@@ -14,7 +14,6 @@ interface MediaCleanupDevice {
     fun pauseSession(session: MediaSessionInfo): Boolean
     fun playSession(session: MediaSessionInfo): Boolean
     fun nextSession(session: MediaSessionInfo): Boolean
-    fun pauseViaMediaKey(): Boolean
     fun pauseViaA11y(packageName: String): Boolean
     fun packageWindows(packageName: String): List<MediaWindowInfo>
     fun windowNodes(packageName: String): List<DistilledNode>

@@ -160,7 +160,39 @@ class MediaNotificationScenarioTest {
         )
         val result = executor.execute(item, ctx)
         assertEquals(ScenarioRunStatus.UNSUPPORTED, result.status)
-        assertEquals("no_media_notification", result.error)
+        assertEquals("package_notification_unmatched", result.error)
+    }
+
+    @Test
+    fun notificationControls_doesNotClickOtherPackagesShade() = runTest {
+        val pkg = MediaShadeFixtures.YA_MUSIC
+        val media = FakeMediaCleanupDevice(pkg)
+        val foreignShade = MediaShadeFixtures.youtubeShade(playing = true)
+        media.shade = foreignShade
+        val device = object : FakePlayerDevice(pkg, media) {
+            override suspend fun click(
+                node: DistilledNode,
+                packageName: String,
+                selfOnly: Boolean,
+            ): Boolean {
+                val ok = super.click(node, packageName, selfOnly)
+                // Keep a foreign package's shade so strict matching must reject it.
+                media.shade = foreignShade
+                return ok
+            }
+        }
+        val executor = BuiltinScenarioExecutor(device = device, media = media)
+        val def = BuiltinScenarioPacks.byId("streaming_music.notification_controls")!!
+        val item = ScenarioQueueBuilder.QueueItem(Scenario(def, true), pkg, "Ya", "streaming_music")
+        val ctx = ScenarioBatchSession.RunContext(
+            artifacts = ru.vox.assistant.data.scenarios.ScenarioArtifactLedger(),
+            isStopRequested = { false },
+            localeIsRu = true,
+        )
+        val result = executor.execute(item, ctx)
+        assertEquals(ScenarioRunStatus.UNSUPPORTED, result.status)
+        assertEquals("package_notification_unmatched", result.error)
+        assertTrue(media.clicks.isEmpty())
     }
 
     @Test
