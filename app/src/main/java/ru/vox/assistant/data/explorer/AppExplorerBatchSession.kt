@@ -400,7 +400,13 @@ class AppExplorerBatchSession(
             if (run.stopStatus != null) {
                 AppLauncher.LaunchResult(false, "stopped")
             } else {
-                openApp(item.packageName)
+                val first = openApp(item.packageName)
+                if (first.ok || run.stopStatus != null) {
+                    first
+                } else {
+                    VoxDebugLog.w(TAG, "batch launch retry pkg=${item.packageName}")
+                    openApp(item.packageName)
+                }
             }
         }
         if (checkStop(run)) return failed("stopped")
@@ -460,7 +466,7 @@ class AppExplorerBatchSession(
             run.engine = null
         }
         checkStop(run)
-        val timedOut = draft.status != ExplorationStatus.COMPLETED &&
+        val timedOut = draft.status == ExplorationStatus.BUDGET_REACHED &&
             clockMs() - engineStartedAt >= config.timeoutMs
         val stalled = driver.stall != null
         val status = mapAppStatus(draft, run.stopStatus, timedOut, stalled)
@@ -495,15 +501,15 @@ class AppExplorerBatchSession(
     ): ExplorerBatchAppStatus = when {
         stopStatus == ExplorerBatchStatus.CANCELLED -> ExplorerBatchAppStatus.CANCELLED
         stopStatus == ExplorerBatchStatus.INTERRUPTED -> ExplorerBatchAppStatus.INTERRUPTED
-        stalled || timedOut -> ExplorerBatchAppStatus.TIMEOUT
-        draft.status == ExplorationStatus.COMPLETED -> ExplorerBatchAppStatus.COMPLETED
-        draft.status == ExplorationStatus.BUDGET_REACHED -> ExplorerBatchAppStatus.BUDGET_REACHED
-        draft.status == ExplorationStatus.LOST_APP -> ExplorerBatchAppStatus.LOST_APP
-        draft.status == ExplorationStatus.NOTHING_TO_EXPLORE ->
-            ExplorerBatchAppStatus.NOTHING_TO_EXPLORE
-        @Suppress("DEPRECATION")
-        draft.status == ExplorationStatus.PARTIAL -> ExplorerBatchAppStatus.BUDGET_REACHED
-        else -> ExplorerBatchAppStatus.FAILED
+        stalled -> ExplorerBatchAppStatus.FAILED
+        timedOut -> ExplorerBatchAppStatus.BUDGET_REACHED
+        else -> when (draft.status) {
+            ExplorationStatus.COMPLETED -> ExplorerBatchAppStatus.COMPLETED
+            ExplorationStatus.BUDGET_REACHED -> ExplorerBatchAppStatus.BUDGET_REACHED
+            ExplorationStatus.LOST_APP -> ExplorerBatchAppStatus.LOST_APP
+            ExplorationStatus.NOTHING_TO_EXPLORE -> ExplorerBatchAppStatus.NOTHING_TO_EXPLORE
+            ExplorationStatus.FAILED -> ExplorerBatchAppStatus.FAILED
+        }
     }
 
     private fun export(summary: ExplorerBatchSummary): File? = try {
@@ -562,6 +568,9 @@ class AppExplorerBatchSession(
                                 AppPackageVersions.installedVersionCodeOrNull(appContext, pkg) != null
                         },
                         isLaunchable = { pkg -> pkg.lowercase(Locale.US) in launchable },
+                        perAppTimeoutMs = ExplorerConfig.forStepBudget(
+                            ExplorerStepBudgetStore(appContext).getMaxSteps(),
+                        ).timeoutMs,
                     )
                 },
                 openApp = { pkg ->
@@ -600,8 +609,7 @@ class AppExplorerBatchSession(
                     File(appContext.filesDir, ExplorerBatchSummaryStore.FILE_NAME),
                 ),
                 explorerConfig = {
-                    val steps = ExplorerStepBudgetStore(appContext).getMaxSteps()
-                    ExplorerConfig(maxSteps = steps)
+                    ExplorerConfig.forStepBudget(ExplorerStepBudgetStore(appContext).getMaxSteps())
                 },
             )
         }

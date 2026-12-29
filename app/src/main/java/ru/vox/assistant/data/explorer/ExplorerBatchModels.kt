@@ -22,12 +22,11 @@ enum class ExplorerBatchAppStatus {
     LOST_APP,
     NOTHING_TO_EXPLORE,
     FAILED,
-    TIMEOUT,
     CANCELLED,
     INTERRUPTED,
 
-    /** Legacy reports; treated as BUDGET_REACHED when aggregating. */
-    @Deprecated("Use BUDGET_REACHED / LOST_APP / NOTHING_TO_EXPLORE")
+    /** Legacy stored reports only; new runs never emit these. */
+    TIMEOUT,
     PARTIAL,
 }
 

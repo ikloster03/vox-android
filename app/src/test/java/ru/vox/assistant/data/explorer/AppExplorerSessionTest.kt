@@ -116,7 +116,6 @@ class AppExplorerSessionTest {
                 ExplorerConfig(
                     maxSteps = 4,
                     timeoutMs = 5_000L,
-                    foregroundWaitMs = 0L,
                     firstSnapshotTimeoutMs = 0L,
                     settleMaxMs = 0L,
                     settleMinMs = 0L,
@@ -188,7 +187,6 @@ class AppExplorerSessionTest {
             explorerConfig = {
                 ExplorerConfig(
                     maxSteps = 1,
-                    foregroundWaitMs = 0L,
                     firstSnapshotTimeoutMs = 0L,
                     settleMaxMs = 0L,
                     settleMinMs = 0L,

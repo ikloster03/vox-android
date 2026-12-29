@@ -77,6 +77,12 @@ internal class ExplorerBatchDriver(
     override fun openApp(packageName: String): Boolean =
         !blocked() && delegate.openApp(packageName)
 
+    override fun uiEventCount(): Long? = if (blocked()) null else delegate.uiEventCount()
+
+    override fun onWaiting() {
+        if (!blocked()) delegate.onWaiting()
+    }
+
     companion object {
         const val STALL_REASON = "stall"
 

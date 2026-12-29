@@ -77,8 +77,7 @@ class AppExplorerSession(
         versionCodeOf = { pkg -> AppPackageVersions.versionCode(appContext, pkg) },
         versionNameOf = { pkg -> AppPackageVersions.versionName(appContext, pkg) },
         explorerConfig = {
-            val steps = ExplorerStepBudgetStore(appContext).getMaxSteps()
-            ExplorerConfig(maxSteps = steps)
+            ExplorerConfig.forStepBudget(ExplorerStepBudgetStore(appContext).getMaxSteps())
         },
     )
 
@@ -137,7 +136,14 @@ class AppExplorerSession(
             var draft: AppUiMapDraft? = null
             var saved: AppUiMap? = null
             try {
-                val launch = withContext(launchDispatcher) { openApp(pkg) }
+                val launch = withContext(launchDispatcher) {
+                    val first = openApp(pkg)
+                    if (first.ok || myRun != runGeneration.get() || !_state.value.running) {
+                        first
+                    } else {
+                        openApp(pkg)
+                    }
+                }
                 if (!launch.ok) {
                     _state.value = State(
                         running = false,

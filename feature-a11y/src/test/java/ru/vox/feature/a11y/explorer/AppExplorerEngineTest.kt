@@ -12,11 +12,9 @@ class AppExplorerEngineTest {
         timeoutMs: Long = 10_000L,
         maxRecoveryAttempts: Int = 2,
         maxBackRecovery: Int = 3,
-        foregroundWaitMs: Long = 0L,
     ) = ExplorerConfig(
         maxSteps = maxSteps,
         timeoutMs = timeoutMs,
-        foregroundWaitMs = foregroundWaitMs,
         foregroundPollMs = 0L,
         firstSnapshotTimeoutMs = 0L,
         firstSnapshotQuietMs = 0L,
@@ -244,10 +242,7 @@ class AppExplorerEngineTest {
         assertTrue(draft.screens.none { screen ->
             screen.transitions.any { it.elementLabel.equals("Отправить", ignoreCase = true) }
         })
-        assertTrue(
-            draft.status == ExplorationStatus.COMPLETED ||
-                draft.status == ExplorationStatus.BUDGET_REACHED,
-        )
+        assertEquals(ExplorationStatus.COMPLETED, draft.status)
     }
 
     @Test
@@ -330,11 +325,8 @@ class AppExplorerEngineTest {
             config = fastConfig(maxSteps = 2),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
-        assertTrue(draft.stepsTaken <= 4)
-        assertTrue(
-            draft.status == ExplorationStatus.BUDGET_REACHED ||
-                draft.status == ExplorationStatus.COMPLETED,
-        )
+        assertEquals(2, draft.stepsTaken)
+        assertEquals(ExplorationStatus.BUDGET_REACHED, draft.status)
     }
 
     @Test
@@ -373,13 +365,17 @@ class AppExplorerEngineTest {
     fun refusesToExploreBeforeTargetForeground() {
         val driver = object : ExplorerTreeDriver {
             var openAppCount = 0
+            var clickCount = 0
             override fun currentSnapshot(): ExplorerScreenSnapshot =
                 ExplorerScreenSnapshot(
                     packageName = "com.android.systemui",
                     title = "sys",
                     nodes = emptyList(),
                 )
-            override fun click(nodeId: Int) = false
+            override fun click(nodeId: Int): Boolean {
+                clickCount += 1
+                return false
+            }
             override fun pressBack() = true
             override fun settle() = Unit
             override fun openApp(packageName: String): Boolean {
@@ -393,12 +389,9 @@ class AppExplorerEngineTest {
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
         assertEquals(ExplorationStatus.FAILED, draft.status)
-        assertEquals(0, (driver as? FakeDriver)?.clickCount ?: 0)
-        assertTrue(driver.openAppCount >= 1) // one relaunch retry
-        assertTrue(
-            draft.cancelReason == "empty_target_snapshot" ||
-                draft.cancelReason == "target_not_foreground",
-        )
+        assertEquals(0, driver.clickCount)
+        assertEquals(1, driver.openAppCount)
+        assertEquals("target_not_foreground", draft.cancelReason)
     }
 
     @Test
@@ -489,7 +482,7 @@ class AppExplorerEngineTest {
     }
 
     @Test
-    fun stopsPartialAfterRecoveryExhausted() {
+    fun stopsLostAppAfterRecoveryExhausted() {
         val driver = object : ExplorerTreeDriver {
             var openAppCount = 0
             private var pkg = "com.demo"
