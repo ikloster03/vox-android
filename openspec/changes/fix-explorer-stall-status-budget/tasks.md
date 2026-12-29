@@ -28,6 +28,6 @@
 
 ## 5. Verification
 - [x] `openspec validate fix-explorer-stall-status-budget --strict`
-- [ ] `./gradlew lintDebug testDebugUnitTest assembleDebug`
-- [ ] `./gradlew releaseE2eSmokeTest` ×2
-- [ ] PR vs main with Device Verification Checklist (DO NOT merge)
+- [x] `./gradlew lintDebug testDebugUnitTest assembleDebug`
+- [x] `./gradlew releaseE2eSmokeTest` ×2
+- [x] PR vs main with Device Verification Checklist (DO NOT merge)
