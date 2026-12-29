@@ -1,11 +1,15 @@
 package ru.vox.assistant.data.scenarios
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.AlarmClock
 import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import ru.vox.assistant.device.AppLauncher
@@ -42,6 +46,49 @@ class AndroidScenarioDevice(private val context: Context) : ScenarioDevice {
 
     override suspend fun setText(node: DistilledNode, packageName: String, text: String): Boolean =
         act(node, packageName, ScenarioNodeAction.SET_TEXT, text)
+
+    override suspend fun tap(node: DistilledNode, packageName: String): Boolean =
+        act(node, packageName, ScenarioNodeAction.TAP)
+
+    override suspend fun longPress(node: DistilledNode, packageName: String): Boolean =
+        act(node, packageName, ScenarioNodeAction.LONG_PRESS)
+
+    override suspend fun focus(node: DistilledNode, packageName: String): Boolean =
+        act(node, packageName, ScenarioNodeAction.FOCUS)
+
+    override suspend fun pageEvidence(packageName: String): List<DistilledNode> =
+        service()?.pageEvidence(packageName).orEmpty()
+
+    override suspend fun pasteText(node: DistilledNode, packageName: String, text: String): Boolean {
+        if (text.isEmpty()) return setText(node, packageName, text)
+        val cm = context.getSystemService(ClipboardManager::class.java) ?: return false
+        return try {
+            val previous = withContext(Dispatchers.Main) {
+                val old = cm.primaryClip
+                cm.setPrimaryClip(ClipData.newPlainText("vox", text))
+                old
+            }
+            try {
+                val ok = act(node, packageName, ScenarioNodeAction.PASTE)
+                delay(300L)
+                ok
+            } finally {
+                withContext(Dispatchers.Main + NonCancellable) {
+                    if (previous != null) {
+                        cm.setPrimaryClip(previous)
+                    } else if (Build.VERSION.SDK_INT >= 28) {
+                        cm.clearPrimaryClip()
+                    } else {
+                        cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                    }
+                }
+            }
+        } catch (t: RuntimeException) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            VoxDebugLog.e(TAG, "paste failed: ${t.stackTraceToString()}")
+            false
+        }
+    }
 
     override suspend fun stepPicker(node: DistilledNode, packageName: String, forward: Boolean): Boolean =
         act(

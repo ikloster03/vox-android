@@ -17,6 +17,10 @@ object ActionAutomationHooks {
     @Volatile
     var isExecutionRunning: () -> Boolean = { false }
 
+    /** Runs that need event snapshots without changing auto-pause behavior. */
+    @Volatile
+    var isSnapshotConsumerActive: () -> Boolean = { false }
+
     @Volatile
     var onUserIntervention: () -> Unit = {}
 

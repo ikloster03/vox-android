@@ -11,11 +11,11 @@ class UrlOpenerTest {
     @Test
     fun draft_normalizesHttpsAndKeepsPreferredPackage() {
         val draft = UrlOpener.draft(
-            url = "example.com/path",
+            url = "google.com/path",
             preferredPackageName = "com.android.chrome",
         )
         assertNotNull(draft)
-        assertEquals("https://example.com/path", draft!!.url)
+        assertEquals("https://google.com/path", draft!!.url)
         assertEquals("com.android.chrome", draft.packageName)
         assertTrue(draft.browsable)
         assertTrue(draft.newTask)
@@ -32,7 +32,7 @@ class UrlOpenerTest {
     @Test
     fun draft_rejectsBlankAndNonHttpSchemes() {
         assertNull(UrlOpener.draft("  "))
-        assertNull(UrlOpener.draft("ftp://example.com"))
+        assertNull(UrlOpener.draft("ftp://google.com"))
         assertNull(UrlOpener.draft("notaurl"))
     }
 
@@ -45,11 +45,11 @@ class UrlOpenerTest {
     @Test
     fun draft_setsBrowsableNewTaskAndPreferredPackage() {
         val spec = UrlOpener.draft(
-            url = "https://example.com",
+            url = "https://google.com",
             preferredPackageName = "com.vivaldi.browser",
         )
         assertNotNull(spec)
-        assertEquals("https://example.com", spec!!.url)
+        assertEquals("https://google.com", spec!!.url)
         assertEquals("com.vivaldi.browser", spec.packageName)
         assertEquals(UrlOpener.ACTION_VIEW, spec.action)
         assertTrue(spec.browsable)

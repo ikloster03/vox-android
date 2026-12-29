@@ -21,6 +21,8 @@ class MediaCleanupRunner(
         before: MediaCleanupSnapshot,
         quick: Boolean = false,
         runNotificationControls: Boolean = true,
+        closeApp: Boolean = true,
+        appLabel: String? = null,
     ): MediaCleanupReport {
         if (packageName.isBlank()) return MediaCleanupReport.skipped("no_package")
         val codes = mutableListOf<String>()
@@ -65,7 +67,15 @@ class MediaCleanupRunner(
             codes += "no_own_playback"
         }
 
-        val closed = closeApp(packageName, retries, settleMs, codes)
+        val close = if (closeApp) {
+            AppCloser(device).close(packageName, appLabel, if (quick) 350L else settleMs).also {
+                codes.addAll(0, it.codes)
+            }
+        } else {
+            device.home()
+            device.settle(settleMs / 2)
+            AppCloser.Outcome(null, RecentsDismissPolicy.CLOSED_VIA_NONE, emptyList())
+        }
         dismissPipAndMiniplayers(packageName, retries, settleMs, codes)
 
         val windows = device.packageWindows(packageName)
@@ -104,10 +114,11 @@ class MediaCleanupRunner(
         val report = MediaCleanupPolicy.buildReport(
             hadOwnPlayback = hadOwn,
             paused = paused,
-            appClosed = closed,
+            appClosed = close.closed,
             pipLeft = pipLeft,
             notification = notification,
             codes = codes,
+            closedVia = close.via,
         )
         VoxDebugLog.i(
             TAG,
@@ -156,29 +167,21 @@ class MediaCleanupRunner(
         return playing.isEmpty()
     }
 
-    private fun closeApp(
-        packageName: String,
-        retries: Int,
-        settleMs: Long,
-        codes: MutableList<String>,
-    ): Boolean {
-        repeat(retries.coerceAtLeast(1)) {
-            val fg = device.foregroundPackage()
-            if (fg == null || !fg.equals(packageName, ignoreCase = true)) {
-                codes += "already_background"
-                device.home()
-                device.settle(settleMs)
-                return true
-            }
-            device.back()
-            device.settle(settleMs)
-        }
-        device.home()
-        device.settle(settleMs)
-        val fg = device.foregroundPackage()
-        val closed = fg == null || !fg.equals(packageName, ignoreCase = true)
-        codes += if (closed) "app_closed" else "app_still_foreground"
-        return closed
+    /** Closes [packageName] once its group of scenarios and artifact cleanup are done. */
+    fun closeApp(packageName: String, appLabel: String? = null, quick: Boolean = false): MediaCleanupReport {
+        if (packageName.isBlank()) return MediaCleanupReport.skipped("no_package")
+        val close = AppCloser(device).close(packageName, appLabel, if (quick) 350L else 700L)
+        val report = MediaCleanupPolicy.buildReport(
+            hadOwnPlayback = false,
+            paused = null,
+            appClosed = close.closed,
+            pipLeft = null,
+            notification = MediaNotificationOutcome.NA,
+            codes = close.codes,
+            closedVia = close.via,
+        )
+        VoxDebugLog.i(TAG, "close pkg=$packageName closed=${report.appClosed.wire} detail=${report.detail}")
+        return report
     }
 
     private fun dismissPipAndMiniplayers(
@@ -229,9 +232,11 @@ class MediaCleanupRunner(
             )
         }
         device.settle(settleMs)
-        val controls = MediaNotificationControls.forPackageStrict(
+        val controls = MediaNotificationControls.forPackageVerified(
             device.shadeNodes(),
             packageName,
+            device.sessionsFor(packageName).mapNotNull { it.title } +
+                listOfNotNull(device.appLabel(packageName)),
         )
         device.dismissNotificationShade()
         device.settle(settleMs / 2)

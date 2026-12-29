@@ -1,5 +1,7 @@
 package ru.vox.assistant.data.mediacleanup
 
+import ru.vox.feature.a11y.RecentsNode
+import ru.vox.feature.a11y.RecentsSnapshot
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
 
 /** Mutable fake for MediaCleanupRunner and notification-control scenario tests. */
@@ -22,6 +24,18 @@ class FakeMediaCleanupDevice(
     var a11yPauses = 0
     var backs = 0
     var homes = 0
+    var recentsOpens = 0
+    var kills = 0
+    var ownPackage = "ru.vox.assistant"
+    var recentsOpen = false
+    /** Packages still shown as Recents cards. */
+    val recentsPackages = linkedSetOf(packageName)
+    var recentsDismiss = HyperOsRecentsFixtures.Dismiss.SWIPE_ONLY
+    var recentsStuck = false
+    var recentsUnavailable = false
+    var killRemovesCard = false
+    var processRunning: Boolean? = null
+    val recentsActions = mutableListOf<String>()
 
     override fun hasMediaSessionAccess(): Boolean = sessionAccess
 
@@ -168,9 +182,68 @@ class FakeMediaCleanupDevice(
 
     override fun home(): Boolean {
         homes++
+        recentsOpen = false
         foreground = "com.android.launcher"
         return true
     }
+
+    override fun openRecents(): Boolean {
+        recentsOpens++
+        if (recentsUnavailable) return false
+        recentsOpen = true
+        foreground = "com.miui.home"
+        return true
+    }
+
+    override fun recentsSnapshot(): RecentsSnapshot =
+        if (recentsOpen) {
+            HyperOsRecentsFixtures.snapshot(recentsPackages.toList(), recentsDismiss)
+        } else {
+            HyperOsRecentsFixtures.homeScreen()
+        }
+
+    override fun performRecentsAction(node: RecentsNode, actionId: Int): Boolean {
+        recentsActions += "action:${cardAt(node.centerX, node.centerY)}"
+        return removeCardAt(node.centerX, node.centerY)
+    }
+
+    override fun clickRecentsNode(node: RecentsNode): Boolean {
+        recentsActions += "click:${node.viewId}:${cardAt(node.centerX, node.centerY)}"
+        return node.viewId == "task_close" && removeCardAt(node.centerX, node.centerY)
+    }
+
+    override fun swipeRecents(swipe: RecentsDismissPolicy.Swipe): Boolean {
+        recentsActions += "swipe:${cardAt(swipe.startX, swipe.startY)}"
+        removeCardAt(swipe.startX, swipe.startY)
+        return true
+    }
+
+    private fun cardAt(x: Int, y: Int): String? {
+        val snap = recentsSnapshot()
+        return recentsPackages.firstOrNull { pkg ->
+            val r = RecentsDismissPolicy.findCard(snap, pkg, appLabel(pkg))?.root
+            r != null && x in r.left until r.right && y in r.top until r.bottom
+        }
+    }
+
+    private fun removeCardAt(x: Int, y: Int): Boolean {
+        if (recentsStuck) return false
+        val pkg = cardAt(x, y) ?: return false
+        return recentsPackages.remove(pkg)
+    }
+
+    override fun appLabel(packageName: String): String? = HyperOsRecentsFixtures.label(packageName)
+
+    override fun killBackgroundProcess(packageName: String): Boolean {
+        if (RecentsDismissPolicy.isVoxPackage(packageName, ownPackage)) return false
+        kills++
+        if (killRemovesCard) recentsPackages.remove(packageName)
+        return true
+    }
+
+    override fun isProcessRunning(packageName: String): Boolean? = processRunning
+
+    override fun ownPackageName(): String = ownPackage
 
     override fun foregroundPackage(): String? = foreground
 

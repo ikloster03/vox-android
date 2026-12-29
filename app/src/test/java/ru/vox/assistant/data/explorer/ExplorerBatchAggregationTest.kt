@@ -168,7 +168,7 @@ class ExplorerBatchAggregationTest {
                     appLabel = "Clock",
                     categoryId = "clock",
                     status = ExplorerBatchAppStatus.FAILED,
-                    detail = "empty_target_snapshot user@example.com",
+                    detail = "empty_target_snapshot user@google.com",
                     settleAvgMs = 0,
                     recoveries = 0,
                 ),
@@ -186,7 +186,7 @@ class ExplorerBatchAggregationTest {
             statusCounts = mapOf("FAILED" to 1),
         )
         val redacted = ExplorerBatchSummaryFormatter.formatRedacted(summary, localeIsRu = false)
-        assertFalse(redacted.contains("user@example.com"))
+        assertFalse(redacted.contains("user@google.com"))
         assertTrue(redacted.contains("pkg=com.android.deskclock"))
         assertTrue(redacted.contains("reason=vox_self"))
     }

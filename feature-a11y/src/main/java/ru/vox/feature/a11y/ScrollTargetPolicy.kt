@@ -53,6 +53,7 @@ object ScrollTargetPolicy {
         val collectionCols: Int? = null,
         val collectionHierarchical: Boolean = false,
         val actions: ScrollActions = ScrollActions(),
+        val viewId: String? = null,
     ) {
         val width: Int
             get() {
@@ -123,6 +124,7 @@ object ScrollTargetPolicy {
     private val HORIZONTAL_PAGER_CLASSES = setOf(
         "ViewPager",
         "ViewPager2",
+        "OriginalViewPager",
         "HorizontalScrollView",
         "TabLayout",
         "TabHost",
@@ -134,6 +136,7 @@ object ScrollTargetPolicy {
     fun fromDistilled(node: ScreenDistiller.DistilledNode): Candidate =
         Candidate(
             id = node.id,
+            viewId = node.viewId,
             cls = node.cls,
             text = node.text,
             desc = node.desc,
@@ -162,6 +165,9 @@ object ScrollTargetPolicy {
 
     fun isHorizontalPagerOrStrip(candidate: Candidate): Boolean {
         if (candidate.simpleClass in HORIZONTAL_PAGER_CLASSES) return true
+        if (candidate.simpleClass.contains("ViewPager", ignoreCase = true)) return true
+        val id = candidate.viewId?.substringAfterLast('/')?.lowercase().orEmpty()
+        if (id.contains("viewpager") || id.contains("view_pager") || id == "pager") return true
         if (candidate.actions.horizontalOnly) return true
         val rows = candidate.collectionRows
         val cols = candidate.collectionCols

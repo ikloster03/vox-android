@@ -63,6 +63,8 @@ data class MediaCleanupReport(
     val appClosed: MediaTriState = MediaTriState.NA,
     val pipLeft: MediaTriState = MediaTriState.NA,
     val mediaNotification: MediaNotificationOutcome = MediaNotificationOutcome.NA,
+    /** recents_dismiss | kill_bg | none */
+    val closedVia: String = RecentsDismissPolicy.CLOSED_VIA_NONE,
     val detail: String = "",
     val failed: Boolean = false,
 ) {

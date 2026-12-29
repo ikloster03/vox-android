@@ -44,7 +44,7 @@ class ExplorerBatchSummaryFormatterTest {
                     appLabel = "Demo",
                     categoryId = "mail",
                     status = ExplorerBatchAppStatus.BUDGET_REACHED,
-                    detail = "user@example.com called +7 999 123-45-67",
+                    detail = "user@google.com called +7 999 123-45-67",
                     settleAvgMs = 350,
                     recoveries = 1,
                 ),
@@ -61,7 +61,7 @@ class ExplorerBatchSummaryFormatterTest {
             skippedCount = 1,
         )
         val redacted = ExplorerBatchSummaryFormatter.formatRedacted(summary, localeIsRu = false)
-        assertFalse(redacted.contains("user@example.com"))
+        assertFalse(redacted.contains("user@google.com"))
         assertTrue(redacted.contains("pkg=com.demo"))
         assertTrue(redacted.contains("batch_status=CANCELLED"))
     }

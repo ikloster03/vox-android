@@ -83,6 +83,25 @@ class ClockScenarioVerifierFixturesTest {
     }
 
     @Test
+    fun xiaomiClock_usesFabAndTimerPickers_withTapFallback() = runTest {
+        val device = FakeClockDevice().apply {
+            tab = "Мировые часы"
+            tabsNeedTap = true
+        }
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        for (id in listOf("clocks.alarm.create", "clocks.timer.start", "clocks.stopwatch.start")) {
+            val result = executor.execute(item(id, device), context)
+            assertEquals("$id: ${result.error}", ScenarioRunStatus.PASSED, result.status)
+        }
+        assertEquals(0, device.intents)
+        assertTrue("+" in device.pressed)
+        assertTrue(device.timerMinutes > 0)
+        assertEquals("running", device.timer)
+        assertEquals("running", device.stopwatch)
+    }
+
+    @Test
     fun delete_withoutRunArtifactIsSkipped() = runTest {
         val device = fixture()
         val result = BuiltinScenarioExecutor(device).execute(item("clocks.alarm.delete", device), ctx())

@@ -975,9 +975,10 @@ class DefaultAssistRuntimeHost(
                     preferredClockPackage = clocksDefault,
                     readScreen = {
                         val svc = VoxAccessibilityService.instance
+                        val json = svc?.currentScreenJson() ?: "[]"
                         ru.vox.assistant.device.AlarmClockPostLaunch.ScreenRead(
                             packageName = svc?.lastSnapshotPackage(),
-                            json = svc?.currentScreenJson() ?: "[]",
+                            json = json,
                         )
                     },
                     launch = {
@@ -1008,9 +1009,10 @@ class DefaultAssistRuntimeHost(
                     preferredClockPackage = clocksDefault,
                     readScreen = {
                         val svc = VoxAccessibilityService.instance
+                        val json = svc?.currentScreenJson() ?: "[]"
                         ru.vox.assistant.device.AlarmClockPostLaunch.ScreenRead(
                             packageName = svc?.lastSnapshotPackage(),
-                            json = svc?.currentScreenJson() ?: "[]",
+                            json = json,
                         )
                     },
                     launch = {

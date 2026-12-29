@@ -11,6 +11,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.assistant.data.mediacleanup.FakeMediaCleanupDevice
+import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScenarioBatchSessionTest {
@@ -29,6 +31,7 @@ class ScenarioBatchSessionTest {
 
     private var overlayHidden = 0
     private var homes = 0
+    private var closer: MediaCleanupRunner? = null
 
     private fun session(
         scope: TestScope,
@@ -46,6 +49,7 @@ class ScenarioBatchSessionTest {
             launchDispatcher = dispatcher,
             workDispatcher = dispatcher,
             betweenDelayMs = 0L,
+            mediaCleanup = closer,
         )
     }
 
@@ -59,6 +63,78 @@ class ScenarioBatchSessionTest {
         assertEquals(ScenarioBatchStatus.COMPLETED, s.state.value.batchStatus)
         assertEquals(ScenarioRunStatus.PASSED, s.state.value.results.single().status)
         assertTrue(overlayHidden > 0)
+    }
+
+    @Test
+    fun prerequisiteFailed_skipsDependentScenario() = runTest {
+        val start = item("clocks.timer.start")
+        val stop = item("clocks.timer.stop")
+        val s = session(this, listOf(start, stop)) { q, _ ->
+            if (q.scenario.id == "clocks.timer.start") {
+                result(q, ScenarioRunStatus.FAILED).copy(error = "click_failed")
+            } else {
+                // Must not be invoked with PASSED — prerequisite gate skips first.
+                result(q, ScenarioRunStatus.PASSED).copy(verifierDetail = "clock_idle")
+            }
+        }
+        assertTrue(s.start())
+        advanceUntilIdle()
+        val results = s.state.value.results
+        assertEquals(2, results.size)
+        assertEquals(ScenarioRunStatus.FAILED, results[0].status)
+        assertEquals(ScenarioRunStatus.SKIPPED, results[1].status)
+        assertEquals(ScenarioBatchSession.PREREQUISITE_FAILED, results[1].error)
+    }
+
+    @Test
+    fun appClose_runsOncePerGroupAfterArtifactCleanup() = runTest {
+        val device = FakeMediaCleanupDevice("com.android.deskclock")
+        closer = MediaCleanupRunner(device)
+        val s = session(this, listOf(item("clocks.alarm.create"), item("clocks.timer.start"))) { q, ctx ->
+            assertTrue("app must stay open during the group", device.recentsPackages.isNotEmpty())
+            if (q.scenario.id == "clocks.alarm.create") createAlarm(q, ctx)
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        s.start(userConfirmedDeletes = true)
+        advanceUntilIdle()
+        assertEquals(1, device.kills)
+        assertTrue(device.recentsPackages.isEmpty())
+        for (r in s.state.value.results) {
+            assertEquals("yes", r.appClosed)
+            assertEquals("recents_dismiss", r.closedVia)
+        }
+    }
+
+    @Test
+    fun appCloseFailure_marksBatchWithErrors() = runTest {
+        val device = FakeMediaCleanupDevice("com.android.deskclock").apply { recentsStuck = true }
+        closer = MediaCleanupRunner(device)
+        val s = session(this, listOf(item("clocks.timer.start"))) { q, _ -> result(q, ScenarioRunStatus.PASSED) }
+        s.start()
+        advanceUntilIdle()
+        val r = s.state.value.results.single()
+        assertEquals("no", r.appClosed)
+        assertEquals("none", r.closedVia)
+        assertTrue(r.cleanupDetail.orEmpty().startsWith("dismiss_failed"))
+        assertEquals(ScenarioBatchStatus.COMPLETED_WITH_ERRORS, s.state.value.batchStatus)
+    }
+
+    @Test
+    fun skippedDependent_stillCleansLeftoverArtifact() = runTest {
+        val seen = mutableListOf<Boolean>()
+        val s = session(this, listOf(item("clocks.alarm.create"), item("clocks.alarm.delete"))) { q, ctx ->
+            if (q.scenario.id == "clocks.alarm.create") {
+                createAlarm(q, ctx)
+                result(q, ScenarioRunStatus.FAILED)
+            } else {
+                seen += ctx.isCleanup
+                result(q, ScenarioRunStatus.PASSED)
+            }
+        }
+        s.start(userConfirmedDeletes = true)
+        advanceUntilIdle()
+        assertEquals(listOf(true), seen)
+        assertEquals(ScenarioCleanupStatus.PASSED, s.state.value.results[0].cleanupStatus)
     }
 
     @Test

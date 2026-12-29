@@ -12,7 +12,8 @@ object ScenarioScreenVerifiers {
 
     enum class ClockTab(val labels: Set<String>) {
         ALARM(setOf("будильник", "будильники", "alarm", "alarms")),
-        WORLD(setOf("мировые часы", "мировое время", "world clock", "world clocks", "clock")),
+        // Avoid bare "clock" — it matches unrelated labels on Xiaomi.
+        WORLD(setOf("мировые часы", "мировое время", "world clock", "world clocks")),
         STOPWATCH(setOf("секундомер", "stopwatch")),
         TIMER(setOf("таймер", "таймеры", "timer", "timers")),
     }
@@ -81,17 +82,72 @@ object ScenarioScreenVerifiers {
 
     // ---- Clock ----
 
+    /** Label without the state suffix distilled nodes append ("Будильник · выбрано"). */
+    fun tabHead(label: String): String =
+        label.substringBefore(" · ").substringBefore(',').substringBefore('\n').trim()
+
     fun clockTab(nodes: List<DistilledNode>, tab: ClockTab): DistilledNode? {
-        if (tab == ClockTab.ALARM) AlarmGoalVerifier.alarmTab(nodes)?.let { return it }
-        val hits = nodes.filter { n ->
-            !ToggleSetPolicy.isToggleLike(n) &&
-                ToggleSetPolicy.extractTime(n.row) == null &&
-                labels(n).any { l -> l.substringBefore(',').trim() in tab.labels }
+        var hits = nodes.filter { n -> isClockTabLabel(n, tab) }
+        if (hits.isEmpty() && tab == ClockTab.WORLD) {
+            val strip = nodes.filter { n -> ClockTab.entries.any { it != tab && isClockTabLabel(n, it) } }
+            hits = nodes.filter { n ->
+                !ToggleSetPolicy.isToggleLike(n) && labels(n).any { tabHead(it) in setOf("clock", "часы") } &&
+                    strip.any { sameRow(it, n) }
+            }
         }
-        return hits.firstOrNull { it.clickable || it.selected == true } ?: hits.firstOrNull()
+        if (hits.isEmpty()) {
+            return if (tab == ClockTab.ALARM) AlarmGoalVerifier.alarmTab(nodes) else null
+        }
+        // The tab strip is the row holding the other clock tabs.
+        val others = ClockTab.entries.filter { it != tab }.flatMap { t -> nodes.filter { isClockTabLabel(it, t) } }
+        val strip = hits.filter { h -> others.any { o -> sameRow(o, h) } }
+        val pool = strip.ifEmpty { hits }
+        val bottom = pool.maxOfOrNull { it.bottom ?: 0 } ?: 0
+        val ranked = pool.filter { (it.bottom ?: 0) >= bottom - 120 }.ifEmpty { pool }
+        return ranked.firstOrNull { isTabSelected(it) }
+            ?: ranked.firstOrNull { it.clickable }
+            ?: ranked.first()
     }
 
-    fun isTabSelected(node: DistilledNode): Boolean = node.selected == true || node.checked == true
+    private fun isClockTabLabel(n: DistilledNode, tab: ClockTab): Boolean {
+        if (ToggleSetPolicy.isToggleLike(n) || ToggleSetPolicy.extractTime(n.row) != null) return false
+        val cls = norm(n.cls)
+        if (cls.contains("viewpager") || cls.contains("view_pager") || n.scrollable) return false
+        return labels(n).any { tabHead(it) in tab.labels }
+    }
+
+    fun isTabSelected(node: DistilledNode): Boolean {
+        if (node.selected == true || node.checked == true) return true
+        return labels(node).any { l ->
+            val state = l.substringAfter(" · ", "").ifEmpty { l.substringAfter(',', "") }.trim()
+            state.isNotEmpty() && !state.startsWith("не ") && !state.startsWith("not ") &&
+                !state.startsWith("unselected") &&
+                (state.startsWith("выбран") || state.startsWith("selected") || state.startsWith("активн"))
+        }
+    }
+
+    /** True when the screen content belongs to [tab] even if the tab exposes no selection state. */
+    fun clockPageShows(nodes: List<DistilledNode>, tab: ClockTab): Boolean {
+        val target = clockTab(nodes, tab)
+        if (target != null && isTabSelected(target)) return true
+        if (ClockTab.entries.any { it != tab && clockTab(nodes, it)?.let(::isTabSelected) == true }) return false
+        val height = nodes.maxOfOrNull { it.bottom ?: 0 } ?: 0
+        val header = nodes.any { n ->
+            n.id != target?.id && isClockTabLabel(n, tab) && height > 0 && (n.top ?: height) < height / 4
+        }
+        if (header) return true
+        return when (tab) {
+            ClockTab.ALARM -> alarmTimes(nodes).isNotEmpty()
+            ClockTab.TIMER -> pickers(nodes).isNotEmpty() && saveControl(nodes) == null
+            ClockTab.STOPWATCH -> nodes.any { n ->
+                viewId(n).contains("stopwatch") || viewId(n).contains("lap") ||
+                    labels(n).any { it == "круг" || it == "lap" }
+            }
+            ClockTab.WORLD -> nodes.any { n ->
+                viewId(n).contains("world") || viewId(n).contains("city")
+            }
+        }
+    }
 
     fun formatTime(minutes: Int): String {
         val m = ((minutes % 1440) + 1440) % 1440
@@ -189,7 +245,7 @@ object ScenarioScreenVerifiers {
     }
 
     fun saveControl(nodes: List<DistilledNode>): DistilledNode? =
-        control(nodes, SAVE_WORDS, SAVE_IDS)
+        headControl(nodes, SAVE_WORDS, SAVE_IDS)
 
     fun cancelControl(nodes: List<DistilledNode>): DistilledNode? =
         control(nodes, CANCEL_WORDS, listOf("cancel", "button2"))
@@ -235,14 +291,77 @@ object ScenarioScreenVerifiers {
         return null
     }
 
-    fun startControl(nodes: List<DistilledNode>): DistilledNode? =
-        control(nodes, START_WORDS, listOf("start", "play"))
+    fun hourPicker(nodes: List<DistilledNode>): DistilledNode? {
+        val all = pickers(nodes)
+        all.firstOrNull { n ->
+            val key = viewId(n) + " " + hay(n)
+            key.contains("hour") || key.contains("час")
+        }?.let { return it }
+        return if (all.size in 2..3) all[0] else null
+    }
+
+    fun startControl(nodes: List<DistilledNode>): DistilledNode? {
+        val labelled = nodes.filter { n ->
+            !isForbidden(n) && labels(n).any { l ->
+                val h = tabHead(l)
+                h in START_WORDS || START_PREFIXES.any { h.startsWith("$it ") }
+            }
+        }
+        (labelled.firstOrNull { it.clickable } ?: labelled.firstOrNull())?.let { return it }
+        findById(nodes, listOf("start", "btn_play", "play"))?.let { return it }
+        if (pauseControl(nodes) != null) return null
+        return roundButton(nodes)
+    }
+
+    /** Xiaomi's large round, often unlabeled, start / pause button. */
+    fun roundButton(nodes: List<DistilledNode>): DistilledNode? {
+        val height = nodes.maxOfOrNull { it.bottom ?: 0 } ?: 0
+        if (height <= 0) return null
+        val hits = nodes.filter { n ->
+            val cls = norm(n.cls)
+            val id = viewId(n)
+            val h = (n.bottom ?: 0) - (n.top ?: 0)
+            n.clickable && !isForbidden(n) && !isDeleteControl(n) && !ToggleSetPolicy.isToggleLike(n) &&
+                !ClickOcclusionPolicy.isNavigationTab(n) && looksLikeRoundButton(n) &&
+                (n.top ?: 0) > height / 2 && h >= 120 &&
+                (cls.contains("button") || cls.contains("image") || id.contains("btn") ||
+                    id.contains("button") || id.contains("fab") || id.contains("center")) &&
+                labels(n).none { l -> tabHead(l) in RESET_WORDS || tabHead(l) in PAUSE_WORDS || l == "круг" || l == "lap" } &&
+                !id.contains("reset") && !id.contains("lap") && !id.contains("pause")
+        }
+        return hits.maxByOrNull { (it.right ?: 0) - (it.left ?: 0) }
+    }
+
+    private fun looksLikeRoundButton(node: DistilledNode): Boolean {
+        val w = ((node.right ?: 0) - (node.left ?: 0)).coerceAtLeast(0)
+        val h = ((node.bottom ?: 0) - (node.top ?: 0)).coerceAtLeast(0)
+        if (w < 80 || h < 80) return false
+        return abs(w - h) <= maxOf(w, h) / 3
+    }
+
+    fun timerPreset(nodes: List<DistilledNode>): DistilledNode? =
+        nodes.firstOrNull { n ->
+            n.clickable && !isForbidden(n) && labels(n).any { TIMER_PRESET.matches(tabHead(it)) }
+        }
+
+    /** True when every timer wheel reads zero. */
+    fun timerIsZero(nodes: List<DistilledNode>): Boolean {
+        val wheels = pickers(nodes)
+        if (wheels.isEmpty()) return false
+        val values = wheels.map { pickerValue(it, nodes) }
+        return values.all { it == 0 }
+    }
 
     fun pauseControl(nodes: List<DistilledNode>): DistilledNode? =
-        control(nodes, PAUSE_WORDS, listOf("pause"))
+        headControl(nodes, PAUSE_WORDS, listOf("pause"))
 
     fun resetControl(nodes: List<DistilledNode>): DistilledNode? =
-        control(nodes, RESET_WORDS, listOf("reset"))
+        headControl(nodes, RESET_WORDS, listOf("reset"))
+
+    private fun headControl(nodes: List<DistilledNode>, words: Set<String>, ids: List<String>): DistilledNode? {
+        val hits = nodes.filter { n -> labels(n).any { tabHead(it) in words } }
+        return hits.firstOrNull { it.clickable } ?: hits.firstOrNull() ?: findById(nodes, ids)
+    }
 
     fun runState(nodes: List<DistilledNode>): RunState {
         val pause = pauseControl(nodes)
@@ -302,10 +421,26 @@ object ScenarioScreenVerifiers {
         return at < bb && bt < ab
     }
 
-    fun addControl(nodes: List<DistilledNode>): DistilledNode? =
-        nodes.firstOrNull { ClickOcclusionPolicy.looksLikeFab(it) && !ToggleSetPolicy.isToggleLike(it) }
-            ?: control(nodes, ADD_WORDS, listOf("add_city", "add_clock", "city_add", "add"))
-            ?: findContains(nodes, listOf("добавить город", "add city", "add clock", "добавить часы"))
+    fun addControl(nodes: List<DistilledNode>): DistilledNode? {
+        val usable = nodes.filter { !ToggleSetPolicy.isToggleLike(it) && !isForbidden(it) && !isDeleteControl(it) }
+        return usable.firstOrNull { ClickOcclusionPolicy.looksLikeFab(it) }
+            ?: headControl(usable, ADD_WORDS, listOf("add_city", "add_clock", "city_add", "add"))
+            ?: findContains(usable, listOf("добавить город", "add city", "add clock", "добавить часы", "добавить"))
+            ?: roundButton(usable)
+    }
+
+    fun editModeControl(nodes: List<DistilledNode>): DistilledNode? =
+        headControl(nodes, EDIT_WORDS, listOf("edit", "action_edit"))
+
+    fun selectionBoxes(nodes: List<DistilledNode>): List<DistilledNode> =
+        nodes.filter { n ->
+            n.checked != null && !ClickOcclusionPolicy.isNavigationTab(n) &&
+                !norm(n.cls).contains("switch") && !norm(n.cls).contains("slidingbutton")
+        }
+
+    fun boxInRow(nodes: List<DistilledNode>, target: DistilledNode): DistilledNode? =
+        selectionBoxes(nodes).filter { it.id == target.id || sameRow(it, target) }
+            .minByOrNull { abs((it.top ?: 0) - (target.top ?: 0)) }
 
     /** Number of checked selection boxes in a multi-select list. */
     fun selectedCount(nodes: List<DistilledNode>): Int =
@@ -324,7 +459,9 @@ object ScenarioScreenVerifiers {
     /** True only when a multi-select screen holds exactly the one artifact. */
     fun onlyOneSelected(nodes: List<DistilledNode>, isArtifact: (DistilledNode) -> Boolean): Boolean {
         val boxes = nodes.filter { n ->
-            n.checked == true && !ClickOcclusionPolicy.isNavigationTab(n) &&
+            (n.checked == true || (n.selected == true && n.checked == null &&
+                ClockTab.entries.none { isClockTabLabel(n, it) })) &&
+                !ClickOcclusionPolicy.isNavigationTab(n) &&
                 !norm(n.cls).contains("switch") && !norm(n.cls).contains("slidingbutton")
         }
         val header = selectionHeaderCount(nodes)
@@ -392,9 +529,28 @@ object ScenarioScreenVerifiers {
         return Check(ok, if (ok) "compose_visible" else "compose_missing")
     }
 
+    /** Google page check through the omnibox, tab / window title, heading or page content. */
     fun verifyPageTitle(nodes: List<DistilledNode>): Check {
-        val ok = nodes.any { hay(it).contains("example domain") }
-        return Check(ok, if (ok) "title_found" else "title_missing")
+        for (n in nodes) {
+            val id = viewId(n)
+            val cls = norm(n.cls)
+            val chrome = OMNIBOX_IDS.any { id.contains(it) }
+            val titled = chrome || id.contains("title") || id == "heading" || cls.contains("webview") ||
+                n.editable
+            for (l in labels(n)) {
+                if (GOOGLE_DOMAIN.containsMatchIn(l)) {
+                    return Check(true, if (chrome || n.editable) "omnibox_domain" else "domain_found")
+                }
+                val head = tabHead(l)
+                if (head == "google" || head.startsWith("google -") || head.startsWith("google —") ||
+                    head.startsWith("google –") || head.endsWith("- google") || head.endsWith("— google")
+                ) {
+                    return Check(true, if (titled) "title_found" else "page_content_found")
+                }
+                if (titled && containsWord(l, "google")) return Check(true, "title_found")
+            }
+        }
+        return Check(false, "title_missing")
     }
 
     fun todayControl(nodes: List<DistilledNode>): DistilledNode? =
@@ -413,20 +569,40 @@ object ScenarioScreenVerifiers {
         return Check(ok, if (ok) "calendar_visible" else "calendar_missing")
     }
 
-    fun playControl(nodes: List<DistilledNode>): DistilledNode? =
-        nodes.firstOrNull { n ->
-            !isForbidden(n) && (labels(n).any { it in PLAY_WORDS } ||
-                viewId(n).let { it == "play" || it.endsWith("play_button") || it == "btn_play" })
+    fun isPlayLabel(label: String): Boolean {
+        val h = tabHead(label)
+        if (h in PLAY_WORDS) return true
+        return PLAY_PREFIXES.any { h.startsWith("$it ") } || h.endsWith(", play video") ||
+            label.endsWith("воспроизвести видео") || label.endsWith("play video")
+    }
+
+    fun playControl(nodes: List<DistilledNode>): DistilledNode? {
+        val hits = nodes.filter { n ->
+            !isForbidden(n) && !n.editable && mediaPauseControl(listOf(n)) == null &&
+                (labels(n).any(::isPlayLabel) || isPlayId(viewId(n)))
         }
+        return hits.firstOrNull { it.clickable } ?: hits.firstOrNull()
+    }
+
+    private fun isPlayId(id: String): Boolean {
+        if (id.isEmpty() || id.contains("playlist") || id.contains("display") || id.contains("player_")) return false
+        return id == "play" || id == "btn_play" || id == "play_btn" || id.endsWith("play_button") ||
+            id.endsWith("_play") || id.contains("play_pause") || id.contains("playpause") ||
+            id.contains("shuffle") || id == "play_all"
+    }
 
     fun mediaPauseControl(nodes: List<DistilledNode>): DistilledNode? =
         nodes.firstOrNull { n ->
-            labels(n).any { it in MEDIA_PAUSE_WORDS } ||
-                viewId(n).let { it == "pause" || it.endsWith("pause_button") || it == "btn_pause" }
+            val ls = labels(n)
+            if (ls.any { l -> tabHead(l) in MEDIA_PAUSE_WORDS || l.startsWith("пауза ") || l.startsWith("pause ") }) {
+                return@firstOrNull true
+            }
+            if (ls.any(::isPlayLabel)) return@firstOrNull false
+            viewId(n).let { it == "pause" || it.endsWith("pause_button") || it == "btn_pause" }
         }
 
     fun nextControl(nodes: List<DistilledNode>): DistilledNode? =
-        control(nodes, NEXT_WORDS, listOf("next_button", "btn_next", "skip_next", "media_next"))
+        headControl(nodes, NEXT_WORDS, listOf("next_button", "btn_next", "skip_next", "media_next", "next"))
 
     fun verifyTemperature(nodes: List<DistilledNode>): Check {
         val ok = nodes.any { n -> labels(n).any { TEMPERATURE.containsMatchIn(it) } }
@@ -452,6 +628,11 @@ object ScenarioScreenVerifiers {
     private val DELETE_WORDS = listOf("удалить", "delete", "remove")
     private val DELETE_IDS = listOf("delete", "remove", "trash")
     private val START_WORDS = setOf("старт", "start", "запуск", "запустить", "начать", "продолжить", "resume", "play")
+    private val START_PREFIXES = listOf("старт", "start", "запустить", "начать", "запуск")
+    private val EDIT_WORDS = setOf("изменить", "редактировать", "правка", "edit", "управление")
+    private val TIMER_PRESET = Regex("""\d{1,2}\s*(мин|минут[аы]?|min|mins|minutes?)\.?""")
+    private val GOOGLE_DOMAIN = Regex("""(^|[^a-z0-9-])(www\.)?google\.(com|ru)(?![a-z0-9-])""")
+    private val OMNIBOX_IDS = listOf("url", "omnibox", "address", "location_bar", "bro_omnibox", "search_box")
     private val PAUSE_WORDS = setOf("пауза", "pause", "стоп", "stop", "остановить", "приостановить")
     private val RESET_WORDS = setOf("сброс", "сбросить", "reset", "отмена", "cancel", "обнулить")
     private val ADD_WORDS = setOf("+", "добавить", "add")
@@ -475,8 +656,14 @@ object ScenarioScreenVerifiers {
         "ноябр", "декабр", "january", "february", "march", "april", "june", "july", "august",
         "september", "october", "november", "december",
     )
-    private val PLAY_WORDS = setOf("воспроизвести", "воспроизведение", "играть", "play", "слушать")
+    private val PLAY_WORDS = setOf(
+        "воспроизвести", "воспроизведение", "играть", "play", "слушать", "смотреть",
+        "shuffle", "перемешать", "перемешивание", "play all", "слушать все",
+    )
     private val MEDIA_PAUSE_WORDS = setOf("пауза", "pause", "приостановить")
+    private val PLAY_PREFIXES = listOf(
+        "воспроизвести", "слушать", "смотреть", "play", "перемешать", "shuffle", "играть",
+    )
     private val NEXT_WORDS = setOf(
         "следующий", "следующая", "следующее", "далее", "next", "next track", "следующий трек",
         "следующая песня", "следующее видео", "next video",

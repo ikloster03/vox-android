@@ -105,6 +105,8 @@ class AppExplorerSession(
     private val runGeneration = AtomicInteger(0)
     private var job: Job? = null
 
+    fun isRunning(): Boolean = _state.value.running
+
     fun clearCompletionBanner() {
         _state.value = _state.value.copy(completionBanner = null)
     }
@@ -223,7 +225,7 @@ class AppExplorerSession(
                 val quick = draft?.cancelReason == "user_stop" ||
                     _state.value.progress?.message == "user_stop"
                 runCatching {
-                    mediaCleanup?.cleanup(pkg, before, quick = quick)?.also {
+                    mediaCleanup?.cleanup(pkg, before, quick = quick, appLabel = appLabel)?.also {
                         cleanupFailed = it.failed
                         VoxDebugLog.i(TAG, "media cleanup detail=${it.detail} failed=${it.failed}")
                     }

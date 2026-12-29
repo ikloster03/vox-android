@@ -5,7 +5,7 @@ import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
 /** Stateful HyperOS-like Clock fixture for builtin scenario tests. */
 class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevice {
 
-    data class Alarm(var minutes: Int, val label: String, var on: Boolean)
+    data class Alarm(var minutes: Int, var label: String, var on: Boolean)
 
     val alarms = mutableListOf(
         Alarm(7 * 60, "Работа", true),
@@ -25,6 +25,12 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
     var confirmDelete = false
     var hideEditorLabel = false
     val pressed = mutableListOf<String>()
+    var newAlarm = false
+    var editorHour = 0
+    var timerMinutes = 0
+    /** When true, ACTION_CLICK on tabs fails and only a tap works. */
+    var tabsNeedTap = false
+    var intents = 0
 
     private fun subtitle(a: Alarm) = if (a.label.isEmpty()) "Однократно" else "Однократно | ${a.label}"
 
@@ -66,6 +72,14 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
                 add(text = "Удалить", clickable = true, t = 400)
                 add(text = "Отмена", clickable = true, t = 500)
             }
+            e != null && newAlarm -> {
+                add(text = "Новый будильник", t = 100)
+                add(text = editorHour.toString(), cls = "NumberPicker", viewId = "hour", t = 300, r = 400)
+                add(text = editorMinute.toString(), cls = "NumberPicker", viewId = "minute", l = 500, t = 300)
+                add(text = e.label.ifEmpty { "Описание" }, viewId = "label", editable = true, t = 600)
+                add(desc = "Готово", clickable = true, t = 100, l = 1000, r = 1100)
+                add(desc = "Отмена", clickable = true, t = 100)
+            }
             e != null -> {
                 add(text = "Редактировать будильник", t = 100)
                 add(text = (e.minutes / 60).toString(), cls = "NumberPicker", viewId = "hour", t = 300, r = 400)
@@ -89,6 +103,10 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
                 add(text = "Удалить", clickable = true, t = 2400)
             }
             else -> {
+                out += DistilledNode(
+                    id = 1000, cls = "OriginalViewPager", viewId = "viewpager", scrollable = true,
+                    packageName = pkg, left = 0, top = 0, right = 1200, bottom = 2600,
+                )
                 when (tab) {
                     "Будильник" -> alarms.forEachIndexed { i, a ->
                         val top = 300 + i * 280
@@ -107,9 +125,17 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
                     }
                     "Таймер", "Секундомер" -> {
                         val state = if (tab == "Таймер") timer else stopwatch
+                        if (tab == "Таймер" && state == "idle") {
+                            add(text = "0", cls = "NumberPicker", viewId = "hour", t = 500, r = 300)
+                            add(text = timerMinutes.toString(), cls = "NumberPicker", viewId = "minute", l = 400, t = 500, r = 700)
+                            add(text = "0", cls = "NumberPicker", viewId = "second", l = 800, t = 500, r = 1100)
+                        }
                         add(desc = if (state == "running") "Пауза" else "Старт", clickable = true, t = 2000)
                         if (state == "paused") add(desc = "Сброс", clickable = true, t = 2100)
                     }
+                }
+                if (tab == "Будильник") {
+                    add(desc = "+", cls = "FloatingActionButton", clickable = true, l = 1000, t = 2000, r = 1150)
                 }
                 tabs.forEachIndexed { i, name ->
                     add(text = name, clickable = true, selected = name == tab, l = i * 300, t = 2500, r = i * 300 + 300)
@@ -121,9 +147,28 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
 
     override suspend fun click(node: DistilledNode, packageName: String, selfOnly: Boolean): Boolean {
         val label = node.text ?: node.desc.orEmpty()
+        if (tabsNeedTap && label in tabs) return false
         pressed += label
         val e = editor
         when {
+            e != null && newAlarm -> when (label) {
+                "Готово" -> {
+                    e.minutes = editorHour * 60 + editorMinute
+                    alarms += e
+                    editor = null
+                    newAlarm = false
+                }
+                "Отмена" -> {
+                    editor = null
+                    newAlarm = false
+                }
+            }
+            label == "+" -> {
+                editor = Alarm(0, "", true)
+                editorHour = 7
+                editorMinute = 0
+                newAlarm = true
+            }
             confirmDelete && label == "Удалить" -> {
                 alarms.remove(e)
                 editor = null
@@ -154,7 +199,7 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
                 editorMinute = alarms[index].minutes % 60
             }
             label == "Добавить" -> cityPicker = true
-            tab == "Таймер" -> timer = next(label)
+            tab == "Таймер" -> timer = if (label == "Старт" && timerMinutes == 0) "idle" else next(label)
             tab == "Секундомер" -> stopwatch = next(label)
         }
         return true
@@ -174,13 +219,28 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
         return true
     }
 
+    override suspend fun tap(node: DistilledNode, packageName: String): Boolean {
+        val was = tabsNeedTap
+        tabsNeedTap = false
+        return click(node, packageName, false).also { tabsNeedTap = was }
+    }
+
     override suspend fun setText(node: DistilledNode, packageName: String, text: String): Boolean {
+        if (newAlarm) {
+            editor?.label = text
+            return true
+        }
         cityQuery = text
         return true
     }
 
     override suspend fun stepPicker(node: DistilledNode, packageName: String, forward: Boolean): Boolean {
-        editorMinute += if (forward) 1 else -1
+        val d = if (forward) 1 else -1
+        when {
+            editor == null && tab == "Таймер" -> timerMinutes += d
+            node.viewId == "hour" -> editorHour = (editorHour + d + 24) % 24
+            else -> editorMinute = (editorMinute + d + 60) % 60
+        }
         return true
     }
 
@@ -189,7 +249,10 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
     override suspend fun back(): Boolean {
         when {
             confirmDelete -> confirmDelete = false
-            editor != null -> editor = null
+            editor != null -> {
+                editor = null
+                newAlarm = false
+            }
             cityPicker -> cityPicker = false
             selectedCity != null -> selectedCity = null
             else -> foreground = "launcher"
@@ -200,11 +263,13 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
     override suspend fun settle(ms: Long, ticking: Boolean) = Unit
 
     override suspend fun setAlarm(packageName: String, hour: Int, minute: Int, label: String): Boolean {
+        intents++
         alarms += Alarm(hour * 60 + minute, label, true)
         return true
     }
 
     override suspend fun setTimer(packageName: String, seconds: Int, label: String): Boolean {
+        intents++
         timer = "running"
         return true
     }

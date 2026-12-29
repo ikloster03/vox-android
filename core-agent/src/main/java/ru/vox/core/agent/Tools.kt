@@ -790,7 +790,7 @@ object BuiltinTools {
                     "Если в «Приложения по умолчанию в Vox» задан браузер — URL откроется в нём " +
                     "без переспроса; явное имя браузера («в Chrome», «в Firefox») важнее дефолта. " +
                     "«Открой браузер» без URL — open_app с packageName дефолтного браузера. " +
-                    "url — полный адрес или домен (например https://example.com или example.com).",
+                    "url — полный адрес или домен (например https://google.com или google.com).",
                 sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")

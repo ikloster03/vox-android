@@ -419,11 +419,11 @@ class AppExplorerBatchSession(
             }
         }
         if (checkStop(run)) {
-            return failed("stopped", runMediaCleanup(item.packageName, before, quick = true))
+            return failed("stopped", runMediaCleanup(item.packageName, before, quick = true, appLabel = item.appLabel))
         }
         if (!launch.ok) {
             VoxDebugLog.w(TAG, "batch launch failed pkg=${item.packageName}: ${launch.message}")
-            return failed("launch_failed", runMediaCleanup(item.packageName, before, quick = true))
+            return failed("launch_failed", runMediaCleanup(item.packageName, before, quick = true, closeApp = false))
         }
         val versionCode = versionCodeOf(item.packageName)
         val versionName = versionNameOf(item.packageName)
@@ -479,7 +479,7 @@ class AppExplorerBatchSession(
             run.engine = null
         }
         val quick = run.stopStatus != null
-        val cleanup = runMediaCleanup(item.packageName, before, quick = quick)
+        val cleanup = runMediaCleanup(item.packageName, before, quick = quick, appLabel = item.appLabel)
         if (exploreError != null) return failed(exploreError, cleanup)
         val explored = draft ?: return failed("explore_error", cleanup)
         checkStop(run)
@@ -517,10 +517,12 @@ class AppExplorerBatchSession(
         packageName: String,
         before: MediaCleanupSnapshot,
         quick: Boolean,
+        appLabel: String? = null,
+        closeApp: Boolean = true,
     ): MediaCleanupReport? {
         val runner = mediaCleanup ?: return null
         return try {
-            runner.cleanup(packageName, before, quick = quick)
+            runner.cleanup(packageName, before, quick = quick, closeApp = closeApp, appLabel = appLabel)
         } catch (t: Throwable) {
             VoxDebugLog.e(TAG, "media cleanup failed: ${t.stackTraceToString()}")
             MediaCleanupReport(
@@ -537,6 +539,7 @@ class AppExplorerBatchSession(
             appClosed = cleanup.appClosed.wire,
             pipLeft = cleanup.pipLeft.wire,
             mediaNotification = cleanup.mediaNotification.wire,
+            closedVia = cleanup.closedVia,
             cleanupDetail = cleanup.wireDetail(),
             cleanupFailed = cleanup.failed,
         )

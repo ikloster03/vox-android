@@ -51,6 +51,7 @@ class AssistantOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ru.vox.feature.a11y.VoxAccessibilityService.instance?.captureSnapshotNow()
         val invocationId = readInvocationId(intent)
         lastInvocationId = invocationId
         sessionId.value = invocationId

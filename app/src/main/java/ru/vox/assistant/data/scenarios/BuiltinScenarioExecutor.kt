@@ -1,5 +1,6 @@
 package ru.vox.assistant.data.scenarios
 
+import kotlin.math.abs
 import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
 import ru.vox.assistant.data.mediacleanup.MediaCleanupDevice
 import ru.vox.assistant.data.mediacleanup.MediaNotificationControlsRunner
@@ -146,6 +147,16 @@ class BuiltinScenarioExecutor(
             settle()
         }
 
+        /** Press for navigation and start controls; falls back to a tap on the node. */
+        suspend fun pressSafe(node: DistilledNode) {
+            checkStop()
+            if (V.isForbidden(node)) fail("forbidden_control")
+            if (V.isDeleteControl(node)) fail("delete_not_allowed")
+            if (!device.click(node, pkg) && !device.tap(node, pkg)) fail("click_failed")
+            if (recording) recipes?.click(node)
+            settle()
+        }
+
         suspend fun type(node: DistilledNode, text: String) {
             checkStop()
             if (!device.setText(node, pkg, text)) fail("set_text_failed")
@@ -270,7 +281,25 @@ class BuiltinScenarioExecutor(
                 if (recording) recipes?.click(target)
                 return
             }
-            press(target)
+            // Never scroll the horizontal ViewPager to change tabs — tap the tab only.
+            val clicked = device.click(target, pkg) || device.tap(target, pkg)
+            if (clicked) {
+                if (recording) recipes?.click(target)
+                settle()
+            }
+            val after = nodes()
+            if (V.clockPageShows(after, tab)) return
+            val again = V.clockTab(after, tab)
+            val otherSelected = ClockTab.entries.any { t ->
+                t != tab && V.clockTab(after, t)?.let(V::isTabSelected) == true
+            }
+            if (!clicked || otherSelected) {
+                if (again == null || !device.tap(again, pkg)) {
+                    if (!clicked) fail("click_failed")
+                    return
+                }
+                settle()
+            }
         }
 
         suspend fun leaveSubScreen(screen: List<DistilledNode>) {
@@ -361,24 +390,27 @@ class BuiltinScenarioExecutor(
             step("create")
             val a = track(ScenarioArtifactKind.ALARM, label, time)
             val m = ((minutes % 1440) + 1440) % 1440
-            if (!device.setAlarm(pkg, m / 60, m % 60, label)) {
+            if (isXiaomiClock && createAlarmViaFab(a, m, label)) {
+                // Created through the system Clock editor.
+            } else if (device.setAlarm(pkg, m / 60, m % 60, label)) {
+                settle(1_200L)
+                awaitForeground()
+                val after = nodes()
+                if (V.looksLikeAlarmEditor(after)) {
+                    if (!V.hasLabel(after, label)) {
+                        val field = after.firstOrNull { it.editable && !isPickerInput(it) }
+                            ?: run {
+                                leaveSubScreen(after)
+                                fail("alarm_label_missing")
+                            }
+                        type(field, label)
+                    }
+                    val save = V.saveControl(nodes()) ?: fail("alarm_save_missing")
+                    pressSafe(save)
+                }
+            } else if (isXiaomiClock || !createAlarmViaFab(a, m, label)) {
                 ctx.artifacts.remove(pkg, ScenarioArtifactKind.ALARM)
                 unsupported("set_alarm_unsupported")
-            }
-            settle(1_200L)
-            awaitForeground()
-            val after = nodes()
-            if (V.looksLikeAlarmEditor(after)) {
-                if (!V.hasLabel(after, label)) {
-                    val field = after.firstOrNull { it.editable && !isPickerInput(it) }
-                        ?: run {
-                            leaveSubScreen(after)
-                            fail("alarm_label_missing")
-                        }
-                    type(field, label)
-                }
-                val save = V.saveControl(nodes()) ?: fail("alarm_save_missing")
-                press(save)
             }
 
             step("verify")
@@ -391,6 +423,88 @@ class BuiltinScenarioExecutor(
             val check = V.verifyAlarm(screen, time, label, desired = true)
             if (hits.size == 1) markVerified(a)
             verify(check)
+        }
+
+        val isXiaomiClock: Boolean get() = pkg.equals(XIAOMI_CLOCK, ignoreCase = true)
+
+        /**
+         * FAB «+» → set time and label → save in the system Clock. Returns false,
+         * with the editor cancelled, when this path cannot be completed.
+         */
+        suspend fun createAlarmViaFab(a: ScenarioArtifact, minutes: Int, label: String): Boolean {
+            val fab = V.addControl(nodes()) ?: return false
+            if (V.isForbidden(fab) || V.isDeleteControl(fab)) return false
+            if (!device.click(fab, pkg) && !device.tap(fab, pkg)) return false
+            settle()
+            val editor = waitFor(4) { V.looksLikeAlarmEditor(it) }
+            if (!V.looksLikeAlarmEditor(editor)) {
+                openAlarmList()
+                return false
+            }
+            suspend fun cancel(): Boolean {
+                val now = nodes()
+                if (V.looksLikeAlarmEditor(now)) leaveSubScreen(now)
+                openAlarmList()
+                return false
+            }
+            if (!setAlarmLabel(label)) return cancel()
+            if (!setPicker(minutes / 60, 24, V::hourPicker, "hour")) return cancel()
+            if (!setPicker(minutes % 60, 60, V::minutePicker, "minute")) return cancel()
+            val save = V.saveControl(nodes()) ?: return cancel()
+            VoxDebugLog.i(TAG, "alarm via fab time=${a.timeHhMm}")
+            pressSafe(save)
+            return true
+        }
+
+        suspend fun setAlarmLabel(label: String): Boolean {
+            var screen = nodes()
+            var field = screen.firstOrNull { it.editable && !isPickerInput(it) }
+            if (field == null) {
+                val row = V.findContains(screen, listOf("описание", "название", "метка", "подпись", "label", "name", "remark"))
+                    ?: return false
+                if (V.isForbidden(row) || V.isDeleteControl(row)) return false
+                if (!device.click(row, pkg) && !device.tap(row, pkg)) return false
+                settle()
+                screen = waitFor(3) { s -> s.any { it.editable && !isPickerInput(it) } }
+                field = screen.firstOrNull { it.editable && !isPickerInput(it) } ?: return false
+                if (!typeWithFallback(field, label)) {
+                    back()
+                    return false
+                }
+                val dialog = nodes()
+                if (V.pickers(dialog).isEmpty()) {
+                    val ok = V.saveControl(dialog) ?: return false
+                    pressSafe(ok)
+                }
+            } else if (!typeWithFallback(field, label)) {
+                return false
+            }
+            return V.hasLabel(nodes(), label)
+        }
+
+        suspend fun setPicker(
+            to: Int,
+            range: Int,
+            find: (List<DistilledNode>) -> DistilledNode?,
+            key: String,
+        ): Boolean {
+            var screen = nodes()
+            val input = screen.firstOrNull { it.editable && V.viewId(it).contains(key) }
+            if (input != null) return typeWithFallback(input, to.toString())
+            var picker = find(screen) ?: return false
+            val from = V.pickerValue(picker, screen) ?: return false
+            if (from == to) return true
+            val up = ((to - from) % range + range) % range
+            val forward = up <= range / 2
+            val count = if (forward) up else range - up
+            repeat(count) {
+                checkStop()
+                if (!device.stepPicker(picker, pkg, forward)) return false
+                settle(150L)
+                screen = nodes()
+                picker = find(screen) ?: return false
+            }
+            return V.pickerValue(picker, screen) == to
         }
 
         fun isPickerInput(node: DistilledNode): Boolean =
@@ -620,55 +734,118 @@ class BuiltinScenarioExecutor(
                 RunState.RUNNING, RunState.PAUSED -> skip("already_in_use")
                 RunState.IDLE, RunState.UNKNOWN -> Unit
             }
-            val start = V.startControl(screen)
+            if (kind == ScenarioArtifactKind.TIMER && state == RunState.UNKNOWN &&
+                (V.resetControl(screen) != null || V.deleteControl(screen) != null)
+            ) {
+                skip("already_in_use")
+            }
+            if (isTicking(screen)) skip("already_in_use")
+
             if (kind == ScenarioArtifactKind.TIMER) {
-                if (state == RunState.UNKNOWN && (V.resetControl(screen) != null || V.deleteControl(screen) != null)) {
-                    skip("already_in_use")
-                }
                 val a = track(kind, BuiltinScenarioPacks.VOX_TEST_LABEL)
-                if (device.setTimer(pkg, TIMER_SECONDS, BuiltinScenarioPacks.VOX_TEST_LABEL)) {
-                    settle(1_000L)
-                    awaitForeground()
-                    var now = nodes()
-                    if (V.runState(now) != RunState.RUNNING) {
-                        val go = V.startControl(now) ?: V.saveControl(now)
-                        if (go != null) press(go)
-                        now = nodes()
-                        if (V.runState(now) != RunState.RUNNING) openClockTab(tab)
-                    }
-                } else if (start != null) {
-                    press(start)
-                } else {
+                val uiFirst = isXiaomiClock
+                var started = if (uiFirst) startTimerInUi() else startTimerByIntent(tab)
+                if (!started) {
+                    openClockTab(tab)
+                    started = if (uiFirst) startTimerByIntent(tab) else startTimerInUi()
+                }
+                if (!started) {
                     ctx.artifacts.remove(pkg, kind)
                     unsupported("no_timer_start")
                 }
                 finishClockStart(a)
                 return
             }
-            val go = start ?: unsupported("no_stopwatch_start")
+            val go = V.startControl(nodes()) ?: unsupported("no_stopwatch_start")
             val a = track(kind, BuiltinScenarioPacks.VOX_TEST_LABEL)
-            press(go)
+            pressSafe(go)
             finishClockStart(a)
+        }
+
+        suspend fun startTimerByIntent(tab: ClockTab): Boolean {
+            if (!device.setTimer(pkg, TIMER_SECONDS, BuiltinScenarioPacks.VOX_TEST_LABEL)) return false
+            settle(1_000L)
+            awaitForeground()
+            openClockTab(tab)
+            val now = nodes()
+            if (isRunning(now)) return true
+            val go = V.startControl(now) ?: return false
+            pressSafe(go)
+            return true
+        }
+
+        /** Picks a duration or preset on the timer page, then presses start. */
+        suspend fun startTimerInUi(): Boolean {
+            pickTimerDuration()
+            val go = V.startControl(nodes()) ?: return false
+            pressSafe(go)
+            return true
+        }
+
+        suspend fun pickTimerDuration() {
+            val screen = nodes()
+            V.timerPreset(screen)?.let {
+                pressSafe(it)
+                return
+            }
+            val wheels = V.pickers(screen)
+            if (wheels.isEmpty() || !V.timerIsZero(screen)) return
+            val index = if (wheels.size >= 2) wheels.size - 2 else 0
+            repeat(TIMER_SECONDS / 60) {
+                checkStop()
+                val wheel = V.pickers(nodes()).getOrNull(index) ?: return
+                if (!device.stepPicker(wheel, pkg, forward = true)) return
+                settle(150L)
+            }
+        }
+
+        /** True when a time readout changes on its own. */
+        suspend fun isTicking(before: List<DistilledNode>): Boolean {
+            val first = readouts(before)
+            if (first.isEmpty()) return false
+            settle(1_100L)
+            val second = readouts(nodes())
+            return second.isNotEmpty() && first != second && first.size == second.size
+        }
+
+        fun readouts(screen: List<DistilledNode>): List<String> =
+            screen.mapNotNull { n -> V.label(n).takeIf { READOUT.containsMatchIn(it) } }
+
+        suspend fun isRunning(screen: List<DistilledNode>): Boolean {
+            val state = V.runState(screen)
+            if (state == RunState.RUNNING) return true
+            if (V.pauseControl(screen) == null && V.startControl(screen)?.let { V.roundButton(screen)?.id == it.id } == true) {
+                return isTicking(screen)
+            }
+            return false
         }
 
         suspend fun finishClockStart(a: ScenarioArtifact) {
             step("verify")
             val screen = waitFor(4) { V.runState(it) == RunState.RUNNING }
             val check = V.verifyRunning(screen, true)
-            if (check.passed) markVerified(a)
-            verify(check)
+            val running = check.passed || isRunning(screen)
+            if (running) {
+                markVerified(a)
+                verify(if (check.passed) check else Check(true, "clock_running"))
+            } else {
+                ctx.artifacts.remove(pkg, a.kind)
+                fail(check.detail)
+            }
         }
 
         suspend fun clockStop(kind: ScenarioArtifactKind, tab: ClockTab) {
             artifact(kind)
             step("stop")
             openClockTab(tab)
-            V.pauseControl(nodes())?.let { press(it) }
+            val current = nodes()
+            val pause = V.pauseControl(current) ?: V.roundButton(current)?.takeIf { isTicking(current) }
+            pause?.let { pressSafe(it) }
             step("reset")
             val paused = nodes()
             val reset = V.resetControl(paused)
             if (reset != null) {
-                press(reset)
+                pressSafe(reset)
             } else if (kind == ScenarioArtifactKind.TIMER && V.runState(paused) != RunState.IDLE) {
                 // Some clocks remove a single timer with its own delete button.
                 val labelled = V.hasLabel(paused, BuiltinScenarioPacks.VOX_TEST_LABEL)
@@ -690,7 +867,7 @@ class BuiltinScenarioExecutor(
             step("add")
             if (scanList { V.cityMatches(it, city).isNotEmpty() }) skip("artifact_already_exists")
             val add = V.addControl(nodes()) ?: unsupported("no_add_city")
-            press(add)
+            pressSafe(add)
             var picker = waitFor(4) { s -> s.any { it.editable } || V.searchControl(s) != null }
             var field = picker.firstOrNull { it.editable }
             if (field == null) {
@@ -699,11 +876,11 @@ class BuiltinScenarioExecutor(
                 field = picker.firstOrNull { it.editable }
             }
             val search = field ?: fail("city_search_missing")
-            type(search, city)
+            if (!typeWithFallback(search, city)) fail("set_text_failed")
             val results = waitFor(6) { V.cityMatches(it, city).isNotEmpty() }
             val hit = V.cityMatches(results, city).firstOrNull() ?: fail("city_not_in_results")
             val a = track(ScenarioArtifactKind.WORLD_CITY, city)
-            press(hit)
+            pressSafe(hit)
 
             step("verify")
             openClockTab(ClockTab.WORLD)
@@ -732,10 +909,47 @@ class BuiltinScenarioExecutor(
             requireDeletable(a, hits.size)
             step("delete")
             val aliases = V.cityAliases(a.label)
-            selectAndDelete(hits.single()) { n ->
+            val isCity = { n: DistilledNode ->
                 val key = V.hay(n) + " " + V.norm(n.row)
                 aliases.any { key.contains(it) }
             }
+            checkStop()
+            var selecting = device.longPress(hits.single(), pkg)
+            if (selecting) {
+                settle()
+                val now = nodes()
+                selecting = V.deleteControl(now) != null || V.selectionBoxes(now).isNotEmpty()
+                if (!selecting) openClockTab(ClockTab.WORLD)
+            }
+            if (!selecting) {
+                val edit = V.editModeControl(nodes()) ?: fail("long_click_failed")
+                pressSafe(edit)
+            }
+            var screen = nodes()
+            if (V.selectionHeaderCount(screen).let { it == null || it == 0 } &&
+                V.selectionBoxes(screen).none { it.checked == true }
+            ) {
+                val city = V.cityMatches(screen, a.label).singleOrNull() ?: run {
+                    back()
+                    skip("artifact_unidentified")
+                }
+                val box = V.boxInRow(screen, city) ?: run {
+                    back()
+                    skip("artifact_unidentified")
+                }
+                pressSafe(box)
+                screen = nodes()
+            }
+            if (!V.onlyOneSelected(screen, isCity)) {
+                back()
+                skip("artifact_unidentified")
+            }
+            val delete = V.deleteControl(screen) ?: run {
+                back()
+                fail("delete_control_missing")
+            }
+            press(delete, allowDelete = true)
+            confirmDeleteIfAsked()
             step("verify")
             openClockTab(ClockTab.WORLD)
             val present = scanList { V.cityMatches(it, a.label).isNotEmpty() }
@@ -747,13 +961,44 @@ class BuiltinScenarioExecutor(
         suspend fun runSearch(query: String) {
             val screen = nodes()
             val control = V.searchControl(screen) ?: unsupported("no_search")
-            if (!control.editable) press(control)
-            val opened = waitFor(4) { V.searchField(it) != null }
-            val field = V.searchField(opened) ?: fail("search_field_missing")
-            type(field, query)
-            val typed = nodes().firstOrNull { it.editable && V.norm(it.text).contains(V.norm(query)) }
+            // Gmail shows a placeholder search bar until it is tapped.
+            if (!control.editable || pkg.equals(GMAIL, ignoreCase = true)) pressSafe(control)
+            val opened = waitFor(6) { V.searchField(it) != null || it.any { n -> n.editable && !V.isComposeField(n) } }
+            val field = searchInput(opened) ?: fail("search_field_missing")
+            if (!typeWithFallback(field, query)) fail("set_text_failed")
+            val typedScreen = waitFor(3) { s -> s.any { it.editable && V.norm(it.text).contains(V.norm(query)) } }
+            val typed = typedScreen.firstOrNull { it.editable && V.norm(it.text).contains(V.norm(query)) }
                 ?: fail("search_text_missing")
-            type(typed, "")
+            typeWithFallback(typed, "")
+        }
+
+        fun searchInput(screen: List<DistilledNode>): DistilledNode? =
+            V.searchField(screen) ?: screen.firstOrNull { it.editable && !V.isComposeField(it) }
+
+        suspend fun typeWithFallback(node: DistilledNode, text: String): Boolean {
+            checkStop()
+            if (device.setText(node, pkg, text)) {
+                settle(500L)
+                return true
+            }
+            // Focus the field, then re-resolve the real EditText.
+            if (!device.focus(node, pkg) && !V.isForbidden(node)) device.tap(node, pkg)
+            settle(500L)
+            val screen = nodes()
+            val fresh = screen.firstOrNull { it.editable && !V.isComposeField(it) && overlapsSearch(it, node) }
+                ?: searchInput(screen)
+                ?: return false
+            if (device.setText(fresh, pkg, text) || device.pasteText(fresh, pkg, text)) {
+                settle(500L)
+                return true
+            }
+            return false
+        }
+
+        fun overlapsSearch(a: DistilledNode, b: DistilledNode): Boolean {
+            val at = a.top ?: return false
+            val bt = b.top ?: return false
+            return abs(at - bt) < 160
         }
 
         suspend fun composeNoSend() {
@@ -804,9 +1049,17 @@ class BuiltinScenarioExecutor(
             step("open_url")
             if (!device.openUrl(pkg, TEST_URL)) fail("open_url_failed")
             awaitForeground()
+            settle(1_200L)
             step("verify")
-            val screen = waitFor(16) { V.verifyPageTitle(it).passed }
-            verify(V.verifyPageTitle(screen))
+            var check = Check(false, "title_missing")
+            for (attempt in 0 until PAGE_POLLS) {
+                val screen = nodes()
+                check = V.verifyPageTitle(screen)
+                if (!check.passed) check = V.verifyPageTitle(device.pageEvidence(pkg))
+                if (check.passed) break
+                settle(600L)
+            }
+            verify(check)
         }
 
         suspend fun calendar() {
@@ -826,37 +1079,95 @@ class BuiltinScenarioExecutor(
             verify(probe(waitFor(8) { probe(it).passed }))
         }
 
+        val strategy = MediaStartStrategy.forApp(pkg, item.categoryId)
+
+        fun sessionPlaying(): Boolean = media?.sessionsFor(pkg)?.any { it.playing } == true
+
+        fun isPlaying(screen: List<DistilledNode>): Boolean =
+            strategy.pauseControl(screen) != null || sessionPlaying()
+
         suspend fun media() {
             step("open")
             openApp()
             step("play")
-            if (V.mediaPauseControl(nodes()) != null) skip("already_in_use")
-            val play = V.playControl(nodes()) ?: unsupported("no_play_control")
-            val a = track(ScenarioArtifactKind.MEDIA, "media")
-            press(play)
-            val playing = waitFor(6) { V.mediaPauseControl(it) != null }
-            if (V.mediaPauseControl(playing) == null) fail("media_not_playing")
+            if (isPlaying(nodes())) skip("already_in_use")
+            val a = startMediaPlayback()
+            val playing = waitFor(8) { isPlaying(it) }
+            if (!isPlaying(playing)) fail("media_not_playing")
             markVerified(a)
             step("pause")
-            val pause = V.mediaPauseControl(nodes()) ?: unsupported("no_pause_control")
-            press(pause)
-            val paused = waitFor(4) { V.mediaPauseControl(it) == null }
-            if (V.mediaPauseControl(paused) != null) fail("media_not_paused")
+            val pause = strategy.pauseControl(nodes())
+            if (pause != null) {
+                pressSafe(pause)
+            } else {
+                val session = media?.sessionsFor(pkg)?.firstOrNull { it.playing }
+                    ?: unsupported("no_pause_control")
+                if (media?.pauseSession(session) != true) fail("media_not_paused")
+                settle()
+            }
+            val paused = waitFor(4) { !isPlaying(it) }
+            if (isPlaying(paused)) fail("media_not_paused")
             step("next")
-            val next = V.nextControl(nodes()) ?: unsupported("no_next_control")
-            press(next)
+            val next = V.nextControl(nodes())
+            if (next == null || V.isForbidden(next) || V.isDeleteControl(next)) {
+                closeStep(ScenarioRunStatus.UNSUPPORTED, "no_next_control")
+                verify(Check(true, "media_ok"))
+                return
+            }
+            pressSafe(next)
             verify(Check(true, "media_ok"))
+        }
+
+        /** Starts playback with the app's strategy; tracks the artifact before pressing. */
+        suspend fun startMediaPlayback(): ScenarioArtifact {
+            VoxDebugLog.i(TAG, "media start strategy=${strategy.name}")
+            val visited = mutableSetOf<String>()
+            var screen = nodes()
+            if (strategy.name != "generic" && strategy.playControl(screen) == null) {
+                val preferred = strategy.tabs.first()
+                val onPreferred = screen.any { n ->
+                    V.labels(n).any { V.tabHead(it) == preferred } && V.isTabSelected(n)
+                }
+                val tab = if (onPreferred) null else strategy.tab(screen)
+                if (tab != null) {
+                    visited += strategy.tabKey(tab)
+                    pressSafe(tab)
+                    screen = nodes()
+                    if (isPlaying(screen)) return track(ScenarioArtifactKind.MEDIA, "media")
+                }
+            }
+            var target = strategy.playControl(screen) ?: strategy.playableItem(screen)
+            while (target == null && visited.size < 3) {
+                val tab = strategy.tab(screen, visited) ?: break
+                visited += strategy.tabKey(tab)
+                pressSafe(tab)
+                screen = nodes()
+                if (isPlaying(screen)) return track(ScenarioArtifactKind.MEDIA, "media")
+                target = strategy.playControl(screen) ?: strategy.playableItem(screen)
+            }
+            val first = target ?: unsupported("no_play_control")
+            val a = track(ScenarioArtifactKind.MEDIA, "media")
+            pressSafe(first)
+            // An album, playlist or video page may need one more press.
+            repeat(2) {
+                val now = waitFor(3) { isPlaying(it) }
+                if (isPlaying(now)) return a
+                val follow = strategy.playControl(now)
+                    ?: strategy.playableItem(now)?.takeIf { V.label(it) != V.label(first) }
+                    ?: return a
+                pressSafe(follow)
+            }
+            return a
         }
 
         suspend fun mediaCleanup() {
             artifact(ScenarioArtifactKind.MEDIA)
             step("pause")
             openApp()
-            V.mediaPauseControl(nodes())?.let { press(it) }
+            strategy.pauseControl(nodes())?.let { pressSafe(it) }
             media?.sessionsFor(pkg)?.firstOrNull { it.playing }?.let { media.pauseSession(it) }
-            val screen = waitFor(4) { V.mediaPauseControl(it) == null }
-            val still = V.mediaPauseControl(screen) != null ||
-                (media?.sessionsFor(pkg)?.any { it.playing } == true)
+            val screen = waitFor(4) { !isPlaying(it) }
+            val still = isPlaying(screen)
             verify(Check(!still, if (still) "media_still_playing" else "media_paused"))
         }
 
@@ -865,41 +1176,47 @@ class BuiltinScenarioExecutor(
             step("open")
             openApp()
             step("play")
-            if (V.mediaPauseControl(nodes()) != null || bridge.sessionsFor(pkg).any { it.playing }) {
-                skip("already_in_use")
-            }
-            val play = V.playControl(nodes()) ?: unsupported("no_play_control")
-            val a = track(ScenarioArtifactKind.MEDIA, "media")
-            press(play)
-            val playingUi = waitFor(8) {
-                V.mediaPauseControl(it) != null || bridge.sessionsFor(pkg).any { s -> s.playing }
-            }
-            val sessionPlaying = bridge.sessionsFor(pkg).any { it.playing }
-            if (V.mediaPauseControl(playingUi) == null && !sessionPlaying && !bridge.isMusicActive()) {
+            if (isPlaying(nodes())) skip("already_in_use")
+            val musicBefore = bridge.isMusicActive()
+            val a = startMediaPlayback()
+            val playingUi = waitFor(8) { isPlaying(it) }
+            if (!isPlaying(playingUi) && (musicBefore || !bridge.isMusicActive())) {
                 fail("media_not_playing")
             }
             markVerified(a)
+            closeStep(ScenarioRunStatus.PASSED, null)
 
             // Optional lock-screen check: never lock; skip when unlocked.
             if (bridge.isDeviceLocked()) {
                 VoxDebugLog.i(TAG, "lock_screen media check skipped (optional)")
             }
 
-            step("shade")
-            step("pause")
-            step("play_notif")
-            step("pause_again")
-            step("dismiss")
             val nc = MediaNotificationControlsRunner(bridge).run(pkg)
+            val recorded = nc.steps.associateBy { it.id }
+            for (id in SHADE_STEPS) {
+                val r = recorded[id]
+                steps += if (r != null) {
+                    ScenarioStepResult(id, shadeStatus(r.outcome), r.reason.ifBlank { null })
+                } else {
+                    ScenarioStepResult(id, ScenarioRunStatus.SKIPPED, nc.reason)
+                }
+            }
             when (nc.outcome) {
                 MediaNotificationControlsRunner.Outcome.PASSED ->
-                    verify(Check(true, nc.reason))
+                    verify(Check(true, nc.reason.ifBlank { "media_notification_ok" }))
                 MediaNotificationControlsRunner.Outcome.UNSUPPORTED,
                 MediaNotificationControlsRunner.Outcome.SKIPPED,
                 -> unsupported(nc.reason.ifBlank { "package_notification_unmatched" })
                 MediaNotificationControlsRunner.Outcome.FAILED ->
                     fail(nc.reason.ifBlank { "shade_controls_failed" })
             }
+        }
+
+        fun shadeStatus(o: MediaNotificationControlsRunner.Outcome): ScenarioRunStatus = when (o) {
+            MediaNotificationControlsRunner.Outcome.PASSED -> ScenarioRunStatus.PASSED
+            MediaNotificationControlsRunner.Outcome.UNSUPPORTED -> ScenarioRunStatus.UNSUPPORTED
+            MediaNotificationControlsRunner.Outcome.FAILED -> ScenarioRunStatus.FAILED
+            MediaNotificationControlsRunner.Outcome.SKIPPED -> ScenarioRunStatus.SKIPPED
         }
 
         // ---- Vox tasks / notes ----
@@ -993,6 +1310,11 @@ class BuiltinScenarioExecutor(
         private const val MAX_SCROLLS = 8
         private const val TIMER_SECONDS = 300
         const val SEARCH_QUERY = "Vox"
-        const val TEST_URL = "https://example.com"
+        const val TEST_URL = "https://google.com"
+        private val READOUT = Regex("""\d{1,2}:\d{2}""")
+        private const val GMAIL = "com.google.android.gm"
+        private const val PAGE_POLLS = 20
+        private val SHADE_STEPS = listOf("shade", "pause", "play_notif", "pause_again", "dismiss")
+        const val XIAOMI_CLOCK = "com.android.deskclock"
     }
 }

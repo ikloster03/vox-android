@@ -43,6 +43,9 @@ class VoxAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastDistilledPackage: String? = null
 
+    @Volatile
+    private var snapshotStale = false
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -63,7 +66,15 @@ class VoxAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-            -> scheduleDistill()
+            -> {
+                // Idle content churn (Telegram, clocks, …) must not distill.
+                // On-demand currentDistilledNodes / currentScreenJson still work.
+                if (SnapshotSchedulePolicy.shouldScheduleEventDistill(snapshotsActive())) {
+                    scheduleDistill()
+                } else {
+                    snapshotStale = true
+                }
+            }
         }
     }
 
@@ -194,9 +205,29 @@ class VoxAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun snapshotsActive(): Boolean =
+        ActionAutomationHooks.isExecutionRunning() || ActionAutomationHooks.isSnapshotConsumerActive()
+
+    /** One on-demand snapshot, e.g. right before the assistant covers the screen. */
+    fun captureSnapshotNow() {
+        val selected = preferredRootSelection() ?: return
+        try {
+            lastDistilledJson = distiller.distill(selected.root)
+            lastDistilledPackage = selected.packageName
+            snapshotStale = false
+        } finally {
+            selected.root.recycle()
+        }
+    }
+
     private fun scheduleDistill() {
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
         val runnable = Runnable {
+            if (!SnapshotSchedulePolicy.shouldScheduleEventDistill(snapshotsActive())) {
+                snapshotStale = true
+                return@Runnable
+            }
+            snapshotStale = false
             val selected = preferredRootSelection()
             if (selected == null) {
                 VoxDebugLog.d(
@@ -789,7 +820,7 @@ class VoxAccessibilityService : AccessibilityService() {
             VoxDebugLog.w(TAG, "dispatchGesture swipe returned false (canPerformGestures?)")
             return false
         }
-        latch.await(GESTURE_WAIT_MS, TimeUnit.MILLISECONDS)
+        latch.await(maxOf(GESTURE_WAIT_MS, swipe.durationMs + 500L), TimeUnit.MILLISECONDS)
         return ok.get()
     }
 
@@ -803,6 +834,7 @@ class VoxAccessibilityService : AccessibilityService() {
             distiller.distill(root).also {
                 lastDistilledJson = it
                 lastDistilledPackage = selected.packageName
+                snapshotStale = false
             }
         } finally {
             root.recycle()
@@ -820,6 +852,7 @@ class VoxAccessibilityService : AccessibilityService() {
             val nodes = distiller.distillNodes(root)
             lastDistilledJson = distiller.encode(nodes)
             lastDistilledPackage = selected.packageName
+            snapshotStale = false
             VoxDebugLog.d(
                 TAG,
                 "distillNodes pkg=${selected.packageName ?: "?"} windows=${selected.windowCount} " +
@@ -831,7 +864,77 @@ class VoxAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun lastSnapshotPackage(): String? = lastDistilledPackage
+    /**
+     * Uncapped browser evidence for [targetPackage]: omnibox, tab and window
+     * titles, headings and WebView content. Never used for TTS.
+     */
+    fun pageEvidence(targetPackage: String): List<ScreenDistiller.DistilledNode> {
+        val selected = preferredRootSelection(targetPackage) ?: return emptyList()
+        val root = selected.root
+        val out = ArrayList<ScreenDistiller.DistilledNode>(128)
+        try {
+            if (!selected.packageName.equals(targetPackage, ignoreCase = true)) return emptyList()
+            root.window?.title?.toString()?.takeIf { it.isNotBlank() }?.let {
+                out += ScreenDistiller.DistilledNode(id = 0, text = it.take(160), viewId = "window_title")
+            }
+            val budget = intArrayOf(PAGE_EVIDENCE_VISITS)
+            collectPageEvidence(root, out, 0, budget)
+        } finally {
+            root.recycle()
+        }
+        return out
+    }
+
+    private fun collectPageEvidence(
+        node: AccessibilityNodeInfo,
+        out: MutableList<ScreenDistiller.DistilledNode>,
+        depth: Int,
+        budget: IntArray,
+    ) {
+        if (depth > PAGE_EVIDENCE_DEPTH || budget[0]-- <= 0) return
+        val text = node.text?.toString()?.takeIf { it.isNotBlank() }
+        val desc = node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+        val pane = if (android.os.Build.VERSION.SDK_INT >= 28) node.paneTitle?.toString() else null
+        val cls = node.className?.toString()?.substringAfterLast('.')
+        val heading = android.os.Build.VERSION.SDK_INT >= 28 && node.isHeading
+        if (text != null || desc != null || !pane.isNullOrBlank()) {
+            val b = Rect()
+            node.getBoundsInScreen(b)
+            out += ScreenDistiller.DistilledNode(
+                id = out.size + 1,
+                text = (text ?: pane)?.take(160),
+                desc = desc?.take(160),
+                cls = cls,
+                viewId = if (heading) "heading" else node.viewIdResourceName?.substringAfterLast('/'),
+                editable = node.isEditable,
+                packageName = node.packageName?.toString(),
+                left = b.left,
+                top = b.top,
+                right = b.right,
+                bottom = b.bottom,
+            )
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                collectPageEvidence(child, out, depth + 1, budget)
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
+    fun lastSnapshotPackage(): String? {
+        if (snapshotStale && !snapshotsActive()) {
+            val selected = preferredRootSelection()
+            if (selected != null) {
+                lastDistilledPackage = selected.packageName
+                selected.root.recycle()
+                snapshotStale = false
+            }
+        }
+        return lastDistilledPackage
+    }
 
     fun interactiveWindowCount(): Int = windows?.size ?: 0
 
@@ -946,7 +1049,10 @@ class VoxAccessibilityService : AccessibilityService() {
         }
     }
 
-    enum class ScenarioNodeAction { CLICK, CLICK_SELF, LONG_CLICK, SET_TEXT, STEP_FORWARD, STEP_BACKWARD }
+    enum class ScenarioNodeAction {
+        CLICK, CLICK_SELF, LONG_CLICK, SET_TEXT, STEP_FORWARD, STEP_BACKWARD,
+        TAP, LONG_PRESS, PASTE, FOCUS,
+    }
 
     /**
      * Scenario-mode action on [expected] inside [targetPackage]. The live node is
@@ -1000,9 +1106,26 @@ class VoxAccessibilityService : AccessibilityService() {
                         node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                     }
                     ScenarioNodeAction.STEP_FORWARD ->
-                        node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        stepPickerNode(node, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     ScenarioNodeAction.STEP_BACKWARD ->
-                        node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+                        stepPickerNode(node, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+                    ScenarioNodeAction.TAP -> clickWithFallbacks(node, allowGestureFallback = true)
+                    ScenarioNodeAction.LONG_PRESS -> longClickSelfOrParent(node) || longPressGesture(node)
+                    ScenarioNodeAction.FOCUS ->
+                        node.isEditable && (node.isFocused || node.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
+                    ScenarioNodeAction.PASTE -> {
+                        if (!node.isEditable) return false
+                        if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        val length = node.text?.length ?: 0
+                        if (length > 0) {
+                            val sel = Bundle().apply {
+                                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, length)
+                            }
+                            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel)
+                        }
+                        node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                    }
                 }
             } finally {
                 if (node !== root) node.recycle()
@@ -1044,6 +1167,28 @@ class VoxAccessibilityService : AccessibilityService() {
             parent?.recycle()
         }
         return false
+    }
+
+    private fun stepPickerNode(node: AccessibilityNodeInfo, action: Int): Boolean {
+        if (node.performAction(action)) return true
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                if (child.isScrollable && child.performAction(action)) return true
+            } finally {
+                child.recycle()
+            }
+        }
+        return false
+    }
+
+    private fun longPressGesture(node: AccessibilityNodeInfo): Boolean {
+        val b = Rect()
+        node.getBoundsInScreen(b)
+        if (!SemanticClickHelper.isValidTapBounds(b.left, b.top, b.right, b.bottom)) return false
+        val x = SemanticClickHelper.tapCenterX(b.left, b.right)
+        val y = SemanticClickHelper.tapCenterY(b.top, b.bottom)
+        return dispatchSwipeGesture(ScrollTargetPolicy.VerticalSwipe(x, y, x, y, LONG_PRESS_MS))
     }
 
     private fun longClickSelfOrParent(start: AccessibilityNodeInfo): Boolean {
@@ -1168,6 +1313,14 @@ class VoxAccessibilityService : AccessibilityService() {
         return ok
     }
 
+    /** Opens Recents / Overview for verified app close after Explorer / Scenarios. */
+    fun performGlobalRecents(): Boolean {
+        VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
+        val ok = performGlobalAction(GLOBAL_ACTION_RECENTS)
+        VoxDebugLog.i(TAG, "global_recents → $ok")
+        return ok
+    }
+
     /** Dismisses the shade (API 31+) or falls back to Back. */
     fun dismissNotificationShade(): Boolean {
         VoxActionMarker.markVoxAction()
@@ -1241,6 +1394,170 @@ class VoxAccessibilityService : AccessibilityService() {
             }
         }
         return collected
+    }
+
+    /** Raw Recents / Overview tree from the launcher host (HyperOS `com.miui.home`). */
+    fun recentsSnapshot(defaultHome: String? = null): RecentsSnapshot {
+        val metrics = resources.displayMetrics
+        val windowList = windows.orEmpty().sortedByDescending { it.layer }
+        var best: RecentsSnapshot? = null
+        var bestScore = -1
+        for (window in windowList) {
+            if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
+                window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            ) {
+                continue
+            }
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            try {
+                val pkg = root.packageName?.toString()
+                if (isOwnPackage(pkg) || !RecentsHosts.isHost(pkg, defaultHome)) continue
+                val out = ArrayList<RecentsNode>(128)
+                collectRecents(root, null, pkg, out, 0)
+                val snap = RecentsSnapshot(pkg, out, metrics.widthPixels, metrics.heightPixels)
+                val hasOverview = out.any { n ->
+                    val id = n.viewId.orEmpty().lowercase()
+                    id.contains("recent") || id.contains("overview") || id.contains("task")
+                }
+                val launcher = pkg != "com.android.systemui"
+                if (hasOverview && launcher) return snap
+                val score = out.size + (if (hasOverview) 10_000 else 0) + (if (launcher) 1_000 else 0)
+                if (score > bestScore) {
+                    best = snap
+                    bestScore = score
+                }
+            } finally {
+                runCatching { root.recycle() }
+            }
+        }
+        return best ?: RecentsSnapshot.EMPTY
+    }
+
+    private fun collectRecents(
+        node: AccessibilityNodeInfo,
+        parentId: Int?,
+        host: String?,
+        out: MutableList<RecentsNode>,
+        depth: Int,
+    ) {
+        if (out.size >= RECENTS_NODE_LIMIT || depth > RECENTS_DEPTH_LIMIT) return
+        if (!node.isVisibleToUser && depth > 0) return
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        val id = out.size + 1
+        val actions = node.actionList.orEmpty().mapNotNull { a ->
+            val dismiss = a.id == AccessibilityNodeInfo.ACTION_DISMISS
+            val label = a.label?.toString()?.takeIf { it.isNotBlank() }
+            if (dismiss || label != null) RecentsAction(a.id, label, dismiss) else null
+        }
+        out += RecentsNode(
+            id = id,
+            parentId = parentId,
+            text = node.text?.toString()?.take(120),
+            desc = node.contentDescription?.toString()?.take(120),
+            cls = node.className?.toString()?.substringAfterLast('.'),
+            viewId = node.viewIdResourceName?.substringAfterLast('/'),
+            hostPackage = host,
+            clickable = node.isClickable,
+            scrollable = node.isScrollable,
+            left = bounds.left,
+            top = bounds.top,
+            right = bounds.right,
+            bottom = bounds.bottom,
+            actions = actions,
+        )
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                collectRecents(child, id, host, out, depth + 1)
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
+    /** Performs [actionId] on the live Recents node matching [target]. */
+    fun performRecentsAction(target: RecentsNode, actionId: Int): Boolean {
+        VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
+        for (window in windows.orEmpty()) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            try {
+                if (!root.packageName?.toString().equals(target.hostPackage, ignoreCase = true)) continue
+                val node = findRecents(root, target, 0) ?: continue
+                return try {
+                    node.performAction(actionId)
+                } finally {
+                    if (node !== root) node.recycle()
+                }
+            } finally {
+                root.recycle()
+            }
+        }
+        return false
+    }
+
+    private fun findRecents(node: AccessibilityNodeInfo, target: RecentsNode, depth: Int): AccessibilityNodeInfo? {
+        if (depth > RECENTS_DEPTH_LIMIT) return null
+        val b = Rect()
+        node.getBoundsInScreen(b)
+        if (b.left == target.left && b.top == target.top && b.right == target.right &&
+            b.bottom == target.bottom &&
+            node.viewIdResourceName?.substringAfterLast('/') == target.viewId &&
+            node.text?.toString()?.take(120) == target.text &&
+            node.contentDescription?.toString()?.take(120) == target.desc
+        ) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findRecents(child, target, depth + 1)
+            if (found != null) {
+                if (found !== child) child.recycle()
+                return found
+            }
+            child.recycle()
+        }
+        return null
+    }
+
+    /** Swipe used to throw a single Recents task card off screen. */
+    fun performRecentsSwipe(startX: Int, startY: Int, endX: Int, endY: Int): Boolean {
+        if (startX < 0 || startY < 0 || endX < 0 || endY < 0) return false
+        VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
+        val ok = dispatchSwipeGesture(
+            ScrollTargetPolicy.VerticalSwipe(
+                startX = startX.toFloat(),
+                startY = startY.toFloat(),
+                endX = endX.toFloat(),
+                endY = endY.toFloat(),
+                durationMs = 220L,
+            ),
+        )
+        VoxDebugLog.i(TAG, "recents_swipe → $ok")
+        return ok
+    }
+
+    /** Clicks a node inside the notification shade. */
+    fun clickWindowNode(expected: ScreenDistiller.DistilledNode, packageName: String): Boolean {
+        VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
+        for (window in windows.orEmpty()) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            try {
+                if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) continue
+                val live = distiller.distillNodes(root)
+                val target = ScenarioNodeRematch.find(expected, live) ?: continue
+                val node = findMatching(root, target) ?: continue
+                return try {
+                    VoxDebugLog.d(TAG, "shade click for $packageName")
+                    clickWithFallbacks(node, allowGestureFallback = false)
+                } finally {
+                    if (node !== root) node.recycle()
+                }
+            } finally {
+                root.recycle()
+            }
+        }
+        return false
     }
 
     fun foregroundApplicationPackage(): String? {
@@ -1438,11 +1755,16 @@ class VoxAccessibilityService : AccessibilityService() {
         private const val TAG = "A11y"
         const val DEBOUNCE_MS = 300L
         private const val GESTURE_WAIT_MS = 800L
+        private const val LONG_PRESS_MS = 700L
         private const val SCENARIO_ACTION_GRACE_MS = 2_000L
         const val OWN_PACKAGE = "ru.vox.assistant"
         private const val VISION_PROBE_LIMIT = 400
         private const val VISION_PROBE_MAX_DEPTH = 40
         private const val VISION_TAP_PAD_PX = 8
+        private const val PAGE_EVIDENCE_VISITS = 1_500
+        private const val PAGE_EVIDENCE_DEPTH = 60
+        private const val RECENTS_NODE_LIMIT = 400
+        private const val RECENTS_DEPTH_LIMIT = 30
 
         @Volatile
         var instance: VoxAccessibilityService? = null

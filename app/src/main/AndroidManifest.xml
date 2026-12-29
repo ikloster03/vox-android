@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Normal permission: required by AlarmClock.ACTION_SET_ALARM / ACTION_SET_TIMER. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Normal permission: post-scenario/explorer Recents cleanup. -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <!-- AppFunctions (Android 16+). Signature/role permission: app must work without it. -->
     <uses-permission android:name="android.permission.EXECUTE_APP_FUNCTIONS" />
 

@@ -57,6 +57,7 @@ object MediaCleanupPolicy {
         pipLeft: Boolean?,
         notification: MediaNotificationOutcome,
         codes: List<String>,
+        closedVia: String = RecentsDismissPolicy.CLOSED_VIA_NONE,
     ): MediaCleanupReport {
         val mediaPaused = when {
             !hadOwnPlayback -> MediaTriState.NA
@@ -68,6 +69,11 @@ object MediaCleanupPolicy {
             pipLeft == true ||
             notification == MediaNotificationOutcome.PLAYING ||
             appClosed == false
+        val via = closedVia.ifBlank { RecentsDismissPolicy.CLOSED_VIA_NONE }
+        val detailCodes = codes.toMutableList()
+        if (detailCodes.none { it.startsWith("closed_via=") }) {
+            detailCodes += "closed_via=$via"
+        }
         return MediaCleanupReport(
             mediaPaused = mediaPaused,
             appClosed = MediaTriState.from(appClosed),
@@ -77,7 +83,8 @@ object MediaCleanupPolicy {
                 null -> MediaTriState.NA
             },
             mediaNotification = notification,
-            detail = codes.filter { it.isNotBlank() }.distinct().joinToString(",").ifBlank { "ok" },
+            closedVia = via,
+            detail = detailCodes.filter { it.isNotBlank() }.distinct().joinToString(",").ifBlank { "ok" },
             failed = failed,
         )
     }
