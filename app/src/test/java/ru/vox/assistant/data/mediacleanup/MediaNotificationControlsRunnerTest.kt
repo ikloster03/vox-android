@@ -38,6 +38,21 @@ class MediaNotificationControlsRunnerTest {
     }
 
     @Test
+    fun systemUiWidget_withSessionTitle_passes() {
+        val pkg = MediaShadeFixtures.VLC
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            addPlayingSession(pkg, title = "movie.mkv")
+            shade = listOf(
+                MediaShadeFixtures.node(1, "com.android.systemui", text = "movie.mkv"),
+                MediaShadeFixtures.node(2, "com.android.systemui", desc = "Pause"),
+            )
+        }
+        val result = MediaNotificationControlsRunner(device).run(pkg)
+        assertEquals(result.reason, MediaNotificationControlsRunner.Outcome.PASSED, result.outcome)
+        assertEquals(listOf("shade", "pause", "play_notif", "pause_again", "dismiss"), result.steps.map { it.id })
+    }
+
+    @Test
     fun looseForPackage_mustNotBeUsedByRunner() {
         val target = MediaShadeFixtures.VLC
         val device = FakeMediaCleanupDevice(target).apply {

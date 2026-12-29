@@ -1,5 +1,7 @@
 package ru.vox.assistant.data.mediacleanup
 
+import ru.vox.feature.a11y.RecentsNode
+import ru.vox.feature.a11y.RecentsSnapshot
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
 
 /**
@@ -18,14 +20,19 @@ interface MediaCleanupDevice {
     fun packageWindows(packageName: String): List<MediaWindowInfo>
     fun windowNodes(packageName: String): List<DistilledNode>
     fun clickNode(node: DistilledNode, packageName: String): Boolean
+    fun clickShadeNode(node: DistilledNode, packageName: String): Boolean = clickNode(node, packageName)
     fun dismissCloseControls(packageName: String): Boolean
     fun back(): Boolean
     fun home(): Boolean
     fun openRecents(): Boolean
-    fun recentsNodes(): List<DistilledNode>
-    /** Dismiss a11y action / close control / swipe on the card for [packageName]. */
-    fun dismissRecentsCard(packageName: String, appLabel: String?): Boolean
+    fun recentsSnapshot(): RecentsSnapshot
+    fun performRecentsAction(node: RecentsNode, actionId: Int): Boolean
+    fun clickRecentsNode(node: RecentsNode): Boolean
+    fun swipeRecents(swipe: RecentsDismissPolicy.Swipe): Boolean
+    fun appLabel(packageName: String): String?
     fun killBackgroundProcess(packageName: String): Boolean
+    /** Null when the process state of another app cannot be observed. */
+    fun isProcessRunning(packageName: String): Boolean? = null
     fun ownPackageName(): String
     fun foregroundPackage(): String?
     fun openNotificationShade(): Boolean

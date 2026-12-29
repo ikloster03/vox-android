@@ -21,6 +21,8 @@ class MediaCleanupRunner(
         before: MediaCleanupSnapshot,
         quick: Boolean = false,
         runNotificationControls: Boolean = true,
+        closeApp: Boolean = true,
+        appLabel: String? = null,
     ): MediaCleanupReport {
         if (packageName.isBlank()) return MediaCleanupReport.skipped("no_package")
         val codes = mutableListOf<String>()
@@ -65,7 +67,15 @@ class MediaCleanupRunner(
             codes += "no_own_playback"
         }
 
-        val close = closeApp(packageName, retries, settleMs, codes)
+        val close = if (closeApp) {
+            AppCloser(device).close(packageName, appLabel, if (quick) 350L else settleMs).also {
+                codes.addAll(0, it.codes)
+            }
+        } else {
+            device.home()
+            device.settle(settleMs / 2)
+            AppCloser.Outcome(null, RecentsDismissPolicy.CLOSED_VIA_NONE, emptyList())
+        }
         dismissPipAndMiniplayers(packageName, retries, settleMs, codes)
 
         val windows = device.packageWindows(packageName)
@@ -157,115 +167,21 @@ class MediaCleanupRunner(
         return playing.isEmpty()
     }
 
-    private data class CloseOutcome(val closed: Boolean, val via: String)
-
-    /**
-     * Real close: HOME → Recents dismiss → HOME → killBackgroundProcesses → verify.
-     * Background alone is never treated as closed.
-     */
-    private fun closeApp(
-        packageName: String,
-        retries: Int,
-        settleMs: Long,
-        codes: MutableList<String>,
-    ): CloseOutcome {
-        if (RecentsDismissPolicy.isVoxPackage(packageName, device.ownPackageName())) {
-            codes += RecentsDismissPolicy.REASON_VOX_SKIPPED
-            device.home()
-            device.settle(settleMs / 2)
-            return CloseOutcome(closed = true, via = RecentsDismissPolicy.CLOSED_VIA_NONE)
-        }
-
-        val fg = device.foregroundPackage()
-        if (fg != null && fg.equals(packageName, ignoreCase = true)) {
-            codes += "was_foreground"
-        } else {
-            codes += "already_background"
-        }
-
-        device.home()
-        device.settle(settleMs)
-
-        var dismissed = false
-        var via = RecentsDismissPolicy.CLOSED_VIA_NONE
-        var attempts = 0
-        while (attempts < retries.coerceAtLeast(1) && !dismissed) {
-            if (!device.openRecents()) {
-                codes += "recents_unavailable"
-                break
-            }
-            device.settle(settleMs)
-            val nodes = device.recentsNodes()
-            val cards = RecentsDismissPolicy.cardNodes(nodes, packageName)
-            if (cards.isEmpty()) {
-                // Already gone from Recents — still kill + verify below.
-                codes += "recents_card_absent"
-                dismissed = true
-                via = RecentsDismissPolicy.CLOSED_VIA_RECENTS
-                device.home()
-                device.settle(settleMs / 2)
-                break
-            }
-            if (device.dismissRecentsCard(packageName, appLabel = null)) {
-                codes += "recents_dismiss"
-                dismissed = true
-                via = RecentsDismissPolicy.CLOSED_VIA_RECENTS
-                device.home()
-                device.settle(settleMs)
-                break
-            }
-            codes += "dismiss_retry_$attempts"
-            attempts++
-            device.home()
-            device.settle(settleMs / 2)
-        }
-
-        if (!dismissed) {
-            codes += RecentsDismissPolicy.REASON_DISMISS_FAILED
-        }
-
-        device.home()
-        device.settle(settleMs / 2)
-        if (device.killBackgroundProcess(packageName)) {
-            codes += "kill_bg"
-            if (via == RecentsDismissPolicy.CLOSED_VIA_NONE) {
-                via = RecentsDismissPolicy.CLOSED_VIA_KILL
-            }
-        }
-
-        // Verify: card must be absent in Recents.
-        val verified = verifyRecentsGone(packageName, settleMs, codes)
-        if (!verified) {
-            codes += RecentsDismissPolicy.REASON_VERIFY_FAILED
-            return CloseOutcome(closed = false, via = RecentsDismissPolicy.CLOSED_VIA_NONE)
-        }
-        codes += "app_closed"
-        if (via == RecentsDismissPolicy.CLOSED_VIA_NONE) {
-            via = RecentsDismissPolicy.CLOSED_VIA_KILL
-        }
-        return CloseOutcome(closed = true, via = via)
-    }
-
-    private fun verifyRecentsGone(
-        packageName: String,
-        settleMs: Long,
-        codes: MutableList<String>,
-    ): Boolean {
-        if (!device.openRecents()) {
-            // Cannot open Recents to verify — do not claim success.
-            codes += RecentsDismissPolicy.REASON_CARD_NOT_FOUND
-            device.home()
-            return false
-        }
-        device.settle(settleMs)
-        val present = RecentsDismissPolicy.cardStillPresent(device.recentsNodes(), packageName)
-        device.home()
-        device.settle(settleMs / 2)
-        if (present) {
-            codes += RecentsDismissPolicy.REASON_CARD_NOT_FOUND
-            return false
-        }
-        return true
+    /** Closes [packageName] once its group of scenarios and artifact cleanup are done. */
+    fun closeApp(packageName: String, appLabel: String? = null, quick: Boolean = false): MediaCleanupReport {
+        if (packageName.isBlank()) return MediaCleanupReport.skipped("no_package")
+        val close = AppCloser(device).close(packageName, appLabel, if (quick) 350L else 700L)
+        val report = MediaCleanupPolicy.buildReport(
+            hadOwnPlayback = false,
+            paused = null,
+            appClosed = close.closed,
+            pipLeft = null,
+            notification = MediaNotificationOutcome.NA,
+            codes = close.codes,
+            closedVia = close.via,
+        )
+        VoxDebugLog.i(TAG, "close pkg=$packageName closed=${report.appClosed.wire} detail=${report.detail}")
+        return report
     }
 
     private fun dismissPipAndMiniplayers(
@@ -316,9 +232,11 @@ class MediaCleanupRunner(
             )
         }
         device.settle(settleMs)
-        val controls = MediaNotificationControls.forPackageStrict(
+        val controls = MediaNotificationControls.forPackageVerified(
             device.shadeNodes(),
             packageName,
+            device.sessionsFor(packageName).mapNotNull { it.title } +
+                listOfNotNull(device.appLabel(packageName)),
         )
         device.dismissNotificationShade()
         device.settle(settleMs / 2)

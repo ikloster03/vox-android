@@ -20,6 +20,9 @@ import ru.vox.assistant.data.mediacleanup.MediaCleanupCopy
 import ru.vox.assistant.data.mediacleanup.MediaCleanupReport
 import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
 import ru.vox.assistant.data.mediacleanup.MediaCleanupSnapshot
+import ru.vox.assistant.data.mediacleanup.MediaTriState
+import ru.vox.assistant.data.mediacleanup.RecentsDismissPolicy
+import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
 import ru.vox.core.debug.VoxDebugLog
 
 /**
@@ -101,6 +104,8 @@ class ScenarioBatchSession(
         @Volatile var answer: CompletableDeferred<Boolean>? = null
         @Volatile var overlayLabel: String? = null
         @Volatile var lastMediaCleanup: MediaCleanupReport? = null
+        /** Result indexes whose package has not been closed yet. */
+        val openApps = mutableListOf<Int>()
     }
 
     private val lock = Any()
@@ -238,6 +243,10 @@ class ScenarioBatchSession(
                 val result = runOne(run, item)
                 record(run, item, result)
                 cleanupFinishedGroups(run, index)
+                val next = items.getOrNull(index + 1)
+                if (next == null || !next.packageName.equals(item.packageName, ignoreCase = true)) {
+                    closeOpenApps(run, final = false)
+                }
             }
         } catch (t: Throwable) {
             if (t !is CancellationException) {
@@ -248,6 +257,7 @@ class ScenarioBatchSession(
             withContext(NonCancellable) {
                 try {
                     for (pending in run.pending.toList()) cleanup(run, pending)
+                    closeOpenApps(run, final = true)
                 } catch (t: Throwable) {
                     VoxDebugLog.e(TAG, "final cleanup failed: ${t.stackTraceToString()}")
                 } finally {
@@ -271,9 +281,9 @@ class ScenarioBatchSession(
             localeIsRu = run.localeIsRu,
             askUser = { summary -> askUser(run, summary) },
         )
+        prerequisiteSkip(run, item)?.let { return it }
         val result = try {
-            prerequisiteSkip(run, item)
-                ?: guardedRun(run, item, ctx, scenarioTimeoutMs)
+            guardedRun(run, item, ctx, scenarioTimeoutMs)
         } finally {
             // Media cleanup always runs for the tested package (any category).
             val pkg = item.packageName
@@ -288,6 +298,7 @@ class ScenarioBatchSession(
                         before,
                         quick = quick,
                         runNotificationControls = !alreadyControls,
+                        closeApp = false,
                     )
                 }.getOrElse {
                     VoxDebugLog.e(TAG, "media cleanup threw: ${it.stackTraceToString()}")
@@ -409,7 +420,7 @@ class ScenarioBatchSession(
             val existing = run.pending.firstOrNull {
                 it.kind == kind && it.owner.packageName.equals(item.packageName, ignoreCase = true)
             }
-            if (existing != null && existing.cleanup.id == def.id) {
+            if (existing != null && existing.cleanup.id == def.id && result.error != PREREQUISITE_FAILED) {
                 // The queued cleanup step itself ran; do not run it twice.
                 run.pending.remove(existing)
                 applyCleanup(run, existing, result)
@@ -422,6 +433,52 @@ class ScenarioBatchSession(
             }
         }
         run.results += stored
+        if (mediaCleanup != null && item.packageName.isNotBlank() && result.error != PREREQUISITE_FAILED) {
+            run.openApps += index
+        }
+        update { it.copy(results = run.results.toList()) }
+    }
+
+    /** Closes each tested package once, after its artifact cleanup reopened it. */
+    private fun closeOpenApps(run: Run, final: Boolean) {
+        val runner = mediaCleanup ?: return
+        val groups = run.openApps.groupBy { run.results[it].packageName.orEmpty().lowercase() }
+        for ((pkg, indexes) in groups) {
+            if (!final && run.pending.any { it.owner.packageName.equals(pkg, ignoreCase = true) }) continue
+            run.openApps.removeAll(indexes.toSet())
+            val owner = run.results[indexes.first()]
+            val report = if (VoxBuiltInApps.isVoxPackage(owner.packageName)) {
+                MediaCleanupReport.skipped(RecentsDismissPolicy.REASON_VOX_SKIPPED)
+            } else if (run.cleanupAborted || !isA11yAlive()) {
+                MediaCleanupReport(
+                    appClosed = MediaTriState.NO,
+                    detail = "close_aborted",
+                    failed = true,
+                )
+            } else {
+                run.cleaning = true
+                try {
+                    runner.closeApp(owner.packageName.orEmpty(), owner.appLabel, quick = run.stopStatus != null)
+                } catch (t: Throwable) {
+                    VoxDebugLog.e(TAG, "app close threw: ${t.stackTraceToString()}")
+                    MediaCleanupReport(appClosed = MediaTriState.NO, detail = "close_exception", failed = true)
+                } finally {
+                    run.cleaning = false
+                }
+            }
+            for (i in indexes) {
+                val r = run.results[i]
+                val closeDetail = report.detail.split(',').filter { it.isNotBlank() }
+                val earlier = r.cleanupDetail.orEmpty().split(',')
+                    .filter { it.isNotBlank() && !it.startsWith("closed_via=") }
+                run.results[i] = r.copy(
+                    appClosed = report.appClosed.wire,
+                    closedVia = report.closedVia,
+                    cleanupDetail = (closeDetail + earlier).distinct().joinToString(",").take(120),
+                    mediaCleanupFailed = r.mediaCleanupFailed || report.failed,
+                )
+            }
+        }
         update { it.copy(results = run.results.toList()) }
     }
 

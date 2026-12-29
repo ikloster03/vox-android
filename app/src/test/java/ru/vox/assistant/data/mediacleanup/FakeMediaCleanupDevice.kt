@@ -1,5 +1,7 @@
 package ru.vox.assistant.data.mediacleanup
 
+import ru.vox.feature.a11y.RecentsNode
+import ru.vox.feature.a11y.RecentsSnapshot
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
 
 /** Mutable fake for MediaCleanupRunner and notification-control scenario tests. */
@@ -26,10 +28,14 @@ class FakeMediaCleanupDevice(
     var kills = 0
     var ownPackage = "ru.vox.assistant"
     var recentsOpen = false
-    var recents: List<DistilledNode> = emptyList()
     /** Packages still shown as Recents cards. */
-    val recentsPackages = mutableSetOf<String>()
-    var dismissRecentsResult: Boolean? = null
+    val recentsPackages = linkedSetOf(packageName)
+    var recentsDismiss = HyperOsRecentsFixtures.Dismiss.SWIPE_ONLY
+    var recentsStuck = false
+    var recentsUnavailable = false
+    var killRemovesCard = false
+    var processRunning: Boolean? = null
+    val recentsActions = mutableListOf<String>()
 
     override fun hasMediaSessionAccess(): Boolean = sessionAccess
 
@@ -183,51 +189,59 @@ class FakeMediaCleanupDevice(
 
     override fun openRecents(): Boolean {
         recentsOpens++
+        if (recentsUnavailable) return false
         recentsOpen = true
         foreground = "com.miui.home"
         return true
     }
 
-    override fun recentsNodes(): List<DistilledNode> {
-        if (!recentsOpen) return emptyList()
-        if (recents.isNotEmpty()) {
-            return recents.filter { n ->
-                val pkg = n.packageName
-                pkg == null || pkg in recentsPackages ||
-                    RecentsDismissPolicy.isClearAll(n) ||
-                    RecentsDismissPolicy.isDismissControl(n)
-            }
+    override fun recentsSnapshot(): RecentsSnapshot =
+        if (recentsOpen) {
+            HyperOsRecentsFixtures.snapshot(recentsPackages.toList(), recentsDismiss)
+        } else {
+            HyperOsRecentsFixtures.homeScreen()
         }
-        // Synthesize one card node per remaining package.
-        return recentsPackages.mapIndexed { index, pkg ->
-            MediaShadeFixtures.node(
-                id = index + 1,
-                pkg = pkg,
-                text = pkg.substringAfterLast('.'),
-                clickable = true,
-            )
+
+    override fun performRecentsAction(node: RecentsNode, actionId: Int): Boolean {
+        recentsActions += "action:${cardAt(node.centerX, node.centerY)}"
+        return removeCardAt(node.centerX, node.centerY)
+    }
+
+    override fun clickRecentsNode(node: RecentsNode): Boolean {
+        recentsActions += "click:${node.viewId}:${cardAt(node.centerX, node.centerY)}"
+        return node.viewId == "task_close" && removeCardAt(node.centerX, node.centerY)
+    }
+
+    override fun swipeRecents(swipe: RecentsDismissPolicy.Swipe): Boolean {
+        recentsActions += "swipe:${cardAt(swipe.startX, swipe.startY)}"
+        removeCardAt(swipe.startX, swipe.startY)
+        return true
+    }
+
+    private fun cardAt(x: Int, y: Int): String? {
+        val snap = recentsSnapshot()
+        return recentsPackages.firstOrNull { pkg ->
+            val r = RecentsDismissPolicy.findCard(snap, pkg, appLabel(pkg))?.root
+            r != null && x in r.left until r.right && y in r.top until r.bottom
         }
     }
 
-    override fun dismissRecentsCard(packageName: String, appLabel: String?): Boolean {
-        dismissRecentsResult?.let { return it }
-        if (!recentsOpen) return false
-        val cards = RecentsDismissPolicy.cardNodes(recentsNodes(), packageName, appLabel)
-        if (cards.isEmpty()) return false
-        // Refuse Clear All even if present.
-        if (recentsNodes().any { RecentsDismissPolicy.isClearAll(it) } && cards.isEmpty()) return false
-        recentsPackages.removeAll { it.equals(packageName, ignoreCase = true) }
-        recents = recents.filterNot {
-            it.packageName.equals(packageName, ignoreCase = true)
-        }
-        return true
+    private fun removeCardAt(x: Int, y: Int): Boolean {
+        if (recentsStuck) return false
+        val pkg = cardAt(x, y) ?: return false
+        return recentsPackages.remove(pkg)
     }
+
+    override fun appLabel(packageName: String): String? = HyperOsRecentsFixtures.label(packageName)
 
     override fun killBackgroundProcess(packageName: String): Boolean {
         if (RecentsDismissPolicy.isVoxPackage(packageName, ownPackage)) return false
         kills++
+        if (killRemovesCard) recentsPackages.remove(packageName)
         return true
     }
+
+    override fun isProcessRunning(packageName: String): Boolean? = processRunning
 
     override fun ownPackageName(): String = ownPackage
 

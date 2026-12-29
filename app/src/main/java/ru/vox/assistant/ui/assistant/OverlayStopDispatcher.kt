@@ -43,11 +43,9 @@ object OverlayStopDispatcher {
         val agentRunning = ActionAutomationHooks.isExecutionRunning
         val agentIntervention = ActionAutomationHooks.onUserIntervention
         ActionAutomationHooks.isExecutionRunning = {
-            agentRunning() ||
-                batch.isRunning() ||
-                scenarios?.isRunning() == true ||
-                explorer?.isRunning() == true
+            agentRunning() || batch.isRunning() || scenarios?.isRunning() == true
         }
+        ActionAutomationHooks.isSnapshotConsumerActive = { explorer?.isRunning() == true }
         ActionAutomationHooks.onUserIntervention = {
             agentIntervention()
             attempt("batch_intervention") { batch.stop(reason = "user_intervention") }

@@ -225,7 +225,7 @@ class AppExplorerSession(
                 val quick = draft?.cancelReason == "user_stop" ||
                     _state.value.progress?.message == "user_stop"
                 runCatching {
-                    mediaCleanup?.cleanup(pkg, before, quick = quick)?.also {
+                    mediaCleanup?.cleanup(pkg, before, quick = quick, appLabel = appLabel)?.also {
                         cleanupFailed = it.failed
                         VoxDebugLog.i(TAG, "media cleanup detail=${it.detail} failed=${it.failed}")
                     }

@@ -11,6 +11,24 @@ import org.junit.Test
 class ScrollTargetPolicyTest {
 
     @Test
+    fun xiaomiClockOriginalViewPagerIsNeverScrolled() {
+        val pager = ScreenDistiller.DistilledNode(
+            id = 1,
+            cls = "OriginalViewPager",
+            viewId = "viewpager",
+            scrollable = true,
+            canScrollForward = true,
+            left = 0,
+            top = 0,
+            right = 1220,
+            bottom = 2712,
+        )
+        assertNull(ScrollTargetPolicy.selectVerticalTarget(ScrollTargetPolicy.fromDistilled(listOf(pager))))
+        val renamed = pager.copy(cls = "FrameLayout")
+        assertNull(ScrollTargetPolicy.selectVerticalTarget(ScrollTargetPolicy.fromDistilled(listOf(renamed))))
+    }
+
+    @Test
     fun viewPagerContainingRecyclerViewSelectsRecyclerView() {
         val pager = ScrollTargetPolicy.Candidate(
             id = 1,

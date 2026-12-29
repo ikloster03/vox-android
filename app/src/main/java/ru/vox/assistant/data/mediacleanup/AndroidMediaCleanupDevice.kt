@@ -3,6 +3,8 @@ package ru.vox.assistant.data.mediacleanup
 import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -11,9 +13,12 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.app.NotificationManagerCompat
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.AccessibilityWindowPicker
+import ru.vox.feature.a11y.RecentsNode
+import ru.vox.feature.a11y.RecentsSnapshot
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
 import ru.vox.feature.a11y.VoxAccessibilityService
 import ru.vox.feature.a11y.VoxAccessibilityService.ScenarioNodeAction
@@ -125,6 +130,9 @@ class AndroidMediaCleanupDevice(
         return svc.performScenarioAction(node, packageName, ScenarioNodeAction.CLICK)
     }
 
+    override fun clickShadeNode(node: DistilledNode, packageName: String): Boolean =
+        service()?.clickWindowNode(node, packageName) == true
+
     override fun dismissCloseControls(packageName: String): Boolean {
         val nodes = windowNodes(packageName)
         val close = nodes.firstOrNull { MediaNotificationControls.isCloseControl(it) } ?: return false
@@ -137,36 +145,52 @@ class AndroidMediaCleanupDevice(
 
     override fun openRecents(): Boolean = service()?.performGlobalRecents() == true
 
-    override fun recentsNodes(): List<DistilledNode> =
-        service()?.distillRecentsNodes().orEmpty()
+    override fun recentsSnapshot(): RecentsSnapshot =
+        service()?.recentsSnapshot(defaultHome()) ?: RecentsSnapshot.EMPTY
 
-    override fun dismissRecentsCard(packageName: String, appLabel: String?): Boolean {
-        val svc = service() ?: return false
-        val nodes = recentsNodes()
-        val cards = RecentsDismissPolicy.cardNodes(nodes, packageName, appLabel)
-        val card = cards.firstOrNull { it.clickable } ?: cards.firstOrNull() ?: return false
-        // Prefer explicit dismiss/close control near the card.
-        RecentsDismissPolicy.findDismissControl(nodes, card)?.let { dismiss ->
-            if (clickNode(dismiss, dismiss.packageName ?: packageName)) return true
-        }
-        // Accessibility ACTION_DISMISS when exposed as a clickable card.
-        if (clickNode(card, card.packageName ?: packageName)) {
-            // Some OEMs treat card click as open — only count if card vanishes later.
-        }
-        val bounds = RecentsDismissPolicy.swipeUpBounds(card) ?: return false
-        return svc.performRecentsSwipeDismiss(bounds[0], bounds[1], bounds[2], bounds[3])
+    override fun performRecentsAction(node: RecentsNode, actionId: Int): Boolean =
+        service()?.performRecentsAction(node, actionId) == true
+
+    override fun clickRecentsNode(node: RecentsNode): Boolean =
+        service()?.performRecentsAction(node, AccessibilityNodeInfo.ACTION_CLICK) == true
+
+    override fun swipeRecents(swipe: RecentsDismissPolicy.Swipe): Boolean =
+        service()?.performRecentsSwipe(swipe.startX, swipe.startY, swipe.endX, swipe.endY) == true
+
+    override fun appLabel(packageName: String): String? = try {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+    } catch (e: PackageManager.NameNotFoundException) {
+        VoxDebugLog.w(TAG, "app label unavailable for $packageName: ${e.message}")
+        null
     }
 
     override fun killBackgroundProcess(packageName: String): Boolean {
         if (RecentsDismissPolicy.isVoxPackage(packageName, ownPackageName())) return false
-        return runCatching {
+        return try {
             val am = context.getSystemService(ActivityManager::class.java) ?: return false
             am.killBackgroundProcesses(packageName)
             true
-        }.getOrElse {
-            VoxDebugLog.w(TAG, "killBackgroundProcesses failed: ${it.message}")
+        } catch (t: RuntimeException) {
+            VoxDebugLog.e(TAG, "killBackgroundProcesses failed: ${t.stackTraceToString()}")
             false
         }
+    }
+
+    override fun isProcessRunning(packageName: String): Boolean? {
+        val am = context.getSystemService(ActivityManager::class.java) ?: return null
+        val running = am.runningAppProcesses.orEmpty()
+        // Modern Android only reports the caller's own processes.
+        if (running.none { it.processName != context.packageName && !it.processName.startsWith(context.packageName + ":") }) {
+            return null
+        }
+        return running.any { info -> info.pkgList.orEmpty().any { it.equals(packageName, ignoreCase = true) } }
+    }
+
+    private fun defaultHome(): String? {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return context.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName
     }
 
     override fun ownPackageName(): String = context.packageName
@@ -189,6 +213,7 @@ class AndroidMediaCleanupDevice(
 
     override fun settle(ms: Long) {
         if (ms <= 0L) return
+        VoxActionMarker.markVoxAction(durationMs = ms + 1_000L)
         SystemClock.sleep(ms.coerceAtMost(2_000L))
     }
 

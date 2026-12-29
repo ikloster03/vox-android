@@ -62,6 +62,40 @@ object MediaNotificationControls {
         )
     }
 
+    /**
+     * Strict match, or a SystemUI-hosted media widget that shows this package's
+     * exact session title or app label next to the only media toggle in the shade.
+     */
+    fun forPackageVerified(
+        nodes: List<DistilledNode>,
+        packageName: String,
+        evidence: List<String>,
+    ): MediaControls {
+        val strict = forPackageStrict(nodes, packageName)
+        if (strict.present) return strict
+        val wanted = evidence.map { it.trim().lowercase() }.filter { it.length >= 2 }.toSet()
+        if (wanted.isEmpty()) return MediaControls()
+        val system = nodes.filter { it.packageName.equals("com.android.systemui", ignoreCase = true) }
+        val toggles = nodes.filter { isPause(it) || isPlay(it) }
+        val toggle = toggles.singleOrNull() ?: return MediaControls()
+        if (toggle !in system) return MediaControls()
+        val anchor = system.firstOrNull { n ->
+            n !== toggle && !isNext(n) && !isPrevious(n) &&
+                listOfNotNull(n.text, n.desc).any { it.trim().lowercase() in wanted } &&
+                kotlin.math.abs((n.top ?: 0) - (toggle.top ?: 0)) <= WIDGET_SPAN_PX
+        } ?: return MediaControls()
+        val near = system.filter { kotlin.math.abs((it.top ?: 0) - (toggle.top ?: 0)) <= WIDGET_SPAN_PX }
+        return MediaControls(
+            pause = toggle.takeIf(::isPause),
+            play = toggle.takeIf { !isPause(it) && isPlay(it) },
+            next = near.firstOrNull(::isNext),
+            previous = near.firstOrNull(::isPrevious),
+            anchor = anchor,
+        )
+    }
+
+    private const val WIDGET_SPAN_PX = 700
+
     fun isPause(node: DistilledNode): Boolean {
         val labels = labels(node)
         // Prefer visible labels over stale view ids after a toggle.

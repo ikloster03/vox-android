@@ -92,7 +92,7 @@ object UrlOpener {
         }
 
     /**
-     * Accepts full http(s) URLs or bare hosts like `example.com` / `www.example.com`.
+     * Accepts full http(s) URLs or bare hosts like `google.com` / `www.google.com`.
      * Uses [java.net.URI] so unit tests do not need Android [Uri] stubs.
      */
     fun normalizeUrl(raw: String): String? {

@@ -10,7 +10,13 @@ interface ScenarioDevice {
     suspend fun launch(packageName: String): Boolean
     suspend fun read(): ScenarioScreen
     suspend fun click(node: DistilledNode, packageName: String, selfOnly: Boolean = false): Boolean
+    /** Click with a coordinate tap fallback for safe controls (tabs, start, play). */
+    suspend fun tap(node: DistilledNode, packageName: String): Boolean = click(node, packageName)
     suspend fun longClick(node: DistilledNode, packageName: String): Boolean
+    suspend fun longPress(node: DistilledNode, packageName: String): Boolean = longClick(node, packageName)
+    suspend fun focus(node: DistilledNode, packageName: String): Boolean = false
+    /** Uncapped browser title / omnibox evidence. */
+    suspend fun pageEvidence(packageName: String): List<DistilledNode> = emptyList()
     suspend fun setText(node: DistilledNode, packageName: String, text: String): Boolean
     /** Clipboard / IME paste fallback when ACTION_SET_TEXT fails (e.g. Gmail search). */
     suspend fun pasteText(node: DistilledNode, packageName: String, text: String): Boolean =

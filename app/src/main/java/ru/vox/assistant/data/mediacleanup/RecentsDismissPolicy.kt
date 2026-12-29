@@ -1,11 +1,14 @@
 package ru.vox.assistant.data.mediacleanup
 
 import java.util.Locale
-import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
+import ru.vox.feature.a11y.RecentsAction
+import ru.vox.feature.a11y.RecentsHosts
+import ru.vox.feature.a11y.RecentsNode
+import ru.vox.feature.a11y.RecentsSnapshot
 
 /**
  * Pure matching for Recents task cards (HyperOS `com.miui.home` and AOSP-like).
- * Never matches Clear All / Vox itself.
+ * Never matches Clear All and never targets Vox itself.
  */
 object RecentsDismissPolicy {
 
@@ -17,17 +20,18 @@ object RecentsDismissPolicy {
     const val REASON_CARD_NOT_FOUND = "recents_card_not_found"
     const val REASON_DISMISS_FAILED = "dismiss_failed"
     const val REASON_VERIFY_FAILED = "recents_verify_failed"
+    const val REASON_UNAVAILABLE = "recents_unavailable"
+    const val REASON_PROCESS_RUNNING = "process_still_running"
 
-    private val CLEAR_ALL = listOf(
-        "очистить все", "очистить всё", "закрыть все", "закрыть всё",
-        "clear all", "close all", "clear recent", "remove all",
+    data class Card(
+        /** Node whose bounds cover the whole task card. */
+        val root: RecentsNode,
+        /** Node that carried the matching label. */
+        val label: RecentsNode,
+        val members: List<RecentsNode>,
     )
-    private val DISMISS_WORDS = listOf(
-        "закрыть", "удалить", "убрать", "dismiss", "close", "clear", "remove", "×", "✕",
-    )
-    private val DISMISS_IDS = listOf(
-        "dismiss", "close", "clear", "remove", "task_close", "recent_close", "btn_close",
-    )
+
+    data class Swipe(val startX: Int, val startY: Int, val endX: Int, val endY: Int)
 
     fun isVoxPackage(packageName: String, ownPackage: String): Boolean {
         val pkg = packageName.trim().lowercase(Locale.ROOT)
@@ -37,93 +41,185 @@ object RecentsDismissPolicy {
         return pkg == "ru.vox.assistant" || pkg.startsWith("ru.vox.assistant.")
     }
 
-    fun isClearAll(node: DistilledNode): Boolean {
-        val hay = hay(node)
-        val id = viewId(node)
-        if (CLEAR_ALL.any { hay == it || hay.contains(it) }) return true
-        return id.contains("clear_all") || id.contains("clearall") || id.endsWith("_clear_all")
+    fun isClearAll(node: RecentsNode): Boolean {
+        val id = norm(node.viewId)
+        if (CLEAR_ALL_IDS.any { id.contains(it) }) return true
+        return labels(node).any { l -> CLEAR_ALL.any { l == it || l.contains(it) } }
     }
 
-    fun isDismissControl(node: DistilledNode): Boolean {
-        if (isClearAll(node)) return false
-        val hay = hay(node)
-        val id = viewId(node)
-        if (DISMISS_WORDS.any { hay == it || hay.startsWith("$it ") }) return true
-        return DISMISS_IDS.any { id.contains(it) }
+    /** True only when the snapshot is the Recents overview, not the home screen. */
+    fun isOverview(snapshot: RecentsSnapshot): Boolean {
+        if (snapshot.nodes.isEmpty() || snapshot.hostPackage.isNullOrBlank()) return false
+        return snapshot.nodes.any { n ->
+            val id = norm(n.viewId)
+            OVERVIEW_IDS.any { id.contains(it) } || isClearAll(n) ||
+                labels(n).any { l -> EMPTY_WORDS.any { l.contains(it) } }
+        }
     }
+
+    fun findCard(snapshot: RecentsSnapshot, packageName: String, appLabel: String?): Card? {
+        val nodes = snapshot.nodes
+        val byId = nodes.associateBy { it.id }
+        val pkg = norm(packageName)
+        val label = norm(appLabel)
+        val candidates = nodes.filter { n ->
+            !isClearAll(n) && !n.scrollable && matchesApp(n, pkg, label) &&
+                inOverview(n, byId)
+        }
+        val hit = candidates.firstOrNull { isTitleNode(it) } ?: candidates.firstOrNull() ?: return null
+        val root = cardRoot(hit, byId, snapshot)
+        val members = nodes.filter { n -> n.id == root.id || isDescendant(n, root.id, byId) }
+        return Card(root = root, label = hit, members = members)
+    }
+
+    /** Accessibility dismiss action on the card or one of its members. */
+    fun dismissAction(card: Card): Pair<RecentsNode, RecentsAction>? {
+        val ordered = listOf(card.root) + card.members.filter { it.id != card.root.id }
+        for (n in ordered) {
+            val action = n.actions.firstOrNull { it.isDismiss }
+                ?: n.actions.firstOrNull { isDismissActionLabel(it.label) }
+            if (action != null) return n to action
+        }
+        return null
+    }
+
+    /** Close button that belongs to this card only. */
+    fun closeButton(card: Card): RecentsNode? =
+        card.members.firstOrNull { n ->
+            n.id != card.root.id && n.clickable && !isClearAll(n) && isCloseButton(n)
+        }
 
     /**
-     * Nodes that look like the task card for [packageName] / [appLabel].
-     * Prefers packageName match; falls back to exact/contains app label.
+     * Swipe that throws [card] off screen. HyperOS's two-column grid dismisses
+     * sideways; single-column / horizontal layouts dismiss upwards.
      */
-    fun cardNodes(
-        nodes: List<DistilledNode>,
-        packageName: String,
-        appLabel: String? = null,
-    ): List<DistilledNode> {
-        val pkg = packageName.trim().lowercase(Locale.ROOT)
-        val label = appLabel?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        val byPkg = nodes.filter { n ->
-            !isClearAll(n) &&
-                n.packageName?.equals(pkg, ignoreCase = true) == true
+    fun swipes(card: Card, snapshot: RecentsSnapshot): List<Swipe> {
+        val r = card.root
+        val w = snapshot.screenW
+        val h = snapshot.screenH
+        if (r.width < 8 || r.height < 8 || w < 8 || h < 8) return emptyList()
+        val cx = r.centerX.coerceIn(1, w - 2)
+        val cy = r.centerY.coerceIn(1, h - 2)
+        val up = Swipe(cx, cy, cx, 1)
+        val edge = if (cx <= w / 2) 1 else w - 2
+        val side = Swipe(cx, cy, edge, cy)
+        val grid = snapshot.hostPackage.equals(RecentsHosts.HYPEROS, ignoreCase = true) &&
+            r.width * 10 < w * 7
+        return if (grid) listOf(side, up) else listOf(up, side)
+    }
+
+    private fun matchesApp(node: RecentsNode, pkg: String, label: String): Boolean =
+        labels(node).any { l ->
+            val head = head(l)
+            (pkg.isNotEmpty() && (head == pkg || l == pkg)) ||
+                (label.isNotEmpty() && (head == label || l == label))
         }
-        if (byPkg.isNotEmpty()) return byPkg
-        if (label.isEmpty()) {
-            // Card may live under launcher package with text = app label or pkg.
-            return nodes.filter { n ->
-                !isClearAll(n) && labels(n).any { it == pkg || it.contains(pkg) }
-            }
+
+    private fun head(label: String): String {
+        val cut = label.indexOfFirst { it == ',' || it == '·' || it == '\n' || it == '|' }
+        return (if (cut >= 0) label.substring(0, cut) else label).trim()
+    }
+
+    private fun isTitleNode(node: RecentsNode): Boolean {
+        val id = norm(node.viewId)
+        return id.contains("title") || id.contains("label") || id.contains("name")
+    }
+
+    private fun inOverview(node: RecentsNode, byId: Map<Int, RecentsNode>): Boolean {
+        var cur: RecentsNode? = node
+        var depth = 0
+        while (cur != null && depth < 40) {
+            val id = norm(cur.viewId)
+            if (HOME_IDS.any { id.contains(it) }) return false
+            if (OVERVIEW_IDS.any { id.contains(it) }) return true
+            cur = cur.parentId?.let(byId::get)
+            depth++
         }
-        return nodes.filter { n ->
-            !isClearAll(n) && labels(n).any { l ->
-                l == label || l.startsWith("$label ") || l.contains(label)
-            }
+        // Unknown OEM layouts: accept only when no overview container is identified at all.
+        return byId.values.none { n -> OVERVIEW_IDS.any { norm(n.viewId).contains(it) } }
+    }
+
+    private fun cardRoot(hit: RecentsNode, byId: Map<Int, RecentsNode>, snapshot: RecentsSnapshot): RecentsNode {
+        var best = hit
+        var cur: RecentsNode? = hit
+        var depth = 0
+        while (cur != null && depth < 12) {
+            val id = norm(cur.viewId)
+            if (cur.id != hit.id && (cur.scrollable || CONTAINER_IDS.any { id == it || id.endsWith(it) })) break
+            if (cur.id != hit.id && isFullScreen(cur, snapshot)) break
+            if (CARD_IDS.any { id == it }) return cur
+            if (cur.id != hit.id && holdsOtherCard(cur, hit, byId)) break
+            if (cur.area >= best.area) best = cur
+            cur = cur.parentId?.let(byId::get)
+            depth++
+        }
+        return best
+    }
+
+    private fun holdsOtherCard(node: RecentsNode, hit: RecentsNode, byId: Map<Int, RecentsNode>): Boolean {
+        val mine = labels(hit).map(::head).toSet()
+        val hitId = norm(hit.viewId)
+        return byId.values.any { n ->
+            if (n.id == hit.id || !isDescendant(n, node.id, byId)) return@any false
+            val id = norm(n.viewId)
+            val sibling = id in CARD_IDS || isTitleNode(n) || (hitId.isNotEmpty() && id == hitId)
+            sibling && labels(n).map(::head).let { it.isNotEmpty() && it.none(mine::contains) }
         }
     }
 
-    fun findDismissControl(
-        nodes: List<DistilledNode>,
-        card: DistilledNode,
-    ): DistilledNode? {
-        val nearby = nodes.filter { n ->
-            n.id != card.id && isDismissControl(n) && sameCardBand(card, n)
+    private fun isFullScreen(node: RecentsNode, snapshot: RecentsSnapshot): Boolean =
+        snapshot.screenW > 0 && snapshot.screenH > 0 &&
+            node.width * 10 >= snapshot.screenW * 9 && node.height * 10 >= snapshot.screenH * 7
+
+    private fun isDescendant(node: RecentsNode, ancestor: Int, byId: Map<Int, RecentsNode>): Boolean {
+        var cur = node.parentId?.let(byId::get)
+        var depth = 0
+        while (cur != null && depth < 40) {
+            if (cur.id == ancestor) return true
+            cur = cur.parentId?.let(byId::get)
+            depth++
         }
-        return nearby.firstOrNull { it.clickable } ?: nearby.firstOrNull()
-            ?: nodes.firstOrNull { isDismissControl(it) && !isClearAll(it) }
+        return false
     }
 
-    /** Swipe direction hint: vertical dismiss is common on HyperOS Recents. */
-    fun swipeUpBounds(card: DistilledNode): IntArray? {
-        val l = card.left ?: return null
-        val t = card.top ?: return null
-        val r = card.right ?: return null
-        val b = card.bottom ?: return null
-        if (r <= l || b <= t) return null
-        return intArrayOf(l, t, r, b)
+    private fun isDismissActionLabel(raw: String?): Boolean {
+        val l = norm(raw)
+        if (l.isEmpty() || CLEAR_ALL.any { l.contains(it) }) return false
+        return DISMISS_WORDS.any { l == it || l.startsWith("$it ") }
     }
 
-    fun cardStillPresent(
-        nodes: List<DistilledNode>,
-        packageName: String,
-        appLabel: String? = null,
-    ): Boolean = cardNodes(nodes, packageName, appLabel).isNotEmpty()
-
-    private fun sameCardBand(a: DistilledNode, b: DistilledNode): Boolean {
-        val at = a.top ?: return true
-        val ab = a.bottom ?: return true
-        val bt = b.top ?: return true
-        val bb = b.bottom ?: return true
-        // Overlap or adjacent within the card's vertical span.
-        return at < bb + 80 && bt < ab + 80
+    private fun isCloseButton(node: RecentsNode): Boolean {
+        val id = norm(node.viewId)
+        if (CLOSE_IDS.any { id.contains(it) }) return true
+        return labels(node).any { l -> DISMISS_WORDS.any { l == it || l.startsWith("$it ") } }
     }
 
-    private fun labels(node: DistilledNode): List<String> =
-        listOfNotNull(node.text, node.desc)
-            .map { it.trim().lowercase(Locale.ROOT).replace('ё', 'е') }
-            .filter { it.isNotEmpty() }
+    private fun labels(node: RecentsNode): List<String> =
+        listOf(norm(node.text), norm(node.desc)).filter { it.isNotEmpty() }.distinct()
 
-    private fun hay(node: DistilledNode): String = labels(node).joinToString(" ")
+    private fun norm(raw: String?): String =
+        raw.orEmpty().trim().lowercase(Locale.ROOT).replace('ё', 'е')
 
-    private fun viewId(node: DistilledNode): String =
-        node.viewId.orEmpty().trim().lowercase(Locale.ROOT)
+    private val CLEAR_ALL = listOf(
+        "очистить все", "закрыть все", "удалить все", "очистить недавние", "очистить память",
+        "clear all", "close all", "clear recent", "remove all", "clear memory", "очистить",
+    )
+    private val CLEAR_ALL_IDS = listOf("clear_all", "clearall", "clearanim", "clear_anim", "close_all", "memory_clear")
+    private val DISMISS_WORDS = listOf(
+        "закрыть", "удалить", "убрать", "смахнуть", "dismiss", "close", "remove", "×", "✕",
+    )
+    private val CLOSE_IDS = listOf("dismiss", "close", "remove", "task_clear")
+    private val OVERVIEW_IDS = listOf(
+        "recents", "recent_", "overview", "task_view", "taskview", "task_header", "snapshot",
+    )
+    private val CONTAINER_IDS = listOf(
+        "recents_view", "recents_container", "recents_list", "overview_panel", "recents_root",
+        "overview_actions_view", "recents_content",
+    )
+    private val CARD_IDS = setOf("task_view", "task_view_wrapper", "taskview", "task", "recent_task", "task_item")
+    private val HOME_IDS = listOf("workspace", "hotseat", "apps_view", "cell_layout")
+    private val EMPTY_WORDS = listOf(
+        "нет недавних", "нет недавних приложений", "no recent items", "no recent apps",
+        "нет открытых приложений",
+    )
 }

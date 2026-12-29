@@ -22,8 +22,7 @@ close control / swipe gesture, HOME again, then
 
 ### Requirement: App Close Report Honesty
 Cleanup SHALL record `closed_via` (`recents_dismiss|kill_bg|none`) and set
-`app_closed=yes` ONLY when the Recents card is verified absent (or the process is
-confirmed gone when Recents cannot show it). Otherwise `app_closed=no` with a
+`app_closed=yes` ONLY when the Recents card is verified absent. Otherwise `app_closed=no` with a
 machine reason such as `recents_card_not_found` or `dismiss_failed`. A failed
 close SHALL make the batch `COMPLETED_WITH_ERRORS`. The system MUST NOT use Clear
 All and MUST NOT dismiss cards for packages not tested in the run.
@@ -38,7 +37,8 @@ All and MUST NOT dismiss cards for packages not tested in the run.
   process kill completed the close)
 
 ### Requirement: Media Playback Start Strategies
-Builtin media scenarios (`*.play_pause_next`, `*.notification_controls`) SHALL
+Builtin media scenarios (`*.play_pause_next`, `*.notification_controls`) SHALL use
+per-app strategies (VLC, Yandex Music, YouTube) with a generic fallback and
 start playback by finding a play control (play / воспроизвести / слушать /
 смотреть / shuffle / перемешать) or, failing that, opening library/home/feed and
 tapping the first playable item, then verifying via media session or toggled
