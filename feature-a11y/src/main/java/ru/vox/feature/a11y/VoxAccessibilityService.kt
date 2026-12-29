@@ -233,12 +233,13 @@ class VoxAccessibilityService : AccessibilityService() {
         fallbackTop: Int? = null,
         fallbackRight: Int? = null,
         fallbackBottom: Int? = null,
+        highlightLabel: String? = null,
     ): Boolean {
         VoxActionMarker.markVoxAction()
         val node = findNodeByDistilledId(nodeId)
         if (node != null) {
             return try {
-                clickWithFallbacks(node)
+                clickWithFallbacks(node, highlightLabel = highlightLabel)
             } finally {
                 node.recycle()
             }
@@ -254,7 +255,13 @@ class VoxAccessibilityService : AccessibilityService() {
             )
         ) {
             VoxDebugLog.w(TAG, "click rematch miss id=$nodeId — gesture by distilled bounds")
-            return performGestureTapAt(fallbackLeft, fallbackTop, fallbackRight, fallbackBottom)
+            return performGestureTapAt(
+                fallbackLeft,
+                fallbackTop,
+                fallbackRight,
+                fallbackBottom,
+                highlightLabel = highlightLabel,
+            )
         }
         VoxDebugLog.w(TAG, "click rematch miss id=$nodeId — no valid fallback bounds")
         return false
@@ -412,7 +419,13 @@ class VoxAccessibilityService : AccessibilityService() {
     }
 
     /** Direct center-tap by screen bounds (Send retry / rematch miss). */
-    fun performGestureTapAt(left: Int, top: Int, right: Int, bottom: Int): Boolean {
+    fun performGestureTapAt(
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        highlightLabel: String? = null,
+    ): Boolean {
         VoxActionMarker.markVoxAction()
         if (!SemanticClickHelper.isValidTapBounds(left, top, right, bottom)) {
             VoxDebugLog.w(TAG, "gesture tap skipped — invalid bounds [$left,$top,$right,$bottom]")
@@ -424,7 +437,7 @@ class VoxAccessibilityService : AccessibilityService() {
             right = right,
             bottom = bottom,
             packageName = lastDistilledPackage,
-            label = ActionStepLabel.click(null),
+            label = highlightLabel?.takeIf { it.isNotBlank() } ?: ActionStepLabel.click(null),
         )
         val x = SemanticClickHelper.tapCenterX(left, right)
         val y = SemanticClickHelper.tapCenterY(top, bottom)
@@ -442,6 +455,7 @@ class VoxAccessibilityService : AccessibilityService() {
     private fun clickWithFallbacks(
         start: AccessibilityNodeInfo,
         allowGestureFallback: Boolean = true,
+        highlightLabel: String? = null,
     ): Boolean {
         val startBounds = Rect()
         start.getBoundsInScreen(startBounds)
@@ -458,7 +472,8 @@ class VoxAccessibilityService : AccessibilityService() {
             VoxDebugLog.w(TAG, "click refused — Vox overlay / stop control is not a tap target")
             return false
         }
-        val clickLabel = ActionStepLabel.click(spoken)
+        val clickLabel = highlightLabel?.takeIf { it.isNotBlank() }
+            ?: ActionStepLabel.click(spoken)
         reportHighlightBounds(
             left = startBounds.left,
             top = startBounds.top,

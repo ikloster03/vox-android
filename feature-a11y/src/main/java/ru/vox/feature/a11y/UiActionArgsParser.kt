@@ -28,6 +28,11 @@ object UiActionArgsParser {
         val timeoutMs: Long? = null,
         val packageName: String? = null,
         val selector: UiNodeSelector? = null,
+        /** Desired checked state for set_toggle / ensure_checked. */
+        val desiredChecked: Boolean? = null,
+        /** Optional row time hint (HH:mm) when resolving a list switch. */
+        val rowTime: String? = null,
+        val rowSubtitle: String? = null,
     )
 
     fun parse(argsJson: String): Parsed {
@@ -53,6 +58,13 @@ object UiActionArgsParser {
         // (it is the typed string for set_text). Callers may promote text for
         // scroll_until / wait_for via [selectorForScrollOrWait].
         val selector = parseSelector(nested, root, promoteTopLevelText = false)
+        val desiredChecked = parseDesiredChecked(root)
+        val rowTime = string(root, "row_time")
+            ?: string(root, "rowTime")
+            ?: string(root, "time")
+        val rowSubtitle = string(root, "row_subtitle")
+            ?: string(root, "rowSubtitle")
+            ?: string(root, "subtitle")
 
         return Parsed(
             action = action,
@@ -66,7 +78,26 @@ object UiActionArgsParser {
             timeoutMs = timeoutMs,
             packageName = packageName,
             selector = selector,
+            desiredChecked = desiredChecked,
+            rowTime = rowTime,
+            rowSubtitle = rowSubtitle,
         )
+    }
+
+    /**
+     * Parses desired checked for set_toggle: `checked`, `desired_checked`,
+     * `desired`, or on/off/true/false strings.
+     */
+    fun parseDesiredChecked(root: JsonObject): Boolean? {
+        boolean(root, "checked")?.let { return it }
+        boolean(root, "desired_checked")?.let { return it }
+        boolean(root, "desiredChecked")?.let { return it }
+        val desired = string(root, "desired") ?: return null
+        return when (desired.trim().lowercase()) {
+            "true", "1", "yes", "on", "enabled", "вкл", "включено" -> true
+            "false", "0", "no", "off", "disabled", "выкл", "выключено", "отключено" -> false
+            else -> null
+        }
     }
 
     /**

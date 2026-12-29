@@ -76,6 +76,7 @@ object NavigationToolSupport {
         after: PreActionSnapshot,
         includeScreen: Boolean,
         ok: Boolean,
+        extra: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
     ): ToolResult {
         val flags = ScreenChangeFlags.compare(before.signature, after.signature)
         val payload = PostActionScreenPayload.format(
@@ -84,6 +85,7 @@ object NavigationToolSupport {
             windowChanged = flags.windowChanged,
             appChanged = flags.appChanged,
             screenJson = after.screenJson.takeIf { includeScreen },
+            extra = extra,
         )
         return if (ok) ToolResult.Ok(payload) else ToolResult.Err(payload)
     }
