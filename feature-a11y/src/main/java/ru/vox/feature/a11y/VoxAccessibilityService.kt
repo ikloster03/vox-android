@@ -946,6 +946,131 @@ class VoxAccessibilityService : AccessibilityService() {
         }
     }
 
+    enum class ScenarioNodeAction { CLICK, CLICK_SELF, LONG_CLICK, SET_TEXT, STEP_FORWARD, STEP_BACKWARD }
+
+    /**
+     * Scenario-mode action on [expected] inside [targetPackage]. The live node is
+     * re-matched by content and position, so a shifted distilled id cannot hit
+     * another control. No coordinate gesture fallback.
+     */
+    fun performScenarioAction(
+        expected: ScreenDistiller.DistilledNode,
+        targetPackage: String,
+        action: ScenarioNodeAction,
+        text: String = "",
+    ): Boolean {
+        VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
+        val selected = preferredRootSelection() ?: return false
+        val root = selected.root
+        try {
+            if (!selected.packageName.equals(targetPackage, ignoreCase = true)) return false
+            val live = distiller.distillNodes(root)
+            val target = ScenarioNodeRematch.find(expected, live)
+            if (target == null) {
+                VoxDebugLog.w(TAG, "scenario action refused — target changed")
+                return false
+            }
+            val node = findMatching(root, target) ?: return false
+            try {
+                val nodePkg = node.packageName?.toString()
+                if (!nodePkg.equals(targetPackage, ignoreCase = true)) return false
+                return when (action) {
+                    ScenarioNodeAction.CLICK ->
+                        if (!node.isClickable && ToggleSetPolicy.timeOf(target) != null &&
+                            clickableAncestorIsToggle(node)
+                        ) {
+                            false
+                        } else {
+                            clickWithFallbacks(node, allowGestureFallback = false)
+                        }
+                    ScenarioNodeAction.CLICK_SELF -> clickWithFallbacks(
+                        node,
+                        allowGestureFallback = false,
+                        allowParentWalk = false,
+                    )
+                    ScenarioNodeAction.LONG_CLICK -> longClickSelfOrParent(node)
+                    ScenarioNodeAction.SET_TEXT -> {
+                        if (!node.isEditable) return false
+                        val args = Bundle().apply {
+                            putCharSequence(
+                                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                                text,
+                            )
+                        }
+                        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    }
+                    ScenarioNodeAction.STEP_FORWARD ->
+                        node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    ScenarioNodeAction.STEP_BACKWARD ->
+                        node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+                }
+            } finally {
+                if (node !== root) node.recycle()
+            }
+        } finally {
+            root.recycle()
+        }
+    }
+
+    /** True when a Vox application window (not action chrome) is the active window. */
+    fun isOwnAppWindowActive(): Boolean {
+        val windowList = windows ?: return false
+        for (window in windowList) {
+            if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            if (!window.isActive && !window.isFocused) continue
+            val root = window.root ?: continue
+            val pkg = root.packageName?.toString()
+            root.recycle()
+            if (isOwnPackage(pkg)) return true
+        }
+        return false
+    }
+
+    private fun clickableAncestorIsToggle(start: AccessibilityNodeInfo): Boolean {
+        var parent = start.parent
+        var depth = 0
+        try {
+            while (parent != null && depth < SemanticClickHelper.MAX_PARENT_WALK) {
+                if (parent.isClickable) {
+                    return parent.isCheckable ||
+                        ScreenDistiller.isToggleClass(parent.className?.toString()?.substringAfterLast('.'))
+                }
+                val next = parent.parent
+                parent.recycle()
+                parent = next
+                depth++
+            }
+        } finally {
+            parent?.recycle()
+        }
+        return false
+    }
+
+    private fun longClickSelfOrParent(start: AccessibilityNodeInfo): Boolean {
+        if (start.isLongClickable) {
+            return start.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+        }
+        var parent = start.parent
+        var depth = 0
+        try {
+            while (parent != null && depth < SemanticClickHelper.MAX_PARENT_WALK) {
+                if (!SemanticClickHelper.shouldContinueParentWalk(depth, parent.className?.toString())) {
+                    return false
+                }
+                if (parent.isLongClickable) {
+                    return parent.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)
+                }
+                val next = parent.parent
+                parent.recycle()
+                parent = next
+                depth++
+            }
+        } finally {
+            parent?.recycle()
+        }
+        return false
+    }
+
     private fun estimateStatusBarBottomPx(): Int {
         val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (resId > 0) resources.getDimensionPixelSize(resId) else 0
@@ -1033,6 +1158,105 @@ class VoxAccessibilityService : AccessibilityService() {
         val ok = performGlobalAction(GLOBAL_ACTION_HOME)
         VoxDebugLog.i(AppNavigationRecovery.LOG_TAG, "global_home → $ok")
         return ok
+    }
+
+    /** Opens the notification shade for media-notification scenarios / cleanup. */
+    fun performGlobalNotifications(): Boolean {
+        VoxActionMarker.markVoxAction()
+        val ok = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+        VoxDebugLog.i(TAG, "global_notifications → $ok")
+        return ok
+    }
+
+    /** Dismisses the shade (API 31+) or falls back to Back. */
+    fun dismissNotificationShade(): Boolean {
+        VoxActionMarker.markVoxAction()
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val ok = performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            VoxDebugLog.i(TAG, "dismiss_notification_shade → $ok")
+            if (ok) return true
+        }
+        return performGlobalBack()
+    }
+
+    data class MediaWindowProbe(
+        val packageName: String?,
+        val type: Int,
+        val isPip: Boolean,
+        val layer: Int,
+        val width: Int,
+        val height: Int,
+    )
+
+    /** Lightweight window inventory for PiP / mini-player cleanup. */
+    fun probeMediaWindows(): List<MediaWindowProbe> {
+        val list = windows ?: return emptyList()
+        val out = ArrayList<MediaWindowProbe>(list.size)
+        for (window in list) {
+            val bounds = Rect()
+            runCatching { window.getBoundsInScreen(bounds) }
+            val root = runCatching { window.root }.getOrNull()
+            val pkg = root?.packageName?.toString()
+            runCatching { root?.recycle() }
+            out += MediaWindowProbe(
+                packageName = pkg,
+                type = window.type,
+                isPip = runCatching { window.isInPictureInPictureMode }.getOrDefault(false),
+                layer = window.layer,
+                width = bounds.width().coerceAtLeast(0),
+                height = bounds.height().coerceAtLeast(0),
+            )
+        }
+        return out
+    }
+
+    /**
+     * Distills nodes from windows belonging to [packageName], or from system /
+     * notification windows when [systemShade] is true.
+     */
+    fun distillPackageOrShadeNodes(
+        packageName: String? = null,
+        systemShade: Boolean = false,
+    ): List<ScreenDistiller.DistilledNode> {
+        val list = windows ?: return emptyList()
+        val collected = ArrayList<ScreenDistiller.DistilledNode>(64)
+        var nextId = 1
+        for (window in list) {
+            val isSystem = window.type == AccessibilityWindowInfo.TYPE_SYSTEM
+            if (systemShade && !isSystem) continue
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            try {
+                val pkg = root.packageName?.toString()
+                if (!systemShade && packageName != null &&
+                    !pkg.equals(packageName, ignoreCase = true)
+                ) {
+                    continue
+                }
+                val nodes = distiller.distillNodes(root)
+                for (node in nodes) {
+                    collected += node.copy(id = nextId++)
+                }
+            } finally {
+                runCatching { root.recycle() }
+            }
+        }
+        return collected
+    }
+
+    fun foregroundApplicationPackage(): String? {
+        val list = windows ?: return lastDistilledPackage
+        var best: AccessibilityWindowInfo? = null
+        for (window in list) {
+            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            if (runCatching { window.isInPictureInPictureMode }.getOrDefault(false)) continue
+            if (best == null || window.layer > best.layer) best = window
+        }
+        val root = best?.root ?: return lastDistilledPackage
+        return try {
+            root.packageName?.toString()
+        } finally {
+            runCatching { root.recycle() }
+        }
     }
 
     /**
@@ -1214,6 +1438,7 @@ class VoxAccessibilityService : AccessibilityService() {
         private const val TAG = "A11y"
         const val DEBOUNCE_MS = 300L
         private const val GESTURE_WAIT_MS = 800L
+        private const val SCENARIO_ACTION_GRACE_MS = 2_000L
         const val OWN_PACKAGE = "ru.vox.assistant"
         private const val VISION_PROBE_LIMIT = 400
         private const val VISION_PROBE_MAX_DEPTH = 40

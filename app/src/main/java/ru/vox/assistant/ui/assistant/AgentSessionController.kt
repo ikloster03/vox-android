@@ -65,6 +65,11 @@ class AgentSessionController(
          * [AssistantOverlayActivity] can finish itself without waiting under the call UI.
          */
         val dismissOverlaySeq: Long = 0L,
+        /** Explicit outcome of the last finished turn, read by Explorer scenarios. */
+        val lastTurnFailed: Boolean = false,
+        val lastTurnTools: List<String> = emptyList(),
+        /** True while an Explorer scenario owns the turn; disables auto-listen. */
+        val scenarioTurn: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
@@ -210,10 +215,17 @@ class AgentSessionController(
     /** True after live session TTS finished init successfully (locale applied). */
     fun isTtsReady(): Boolean = ttsReady && tts != null
 
-    fun submit(userText: String, planTaskId: String? = null) {
+    fun submit(userText: String, planTaskId: String? = null, scenarioTurn: Boolean = false) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
         ensureTts()
+        if (!_state.value.busy) {
+            _state.value = _state.value.copy(
+                scenarioTurn = scenarioTurn,
+                lastTurnFailed = false,
+                lastTurnTools = emptyList(),
+            )
+        }
 
         val control = VoiceControlPhrases.match(trimmed)
         if (control != null && handleControlPhrase(control, allowWhileBusy = true)) {
@@ -227,6 +239,18 @@ class AgentSessionController(
         agentJob = appScope.launch {
             runTurn(trimmed, planTaskId = planTaskId)
         }
+    }
+
+    /** Ends a scenario-owned turn and drops any pending confirmation. */
+    fun endScenarioTurn() {
+        if (!_state.value.scenarioTurn) return
+        if (_state.value.busy || agentJob?.isActive == true) cancelActive()
+        orchestrator?.clearPending()
+        _state.value = _state.value.copy(
+            awaitingConfirmation = false,
+            confirmationSummary = null,
+            scenarioTurn = false,
+        )
     }
 
     /** Cancel only on explicit user dismiss / new conflicting session — not on overlay onStop. */
@@ -415,6 +439,8 @@ class AgentSessionController(
                                 responseText = rawReply,
                                 statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                                 completedSeq = seq.incrementAndGet(),
+                                lastTurnFailed = !replayCompleted,
+                                lastTurnTools = listOf("action_memory_replay"),
                             )
                             return
                         }
@@ -444,7 +470,7 @@ class AgentSessionController(
                             if (recordedUserTurn) {
                                 recordCancelledAssistantMarker()
                             }
-                            _state.value = _state.value.copy(busy = false)
+                            _state.value = _state.value.copy(busy = false, lastTurnFailed = true)
                             return
                         }
                     }
@@ -542,6 +568,9 @@ class AgentSessionController(
                     responseText = spoken,
                     statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
+                    lastTurnFailed = result.error != null || result.stepBudgetExhausted ||
+                        result.stalled || !gatedCompleted,
+                    lastTurnTools = result.toolsUsed,
                     dismissOverlaySeq = if (handoff.dismissOverlay) {
                         seq.incrementAndGet()
                     } else {
@@ -577,6 +606,7 @@ class AgentSessionController(
                 responseText = err,
                 statusLine = appContext.getString(ru.vox.assistant.R.string.status_error),
                 completedSeq = seq.incrementAndGet(),
+                lastTurnFailed = true,
             )
         }
     }

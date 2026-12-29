@@ -105,7 +105,16 @@ class SelfCheckRunner(
         ID_ON_DEVICE_LLM -> checkOnDeviceLlm()
         ID_LOCAL_STT -> checkLocalStt()
         ID_NAV -> checkNav()
+        ID_MEDIA_SESSIONS -> checkMediaSessions()
         else -> CheckOutcome(SelfCheckStatus.FAIL, "unknown_check")
+    }
+
+    private fun checkMediaSessions(): CheckOutcome {
+        val probe = deps.probeMediaSessions()
+        val status = if (probe.listenerEnabled) SelfCheckStatus.PASS else SelfCheckStatus.WARN
+        return CheckOutcome(status, probe.note.ifBlank {
+            if (probe.listenerEnabled) "listener=yes" else "listener=no session_pause_limited"
+        })
     }
 
     private fun checkDefaultApps(): CheckOutcome {
@@ -369,6 +378,7 @@ class SelfCheckRunner(
         const val ID_ON_DEVICE_LLM = "on_device_llm"
         const val ID_LOCAL_STT = "local_stt"
         const val ID_NAV = "safe_nav"
+        const val ID_MEDIA_SESSIONS = "media_sessions"
 
         const val SYNTHETIC_PREFIX = "__vox_self_check_"
 
@@ -385,6 +395,7 @@ class SelfCheckRunner(
             SelfCheckItem(ID_ON_DEVICE_LLM, "On-device LLM"),
             SelfCheckItem(ID_LOCAL_STT, "Local STT"),
             SelfCheckItem(ID_NAV, "Safe nav & screen read"),
+            SelfCheckItem(ID_MEDIA_SESSIONS, "Media sessions / notification listener"),
         )
 
         fun syntheticTitle(uuid: String): String = "$SYNTHETIC_PREFIX${uuid}__"

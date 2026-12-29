@@ -18,6 +18,9 @@ import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.explorer.AppExplorerBatchSession
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.AppUiMapStore
+import ru.vox.assistant.data.scenarios.ScenarioBatchFactory
+import ru.vox.assistant.data.scenarios.ScenarioBatchSession
+import ru.vox.assistant.data.scenarios.ScenarioRegistry
 import ru.vox.assistant.data.selfcheck.AndroidSelfCheckDeps
 import ru.vox.assistant.data.selfcheck.SelfCheckRunner
 import ru.vox.assistant.data.selfcheck.SelfCheckSession
@@ -43,6 +46,7 @@ import ru.vox.assistant.ui.assistant.OverlayStopDispatcher
 import ru.vox.core.data.db.VoxLocalDbHelper
 import ru.vox.core.data.notes.SqliteVoxNotesStore
 import ru.vox.core.data.notes.VoxNotesStore
+import ru.vox.core.data.scenarios.SqliteScenarioStore
 import ru.vox.core.data.tasks.SqliteVoxTasksStore
 import ru.vox.core.data.tasks.VoxTasksStore
 import ru.vox.core.debug.LastCrashStore
@@ -90,6 +94,12 @@ class VoxApp : Application() {
         private set
     lateinit var appExplorerBatchSession: AppExplorerBatchSession
         private set
+    lateinit var scenarioStore: SqliteScenarioStore
+        private set
+    lateinit var scenarioRegistry: ScenarioRegistry
+        private set
+    lateinit var scenarioBatchSession: ScenarioBatchSession
+        private set
     lateinit var selfCheckSession: SelfCheckSession
         private set
     lateinit var applicationScope: CoroutineScope
@@ -123,6 +133,8 @@ class VoxApp : Application() {
         voxTasksAgentBridge = VoxTasksAgentBridge(voxTasksStore)
         voxNotesStore = SqliteVoxNotesStore(localDb)
         voxNotesAgentBridge = VoxNotesAgentBridge(voxNotesStore)
+        scenarioStore = SqliteScenarioStore(localDb)
+        scenarioRegistry = ScenarioRegistry(scenarioStore)
         systemApiPreferences = SystemApiPreferences(this)
         mcpServerStore = McpServerStore(this)
         appUiMapStore = AppUiMapStore(this)
@@ -196,14 +208,19 @@ class VoxApp : Application() {
         )
         actionTransparency.installHooks()
         agentSession.actionTransparency = actionTransparency
-        // Overlay Stop: full cancel for agent + explorer + self-check (not auto-pause).
+        scenarioBatchSession = ScenarioBatchFactory.create(this)
+        // Overlay Stop: full cancel for agent + explorer + scenarios + self-check.
         OverlayStopDispatcher.install(
             stopAgent = { agentSession.stopByUserOverlayButton() },
             explorer = appExplorerSession,
             batch = appExplorerBatchSession,
             stopSelfCheck = { selfCheckSession.stop() },
+            scenarios = scenarioBatchSession,
         )
-        OverlayStopDispatcher.installBatchLifecycle(appExplorerBatchSession)
+        OverlayStopDispatcher.installBatchLifecycle(
+            batch = appExplorerBatchSession,
+            scenarios = scenarioBatchSession,
+        )
         agentSession.ensureTts()
         AssistRuntime.agentSession = agentSession
         AssistRuntime.actionTransparency = actionTransparency

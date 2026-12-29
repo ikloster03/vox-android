@@ -19,6 +19,11 @@ import ru.vox.assistant.data.actionmemory.AppPackageVersions
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.DefaultAppSelection
 import ru.vox.assistant.data.defaultapps.DefaultAppsStore
+import ru.vox.assistant.data.mediacleanup.AndroidMediaCleanupDevice
+import ru.vox.assistant.data.mediacleanup.MediaCleanupCopy
+import ru.vox.assistant.data.mediacleanup.MediaCleanupReport
+import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
+import ru.vox.assistant.data.mediacleanup.MediaCleanupSnapshot
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.i18n.AppLocaleController
@@ -64,6 +69,7 @@ class AppExplorerBatchSession(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val releaseSpeech: (afterMs: Long) -> Unit = {},
     private val summaryStore: ExplorerBatchSummaryStore? = null,
+    private val mediaCleanup: MediaCleanupRunner? = null,
 ) {
     data class State(
         val running: Boolean = false,
@@ -322,11 +328,18 @@ class AppExplorerBatchSession(
             return
         }
         guarded("return") { returnToExplorerList(banner) }
+        val cleanupWarn = summary.results.any { it.cleanupFailed }
         if (stopReason == "overlay_stop") {
             // The overlay Stop path already speaks «Остановлено».
+            if (cleanupWarn) {
+                guarded("speak_cleanup") { speak(MediaCleanupCopy.cleanupFailedWarning(localeIsRu())) }
+            }
             releaseSpeech(0L)
         } else {
             guarded("speak") { speak(banner) }
+            if (cleanupWarn) {
+                guarded("speak_cleanup") { speak(MediaCleanupCopy.cleanupFailedWarning(localeIsRu())) }
+            }
             releaseSpeech(FINAL_SPEECH_MS)
         }
     }
@@ -385,7 +398,7 @@ class AppExplorerBatchSession(
         item: ExplorerBatchQueueBuilder.QueueItem,
         overlayLabel: String,
     ): ExplorerBatchAppResult {
-        fun failed(detail: String) = ExplorerBatchAppResult(
+        fun failed(detail: String, cleanup: MediaCleanupReport? = null) = ExplorerBatchAppResult(
             packageName = item.packageName,
             appLabel = item.appLabel,
             categoryId = item.categoryId,
@@ -395,8 +408,9 @@ class AppExplorerBatchSession(
                 else -> ExplorerBatchAppStatus.FAILED
             },
             detail = run.stopReason ?: detail,
-        )
+        ).withCleanup(cleanup)
 
+        val before = mediaCleanup?.snapshotBefore() ?: MediaCleanupSnapshot.EMPTY
         val launch = withContext(launchDispatcher) {
             if (run.stopStatus != null) {
                 AppLauncher.LaunchResult(false, "stopped")
@@ -404,10 +418,12 @@ class AppExplorerBatchSession(
                 openApp(item.packageName)
             }
         }
-        if (checkStop(run)) return failed("stopped")
+        if (checkStop(run)) {
+            return failed("stopped", runMediaCleanup(item.packageName, before, quick = true))
+        }
         if (!launch.ok) {
             VoxDebugLog.w(TAG, "batch launch failed pkg=${item.packageName}: ${launch.message}")
-            return failed("launch_failed")
+            return failed("launch_failed", runMediaCleanup(item.packageName, before, quick = true))
         }
         val versionCode = versionCodeOf(item.packageName)
         val versionName = versionNameOf(item.packageName)
@@ -423,8 +439,10 @@ class AppExplorerBatchSession(
         driver.engine = engine
         run.engine = engine
         val engineStartedAt = clockMs()
-        val draft = try {
-            withContext(exploreDispatcher) {
+        var draft: AppUiMapDraft? = null
+        var exploreError: String? = null
+        try {
+            draft = withContext(exploreDispatcher) {
                 engine.explore(
                     packageName = item.packageName,
                     appLabel = item.appLabel.ifBlank { launch.packageName ?: item.packageName },
@@ -456,38 +474,71 @@ class AppExplorerBatchSession(
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             VoxDebugLog.e(TAG, "batch explore error pkg=${item.packageName}: ${t.stackTraceToString()}")
-            return failed("explore_error")
+            exploreError = "explore_error"
         } finally {
             run.engine = null
         }
+        val quick = run.stopStatus != null
+        val cleanup = runMediaCleanup(item.packageName, before, quick = quick)
+        if (exploreError != null) return failed(exploreError, cleanup)
+        val explored = draft ?: return failed("explore_error", cleanup)
         checkStop(run)
-        val timedOut = draft.cancelReason == ExplorerStatusClassifier.REASON_TIME_BUDGET ||
-            (draft.status == ExplorationStatus.BUDGET_REACHED &&
+        val timedOut = explored.cancelReason == ExplorerStatusClassifier.REASON_TIME_BUDGET ||
+            (explored.status == ExplorationStatus.BUDGET_REACHED &&
                 clockMs() - engineStartedAt >= config.timeoutMs)
         val stalled = driver.stall != null ||
-            draft.cancelReason == ExplorerBatchDriver.STALL_REASON
-        val status = mapAppStatus(draft, run.stopStatus, timedOut, stalled)
+            explored.cancelReason == ExplorerBatchDriver.STALL_REASON
+        val status = mapAppStatus(explored, run.stopStatus, timedOut, stalled)
         // A stopped run with no screens must not wipe an earlier map of this app.
-        if (run.stopStatus == null || draft.screens.isNotEmpty()) {
-            store.upsert(AppUiMap.fromDraft(draft))
+        if (run.stopStatus == null || explored.screens.isNotEmpty()) {
+            store.upsert(AppUiMap.fromDraft(explored))
         }
         return ExplorerBatchAppResult(
-            packageName = draft.packageName,
-            appLabel = draft.appLabel,
+            packageName = explored.packageName,
+            appLabel = explored.appLabel,
             categoryId = item.categoryId,
             status = status,
-            stepsTaken = draft.stepsTaken,
-            recoverySteps = draft.recoverySteps,
-            screensFound = draft.screens.size,
-            recipesFound = draft.screens.sumOf { it.transitions.size },
+            stepsTaken = explored.stepsTaken,
+            recoverySteps = explored.recoverySteps,
+            screensFound = explored.screens.size,
+            recipesFound = explored.screens.sumOf { it.transitions.size },
             detail = when {
                 run.stopReason != null -> run.stopReason
                 stalled -> ExplorerBatchDriver.STALL_REASON
                 timedOut -> ExplorerStatusClassifier.REASON_TIME_BUDGET
-                else -> draft.cancelReason
+                else -> explored.cancelReason
             },
-            settleAvgMs = draft.settleAvgMs,
-            recoveries = draft.recoveries,
+            settleAvgMs = explored.settleAvgMs,
+            recoveries = explored.recoveries,
+        ).withCleanup(cleanup)
+    }
+
+    private fun runMediaCleanup(
+        packageName: String,
+        before: MediaCleanupSnapshot,
+        quick: Boolean,
+    ): MediaCleanupReport? {
+        val runner = mediaCleanup ?: return null
+        return try {
+            runner.cleanup(packageName, before, quick = quick)
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "media cleanup failed: ${t.stackTraceToString()}")
+            MediaCleanupReport(
+                detail = "cleanup_exception",
+                failed = true,
+            )
+        }
+    }
+
+    private fun ExplorerBatchAppResult.withCleanup(cleanup: MediaCleanupReport?): ExplorerBatchAppResult {
+        if (cleanup == null) return this
+        return copy(
+            mediaPaused = cleanup.mediaPaused.wire,
+            appClosed = cleanup.appClosed.wire,
+            pipLeft = cleanup.pipLeft.wire,
+            mediaNotification = cleanup.mediaNotification.wire,
+            cleanupDetail = cleanup.wireDetail(),
+            cleanupFailed = cleanup.failed,
         )
     }
 
@@ -608,6 +659,7 @@ class AppExplorerBatchSession(
                     val steps = ExplorerStepBudgetStore(appContext).getMaxSteps()
                     ExplorerConfig(maxSteps = steps)
                 },
+                mediaCleanup = MediaCleanupRunner(AndroidMediaCleanupDevice(appContext)),
             )
         }
     }

@@ -26,6 +26,7 @@ import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
+import ru.vox.assistant.data.mediacleanup.AndroidMediaCleanupDevice
 import ru.vox.assistant.data.ondevice.MediaPipeOnDeviceLlmEngine
 import ru.vox.assistant.data.systemapi.SystemApiKind
 import ru.vox.assistant.data.systemapi.SystemApiToolGate
@@ -561,6 +562,18 @@ class AndroidSelfCheckDeps(
             hideOverlay()
             returnToVoxCleanly(service)
         }
+    }
+
+    override fun probeMediaSessions(): MediaSessionProbeResult {
+        val enabled = AndroidMediaCleanupDevice.isListenerEnabled(appContext)
+        return MediaSessionProbeResult(
+            listenerEnabled = enabled,
+            note = if (enabled) {
+                "listener=yes"
+            } else {
+                "listener=no session_pause_limited"
+            },
+        )
     }
 
     override fun returnToVox() {

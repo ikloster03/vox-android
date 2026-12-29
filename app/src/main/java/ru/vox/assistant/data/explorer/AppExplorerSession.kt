@@ -20,6 +20,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.vox.assistant.MainActivity
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
+import ru.vox.assistant.data.mediacleanup.AndroidMediaCleanupDevice
+import ru.vox.assistant.data.mediacleanup.MediaCleanupCopy
+import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
+import ru.vox.assistant.data.mediacleanup.MediaCleanupSnapshot
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.core.debug.VoxDebugLog
@@ -54,6 +58,7 @@ class AppExplorerSession(
     private val launchDispatcher: CoroutineContext = Dispatchers.Main,
     private val exploreDispatcher: CoroutineContext = Dispatchers.IO,
     private val explorerConfig: () -> ExplorerConfig = { ExplorerConfig() },
+    private val mediaCleanup: MediaCleanupRunner? = null,
 ) {
     constructor(
         appContext: Context,
@@ -80,6 +85,7 @@ class AppExplorerSession(
             val steps = ExplorerStepBudgetStore(appContext).getMaxSteps()
             ExplorerConfig(maxSteps = steps)
         },
+        mediaCleanup = MediaCleanupRunner(AndroidMediaCleanupDevice(appContext)),
     )
 
     data class State(
@@ -136,6 +142,8 @@ class AppExplorerSession(
             )
             var draft: AppUiMapDraft? = null
             var saved: AppUiMap? = null
+            var cleanupFailed = false
+            val before = mediaCleanup?.snapshotBefore() ?: MediaCleanupSnapshot.EMPTY
             try {
                 val launch = withContext(launchDispatcher) { openApp(pkg) }
                 if (!launch.ok) {
@@ -212,6 +220,17 @@ class AppExplorerSession(
                     error = t.message ?: "explore_error",
                 )
             } finally {
+                val quick = draft?.cancelReason == "user_stop" ||
+                    _state.value.progress?.message == "user_stop"
+                runCatching {
+                    mediaCleanup?.cleanup(pkg, before, quick = quick)?.also {
+                        cleanupFailed = it.failed
+                        VoxDebugLog.i(TAG, "media cleanup detail=${it.detail} failed=${it.failed}")
+                    }
+                }.onFailure {
+                    cleanupFailed = true
+                    VoxDebugLog.e(TAG, "media cleanup threw: ${it.message}")
+                }
                 if (myRun != runGeneration.get()) {
                     hideOverlay()
                     return@launch
@@ -245,6 +264,9 @@ class AppExplorerSession(
                 )
                 runCatching { returnToExplorerList(banner) }
                 runCatching { speakCompletion(spoken) }
+                if (cleanupFailed) {
+                    runCatching { speakCompletion(MediaCleanupCopy.cleanupFailedWarning(ru)) }
+                }
             }
         }
     }

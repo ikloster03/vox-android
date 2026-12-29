@@ -3,4 +3,5 @@
     <cache-path name="shared_notes" path="shared_notes/" />
     <cache-path name="shared_self_check" path="shared_self_check/" />
     <cache-path name="shared_explorer_batch" path="shared_explorer_batch/" />
+    <cache-path name="shared_scenario_batch" path="shared_scenario_batch/" />
 </paths>

@@ -1,0 +1,64 @@
+package ru.vox.assistant.data.mediacleanup
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MediaNotificationControlsRunnerTest {
+
+    @Test
+    fun unmatchedPackage_isUnsupported_andDoesNotClickOtherAppsButtons() {
+        val target = "com.android.chrome"
+        val device = FakeMediaCleanupDevice(target).apply {
+            // Shade only has YouTube — must not click those controls for Chrome.
+            shade = MediaShadeFixtures.youtubeShade(playing = true)
+            addPlayingSession(target)
+        }
+        val result = MediaNotificationControlsRunner(device).run(target)
+        assertEquals(
+            MediaNotificationControlsRunner.Outcome.UNSUPPORTED,
+            result.outcome,
+        )
+        assertEquals("package_notification_unmatched", result.reason)
+        assertTrue(device.clicks.isEmpty())
+    }
+
+    @Test
+    fun matchedPackage_pausePlayPause_passes() {
+        val pkg = MediaShadeFixtures.YA_MUSIC
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            addPlayingSession(pkg)
+            shade = MediaShadeFixtures.yaMusicShade(playing = true)
+        }
+        val result = MediaNotificationControlsRunner(device).run(pkg)
+        assertEquals(MediaNotificationControlsRunner.Outcome.PASSED, result.outcome)
+        assertTrue(device.clicks.isNotEmpty())
+        assertFalse(device.sessions.any { it.playing })
+    }
+
+    @Test
+    fun looseForPackage_mustNotBeUsedByRunner() {
+        val target = MediaShadeFixtures.VLC
+        val device = FakeMediaCleanupDevice(target).apply {
+            // SystemUI-packaged controls that forPackage() might accept, but strict must reject.
+            shade = listOf(
+                MediaShadeFixtures.node(
+                    1,
+                    "com.android.systemui",
+                    text = "movie.mkv",
+                    desc = "Pause",
+                    viewId = "media_pause",
+                ),
+            )
+            addPlayingSession(target)
+        }
+        val loose = MediaNotificationControls.forPackage(device.shade, target)
+        assertTrue("loose matcher would see controls", loose.present)
+        val strict = MediaNotificationControls.forPackageStrict(device.shade, target)
+        assertFalse(strict.present)
+        val result = MediaNotificationControlsRunner(device).run(target)
+        assertEquals(MediaNotificationControlsRunner.Outcome.UNSUPPORTED, result.outcome)
+        assertTrue(device.clicks.isEmpty())
+    }
+}

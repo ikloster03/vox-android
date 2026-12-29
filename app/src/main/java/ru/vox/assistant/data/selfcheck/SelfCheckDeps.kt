@@ -113,6 +113,11 @@ data class NavProbeResult(
     val note: String,
 )
 
+data class MediaSessionProbeResult(
+    val listenerEnabled: Boolean,
+    val note: String,
+)
+
 interface SelfCheckDeps {
     fun permissions(): PermissionSnapshot
     fun probeDefaultApps(): DefaultAppsProbeResult
@@ -127,5 +132,6 @@ interface SelfCheckDeps {
     suspend fun probeOnDeviceLlmSmoke(): OnDeviceLlmSmokeProbeResult
     suspend fun probeLocalStt(): LocalSttProbeResult
     suspend fun probeSafeNavigation(): NavProbeResult
+    fun probeMediaSessions(): MediaSessionProbeResult
     fun returnToVox()
 }

@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,7 +87,24 @@ fun AppExplorerListScreen(
     val bannerText = completionBanner
         ?: batchState.completionBanner?.takeIf { !batchState.running }
         ?: sessionState.completionBanner?.takeIf { !sessionState.running && !batchState.running }
-    val anyRunning = sessionState.running || batchState.running
+    val scenarioSession = remember { app.scenarioBatchSession }
+    val scenarioState by scenarioSession.state.collectAsState()
+    val anyRunning = sessionState.running || batchState.running || scenarioState.running
+    var subsection by rememberSaveable {
+        mutableStateOf(
+            if (scenarioState.running || scenarioState.focusRequested) {
+                ExplorerSubsection.SCENARIOS
+            } else {
+                ExplorerSubsection.EXPLORATION
+            },
+        )
+    }
+    LaunchedEffect(scenarioState.focusRequested) {
+        if (scenarioState.focusRequested) {
+            subsection = ExplorerSubsection.SCENARIOS
+            scenarioSession.consumeFocusRequest()
+        }
+    }
 
     LaunchedEffect(bannerText) {
         if (!bannerText.isNullOrBlank()) {
@@ -94,7 +112,18 @@ fun AppExplorerListScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
+        ExplorerSubsectionTabs(
+            selected = subsection,
+            onSelect = { subsection = it },
+            modifier = Modifier
+                .padding(horizontal = SettingsChrome.SCREEN_HORIZONTAL_DP.dp)
+                .padding(top = 8.dp, bottom = 4.dp),
+        )
+        if (subsection == ExplorerSubsection.SCENARIOS) {
+            ScenariosTabContent(modifier = Modifier.fillMaxSize())
+        } else {
+    Box(modifier = Modifier.fillMaxSize()) {
         if (maps.isEmpty() && !anyRunning) {
             Column(
                 modifier = Modifier
@@ -345,6 +374,7 @@ fun AppExplorerListScreen(
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
+    } // else exploration
 
     pendingDelete?.let { map ->
         AlertDialog(
@@ -440,6 +470,7 @@ fun AppExplorerListScreen(
             },
         )
     }
+    } // Column
 }
 
 @OptIn(ExperimentalLayoutApi::class)

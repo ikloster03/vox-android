@@ -1,0 +1,495 @@
+package ru.vox.assistant.data.scenarios
+
+import java.util.Locale
+import kotlin.math.abs
+import ru.vox.feature.a11y.AlarmGoalVerifier
+import ru.vox.feature.a11y.ClickOcclusionPolicy
+import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
+import ru.vox.feature.a11y.ToggleSetPolicy
+
+/** Pure screen matching and verification for builtin scenarios. */
+object ScenarioScreenVerifiers {
+
+    enum class ClockTab(val labels: Set<String>) {
+        ALARM(setOf("будильник", "будильники", "alarm", "alarms")),
+        WORLD(setOf("мировые часы", "мировое время", "world clock", "world clocks", "clock")),
+        STOPWATCH(setOf("секундомер", "stopwatch")),
+        TIMER(setOf("таймер", "таймеры", "timer", "timers")),
+    }
+
+    enum class RunState { IDLE, RUNNING, PAUSED, UNKNOWN }
+
+    data class Check(val passed: Boolean, val detail: String)
+
+    fun norm(raw: String?): String =
+        raw.orEmpty().trim().lowercase(Locale.ROOT).replace('ё', 'е')
+
+    fun labels(node: DistilledNode): List<String> =
+        listOf(norm(node.text), norm(node.desc)).filter { it.isNotEmpty() }.distinct()
+
+    fun label(node: DistilledNode): String = labels(node).firstOrNull().orEmpty()
+
+    fun hay(node: DistilledNode): String = labels(node).joinToString(" ")
+
+    fun viewId(node: DistilledNode): String = norm(node.viewId)
+
+    fun findExact(nodes: List<DistilledNode>, words: Set<String>): DistilledNode? {
+        val hits = nodes.filter { n -> labels(n).any { it in words } }
+        return hits.firstOrNull { it.clickable } ?: hits.firstOrNull()
+    }
+
+    fun findContains(nodes: List<DistilledNode>, words: Collection<String>): DistilledNode? {
+        val hits = nodes.filter { n -> !n.editable && labels(n).any { l -> words.any { l.contains(it) } } }
+        return hits.firstOrNull { it.clickable } ?: hits.firstOrNull()
+    }
+
+    fun findById(nodes: List<DistilledNode>, ids: Collection<String>): DistilledNode? =
+        nodes.firstOrNull { n -> viewId(n).let { v -> v.isNotEmpty() && ids.any { v.contains(it) } } }
+
+    fun control(
+        nodes: List<DistilledNode>,
+        words: Set<String>,
+        ids: Collection<String> = emptyList(),
+    ): DistilledNode? = findExact(nodes, words) ?: findById(nodes, ids)
+
+    // ---- Safety ----
+
+    /** Controls a builtin scenario must never press. */
+    fun isForbidden(node: DistilledNode): Boolean {
+        val h = hay(node)
+        val id = viewId(node)
+        if (FORBIDDEN_WORDS.any { word -> containsWord(h, word) }) return true
+        return FORBIDDEN_IDS.any { id.contains(it) }
+    }
+
+    fun isDeleteControl(node: DistilledNode): Boolean {
+        val h = hay(node)
+        val id = viewId(node)
+        return DELETE_WORDS.any { h.contains(it) } || DELETE_IDS.any { id.contains(it) }
+    }
+
+    private fun containsWord(haystack: String, word: String): Boolean {
+        var from = haystack.indexOf(word)
+        while (from >= 0) {
+            val before = haystack.getOrNull(from - 1)
+            val after = haystack.getOrNull(from + word.length)
+            if ((before == null || !before.isLetter()) && (after == null || !after.isLetter())) return true
+            from = haystack.indexOf(word, from + 1)
+        }
+        return false
+    }
+
+    // ---- Clock ----
+
+    fun clockTab(nodes: List<DistilledNode>, tab: ClockTab): DistilledNode? {
+        if (tab == ClockTab.ALARM) AlarmGoalVerifier.alarmTab(nodes)?.let { return it }
+        val hits = nodes.filter { n ->
+            !ToggleSetPolicy.isToggleLike(n) &&
+                ToggleSetPolicy.extractTime(n.row) == null &&
+                labels(n).any { l -> l.substringBefore(',').trim() in tab.labels }
+        }
+        return hits.firstOrNull { it.clickable || it.selected == true } ?: hits.firstOrNull()
+    }
+
+    fun isTabSelected(node: DistilledNode): Boolean = node.selected == true || node.checked == true
+
+    fun formatTime(minutes: Int): String {
+        val m = ((minutes % 1440) + 1440) % 1440
+        return String.format(Locale.US, "%02d:%02d", m / 60, m % 60)
+    }
+
+    fun parseTime(hhmm: String): Int? {
+        val t = ToggleSetPolicy.normalizeTime(hhmm) ?: return null
+        val parts = t.split(':')
+        val h = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        return h * 60 + m
+    }
+
+    fun alarmTimes(nodes: List<DistilledNode>): Set<String> =
+        nodes.filter { ToggleSetPolicy.isToggleLike(it) }.mapNotNull { ToggleSetPolicy.timeOf(it) }.toSet()
+
+    /** First free minute at or after [start] whose edit target is also free. */
+    fun freeAlarmTime(start: Int, taken: Set<String>): Int? {
+        for (offset in 0 until 120) {
+            val candidate = start + offset
+            val edited = candidate + BuiltinScenarioPacks.ALARM_EDIT_SHIFT_MINUTES
+            if (formatTime(candidate) !in taken && formatTime(edited) !in taken) return candidate
+        }
+        return null
+    }
+
+    fun hasLabel(nodes: List<DistilledNode>, label: String): Boolean {
+        val needle = norm(label)
+        return nodes.any { n -> hay(n).contains(needle) || norm(n.row).contains(needle) }
+    }
+
+    /** Alarm switches carrying exactly this time and label. */
+    fun alarmMatches(nodes: List<DistilledNode>, time: String, label: String): List<DistilledNode> {
+        val direct = ToggleSetPolicy.togglesForTime(nodes, time, label)
+        if (direct.isNotEmpty()) return direct
+        val needle = norm(label)
+        val normalized = ToggleSetPolicy.normalizeTime(time) ?: return emptyList()
+        return nodes.filter { !ToggleSetPolicy.isToggleLike(it) && hay(it).contains(needle) }
+            .mapNotNull { ToggleSetPolicy.switchInSameRow(it, nodes) }
+            .filter { sw ->
+                val swTime = ToggleSetPolicy.timeOf(sw) ?: timeNear(sw, nodes)
+                swTime == normalized
+            }
+            .distinctBy { it.id }
+    }
+
+    private fun timeNear(sw: DistilledNode, nodes: List<DistilledNode>): String? =
+        nodes.firstOrNull { n ->
+            !ToggleSetPolicy.isToggleLike(n) && ToggleSetPolicy.extractTime(n.text) != null &&
+                ToggleSetPolicy.switchInSameRow(n, nodes)?.id == sw.id
+        }?.let { ToggleSetPolicy.extractTime(it.text) }
+
+    /** Non-switch node of the alarm row used to open its editor. */
+    fun alarmRowBody(nodes: List<DistilledNode>, sw: DistilledNode, time: String, label: String): DistilledNode? {
+        val needle = norm(label)
+        val normalized = ToggleSetPolicy.normalizeTime(time)
+        val candidates = nodes.filter { n ->
+            n.id != sw.id && !ToggleSetPolicy.isToggleLike(n) && !ClickOcclusionPolicy.isNavigationTab(n) &&
+                !ClickOcclusionPolicy.looksLikeFab(n) && !n.scrollable &&
+                (hay(n).contains(needle) || ToggleSetPolicy.extractTime(n.text) == normalized) &&
+                ToggleSetPolicy.switchInSameRow(n, nodes)?.id == sw.id
+        }
+        return candidates.firstOrNull { it.clickable }
+            ?: candidates.firstOrNull { hay(it).contains(needle) }
+            ?: candidates.firstOrNull()
+    }
+
+    fun verifyAlarm(nodes: List<DistilledNode>, time: String, label: String, desired: Boolean): Check {
+        val matches = alarmMatches(nodes, time, label)
+        if (matches.isEmpty()) return Check(false, "alarm_not_found")
+        if (matches.size > 1) return Check(false, "alarm_ambiguous")
+        val v = AlarmGoalVerifier.verify(nodes, AlarmGoalVerifier.Goal(time, desired, subtitle = label))
+        if (v.found) {
+            if (v.ambiguous) return Check(false, "alarm_ambiguous")
+            return Check(v.passed, if (v.passed) "alarm_ok" else "alarm_state_mismatch")
+        }
+        val checked = ToggleSetPolicy.resolveChecked(matches.single())
+        return Check(checked == desired, if (checked == desired) "alarm_ok" else "alarm_state_mismatch")
+    }
+
+    fun pickers(nodes: List<DistilledNode>): List<DistilledNode> =
+        nodes.filter { n ->
+            val cls = norm(n.cls)
+            val id = viewId(n)
+            cls.contains("numberpicker") || cls.contains("wheel") ||
+                (cls.contains("picker") && !cls.contains("timepicker") && !cls.contains("datepicker")) ||
+                (n.scrollable && (id.contains("hour") || id.contains("minute")))
+        }.sortedBy { it.left ?: 0 }
+
+    fun looksLikeAlarmEditor(nodes: List<DistilledNode>): Boolean {
+        if (pickers(nodes).isNotEmpty()) return true
+        if (nodes.any { norm(it.cls).contains("timepicker") || viewId(it).contains("timepicker") }) return true
+        return findExact(nodes, EDITOR_TITLES) != null
+    }
+
+    fun saveControl(nodes: List<DistilledNode>): DistilledNode? =
+        control(nodes, SAVE_WORDS, SAVE_IDS)
+
+    fun cancelControl(nodes: List<DistilledNode>): DistilledNode? =
+        control(nodes, CANCEL_WORDS, listOf("cancel", "button2"))
+
+    fun deleteControl(nodes: List<DistilledNode>): DistilledNode? {
+        val hits = nodes.filter { n ->
+            isDeleteControl(n) && !n.editable && labels(n).none { it.contains("все") || it.contains("all") }
+        }
+        return hits.firstOrNull { it.clickable } ?: hits.firstOrNull()
+    }
+
+    fun confirmDeleteControl(nodes: List<DistilledNode>): DistilledNode? =
+        deleteControl(nodes) ?: findExact(nodes, setOf("ок", "ok", "да", "yes"))
+
+    fun minutePicker(nodes: List<DistilledNode>): DistilledNode? {
+        val all = pickers(nodes)
+        all.firstOrNull { n ->
+            val key = viewId(n) + " " + hay(n)
+            key.contains("minute") || key.contains("мин") || key.contains("min")
+        }?.let { return it }
+        return if (all.size in 2..3) all[1] else null
+    }
+
+    /** Numeric value currently shown by [picker]. */
+    fun pickerValue(picker: DistilledNode, nodes: List<DistilledNode>): Int? {
+        numberIn(picker)?.let { return it }
+        val l = picker.left ?: return null
+        val t = picker.top ?: return null
+        val r = picker.right ?: return null
+        val b = picker.bottom ?: return null
+        val mid = (t + b) / 2
+        return nodes.filter { n ->
+            n.id != picker.id && numberIn(n) != null && n.left != null && n.top != null &&
+                n.right != null && n.bottom != null &&
+                (n.left!! + n.right!!) / 2 in l..r && (n.top!! + n.bottom!!) / 2 in t..b
+        }.minByOrNull { abs((it.top!! + it.bottom!!) / 2 - mid) }?.let(::numberIn)
+    }
+
+    private fun numberIn(node: DistilledNode): Int? {
+        for (l in labels(node)) {
+            NUMBER.find(l)?.let { return it.value.toIntOrNull() }
+        }
+        return null
+    }
+
+    fun startControl(nodes: List<DistilledNode>): DistilledNode? =
+        control(nodes, START_WORDS, listOf("start", "play"))
+
+    fun pauseControl(nodes: List<DistilledNode>): DistilledNode? =
+        control(nodes, PAUSE_WORDS, listOf("pause"))
+
+    fun resetControl(nodes: List<DistilledNode>): DistilledNode? =
+        control(nodes, RESET_WORDS, listOf("reset"))
+
+    fun runState(nodes: List<DistilledNode>): RunState {
+        val pause = pauseControl(nodes)
+        val start = startControl(nodes)
+        val reset = resetControl(nodes)
+        return when {
+            pause != null -> RunState.RUNNING
+            start != null && reset != null -> RunState.PAUSED
+            start != null -> RunState.IDLE
+            else -> RunState.UNKNOWN
+        }
+    }
+
+    fun verifyRunning(nodes: List<DistilledNode>, running: Boolean): Check {
+        val state = runState(nodes)
+        val passed = if (running) state == RunState.RUNNING else state == RunState.IDLE
+        return Check(passed, "clock_${state.name.lowercase(Locale.ROOT)}")
+    }
+
+    fun cityAliases(city: String): List<String> {
+        val c = norm(city)
+        val known = listOf(norm(BuiltinScenarioPacks.WORLD_CITY), norm(BuiltinScenarioPacks.WORLD_CITY_EN))
+        return if (c in known) known else listOf(c)
+    }
+
+    /** Distinct list entries naming [city]. */
+    fun cityMatches(nodes: List<DistilledNode>, city: String): List<DistilledNode> {
+        val aliases = cityAliases(city)
+        val hits = nodes.filter { n ->
+            !n.editable && labels(n).any { l ->
+                aliases.any { a -> l == a || l.startsWith("$a,") || l.startsWith("$a ") || l.startsWith("$a·") }
+            }
+        }
+        val out = mutableListOf<DistilledNode>()
+        for (hit in hits.sortedByDescending { it.clickable }) {
+            if (out.none { overlaps(it, hit) }) out += hit
+        }
+        return out
+    }
+
+    fun verifyCity(nodes: List<DistilledNode>, city: String, present: Boolean): Check {
+        val count = cityMatches(nodes, city).size
+        return when {
+            present && count == 1 -> Check(true, "city_present")
+            present && count > 1 -> Check(false, "city_ambiguous")
+            present -> Check(false, "city_missing")
+            count == 0 -> Check(true, "city_removed")
+            else -> Check(false, "city_still_present")
+        }
+    }
+
+    private fun overlaps(a: DistilledNode, b: DistilledNode): Boolean {
+        val at = a.top ?: return false
+        val ab = a.bottom ?: return false
+        val bt = b.top ?: return false
+        val bb = b.bottom ?: return false
+        return at < bb && bt < ab
+    }
+
+    fun addControl(nodes: List<DistilledNode>): DistilledNode? =
+        nodes.firstOrNull { ClickOcclusionPolicy.looksLikeFab(it) && !ToggleSetPolicy.isToggleLike(it) }
+            ?: control(nodes, ADD_WORDS, listOf("add_city", "add_clock", "city_add", "add"))
+            ?: findContains(nodes, listOf("добавить город", "add city", "add clock", "добавить часы"))
+
+    /** Number of checked selection boxes in a multi-select list. */
+    fun selectedCount(nodes: List<DistilledNode>): Int =
+        nodes.count { n ->
+            (n.checked == true || n.selected == true) && !ClickOcclusionPolicy.isNavigationTab(n) &&
+                !norm(n.cls).contains("switch") && !norm(n.cls).contains("slidingbutton")
+        }
+
+    fun selectionHeaderCount(nodes: List<DistilledNode>): Int? =
+        nodes.firstNotNullOfOrNull { n ->
+            labels(n).firstNotNullOfOrNull { l ->
+                SELECTION.find(l)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
+            }
+        }
+
+    /** True only when a multi-select screen holds exactly the one artifact. */
+    fun onlyOneSelected(nodes: List<DistilledNode>, isArtifact: (DistilledNode) -> Boolean): Boolean {
+        val boxes = nodes.filter { n ->
+            n.checked == true && !ClickOcclusionPolicy.isNavigationTab(n) &&
+                !norm(n.cls).contains("switch") && !norm(n.cls).contains("slidingbutton")
+        }
+        val header = selectionHeaderCount(nodes)
+        if (header != null && header != 1) return false
+        if (boxes.size > 1) return false
+        if (boxes.isEmpty() && header == null) return false
+        val box = boxes.singleOrNull() ?: return true
+        if (isArtifact(box)) return true
+        return nodes.any { n -> n.id != box.id && isArtifact(n) && sameRow(n, box) }
+    }
+
+    private fun sameRow(a: DistilledNode, b: DistilledNode): Boolean {
+        val at = a.top ?: return false
+        val ab = a.bottom ?: return false
+        val bt = b.top ?: return false
+        val bb = b.bottom ?: return false
+        val slack = maxOf(ab - at, bb - bt)
+        return abs((at + ab) / 2 - (bt + bb) / 2) <= slack
+    }
+
+    // ---- Other apps ----
+
+    fun searchControl(nodes: List<DistilledNode>): DistilledNode? {
+        val hits = nodes.filter { n ->
+            !isForbidden(n) && (
+                labels(n).any { l -> SEARCH_WORDS.any { l == it || l.startsWith("$it ") } } ||
+                    (viewId(n).contains("search") && (n.clickable || n.editable))
+                )
+        }
+        return hits.firstOrNull { it.editable } ?: hits.firstOrNull { it.clickable } ?: hits.firstOrNull()
+    }
+
+    fun searchField(nodes: List<DistilledNode>): DistilledNode? {
+        val fields = nodes.filter { it.editable && !isComposeField(it) }
+        return fields.firstOrNull { n ->
+            val key = hay(n) + " " + viewId(n)
+            key.contains("search") || key.contains("поиск") || key.contains("найти") || key.contains("query")
+        } ?: fields.singleOrNull()?.takeIf { f ->
+            val top = f.top ?: return@takeIf false
+            val bottom = nodes.maxOfOrNull { it.bottom ?: 0 } ?: 0
+            bottom > 0 && top < bottom / 3
+        }
+    }
+
+    fun isComposeField(node: DistilledNode): Boolean {
+        val key = hay(node) + " " + viewId(node)
+        return COMPOSE_FIELD_WORDS.any { key.contains(it) }
+    }
+
+    fun composeControl(nodes: List<DistilledNode>): DistilledNode? {
+        val hits = nodes.filter { n ->
+            !n.editable && !isForbidden(n) && (
+                labels(n).any { l -> COMPOSE_WORDS.any { l == it || l.startsWith("$it ") } } ||
+                    COMPOSE_IDS.any { viewId(n).contains(it) }
+                )
+        }
+        return hits.firstOrNull { it.clickable } ?: hits.firstOrNull()
+    }
+
+    fun verifyCompose(nodes: List<DistilledNode>): Check {
+        val ok = nodes.any { n ->
+            (n.editable && isComposeField(n)) ||
+                labels(n).any { l -> COMPOSE_SCREEN_WORDS.any { l == it || l.startsWith("$it ") } }
+        }
+        return Check(ok, if (ok) "compose_visible" else "compose_missing")
+    }
+
+    fun verifyPageTitle(nodes: List<DistilledNode>): Check {
+        val ok = nodes.any { hay(it).contains("example domain") }
+        return Check(ok, if (ok) "title_found" else "title_missing")
+    }
+
+    fun todayControl(nodes: List<DistilledNode>): DistilledNode? =
+        nodes.firstOrNull { n ->
+            (n.clickable || viewId(n).contains("today")) && (
+                labels(n).any { l -> l == "сегодня" || l == "today" || l.contains("перейти к сегодня") ||
+                    l.contains("jump to today") || l.contains("go to today") } ||
+                    viewId(n).contains("today")
+                )
+        }
+
+    fun verifyCalendar(nodes: List<DistilledNode>): Check {
+        val ok = todayControl(nodes) != null || nodes.any { n ->
+            labels(n).any { l -> CALENDAR_WORDS.any { l.contains(it) } }
+        }
+        return Check(ok, if (ok) "calendar_visible" else "calendar_missing")
+    }
+
+    fun playControl(nodes: List<DistilledNode>): DistilledNode? =
+        nodes.firstOrNull { n ->
+            !isForbidden(n) && (labels(n).any { it in PLAY_WORDS } ||
+                viewId(n).let { it == "play" || it.endsWith("play_button") || it == "btn_play" })
+        }
+
+    fun mediaPauseControl(nodes: List<DistilledNode>): DistilledNode? =
+        nodes.firstOrNull { n ->
+            labels(n).any { it in MEDIA_PAUSE_WORDS } ||
+                viewId(n).let { it == "pause" || it.endsWith("pause_button") || it == "btn_pause" }
+        }
+
+    fun nextControl(nodes: List<DistilledNode>): DistilledNode? =
+        control(nodes, NEXT_WORDS, listOf("next_button", "btn_next", "skip_next", "media_next"))
+
+    fun verifyTemperature(nodes: List<DistilledNode>): Check {
+        val ok = nodes.any { n -> labels(n).any { TEMPERATURE.containsMatchIn(it) } }
+        return Check(ok, if (ok) "temperature_found" else "temperature_missing")
+    }
+
+    fun verifyContent(nodes: List<DistilledNode>): Check {
+        val ok = nodes.count { label(it).isNotEmpty() } >= 3
+        return Check(ok, if (ok) "content_visible" else "content_missing")
+    }
+
+    private val NUMBER = Regex("""\d{1,2}""")
+    private val TEMPERATURE = Regex("""[-−+]?\d{1,2}\s*(°|℃|℉|градус|degree)""")
+    private val SELECTION = Regex("""(?:выбрано|выбран[аоы]?|selected)\s*:?\s*(\d+)|(\d+)\s*(?:выбран|selected)""")
+
+    private val EDITOR_TITLES = setOf(
+        "новый будильник", "new alarm", "редактировать будильник", "edit alarm",
+        "изменить будильник", "добавить будильник", "add alarm",
+    )
+    private val SAVE_WORDS = setOf("сохранить", "save", "готово", "done", "ок", "ok", "✓", "✔", "подтвердить", "confirm")
+    private val SAVE_IDS = listOf("save", "done", "confirm", "button1", "action_ok")
+    private val CANCEL_WORDS = setOf("отмена", "cancel", "закрыть", "close", "назад", "back")
+    private val DELETE_WORDS = listOf("удалить", "delete", "remove")
+    private val DELETE_IDS = listOf("delete", "remove", "trash")
+    private val START_WORDS = setOf("старт", "start", "запуск", "запустить", "начать", "продолжить", "resume", "play")
+    private val PAUSE_WORDS = setOf("пауза", "pause", "стоп", "stop", "остановить", "приостановить")
+    private val RESET_WORDS = setOf("сброс", "сбросить", "reset", "отмена", "cancel", "обнулить")
+    private val ADD_WORDS = setOf("+", "добавить", "add")
+    private val SEARCH_WORDS = listOf("поиск", "найти", "search", "искать")
+    private val COMPOSE_WORDS = listOf(
+        "новое сообщение", "новый чат", "написать", "написать сообщение", "написать письмо",
+        "новое письмо", "создать письмо", "начать чат", "new message", "new chat", "compose",
+        "compose email", "start chat", "new conversation", "write",
+    )
+    private val COMPOSE_IDS = listOf("compose", "new_message", "new_chat", "start_chat", "new_conversation")
+    private val COMPOSE_FIELD_WORDS = listOf(
+        "сообщение", "message", "кому", "recipient", "тема", "subject", "compose", "to_field",
+    )
+    private val COMPOSE_SCREEN_WORDS = listOf(
+        "новое сообщение", "новый чат", "кому", "new message", "new chat", "compose", "to",
+        "новая группа", "new group",
+    )
+    private val CALENDAR_WORDS = listOf(
+        "сегодня", "today", "календарь", "calendar", "месяц", "month", "неделя", "week",
+        "январ", "феврал", "март", "апрел", "мая", "июн", "июл", "август", "сентябр", "октябр",
+        "ноябр", "декабр", "january", "february", "march", "april", "june", "july", "august",
+        "september", "october", "november", "december",
+    )
+    private val PLAY_WORDS = setOf("воспроизвести", "воспроизведение", "играть", "play", "слушать")
+    private val MEDIA_PAUSE_WORDS = setOf("пауза", "pause", "приостановить")
+    private val NEXT_WORDS = setOf(
+        "следующий", "следующая", "следующее", "далее", "next", "next track", "следующий трек",
+        "следующая песня", "следующее видео", "next video",
+    )
+    private val FORBIDDEN_WORDS = listOf(
+        "отправить", "send", "позвонить", "вызов", "звонок", "call", "видеозвонок", "аудиозвонок",
+        "купить", "buy", "purchase", "оплатить", "pay", "подписаться", "subscribe",
+        "опубликовать", "publish", "post", "поделиться", "share", "переслать", "forward",
+        "записаться", "заказать", "order", "checkout", "войти", "sign in", "log in",
+        "голосовое сообщение", "voice message", "запись", "record",
+    )
+    private val FORBIDDEN_IDS = listOf(
+        "send", "call_button", "dial_button", "purchase", "buy", "checkout", "payment",
+        "subscribe", "publish", "share", "record",
+    )
+}

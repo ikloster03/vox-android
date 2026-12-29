@@ -1,0 +1,26 @@
+package ru.vox.assistant.data.scenarios
+
+import ru.vox.feature.a11y.ClickOcclusionPolicy
+import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
+
+data class ScenarioScreen(val packageName: String?, val nodes: List<DistilledNode>)
+
+/** Device surface used by deterministic builtin scenarios. */
+interface ScenarioDevice {
+    suspend fun launch(packageName: String): Boolean
+    suspend fun read(): ScenarioScreen
+    suspend fun click(node: DistilledNode, packageName: String, selfOnly: Boolean = false): Boolean
+    suspend fun longClick(node: DistilledNode, packageName: String): Boolean
+    suspend fun setText(node: DistilledNode, packageName: String, text: String): Boolean
+    suspend fun stepPicker(node: DistilledNode, packageName: String, forward: Boolean): Boolean
+    suspend fun scroll(packageName: String, down: Boolean): Boolean
+    suspend fun back(): Boolean
+    suspend fun settle(ms: Long = 700L, ticking: Boolean = false)
+    suspend fun setAlarm(packageName: String, hour: Int, minute: Int, label: String): Boolean
+    suspend fun setTimer(packageName: String, seconds: Int, label: String): Boolean
+    suspend fun openUrl(packageName: String, url: String): Boolean
+    fun occludingWindows(): List<ClickOcclusionPolicy.Bounds> = emptyList()
+    fun nowMs(): Long
+    /** Minutes since local midnight. */
+    fun localMinutes(): Int
+}

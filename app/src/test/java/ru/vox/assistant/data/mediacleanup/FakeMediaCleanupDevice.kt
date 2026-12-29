@@ -1,0 +1,204 @@
+package ru.vox.assistant.data.mediacleanup
+
+import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
+
+/** Mutable fake for MediaCleanupRunner and notification-control scenario tests. */
+class FakeMediaCleanupDevice(
+    var packageName: String = "com.example.player",
+) : MediaCleanupDevice {
+
+    var sessionAccess = true
+    var musicActive = false
+    var foreground: String? = null
+    var locked = false
+    var shadeOpen = false
+    val sessions = mutableListOf<MediaSessionInfo>()
+    val windows = mutableListOf<MediaWindowInfo>()
+    var appNodes: List<DistilledNode> = emptyList()
+    var shade: List<DistilledNode> = emptyList()
+    val pausedSessions = mutableListOf<String>()
+    val playedSessions = mutableListOf<String>()
+    val clicks = mutableListOf<String>()
+    var a11yPauses = 0
+    var backs = 0
+    var homes = 0
+
+    override fun hasMediaSessionAccess(): Boolean = sessionAccess
+
+    override fun snapshot(): MediaCleanupSnapshot =
+        MediaCleanupSnapshot(
+            sessionKeys = sessions.map { it.id.key }.toSet(),
+            musicActive = musicActive,
+        )
+
+    override fun sessionsFor(packageName: String): List<MediaSessionInfo> =
+        sessions.filter { it.id.packageName.equals(packageName, ignoreCase = true) }
+
+    override fun isMusicActive(): Boolean = musicActive
+
+    override fun pauseSession(session: MediaSessionInfo): Boolean {
+        pausedSessions += session.id.key
+        val idx = sessions.indexOfFirst { it.id.key == session.id.key }
+        if (idx >= 0) {
+            sessions[idx] = sessions[idx].copy(playing = false)
+            musicActive = sessions.any { it.playing }
+            markShadePaused()
+            return true
+        }
+        return false
+    }
+
+    override fun playSession(session: MediaSessionInfo): Boolean {
+        playedSessions += session.id.key
+        val idx = sessions.indexOfFirst { it.id.key == session.id.key }
+        if (idx >= 0) {
+            sessions[idx] = sessions[idx].copy(playing = true)
+            musicActive = true
+            return true
+        }
+        return false
+    }
+
+    override fun nextSession(session: MediaSessionInfo): Boolean = true
+
+    fun markShadePaused() {
+        if (shade.isEmpty()) return
+        shade = shade.map { n ->
+            if (MediaNotificationControls.isPause(n) ||
+                (n.viewId?.contains("pause", ignoreCase = true) == true)
+            ) {
+                n.copy(
+                    desc = "Play",
+                    text = "Play",
+                    viewId = n.viewId?.replace("pause", "play", ignoreCase = true),
+                )
+            } else {
+                n
+            }
+        }
+    }
+
+    override fun pauseViaA11y(packageName: String): Boolean {
+        a11yPauses++
+        val pause = appNodes.firstOrNull { MediaNotificationControls.isPause(it) }
+        if (pause != null) {
+            musicActive = false
+            sessions.replaceAll {
+                if (it.id.packageName.equals(packageName, ignoreCase = true)) {
+                    it.copy(playing = false)
+                } else {
+                    it
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    override fun packageWindows(packageName: String): List<MediaWindowInfo> =
+        windows.filter { it.packageName.equals(packageName, ignoreCase = true) }
+
+    override fun windowNodes(packageName: String): List<DistilledNode> =
+        appNodes.filter {
+            it.packageName == null || it.packageName.equals(packageName, ignoreCase = true)
+        }
+
+    override fun clickNode(node: DistilledNode, packageName: String): Boolean {
+        clicks += labels(node)
+        if (MediaNotificationControls.isPause(node)) {
+            musicActive = false
+            sessions.replaceAll {
+                if (it.id.packageName.equals(packageName, ignoreCase = true) ||
+                    node.packageName.equals(packageName, ignoreCase = true)
+                ) {
+                    it.copy(playing = false)
+                } else {
+                    it
+                }
+            }
+            // Toggle shade pause → play button
+            shade = shade.map { n ->
+                when {
+                    MediaNotificationControls.isPause(n) -> n.copy(desc = "Play", text = "Play")
+                    else -> n
+                }
+            }
+        }
+        if (MediaNotificationControls.isPlay(node)) {
+            musicActive = true
+            sessions.replaceAll {
+                if (it.id.packageName.equals(packageName, ignoreCase = true) ||
+                    node.packageName.equals(packageName, ignoreCase = true)
+                ) {
+                    it.copy(playing = true)
+                } else {
+                    it
+                }
+            }
+            shade = shade.map { n ->
+                when {
+                    MediaNotificationControls.isPlay(n) -> n.copy(desc = "Pause", text = "Pause")
+                    else -> n
+                }
+            }
+        }
+        if (MediaNotificationControls.isCloseControl(node)) {
+            windows.removeAll { it.packageName.equals(packageName, ignoreCase = true) }
+        }
+        return true
+    }
+
+    override fun dismissCloseControls(packageName: String): Boolean {
+        val close = windowNodes(packageName).firstOrNull { MediaNotificationControls.isCloseControl(it) }
+            ?: return false
+        return clickNode(close, packageName)
+    }
+
+    override fun back(): Boolean {
+        backs++
+        if (shadeOpen) {
+            shadeOpen = false
+            return true
+        }
+        if (foreground.equals(packageName, ignoreCase = true)) {
+            foreground = "com.android.launcher"
+        }
+        return true
+    }
+
+    override fun home(): Boolean {
+        homes++
+        foreground = "com.android.launcher"
+        return true
+    }
+
+    override fun foregroundPackage(): String? = foreground
+
+    override fun openNotificationShade(): Boolean {
+        shadeOpen = true
+        return true
+    }
+
+    override fun dismissNotificationShade(): Boolean {
+        shadeOpen = false
+        return true
+    }
+
+    override fun shadeNodes(): List<DistilledNode> = if (shadeOpen) shade else emptyList()
+
+    override fun isDeviceLocked(): Boolean = locked
+
+    override fun settle(ms: Long) = Unit
+
+    fun addPlayingSession(pkg: String, tag: String = "1", title: String = "Track") {
+        sessions += MediaSessionInfo(
+            id = MediaSessionId(pkg, tag),
+            playing = true,
+            title = title,
+        )
+        musicActive = true
+    }
+
+    private fun labels(node: DistilledNode): String =
+        listOfNotNull(node.text, node.desc).joinToString("|")
+}

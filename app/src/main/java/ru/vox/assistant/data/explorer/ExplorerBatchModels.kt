@@ -53,6 +53,14 @@ data class ExplorerBatchAppResult(
     val detail: String? = null,
     val settleAvgMs: Long = 0L,
     val recoveries: Int = 0,
+    /** Post-run media cleanup: yes|no|n/a */
+    val mediaPaused: String = "n/a",
+    val appClosed: String = "n/a",
+    val pipLeft: String = "n/a",
+    /** gone|paused|playing|n/a */
+    val mediaNotification: String = "n/a",
+    val cleanupDetail: String? = null,
+    val cleanupFailed: Boolean = false,
 )
 
 @Serializable
@@ -73,7 +81,8 @@ data class ExplorerBatchSummary(
         fun aggregateStatus(results: List<ExplorerBatchAppResult>): ExplorerBatchStatus {
             val hasHardError = results.any {
                 it.status == ExplorerBatchAppStatus.FAILED ||
-                    it.status == ExplorerBatchAppStatus.LOST_APP
+                    it.status == ExplorerBatchAppStatus.LOST_APP ||
+                    it.cleanupFailed
             }
             return if (hasHardError) {
                 ExplorerBatchStatus.COMPLETED_WITH_ERRORS
