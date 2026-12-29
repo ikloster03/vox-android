@@ -13,7 +13,8 @@ import ru.vox.feature.a11y.explorer.ExplorerTreeDriver
 class AccessibilityExplorerDriver(
     private val appContext: Context,
     private val targetPackage: String,
-    private val settleMs: Long = 450L,
+    /** Engine owns settle waits; keep a tiny fallback for recovery hooks. */
+    private val settleMs: Long = 0L,
     private val serviceProvider: () -> VoxAccessibilityService? = {
         VoxAccessibilityService.instance
     },

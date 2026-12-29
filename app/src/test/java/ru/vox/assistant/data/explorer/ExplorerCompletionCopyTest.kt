@@ -32,20 +32,20 @@ class ExplorerCompletionCopyTest {
     fun stoppedAndPartialCopy() {
         val stopped = ExplorerCompletionCopy.banner(
             appLabel = "Gmail",
-            status = ExplorationStatus.PARTIAL,
+            status = ExplorationStatus.BUDGET_REACHED,
             screenCount = 3,
             localeIsRu = true,
             cancelled = true,
         )
-        val partial = ExplorerCompletionCopy.banner(
+        val budget = ExplorerCompletionCopy.banner(
             appLabel = "Gmail",
-            status = ExplorationStatus.PARTIAL,
+            status = ExplorationStatus.BUDGET_REACHED,
             screenCount = 3,
             localeIsRu = true,
             cancelled = false,
         )
         assertTrue(stopped.contains("остановлено"))
-        assertTrue(partial.contains("частично"))
+        assertTrue(budget.contains("лимита"))
     }
 
     @Test

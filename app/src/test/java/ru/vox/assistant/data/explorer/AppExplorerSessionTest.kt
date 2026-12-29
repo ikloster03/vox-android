@@ -112,11 +112,16 @@ class AppExplorerSessionTest {
             localeIsRu = { true },
             launchDispatcher = Dispatchers.Unconfined,
             exploreDispatcher = Dispatchers.Unconfined,
-            explorerConfig = ExplorerConfig(
-                maxSteps = 4,
-                timeoutMs = 5_000L,
-                foregroundWaitMs = 0L,
-            ),
+            explorerConfig = {
+                ExplorerConfig(
+                    maxSteps = 4,
+                    timeoutMs = 5_000L,
+                    foregroundWaitMs = 0L,
+                    firstSnapshotTimeoutMs = 0L,
+                    settleMaxMs = 0L,
+                    settleMinMs = 0L,
+                )
+            },
         )
 
         session.start("com.demo", "Demo")
@@ -180,7 +185,15 @@ class AppExplorerSessionTest {
             returnToExplorerList = { },
             launchDispatcher = Dispatchers.Unconfined,
             exploreDispatcher = Dispatchers.Unconfined,
-            explorerConfig = ExplorerConfig(maxSteps = 1, foregroundWaitMs = 0L),
+            explorerConfig = {
+                ExplorerConfig(
+                    maxSteps = 1,
+                    foregroundWaitMs = 0L,
+                    firstSnapshotTimeoutMs = 0L,
+                    settleMaxMs = 0L,
+                    settleMinMs = 0L,
+                )
+            },
         )
         session.start("com.demo", "Demo")
         session.stop("user_stop")

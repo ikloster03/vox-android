@@ -5,8 +5,14 @@ package ru.vox.feature.a11y.explorer
  */
 enum class ExplorationStatus {
     COMPLETED,
-    PARTIAL,
+    BUDGET_REACHED,
+    LOST_APP,
+    NOTHING_TO_EXPLORE,
     FAILED,
+
+    /** Legacy maps from before honest statuses; treated as BUDGET_REACHED when loading. */
+    @Deprecated("Use BUDGET_REACHED / LOST_APP / NOTHING_TO_EXPLORE")
+    PARTIAL,
 }
 
 data class ExplorerElement(
@@ -44,6 +50,8 @@ data class AppUiMapDraft(
     val externalExits: List<String> = emptyList(),
     val stepsTaken: Int = 0,
     val cancelReason: String? = null,
+    val settleAvgMs: Long = 0L,
+    val recoveries: Int = 0,
 )
 
 data class ExplorerNode(
@@ -133,6 +141,28 @@ data class ExplorerConfig(
     /** Max wait after launch / re-open for [targetPackage] to own the foreground. */
     val foregroundWaitMs: Long = 3_500L,
     val foregroundPollMs: Long = 150L,
-    /** Failed recoveries (still outside target after Back+openApp) before PARTIAL stop. */
-    val maxRecoveryAttempts: Int = 2,
-)
+    /** Failed recoveries (still outside target after Back+openApp) before LOST_APP. */
+    val maxRecoveryAttempts: Int = 3,
+    /** Back presses while trying to return to target before relaunch. */
+    val maxBackRecovery: Int = 3,
+    /** First stable snapshot wait after launch. */
+    val firstSnapshotTimeoutMs: Long = 5_000L,
+    val firstSnapshotQuietMs: Long = 600L,
+    /** Post-action settle bounds. */
+    val settleMinMs: Long = 300L,
+    val settleMaxMs: Long = 2_500L,
+    val settleQuietMs: Long = 400L,
+    val settlePollMs: Long = 50L,
+    /**
+     * When true (unit tests), settle/first-snapshot sleeps advance via [ExplorerConfig]
+     * explore clock helpers instead of wall-clock Thread.sleep.
+     */
+    val useExploreClockForWaits: Boolean = false,
+) {
+    companion object {
+        val STEP_BUDGET_CHOICES: List<Int> = listOf(30, 60, 100)
+
+        fun sanitizeMaxSteps(raw: Int): Int =
+            STEP_BUDGET_CHOICES.minByOrNull { kotlin.math.abs(it - raw) } ?: 30
+    }
+}

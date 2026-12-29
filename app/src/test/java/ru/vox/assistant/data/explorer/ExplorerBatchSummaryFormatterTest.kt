@@ -43,12 +43,22 @@ class ExplorerBatchSummaryFormatterTest {
                     packageName = "com.demo",
                     appLabel = "Demo",
                     categoryId = "mail",
-                    status = ExplorerBatchAppStatus.PARTIAL,
+                    status = ExplorerBatchAppStatus.BUDGET_REACHED,
                     detail = "user@example.com called +7 999 123-45-67",
+                    settleAvgMs = 350,
+                    recoveries = 1,
                 ),
             ),
             startedAtMs = 0L,
             finishedAtMs = 10L,
+            skipped = listOf(
+                ExplorerBatchSkippedApp(
+                    categoryId = "tasks",
+                    packageName = "ru.vox.assistant",
+                    reason = "vox_self",
+                ),
+            ),
+            skippedCount = 1,
         )
         val redacted = ExplorerBatchSummaryFormatter.formatRedacted(summary, localeIsRu = false)
         assertFalse(redacted.contains("user@example.com"))

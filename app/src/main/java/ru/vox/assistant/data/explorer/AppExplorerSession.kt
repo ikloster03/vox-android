@@ -53,7 +53,7 @@ class AppExplorerSession(
     },
     private val launchDispatcher: CoroutineContext = Dispatchers.Main,
     private val exploreDispatcher: CoroutineContext = Dispatchers.IO,
-    private val explorerConfig: ExplorerConfig = ExplorerConfig(),
+    private val explorerConfig: () -> ExplorerConfig = { ExplorerConfig() },
 ) {
     constructor(
         appContext: Context,
@@ -76,6 +76,10 @@ class AppExplorerSession(
         returnToExplorerList = { banner -> launchExplorerList(appContext, banner) },
         versionCodeOf = { pkg -> AppPackageVersions.versionCode(appContext, pkg) },
         versionNameOf = { pkg -> AppPackageVersions.versionName(appContext, pkg) },
+        explorerConfig = {
+            val steps = ExplorerStepBudgetStore(appContext).getMaxSteps()
+            ExplorerConfig(maxSteps = steps)
+        },
     )
 
     data class State(
@@ -148,7 +152,7 @@ class AppExplorerSession(
                 val driver = driverFactory(pkg)
                 val engine = AppExplorerEngine(
                     driver = driver,
-                    config = explorerConfig,
+                    config = explorerConfig(),
                 )
                 engineRef.set(engine)
                 draft = withContext(exploreDispatcher) {
