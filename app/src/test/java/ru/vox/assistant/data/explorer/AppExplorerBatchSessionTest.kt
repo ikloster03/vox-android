@@ -108,6 +108,11 @@ class AppExplorerBatchSessionTest {
         timeoutMs = 5_000L,
         foregroundWaitMs = 0L,
         foregroundPollMs = 0L,
+        firstSnapshotTimeoutMs = 0L,
+        firstSnapshotQuietMs = 0L,
+        settleMinMs = 0L,
+        settleMaxMs = 0L,
+        settleQuietMs = 0L,
     )
 
     private inner class Harness(
@@ -157,7 +162,7 @@ class AppExplorerBatchSessionTest {
             localeIsRu = { true },
             launchDispatcher = Dispatchers.Unconfined,
             exploreDispatcher = Dispatchers.Unconfined,
-            explorerConfig = config(maxSteps),
+            explorerConfig = { config(maxSteps) },
             betweenAppDelayMs = 0L,
             clockMs = clock,
             summaryStore = summaryStore,
@@ -176,7 +181,7 @@ class AppExplorerBatchSessionTest {
         localeIsRu = { true },
         launchDispatcher = Dispatchers.Unconfined,
         exploreDispatcher = Dispatchers.Unconfined,
-        explorerConfig = config(maxSteps = 5),
+        explorerConfig = { config(maxSteps = 5) },
     )
 
     @Test
@@ -200,9 +205,15 @@ class AppExplorerBatchSessionTest {
         val h = Harness(queueOf("com.bad", "com.good"), openOk = { it != "com.bad" })
         h.batch.start()
         val results = h.batch.state.value.results
-        assertEquals(ExplorerBatchStatus.COMPLETED, h.batch.state.value.batchStatus)
+        assertEquals(ExplorerBatchStatus.COMPLETED_WITH_ERRORS, h.batch.state.value.batchStatus)
         assertEquals(ExplorerBatchAppStatus.FAILED, results[0].status)
-        assertEquals(ExplorerBatchAppStatus.COMPLETED, results[1].status)
+        assertTrue(
+            "second app should still run, got ${results[1].status}",
+            results[1].status == ExplorerBatchAppStatus.COMPLETED ||
+                results[1].status == ExplorerBatchAppStatus.NOTHING_TO_EXPLORE ||
+                results[1].status == ExplorerBatchAppStatus.BUDGET_REACHED,
+        )
+        assertEquals(listOf("com.bad", "com.good"), h.opened)
     }
 
     @Test

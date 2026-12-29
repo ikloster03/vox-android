@@ -44,6 +44,7 @@ import ru.vox.assistant.data.explorer.ExplorerBatchAppStatus
 import ru.vox.assistant.data.explorer.ExplorerBatchQueueBuilder
 import ru.vox.assistant.data.explorer.ExplorerBatchStatus
 import ru.vox.assistant.data.explorer.ExplorerBatchSummary
+import ru.vox.assistant.data.explorer.ExplorerStepBudgetStore
 import ru.vox.assistant.ui.components.CompactActionIconButton
 import ru.vox.assistant.ui.components.CompactDeleteIconButton
 import ru.vox.assistant.ui.components.CompactListRow
@@ -52,6 +53,11 @@ import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.feature.a11y.VoxAccessibilityService
+import ru.vox.feature.a11y.explorer.ExplorerConfig
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 
 @Composable
 fun AppExplorerListScreen(
@@ -73,6 +79,8 @@ fun AppExplorerListScreen(
     var a11yNeeded by remember { mutableStateOf(false) }
     var batchConfirm by remember { mutableStateOf<ExplorerBatchQueueBuilder.Result?>(null) }
     var batchEmptyDialog by remember { mutableStateOf(false) }
+    val stepBudgetStore = remember { ExplorerStepBudgetStore(context) }
+    var stepBudget by remember { mutableStateOf(stepBudgetStore.getMaxSteps()) }
     val localeIsRu = context.resources.configuration.locales[0]
         .language.startsWith("ru", ignoreCase = true)
     val bannerText = completionBanner
@@ -101,6 +109,15 @@ fun AppExplorerListScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.semantics { heading() },
                 )
+                StepBudgetSelector(
+                    selected = stepBudget,
+                    enabled = !anyRunning,
+                    onSelect = { value ->
+                        stepBudget = value
+                        stepBudgetStore.setMaxSteps(value)
+                    },
+                    modifier = Modifier.padding(top = 16.dp),
+                )
                 BatchExploreButton(
                     enabled = !anyRunning,
                     onClick = {
@@ -115,7 +132,7 @@ fun AppExplorerListScreen(
                             }
                         }
                     },
-                    modifier = Modifier.padding(top = 16.dp),
+                    modifier = Modifier.padding(top = 8.dp),
                 )
                 if (!bannerText.isNullOrBlank()) {
                     CompletionBanner(
@@ -157,6 +174,17 @@ fun AppExplorerListScreen(
                         modifier = Modifier
                             .padding(bottom = 12.dp)
                             .semantics { heading() },
+                    )
+                }
+                item {
+                    StepBudgetSelector(
+                        selected = stepBudget,
+                        enabled = !anyRunning,
+                        onSelect = { value ->
+                            stepBudget = value
+                            stepBudgetStore.setMaxSteps(value)
+                        },
+                        modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }
                 item {
@@ -414,6 +442,47 @@ fun AppExplorerListScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StepBudgetSelector(
+    selected: Int,
+    enabled: Boolean,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val a11y = stringResource(R.string.settings_app_explorer_step_budget_a11y)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = a11y },
+    ) {
+        Text(
+            text = stringResource(R.string.settings_app_explorer_step_budget),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            ExplorerConfig.STEP_BUDGET_CHOICES.forEach { value ->
+                FilterChip(
+                    selected = selected == value,
+                    onClick = { if (enabled) onSelect(value) },
+                    enabled = enabled,
+                    label = { Text(value.toString()) },
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.settings_app_explorer_step_budget_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
 @Composable
 private fun BatchExploreButton(
     enabled: Boolean,
@@ -510,6 +579,8 @@ private fun batchStatusLabel(status: ExplorerBatchStatus): String = stringResour
     when (status) {
         ExplorerBatchStatus.CANCELLED -> R.string.settings_app_explorer_batch_status_cancelled
         ExplorerBatchStatus.INTERRUPTED -> R.string.settings_app_explorer_batch_status_interrupted
+        ExplorerBatchStatus.COMPLETED_WITH_ERRORS ->
+            R.string.settings_app_explorer_batch_status_completed_errors
         else -> R.string.settings_app_explorer_batch_status_completed
     },
 )
@@ -518,6 +589,11 @@ private fun batchStatusLabel(status: ExplorerBatchStatus): String = stringResour
 private fun appStatusLabel(status: ExplorerBatchAppStatus): String = stringResource(
     when (status) {
         ExplorerBatchAppStatus.COMPLETED -> R.string.settings_app_explorer_batch_status_completed
+        ExplorerBatchAppStatus.BUDGET_REACHED -> R.string.settings_app_explorer_batch_status_budget
+        ExplorerBatchAppStatus.LOST_APP -> R.string.settings_app_explorer_batch_status_lost_app
+        ExplorerBatchAppStatus.NOTHING_TO_EXPLORE ->
+            R.string.settings_app_explorer_batch_status_nothing
+        @Suppress("DEPRECATION")
         ExplorerBatchAppStatus.PARTIAL -> R.string.settings_app_explorer_batch_status_partial
         ExplorerBatchAppStatus.FAILED -> R.string.settings_app_explorer_batch_status_failed
         ExplorerBatchAppStatus.TIMEOUT -> R.string.settings_app_explorer_batch_status_timeout

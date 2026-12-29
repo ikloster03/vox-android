@@ -58,7 +58,7 @@ class AppExplorerBatchSession(
     },
     private val launchDispatcher: CoroutineContext = Dispatchers.Main,
     private val exploreDispatcher: CoroutineContext = Dispatchers.IO,
-    private val explorerConfig: ExplorerConfig = ExplorerConfig(),
+    private val explorerConfig: () -> ExplorerConfig = { ExplorerConfig() },
     private val betweenAppDelayMs: Long = 600L,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val releaseSpeech: (afterMs: Long) -> Unit = {},
@@ -350,13 +350,32 @@ class AppExplorerBatchSession(
                 detail = run.stopReason ?: "process_killed",
             )
         }
+        val resolvedStatus = when (status) {
+            ExplorerBatchStatus.RUNNING,
+            ExplorerBatchStatus.CANCELLED,
+            ExplorerBatchStatus.INTERRUPTED,
+            ExplorerBatchStatus.IDLE,
+            -> status
+            ExplorerBatchStatus.COMPLETED,
+            ExplorerBatchStatus.COMPLETED_WITH_ERRORS,
+            -> ExplorerBatchSummary.aggregateStatus(results)
+        }
+        val skipped = run.queue.skips.map { skip ->
+            ExplorerBatchSkippedApp(
+                categoryId = skip.categoryId,
+                packageName = skip.packageName,
+                reason = ExplorerBatchSummary.skipReasonWire(skip.reason),
+            )
+        }
         return ExplorerBatchSummary(
-            batchStatus = status,
+            batchStatus = resolvedStatus,
             results = results,
             startedAtMs = run.startedAt,
             finishedAtMs = clockMs(),
-            skippedCount = run.queue.skips.size,
+            skippedCount = skipped.size,
             totalApps = run.queue.count,
+            skipped = skipped,
+            statusCounts = ExplorerBatchSummary.countStatuses(results),
         )
     }
 
@@ -398,7 +417,8 @@ class AppExplorerBatchSession(
                 run.stopReason
             },
         )
-        val engine = AppExplorerEngine(driver = driver, config = explorerConfig, clockMs = clockMs)
+        val config = explorerConfig()
+        val engine = AppExplorerEngine(driver = driver, config = config, clockMs = clockMs)
         driver.engine = engine
         run.engine = engine
         val engineStartedAt = clockMs()
@@ -441,7 +461,7 @@ class AppExplorerBatchSession(
         }
         checkStop(run)
         val timedOut = draft.status != ExplorationStatus.COMPLETED &&
-            clockMs() - engineStartedAt >= explorerConfig.timeoutMs
+            clockMs() - engineStartedAt >= config.timeoutMs
         val stalled = driver.stall != null
         val status = mapAppStatus(draft, run.stopStatus, timedOut, stalled)
         // A stopped run with no screens must not wipe an earlier map of this app.
@@ -462,6 +482,8 @@ class AppExplorerBatchSession(
                 timedOut -> "timeout"
                 else -> draft.cancelReason
             },
+            settleAvgMs = draft.settleAvgMs,
+            recoveries = draft.recoveries,
         )
     }
 
@@ -475,7 +497,12 @@ class AppExplorerBatchSession(
         stopStatus == ExplorerBatchStatus.INTERRUPTED -> ExplorerBatchAppStatus.INTERRUPTED
         stalled || timedOut -> ExplorerBatchAppStatus.TIMEOUT
         draft.status == ExplorationStatus.COMPLETED -> ExplorerBatchAppStatus.COMPLETED
-        draft.status == ExplorationStatus.PARTIAL -> ExplorerBatchAppStatus.PARTIAL
+        draft.status == ExplorationStatus.BUDGET_REACHED -> ExplorerBatchAppStatus.BUDGET_REACHED
+        draft.status == ExplorationStatus.LOST_APP -> ExplorerBatchAppStatus.LOST_APP
+        draft.status == ExplorationStatus.NOTHING_TO_EXPLORE ->
+            ExplorerBatchAppStatus.NOTHING_TO_EXPLORE
+        @Suppress("DEPRECATION")
+        draft.status == ExplorationStatus.PARTIAL -> ExplorerBatchAppStatus.BUDGET_REACHED
         else -> ExplorerBatchAppStatus.FAILED
     }
 
@@ -572,6 +599,10 @@ class AppExplorerBatchSession(
                 summaryStore = ExplorerBatchSummaryStore(
                     File(appContext.filesDir, ExplorerBatchSummaryStore.FILE_NAME),
                 ),
+                explorerConfig = {
+                    val steps = ExplorerStepBudgetStore(appContext).getMaxSteps()
+                    ExplorerConfig(maxSteps = steps)
+                },
             )
         }
     }

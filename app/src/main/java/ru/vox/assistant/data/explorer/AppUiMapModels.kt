@@ -47,8 +47,11 @@ data class AppUiMap(
     val externalExits: List<String> = emptyList(),
     val stepsTaken: Int = 0,
 ) {
-    fun explorationStatus(): ExplorationStatus =
-        runCatching { ExplorationStatus.valueOf(status) }.getOrDefault(ExplorationStatus.PARTIAL)
+    fun explorationStatus(): ExplorationStatus = when (status) {
+        "PARTIAL" -> ExplorationStatus.BUDGET_REACHED
+        else -> runCatching { ExplorationStatus.valueOf(status) }
+            .getOrDefault(ExplorationStatus.FAILED)
+    }
 
     fun isOutdated(currentVersionCode: Long?): Boolean {
         if (currentVersionCode == null || currentVersionCode <= 0L) return false
@@ -58,7 +61,12 @@ data class AppUiMap(
     fun isInjectable(currentVersionCode: Long?): Boolean {
         if (promptSummary.isBlank()) return false
         val st = explorationStatus()
-        if (st == ExplorationStatus.FAILED) return false
+        if (st == ExplorationStatus.FAILED ||
+            st == ExplorationStatus.NOTHING_TO_EXPLORE ||
+            st == ExplorationStatus.LOST_APP
+        ) {
+            return false
+        }
         if (currentVersionCode == null || currentVersionCode <= 0L) return false
         return currentVersionCode == appVersionCode
     }

@@ -46,6 +46,11 @@ object ExplorerBatchCopy {
             } else {
                 "Batch exploration interrupted. Processed $n apps."
             }
+            ExplorerBatchStatus.COMPLETED_WITH_ERRORS -> if (localeIsRu) {
+                "Пакетное исследование завершено с ошибками. Обработано $n приложений."
+            } else {
+                "Batch exploration finished with errors. Processed $n apps."
+            }
             else -> if (localeIsRu) {
                 "Пакетное исследование завершено. Обработано $n приложений."
             } else {
