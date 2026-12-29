@@ -929,7 +929,8 @@ class AgentOrchestrator(
                 "Перед подтверждением необратимого попапа («Отключен насовсем» / Disable permanently) убедись, " +
                 "что он относится к запрошенному пункту; если не уверен — Back/Cancel и снова read_screen. " +
                 "После клика снова read_screen и проверь, что изменилось состояние именно этой строки. " +
-                "ui_action scroll / scroll_up / scroll_down можно без node — выберется крупнейший scrollable-контейнер. " +
+                "ui_action scroll / scroll_up / scroll_down можно без node — выберется вертикальный " +
+                "список/скролл (не горизонтальный pager/вкладки). " +
                 "Таймер: «поставь таймер на 5 минут» — ОБЯЗАТЕЛЬНО set_timer (length_seconds). " +
                 "Те же правила проверки: при UI_CONFIRMATION_REQUIRED нажми Старт/✓, затем read_screen; " +
                 "не рапортуй «таймер поставлен» без проверки. " +

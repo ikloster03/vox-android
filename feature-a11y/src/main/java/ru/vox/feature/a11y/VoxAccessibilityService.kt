@@ -577,24 +577,162 @@ class VoxAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun performScrollForward(nodeId: Int): Boolean {
+    fun performScrollForward(nodeId: Int): Boolean =
+        performVerticalScroll(nodeId, down = true).ok
+
+    fun performScrollBackward(nodeId: Int): Boolean =
+        performVerticalScroll(nodeId, down = false).ok
+
+    /**
+     * Vertical scroll: prefer ACTION_SCROLL_DOWN/UP, then FORWARD/BACKWARD,
+     * then a strictly vertical gesture swipe inside the node bounds.
+     */
+    fun performVerticalScroll(nodeId: Int, down: Boolean): VerticalScrollResult {
         VoxActionMarker.markVoxAction()
-        val node = findNodeByDistilledId(nodeId) ?: return false
+        val direction = if (down) {
+            ScrollTargetPolicy.Direction.DOWN
+        } else {
+            ScrollTargetPolicy.Direction.UP
+        }
+        val node = findNodeByDistilledId(nodeId) ?: return VerticalScrollResult(
+            ok = false,
+            method = null,
+        )
         return try {
-            node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val cls = node.className?.toString()?.substringAfterLast('.')
+            reportHighlightBounds(
+                left = bounds.left,
+                top = bounds.top,
+                right = bounds.right,
+                bottom = bounds.bottom,
+                packageName = node.packageName?.toString() ?: lastDistilledPackage,
+                label = ActionStepLabel.scroll(),
+            )
+
+            val directional = if (down) {
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+            } else {
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+            }
+            val hasDirectional = node.actionList.orEmpty().any { it.id == directional.id }
+            if (hasDirectional &&
+                runCatching { node.performAction(directional.id) }.getOrDefault(false)
+            ) {
+                val method = ScrollTargetPolicy.ScrollMethod.ACTION_DIRECTIONAL
+                VoxDebugLog.i(
+                    TAG,
+                    ScrollTargetPolicy.diagnosticsLine(
+                        selection = ScrollTargetPolicy.Selection(
+                            id = nodeId,
+                            cls = cls,
+                            left = bounds.left,
+                            top = bounds.top,
+                            right = bounds.right,
+                            bottom = bounds.bottom,
+                            preferredMethod = method,
+                        ),
+                        direction = direction,
+                        method = method,
+                    ),
+                )
+                return VerticalScrollResult(ok = true, method = method)
+            }
+
+            val forwardBackId = if (down) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            } else {
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            }
+            if (runCatching { node.performAction(forwardBackId) }.getOrDefault(false)) {
+                val method = ScrollTargetPolicy.ScrollMethod.ACTION_FORWARD_BACKWARD
+                VoxDebugLog.i(
+                    TAG,
+                    ScrollTargetPolicy.diagnosticsLine(
+                        selection = ScrollTargetPolicy.Selection(
+                            id = nodeId,
+                            cls = cls,
+                            left = bounds.left,
+                            top = bounds.top,
+                            right = bounds.right,
+                            bottom = bounds.bottom,
+                            preferredMethod = method,
+                        ),
+                        direction = direction,
+                        method = method,
+                    ),
+                )
+                return VerticalScrollResult(ok = true, method = method)
+            }
+
+            val swipe = ScrollTargetPolicy.verticalSwipe(
+                left = bounds.left,
+                top = bounds.top,
+                right = bounds.right,
+                bottom = bounds.bottom,
+                direction = direction,
+            ) ?: return VerticalScrollResult(ok = false, method = null)
+            val gestured = dispatchSwipeGesture(swipe)
+            val method = ScrollTargetPolicy.ScrollMethod.GESTURE
+            VoxDebugLog.i(
+                TAG,
+                ScrollTargetPolicy.diagnosticsLine(
+                    selection = ScrollTargetPolicy.Selection(
+                        id = nodeId,
+                        cls = cls,
+                        left = bounds.left,
+                        top = bounds.top,
+                        right = bounds.right,
+                        bottom = bounds.bottom,
+                        preferredMethod = method,
+                    ),
+                    direction = direction,
+                    method = method,
+                ) + " gestureOk=$gestured",
+            )
+            VerticalScrollResult(ok = gestured, method = method.takeIf { gestured })
         } finally {
             node.recycle()
         }
     }
 
-    fun performScrollBackward(nodeId: Int): Boolean {
+    data class VerticalScrollResult(
+        val ok: Boolean,
+        val method: ScrollTargetPolicy.ScrollMethod?,
+    )
+
+    private fun dispatchSwipeGesture(swipe: ScrollTargetPolicy.VerticalSwipe): Boolean {
         VoxActionMarker.markVoxAction()
-        val node = findNodeByDistilledId(nodeId) ?: return false
-        return try {
-            node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
-        } finally {
-            node.recycle()
+        val path = Path().apply {
+            moveTo(swipe.startX, swipe.startY)
+            lineTo(swipe.endX, swipe.endY)
         }
+        val stroke = GestureDescription.StrokeDescription(path, 0, swipe.durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val ok = AtomicBoolean(false)
+        val latch = CountDownLatch(1)
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    ok.set(true)
+                    latch.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    ok.set(false)
+                    latch.countDown()
+                }
+            },
+            null,
+        )
+        if (!dispatched) {
+            VoxDebugLog.w(TAG, "dispatchGesture swipe returned false (canPerformGestures?)")
+            return false
+        }
+        latch.await(GESTURE_WAIT_MS, TimeUnit.MILLISECONDS)
+        return ok.get()
     }
 
     fun currentScreenJson(): String {

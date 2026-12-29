@@ -102,7 +102,8 @@ object AgentSystemPrompts {
             "Before confirming a destructive sheet (“Disable permanently” / «Отключен насовсем»), verify it " +
             "belongs to the requested item; if unsure, press Back/Cancel and read_screen again. " +
             "After the tap, read_screen again and verify that exact row changed state. " +
-            "ui_action scroll / scroll_up / scroll_down may omit node — the largest scrollable container is used. " +
+            "ui_action scroll / scroll_up / scroll_down may omit node — a vertical list/scroll " +
+            "container is used (not a horizontal pager/tab strip). " +
             "Timer: “set a timer for 5 minutes” — you MUST call set_timer (length_seconds). " +
             "Same verification rules: on UI_CONFIRMATION_REQUIRED tap Start/✓, then read_screen; " +
             "do not claim the timer is set without checking. " +
