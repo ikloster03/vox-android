@@ -3,6 +3,7 @@ package ru.vox.feature.a11y
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.math.abs
@@ -39,7 +40,7 @@ class ScreenDistiller(
         val scrollable: Boolean = false,
         val checked: Boolean? = null,
         /** True when the live node is selected (tab strip / pager page). */
-        val selected: Boolean? = null,
+        @Transient val selected: Boolean? = null,
         val packageName: String? = null,
         val left: Int? = null,
         val top: Int? = null,
@@ -47,15 +48,17 @@ class ScreenDistiller(
         val bottom: Int? = null,
         /** Neighboring texts on the same list row (list disambiguation). */
         val row: String? = null,
-        val collectionRows: Int? = null,
-        val collectionCols: Int? = null,
-        val collectionHierarchical: Boolean? = null,
-        val canScrollDown: Boolean? = null,
-        val canScrollUp: Boolean? = null,
-        val canScrollLeft: Boolean? = null,
-        val canScrollRight: Boolean? = null,
-        val canScrollForward: Boolean? = null,
-        val canScrollBackward: Boolean? = null,
+        @Transient val collectionRows: Int? = null,
+        @Transient val collectionCols: Int? = null,
+        @Transient val collectionHierarchical: Boolean? = null,
+        @Transient val canScrollDown: Boolean? = null,
+        @Transient val canScrollUp: Boolean? = null,
+        @Transient val canScrollLeft: Boolean? = null,
+        @Transient val canScrollRight: Boolean? = null,
+        @Transient val canScrollForward: Boolean? = null,
+        @Transient val canScrollBackward: Boolean? = null,
+        /** Direct scrollable child of a ViewPager/ViewPager2 (its internal pager list). */
+        @Transient val pagerChild: Boolean = false,
     )
 
     private data class WorkingNode(
@@ -120,6 +123,7 @@ class ScreenDistiller(
             canScrollRight = snap.canScrollRight.takeIf { it },
             canScrollForward = snap.canScrollForward.takeIf { it },
             canScrollBackward = snap.canScrollBackward.takeIf { it },
+            pagerChild = snap.pagerChild,
         )
     }
 
@@ -128,9 +132,12 @@ class ScreenDistiller(
         out: MutableList<WorkingNode>,
         listItemKey: String?,
         parentIsList: Boolean,
+        parentIsPager: Boolean = false,
     ) {
         if (out.size >= maxNodes) return
-        val snap = NodeSnapshot.from(node)
+        val raw = NodeSnapshot.from(node)
+        val snap = if (parentIsPager && raw.isScrollable) raw.copy(pagerChild = true) else raw
+        val thisIsPager = ScrollTargetPolicy.isPagerClass(snap.className)
         val cls = snap.className
         val thisIsList = isListContainerClass(cls)
         val itemKeyForSelf = when {
@@ -156,6 +163,7 @@ class ScreenDistiller(
                     out = out,
                     listItemKey = childKey,
                     parentIsList = thisIsList,
+                    parentIsPager = thisIsPager,
                 )
             } finally {
                 child.recycle()
@@ -289,8 +297,8 @@ class ScreenDistiller(
         val top: Int = 0,
         val right: Int = 0,
         val bottom: Int = 0,
-        val collectionRows: Int? = null,
-        val collectionCols: Int? = null,
+        @Transient val collectionRows: Int? = null,
+        @Transient val collectionCols: Int? = null,
         val collectionHierarchical: Boolean = false,
         val canScrollDown: Boolean = false,
         val canScrollUp: Boolean = false,
@@ -298,6 +306,7 @@ class ScreenDistiller(
         val canScrollRight: Boolean = false,
         val canScrollForward: Boolean = false,
         val canScrollBackward: Boolean = false,
+        val pagerChild: Boolean = false,
         /** Test/helper: shared key for nodes in the same list item container. */
         val listItemKey: String? = null,
     ) {
@@ -405,8 +414,6 @@ class ScreenDistiller(
             "RecyclerView",
             "ListView",
             "AbsListView",
-            "ScrollView",
-            "NestedScrollView",
         )
 
         fun isGenericControlLabel(label: String): Boolean {
@@ -430,20 +437,6 @@ class ScreenDistiller(
             if (simple.isEmpty()) return false
             return simple in LIST_CONTAINER_SUFFIXES
         }
-
-        /**
-         * Picks a vertical scroll target for scroll-without-node.
-         * Prefers the innermost vertical list; excludes horizontal pagers/tab strips.
-         */
-        fun largestScrollableNodeId(
-            nodes: List<DistilledNode>,
-            excludedIds: Set<Int> = emptySet(),
-        ): Int? =
-            ScrollTargetPolicy.selectVerticalTarget(
-                candidates = ScrollTargetPolicy.fromDistilled(nodes),
-                excludedIds = excludedIds,
-                direction = ScrollTargetPolicy.Direction.DOWN,
-            )?.id
 
         fun visibleArea(node: DistilledNode): Long {
             val left = node.left ?: return 0L

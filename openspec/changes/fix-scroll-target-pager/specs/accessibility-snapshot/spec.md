@@ -22,6 +22,10 @@ HorizontalScrollView, TabLayout, column-heavy CollectionInfo, LEFT/RIGHT-only).
   that is also scrollable
 - **THEN** the inner `RecyclerView` is preferred
 
+#### Scenario: Explicit pager target is redirected
+- **WHEN** `ui_action` scroll or a replayed action recipe names a horizontal pager
+- **THEN** the vertical list inside that pager is scrolled instead
+
 ### Requirement: Directional Scroll Actions And Vertical Gesture
 Vertical scroll SHALL prefer `ACTION_SCROLL_DOWN` / `UP` (API 23+) over
 `FORWARD` / `BACKWARD`. Gesture fallback MUST be a strictly vertical swipe inside

@@ -297,13 +297,11 @@ class DefaultAssistRuntimeHost(
                 } else {
                     null
                 }
-                val scrollExcludedIds = mutableSetOf<Int>()
                 val resolvedNodeId = node
                     ?: selectorMatched?.id
                     ?: if (isScrollAction) {
                         ScrollTargetPolicy.selectVerticalTarget(
                             candidates = ScrollTargetPolicy.fromDistilled(distilled),
-                            excludedIds = scrollExcludedIds,
                             direction = if (scrollBackward) {
                                 ScrollTargetPolicy.Direction.UP
                             } else {
@@ -387,35 +385,7 @@ class DefaultAssistRuntimeHost(
                         shouldAbort = { NavigationToolSupport.shouldAbort(tracker) },
                         read = { NavigationToolSupport.scrollUntilSnapshot(service) },
                         scrollOnce = { backward ->
-                            val dir = if (backward) {
-                                ScrollTargetPolicy.Direction.UP
-                            } else {
-                                ScrollTargetPolicy.Direction.DOWN
-                            }
-                            val guarded = ScrollTargetPolicy.scrollWithTabGuard(
-                                direction = dir,
-                                excludedIds = mutableSetOf(),
-                                readNodes = { service.currentDistilledNodes() },
-                                scrollNode = { id, down ->
-                                    val result = service.performVerticalScroll(id, down)
-                                    result.ok to result.method
-                                },
-                                clickNode = { id -> service.performSemanticClick(id) },
-                                settle = {
-                                    NavigationToolSupport.settleAndCapture(
-                                        service,
-                                        if (settleMode == ScreenSettleMode.NONE) {
-                                            ScreenSettleMode.FAST
-                                        } else {
-                                            settleMode
-                                        },
-                                        tracker,
-                                    )
-                                    Unit
-                                },
-                                log = { line -> VoxDebugLog.i("A11y", line) },
-                            )
-                            guarded.ok
+                            NavigationToolSupport.scrollVertically(service, backward, tracker = tracker).ok
                         },
                         settleAfterScroll = suspend {
                             NavigationToolSupport.settleAndCapture(
@@ -477,6 +447,7 @@ class DefaultAssistRuntimeHost(
                     val message: String,
                     val targetFound: Boolean,
                 )
+                var scrolledNode: ScreenDistiller.DistilledNode? = null
                 val raw: RawUi = when (action) {
                     "click", "tap", "tap_node" -> {
                         when {
@@ -540,66 +511,22 @@ class DefaultAssistRuntimeHost(
                     }
                     else -> {
                         if (isScrollAction) {
-                            if (node != null) {
-                                val id = resolvedNodeId
-                                if (id == null) {
-                                    RawUi(
-                                        ok = false,
-                                        message = "scroll failed: no scrollable node",
-                                        targetFound = false,
-                                    )
+                            val guarded = NavigationToolSupport.scrollVertically(
+                                service,
+                                scrollBackward,
+                                preferredId = node,
+                                tracker = tracker,
+                            )
+                            scrolledNode = guarded.node
+                            RawUi(
+                                ok = guarded.ok,
+                                message = if (guarded.ok) {
+                                    spoken ?: ActionStepSpeechFormatter.scroll(agentLocale)
                                 } else {
-                                    val result = service.performVerticalScroll(id, down = !scrollBackward)
-                                    RawUi(
-                                        ok = result.ok,
-                                        message = if (result.ok) {
-                                            spoken ?: ActionStepSpeechFormatter.scroll(agentLocale)
-                                        } else {
-                                            "scroll failed"
-                                        },
-                                        targetFound = true,
-                                    )
-                                }
-                            } else {
-                                val dir = if (scrollBackward) {
-                                    ScrollTargetPolicy.Direction.UP
-                                } else {
-                                    ScrollTargetPolicy.Direction.DOWN
-                                }
-                                val guarded = ScrollTargetPolicy.scrollWithTabGuard(
-                                    direction = dir,
-                                    excludedIds = scrollExcludedIds,
-                                    readNodes = { service.currentDistilledNodes() },
-                                    scrollNode = { id, down ->
-                                        val result = service.performVerticalScroll(id, down)
-                                        result.ok to result.method
-                                    },
-                                    clickNode = { id -> service.performSemanticClick(id) },
-                                    settle = {
-                                        NavigationToolSupport.settleAndCapture(
-                                            service,
-                                            if (settleMode == ScreenSettleMode.NONE) {
-                                                ScreenSettleMode.FAST
-                                            } else {
-                                                settleMode
-                                            },
-                                            tracker,
-                                        )
-                                        Unit
-                                    },
-                                    log = { line -> VoxDebugLog.i("A11y", line) },
-                                )
-                                RawUi(
-                                    ok = guarded.ok,
-                                    message = when {
-                                        guarded.ok ->
-                                            spoken ?: ActionStepSpeechFormatter.scroll(agentLocale)
-                                        guarded.message != null -> guarded.message!!
-                                        else -> "scroll failed: no scrollable node"
-                                    },
-                                    targetFound = guarded.nodeId != null || guarded.attempts > 0,
-                                )
-                            }
+                                    guarded.message ?: "scroll failed"
+                                },
+                                targetFound = guarded.node != null,
+                            )
                         } else when (action) {
                             "navigate_back", "back" -> {
                                 val ok = service.performGlobalBack()
@@ -642,7 +569,7 @@ class DefaultAssistRuntimeHost(
                 )
                 AssistRuntime.actionRecipeRecorder?.onUiAction(
                     action = action.orEmpty(),
-                    node = matchedNode,
+                    node = scrolledNode ?: matchedNode,
                     textArg = text,
                     success = raw.ok,
                 )

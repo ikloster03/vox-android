@@ -10,7 +10,8 @@ Root cause: `ui_action` scroll-without-node picks
 `ScreenDistiller.largestScrollableNodeId` (largest visible area) and then
 `ACTION_SCROLL_FORWARD` / `BACKWARD`. On Xiaomi Clock the largest scrollable is the
 horizontal tab `ViewPager` / `ViewPager2`, so FORWARD means **next tab**, not
-list scroll. A horizontal swipe fallback on the pager/tab strip has the same failure.
+list scroll. ViewPager2 also exposes its internal `RecyclerView`, which has the same effect.
+Explicit node ids and replayed action recipes used the same FORWARD action.
 
 ## What Changes
 
