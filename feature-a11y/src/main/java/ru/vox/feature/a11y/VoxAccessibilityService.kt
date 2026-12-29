@@ -577,11 +577,8 @@ class VoxAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun performScrollForward(nodeId: Int): Boolean =
-        performVerticalScroll(nodeId, down = true).ok
-
-    fun performScrollBackward(nodeId: Int): Boolean =
-        performVerticalScroll(nodeId, down = false).ok
+    /** Scroll targets that changed the tab on a given app screen. */
+    val scrollExclusions = ScrollTargetPolicy.ExclusionMemory()
 
     /**
      * Vertical scroll: prefer ACTION_SCROLL_DOWN/UP, then FORWARD/BACKWARD,
@@ -589,113 +586,71 @@ class VoxAccessibilityService : AccessibilityService() {
      */
     fun performVerticalScroll(nodeId: Int, down: Boolean): VerticalScrollResult {
         VoxActionMarker.markVoxAction()
-        val direction = if (down) {
-            ScrollTargetPolicy.Direction.DOWN
-        } else {
-            ScrollTargetPolicy.Direction.UP
+        val direction = if (down) ScrollTargetPolicy.Direction.DOWN else ScrollTargetPolicy.Direction.UP
+        val screenNodes = currentDistilledNodes()
+        val distilled = screenNodes.firstOrNull { it.id == nodeId }
+            ?: return VerticalScrollResult(ok = false, method = null)
+        val candidates = ScrollTargetPolicy.fromDistilled(screenNodes)
+        val candidate = ScrollTargetPolicy.fromDistilled(distilled)
+        if (ScrollTargetPolicy.isHorizontalPagerOrStrip(candidate)) {
+            VoxDebugLog.w(TAG, "scroll refused on horizontal pager/strip cls=${candidate.cls}")
+            return VerticalScrollResult(ok = false, method = null)
         }
-        val node = findNodeByDistilledId(nodeId) ?: return VerticalScrollResult(
-            ok = false,
-            method = null,
-        )
+        val node = findNodeByDistilledId(nodeId) ?: return VerticalScrollResult(ok = false, method = null)
         return try {
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            val bounds = ScrollTargetPolicy.Bounds(rect.left, rect.top, rect.right, rect.bottom)
             val cls = node.className?.toString()?.substringAfterLast('.')
-            reportHighlightBounds(
-                left = bounds.left,
-                top = bounds.top,
-                right = bounds.right,
-                bottom = bounds.bottom,
-                packageName = node.packageName?.toString() ?: lastDistilledPackage,
-                label = ActionStepLabel.scroll(),
-            )
+            val actions = candidate.actions
 
-            val directional = if (down) {
-                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
-            } else {
-                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
-            }
-            val hasDirectional = node.actionList.orEmpty().any { it.id == directional.id }
-            if (hasDirectional &&
-                runCatching { node.performAction(directional.id) }.getOrDefault(false)
-            ) {
-                val method = ScrollTargetPolicy.ScrollMethod.ACTION_DIRECTIONAL
-                VoxDebugLog.i(
-                    TAG,
-                    ScrollTargetPolicy.diagnosticsLine(
-                        selection = ScrollTargetPolicy.Selection(
-                            id = nodeId,
-                            cls = cls,
-                            left = bounds.left,
-                            top = bounds.top,
-                            right = bounds.right,
-                            bottom = bounds.bottom,
-                            preferredMethod = method,
-                        ),
-                        direction = direction,
-                        method = method,
-                    ),
-                )
-                return VerticalScrollResult(ok = true, method = method)
+            fun done(method: ScrollTargetPolicy.ScrollMethod, ok: Boolean): VerticalScrollResult {
+                VoxDebugLog.i(TAG, ScrollTargetPolicy.diagnosticsLine(cls, bounds, direction, method) + " ok=$ok")
+                return VerticalScrollResult(ok = ok, method = method)
             }
 
-            val forwardBackId = if (down) {
-                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-            } else {
-                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            if (ScrollTargetPolicy.isAtEnd(actions, direction)) {
+                VoxDebugLog.i(TAG, "scroll target cls=$cls bounds=$bounds already at end")
+                return VerticalScrollResult(ok = false, method = null)
             }
-            if (runCatching { node.performAction(forwardBackId) }.getOrDefault(false)) {
-                val method = ScrollTargetPolicy.ScrollMethod.ACTION_FORWARD_BACKWARD
-                VoxDebugLog.i(
-                    TAG,
-                    ScrollTargetPolicy.diagnosticsLine(
-                        selection = ScrollTargetPolicy.Selection(
-                            id = nodeId,
-                            cls = cls,
-                            left = bounds.left,
-                            top = bounds.top,
-                            right = bounds.right,
-                            bottom = bounds.bottom,
-                            preferredMethod = method,
-                        ),
-                        direction = direction,
-                        method = method,
-                    ),
-                )
-                return VerticalScrollResult(ok = true, method = method)
+            if (actions.directional(direction)) {
+                val action = if (down) {
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+                } else {
+                    AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+                }
+                if (tryScrollAction(node, action.id)) {
+                    return done(ScrollTargetPolicy.ScrollMethod.ACTION_DIRECTIONAL, true)
+                }
+            }
+            if (actions.forwardBackward(direction)) {
+                val id = if (down) {
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                } else {
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                }
+                if (tryScrollAction(node, id)) {
+                    return done(ScrollTargetPolicy.ScrollMethod.ACTION_FORWARD_BACKWARD, true)
+                }
             }
 
-            val swipe = ScrollTargetPolicy.verticalSwipe(
-                left = bounds.left,
-                top = bounds.top,
-                right = bounds.right,
-                bottom = bounds.bottom,
-                direction = direction,
-            ) ?: return VerticalScrollResult(ok = false, method = null)
-            val gestured = dispatchSwipeGesture(swipe)
-            val method = ScrollTargetPolicy.ScrollMethod.GESTURE
-            VoxDebugLog.i(
-                TAG,
-                ScrollTargetPolicy.diagnosticsLine(
-                    selection = ScrollTargetPolicy.Selection(
-                        id = nodeId,
-                        cls = cls,
-                        left = bounds.left,
-                        top = bounds.top,
-                        right = bounds.right,
-                        bottom = bounds.bottom,
-                        preferredMethod = method,
-                    ),
-                    direction = direction,
-                    method = method,
-                ) + " gestureOk=$gestured",
-            )
-            VerticalScrollResult(ok = gestured, method = method.takeIf { gestured })
+            val metrics = resources.displayMetrics
+            val screen = ScrollTargetPolicy.Bounds(0, 0, metrics.widthPixels, metrics.heightPixels)
+            val swipe = ScrollTargetPolicy.verticalSwipeFor(candidates, bounds, direction, screen)
+                ?: return VerticalScrollResult(ok = false, method = null)
+            done(ScrollTargetPolicy.ScrollMethod.GESTURE, dispatchSwipeGesture(swipe))
         } finally {
             node.recycle()
         }
     }
+
+    private fun tryScrollAction(node: AccessibilityNodeInfo, actionId: Int): Boolean =
+        try {
+            node.performAction(actionId)
+        } catch (e: RuntimeException) {
+            VoxDebugLog.w(TAG, "scroll action $actionId failed: ${e.stackTraceToString()}")
+            false
+        }
 
     data class VerticalScrollResult(
         val ok: Boolean,
@@ -708,8 +663,13 @@ class VoxAccessibilityService : AccessibilityService() {
             moveTo(swipe.startX, swipe.startY)
             lineTo(swipe.endX, swipe.endY)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0, swipe.durationMs)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val gesture = try {
+            val stroke = GestureDescription.StrokeDescription(path, 0, swipe.durationMs)
+            GestureDescription.Builder().addStroke(stroke).build()
+        } catch (e: IllegalArgumentException) {
+            VoxDebugLog.w(TAG, "scroll swipe rejected: ${e.stackTraceToString()}")
+            return false
+        }
         val ok = AtomicBoolean(false)
         val latch = CountDownLatch(1)
         val dispatched = dispatchGesture(

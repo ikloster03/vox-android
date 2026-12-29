@@ -307,7 +307,10 @@ class ScreenDistillerTest {
                 bottom = 2000,
             ),
         )
-        assertEquals(2, ScreenDistiller.largestScrollableNodeId(nodes))
+        assertEquals(2, ScrollTargetPolicy.selectVerticalTarget(ScrollTargetPolicy.fromDistilled(nodes))?.id)
+        val json = distiller.encode(nodes)
+        assertFalse(json.contains("canScroll"))
+        assertFalse(json.contains("collectionRows"))
     }
 
     @Test

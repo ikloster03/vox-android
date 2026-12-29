@@ -7,245 +7,173 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.feature.a11y.ScrollTargetPolicy.Bounds
+import ru.vox.feature.a11y.ScrollTargetPolicy.Candidate
+import ru.vox.feature.a11y.ScrollTargetPolicy.Direction
+import ru.vox.feature.a11y.ScrollTargetPolicy.ScrollActions
+import ru.vox.feature.a11y.ScrollTargetPolicy.ScrollMethod
 
 class ScrollTargetPolicyTest {
 
+    private fun box(
+        id: Int,
+        cls: String?,
+        b: Bounds,
+        actions: ScrollActions = ScrollActions(),
+        rows: Int? = null,
+        cols: Int? = null,
+        pagerChild: Boolean = false,
+    ) = Candidate(
+        id = id,
+        cls = cls,
+        scrollable = true,
+        left = b.left,
+        top = b.top,
+        right = b.right,
+        bottom = b.bottom,
+        collectionRows = rows,
+        collectionCols = cols,
+        pagerChild = pagerChild,
+        actions = actions,
+    )
+
     @Test
     fun viewPagerContainingRecyclerViewSelectsRecyclerView() {
-        val pager = ScrollTargetPolicy.Candidate(
-            id = 1,
-            cls = "ViewPager2",
-            scrollable = true,
-            left = 0,
-            top = 200,
-            right = 1080,
-            bottom = 2200,
-            actions = ScrollTargetPolicy.ScrollActions(left = true, right = true),
-        )
-        val list = ScrollTargetPolicy.Candidate(
-            id = 2,
-            cls = "RecyclerView",
-            scrollable = true,
-            left = 0,
-            top = 360,
-            right = 1080,
-            bottom = 2000,
-            collectionRows = 12,
-            collectionCols = 1,
-            actions = ScrollTargetPolicy.ScrollActions(down = true, up = true, forward = true),
+        val pager = box(1, "ViewPager", Bounds(0, 200, 1080, 2200), ScrollActions(forward = true))
+        val list = box(
+            2, "RecyclerView", Bounds(0, 360, 1080, 2000),
+            ScrollActions(down = true, forward = true), rows = 12, cols = 1,
         )
         val selection = ScrollTargetPolicy.selectVerticalTarget(listOf(pager, list))
-        assertNotNull(selection)
-        assertEquals(2, selection!!.id)
-        assertEquals("RecyclerView", selection.cls)
-        assertEquals(
-            ScrollTargetPolicy.ScrollMethod.ACTION_DIRECTIONAL,
-            selection.preferredMethod,
+        assertEquals(2, selection?.id)
+        assertEquals(ScrollMethod.ACTION_DIRECTIONAL, selection?.preferredMethod)
+    }
+
+    @Test
+    fun viewPager2InternalRecyclerViewIsRejected() {
+        val pagerList = box(
+            1, "RecyclerView", Bounds(0, 0, 1080, 2200),
+            ScrollActions(right = true, forward = true), rows = 1, cols = 4,
         )
+        assertNull(ScrollTargetPolicy.selectVerticalTarget(listOf(pagerList)))
+        val bare = box(3, "RecyclerView", Bounds(0, 0, 1080, 2200), ScrollActions(forward = true), pagerChild = true)
+        assertNull(ScrollTargetPolicy.selectVerticalTarget(listOf(bare)))
     }
 
     @Test
     fun horizontalOnlyPagerIsRejected() {
-        val pager = ScrollTargetPolicy.Candidate(
-            id = 7,
-            cls = "ViewPager",
-            scrollable = true,
-            left = 0,
-            top = 0,
-            right = 1080,
-            bottom = 2400,
-            collectionRows = 1,
-            collectionCols = 4,
-            actions = ScrollTargetPolicy.ScrollActions(left = true, right = true),
-        )
+        val pager = box(7, "ViewPager", Bounds(0, 0, 1080, 2400), ScrollActions(left = true, right = true))
         assertNull(ScrollTargetPolicy.selectVerticalTarget(listOf(pager)))
-        assertTrue(ScrollTargetPolicy.isHorizontalPagerOrStrip(pager))
-        assertFalse(ScrollTargetPolicy.isVerticallyScrollableCandidate(pager))
+        val strip = box(8, "HorizontalScrollView", Bounds(0, 0, 1080, 150), ScrollActions(forward = true))
+        assertNull(ScrollTargetPolicy.selectVerticalTarget(listOf(strip)))
+        val columns = box(9, "FrameLayout", Bounds(0, 0, 1080, 2000), rows = 1, cols = 4)
+        assertNull(ScrollTargetPolicy.selectVerticalTarget(listOf(columns)))
     }
 
     @Test
     fun directionalActionPreferredOverForward() {
-        val list = ScrollTargetPolicy.Candidate(
-            id = 3,
-            cls = "RecyclerView",
-            scrollable = true,
-            left = 0,
-            top = 100,
-            right = 800,
-            bottom = 1800,
-            actions = ScrollTargetPolicy.ScrollActions(
-                down = true,
-                up = true,
-                forward = true,
-                backward = true,
-            ),
-        )
+        val both = ScrollActions(down = true, up = true, forward = true, backward = true)
+        assertEquals(ScrollMethod.ACTION_DIRECTIONAL, ScrollTargetPolicy.preferredMethod(both, Direction.DOWN))
+        assertEquals(ScrollMethod.ACTION_DIRECTIONAL, ScrollTargetPolicy.preferredMethod(both, Direction.UP))
         assertEquals(
-            ScrollTargetPolicy.ScrollMethod.ACTION_DIRECTIONAL,
-            ScrollTargetPolicy.preferredMethod(list, ScrollTargetPolicy.Direction.DOWN),
+            ScrollMethod.ACTION_FORWARD_BACKWARD,
+            ScrollTargetPolicy.preferredMethod(ScrollActions(forward = true), Direction.DOWN),
         )
-        assertEquals(
-            listOf(
-                ScrollTargetPolicy.ScrollMethod.ACTION_DIRECTIONAL,
-                ScrollTargetPolicy.ScrollMethod.ACTION_FORWARD_BACKWARD,
-                ScrollTargetPolicy.ScrollMethod.GESTURE,
-            ),
-            ScrollTargetPolicy.actionPreferenceOrder(ScrollTargetPolicy.Direction.DOWN),
-        )
+        assertEquals(ScrollMethod.GESTURE, ScrollTargetPolicy.preferredMethod(ScrollActions(), Direction.DOWN))
+    }
+
+    @Test
+    fun endOfListIsDetected() {
+        assertTrue(ScrollTargetPolicy.isAtEnd(ScrollActions(up = true, backward = true), Direction.DOWN))
+        assertFalse(ScrollTargetPolicy.isAtEnd(ScrollActions(down = true), Direction.DOWN))
+        assertFalse(ScrollTargetPolicy.isAtEnd(ScrollActions(), Direction.DOWN))
     }
 
     @Test
     fun innermostVerticalContainerWinsOverOuterScrollView() {
-        val outer = ScrollTargetPolicy.Candidate(
-            id = 1,
-            cls = "ScrollView",
-            scrollable = true,
-            left = 0,
-            top = 0,
-            right = 1000,
-            bottom = 2000,
-            actions = ScrollTargetPolicy.ScrollActions(forward = true, backward = true),
-        )
-        val inner = ScrollTargetPolicy.Candidate(
-            id = 2,
-            cls = "RecyclerView",
-            scrollable = true,
-            left = 40,
-            top = 200,
-            right = 960,
-            bottom = 1800,
-            collectionRows = 8,
-            collectionCols = 1,
-            actions = ScrollTargetPolicy.ScrollActions(down = true, up = true),
-        )
-        val selection = ScrollTargetPolicy.selectVerticalTarget(listOf(outer, inner))
-        assertEquals(2, selection?.id)
+        val outer = box(1, "ScrollView", Bounds(0, 0, 1000, 2000), ScrollActions(forward = true))
+        val inner = box(2, "RecyclerView", Bounds(40, 200, 960, 1800), ScrollActions(down = true), rows = 8, cols = 1)
+        assertEquals(2, ScrollTargetPolicy.selectVerticalTarget(listOf(outer, inner))?.id)
+    }
+
+    @Test
+    fun tinyNestedScrollableDoesNotStealMainList() {
+        val list = box(1, "RecyclerView", Bounds(0, 0, 1000, 2000), ScrollActions(down = true), rows = 20, cols = 1)
+        val tiny = box(2, "ScrollView", Bounds(10, 10, 200, 200), ScrollActions(down = true))
+        assertEquals(1, ScrollTargetPolicy.selectVerticalTarget(listOf(list, tiny))?.id)
+    }
+
+    @Test
+    fun explicitPagerTargetIsRedirectedToInnerList() {
+        val pager = box(1, "ViewPager", Bounds(0, 200, 1080, 2200), ScrollActions(forward = true))
+        val list = box(2, "RecyclerView", Bounds(0, 360, 1080, 2000), ScrollActions(down = true), rows = 12, cols = 1)
+        assertEquals(2, ScrollTargetPolicy.selectVerticalTarget(listOf(pager, list), preferredId = 1)?.id)
     }
 
     @Test
     fun verticalSwipeUsesEqualXAndFifteenPercentMargins() {
-        val swipe = ScrollTargetPolicy.verticalSwipe(
-            left = 0,
-            top = 0,
-            right = 1000,
-            bottom = 1000,
-            direction = ScrollTargetPolicy.Direction.DOWN,
-        )
-        assertNotNull(swipe)
-        assertEquals(500f, swipe!!.startX, 0.01f)
+        val swipe = ScrollTargetPolicy.verticalSwipe(Bounds(0, 0, 1000, 1000), Direction.DOWN)!!
+        assertEquals(500f, swipe.startX, 0.01f)
         assertEquals(swipe.startX, swipe.endX, 0.01f)
         assertEquals(850f, swipe.startY, 0.01f)
         assertEquals(150f, swipe.endY, 0.01f)
     }
 
     @Test
-    fun tabChangeEvaluationExcludesNode() {
-        val before = ScrollTargetPolicy.TabFingerprint(
-            selectedLabel = "Будильник",
-            selectedNodeId = 10,
-            selectedBoundsKey = "0,100,200,180",
-            titleLabel = "Будильник",
-        )
-        val after = ScrollTargetPolicy.TabFingerprint(
-            selectedLabel = "Секундомер",
-            selectedNodeId = 12,
-            selectedBoundsKey = "400,100,600,180",
-            titleLabel = "Секундомер",
-        )
-        val outcome = ScrollTargetPolicy.evaluateAfterScroll(
-            tabBefore = before,
-            tabAfter = after,
-            scrolledNodeId = 1,
-            method = ScrollTargetPolicy.ScrollMethod.ACTION_FORWARD_BACKWARD,
-            scrollOk = true,
-        )
-        assertFalse(outcome.success)
-        assertTrue(outcome.tabChanged)
-        assertEquals(1, outcome.excludeNodeId)
-        assertEquals("scroll changed tab — reverted", outcome.message)
+    fun verticalSwipeAvoidsTabStripAndRejectsTinyBounds() {
+        val swipe = ScrollTargetPolicy.verticalSwipe(
+            Bounds(0, 0, 1000, 2000), Direction.DOWN, avoid = Bounds(0, 1800, 1000, 2000),
+        )!!
+        assertTrue(swipe.startY < 1800f)
+        assertNull(ScrollTargetPolicy.verticalSwipe(Bounds(0, 0, 1, 1), Direction.DOWN))
+        assertNull(ScrollTargetPolicy.verticalSwipe(Bounds(0, 0, 0, 0), Direction.UP))
+    }
+
+    @Test
+    fun xiaomiClockAlarmTabFixtureSelectsAlarmRecyclerView() {
+        val nodes = XiaomiClockFixture.alarmTab()
+        val selection = ScrollTargetPolicy.selectVerticalTarget(ScrollTargetPolicy.fromDistilled(nodes))
+        assertNotNull(selection)
+        assertEquals(XiaomiClockFixture.LIST_ID, selection!!.id)
+        assertEquals("RecyclerView", selection.cls)
+        assertEquals(ScrollMethod.ACTION_DIRECTIONAL, selection.preferredMethod)
+        assertEquals("Будильник", ScrollTargetPolicy.captureTabFingerprintFromDistilled(nodes)?.label)
+        val largest = nodes.filter { it.scrollable }.maxBy { ScreenDistiller.visibleArea(it) }
+        assertEquals(XiaomiClockFixture.PAGER_ID, largest.id)
+    }
+
+    @Test
+    fun scrollingAlarmListDoesNotLookLikeTabChange() {
+        val before = ScrollTargetPolicy.captureTabFingerprintFromDistilled(XiaomiClockFixture.alarmTab())
+        val after = ScrollTargetPolicy.captureTabFingerprintFromDistilled(XiaomiClockFixture.alarmTab(scrollOffset = 400))
+        assertFalse(ScrollTargetPolicy.tabChanged(before, after))
+        val noTabs = XiaomiClockFixture.alarmTab().filter { it.id !in 10..13 && it.id != XiaomiClockFixture.PAGER_ID }
+        assertNull(ScrollTargetPolicy.captureTabFingerprintFromDistilled(noTabs))
     }
 
     @Test
     fun scrollWithTabGuardRevertsAndTriesNextCandidate() = runBlocking {
-        val bad = distilled(
-            id = 5,
-            cls = "FrameLayout",
-            scrollable = true,
-            left = 0,
-            top = 300,
-            right = 1080,
-            bottom = 2100,
-            canScrollForward = true,
-            canScrollBackward = true,
-        )
-        val list = distilled(
-            id = 2,
-            cls = "RecyclerView",
-            scrollable = true,
-            left = 40,
-            top = 400,
-            right = 1040,
-            bottom = 2000,
-            collectionRows = 10,
-            collectionCols = 1,
-            canScrollDown = true,
-            canScrollUp = true,
-        )
-        val alarmTab = distilled(
-            id = 10,
-            text = "Будильник",
-            selected = true,
-            left = 20,
-            top = 120,
-            right = 220,
-            bottom = 200,
-        )
-        val worldTab = distilled(
-            id = 11,
-            text = "Мировое время",
-            left = 240,
-            top = 120,
-            right = 520,
-            bottom = 200,
-        )
-
-        var reads = 0
-        var tabOnAlarm = true
+        val bad = XiaomiClockFixture.node(5, "FrameLayout", Bounds(0, 300, 1080, 2100), scrollable = true, forward = true)
+        val good = XiaomiClockFixture.node(6, "FrameLayout", Bounds(0, 300, 1000, 1800), scrollable = true, forward = true)
+        var alarmSelected = true
         val scrolled = mutableListOf<Int>()
         val clicked = mutableListOf<Int>()
-        val excluded = mutableSetOf<Int>()
         val logs = mutableListOf<String>()
-
-        fun tabs(): List<ScreenDistiller.DistilledNode> =
-            if (tabOnAlarm) {
-                listOf(alarmTab.copy(selected = true), worldTab.copy(selected = null))
-            } else {
-                listOf(alarmTab.copy(selected = null), worldTab.copy(selected = true))
-            }
+        val memory = ScrollTargetPolicy.ExclusionMemory()
 
         val result = ScrollTargetPolicy.scrollWithTabGuard(
-            direction = ScrollTargetPolicy.Direction.DOWN,
-            excludedIds = excluded,
-            readNodes = {
-                reads++
-                // First attempt: only the bad vertical FrameLayout is visible as scrollable.
-                // After it is excluded, the RecyclerView becomes available.
-                val scrollables = if (5 in excluded) listOf(bad, list) else listOf(bad)
-                tabs() + scrollables
-            },
+            direction = Direction.DOWN,
+            preferredId = bad.id,
+            memory = memory,
+            readNodes = { XiaomiClockFixture.tabs(alarmSelected) + listOf(bad, good) },
             scrollNode = { id, _ ->
                 scrolled += id
-                if (id == bad.id) {
-                    tabOnAlarm = false
-                    true to ScrollTargetPolicy.ScrollMethod.ACTION_FORWARD_BACKWARD
-                } else {
-                    tabOnAlarm = true
-                    true to ScrollTargetPolicy.ScrollMethod.ACTION_DIRECTIONAL
-                }
+                if (id == bad.id) alarmSelected = false
+                true to ScrollMethod.ACTION_FORWARD_BACKWARD
             },
             clickNode = { id ->
                 clicked += id
-                if (id == alarmTab.id) tabOnAlarm = true
+                alarmSelected = id == 10
                 true
             },
             log = { logs += it },
@@ -253,159 +181,111 @@ class ScrollTargetPolicyTest {
 
         assertTrue(result.ok)
         assertTrue(result.revertedTab)
-        assertEquals(listOf(5, 2), scrolled)
-        assertTrue(clicked.contains(10))
-        assertTrue(excluded.contains(5))
-        assertTrue(logs.any { it.contains("scroll changed tab — reverted") })
-        assertTrue(reads >= 2)
+        assertEquals(listOf(5, 6), scrolled)
+        assertEquals(listOf(10), clicked)
+        assertTrue(ScrollTargetPolicy.REVERTED_LOG in logs)
     }
 
     @Test
-    fun xiaomiClockAlarmTabFixtureSelectsAlarmRecyclerView() {
-        val nodes = xiaomiClockAlarmTabFixture()
-        val selection = ScrollTargetPolicy.selectVerticalTarget(
-            ScrollTargetPolicy.fromDistilled(nodes),
+    fun scrollWithTabGuardRetryIsBounded() = runBlocking {
+        val a = XiaomiClockFixture.node(5, "FrameLayout", Bounds(0, 300, 1080, 2100), scrollable = true, forward = true)
+        val b = XiaomiClockFixture.node(6, "FrameLayout", Bounds(0, 300, 1000, 1800), scrollable = true, forward = true)
+        val c = XiaomiClockFixture.node(7, "FrameLayout", Bounds(0, 300, 900, 1500), scrollable = true, forward = true)
+        var alarmSelected = true
+        var scrolls = 0
+        val result = ScrollTargetPolicy.scrollWithTabGuard(
+            direction = Direction.DOWN,
+            readNodes = { XiaomiClockFixture.tabs(alarmSelected) + listOf(a, b, c) },
+            scrollNode = { _, _ ->
+                scrolls++
+                alarmSelected = false
+                true to ScrollMethod.ACTION_FORWARD_BACKWARD
+            },
+            clickNode = { alarmSelected = true; true },
         )
-        assertNotNull(selection)
-        assertEquals("RecyclerView", selection!!.cls)
-        val finger = ScrollTargetPolicy.captureTabFingerprintFromDistilled(nodes)
-        assertEquals("Будильник", finger?.selectedLabel)
-        // Largest area would be ViewPager2 — ensure we did not pick it.
-        val largestAreaId = nodes
-            .filter { it.scrollable }
-            .maxByOrNull { ScreenDistiller.visibleArea(it) }
-            ?.id
-        assertEquals(1, largestAreaId) // ViewPager2
-        assertTrue(selection.id != largestAreaId)
+        assertFalse(result.ok)
+        assertEquals(2, scrolls)
     }
+}
 
-    @Test
-    fun largestScrollableNodeIdUsesVerticalPolicy() {
-        val nodes = xiaomiClockAlarmTabFixture()
-        val id = ScreenDistiller.largestScrollableNodeId(nodes)
-        assertEquals(2, id)
-    }
+/** Mimics the Xiaomi / HyperOS Clock alarm tab: bottom tabs, ViewPager2, alarm list. */
+object XiaomiClockFixture {
+    const val PAGER_ID = 1
+    const val LIST_ID = 2
+    private const val PKG = "com.android.deskclock"
 
-    private fun distilled(
+    fun node(
         id: Int,
-        cls: String? = null,
+        cls: String?,
+        b: Bounds,
         text: String? = null,
+        clickable: Boolean = false,
         scrollable: Boolean = false,
-        selected: Boolean? = null,
-        left: Int? = null,
-        top: Int? = null,
-        right: Int? = null,
-        bottom: Int? = null,
-        collectionRows: Int? = null,
-        collectionCols: Int? = null,
-        canScrollDown: Boolean? = null,
-        canScrollUp: Boolean? = null,
-        canScrollLeft: Boolean? = null,
-        canScrollRight: Boolean? = null,
-        canScrollForward: Boolean? = null,
-        canScrollBackward: Boolean? = null,
+        selected: Boolean = false,
+        checked: Boolean? = null,
+        rows: Int? = null,
+        cols: Int? = null,
+        down: Boolean = false,
+        right: Boolean = false,
+        forward: Boolean = false,
+        pagerChild: Boolean = false,
+        viewId: String? = null,
     ) = ScreenDistiller.DistilledNode(
         id = id,
         cls = cls,
         text = text,
+        viewId = viewId,
+        clickable = clickable,
         scrollable = scrollable,
-        selected = selected,
-        left = left,
-        top = top,
-        right = right,
-        bottom = bottom,
-        collectionRows = collectionRows,
-        collectionCols = collectionCols,
-        canScrollDown = canScrollDown,
-        canScrollUp = canScrollUp,
-        canScrollLeft = canScrollLeft,
-        canScrollRight = canScrollRight,
-        canScrollForward = canScrollForward,
-        canScrollBackward = canScrollBackward,
+        selected = selected.takeIf { it },
+        checked = checked,
+        packageName = PKG,
+        left = b.left,
+        top = b.top,
+        right = b.right,
+        bottom = b.bottom,
+        collectionRows = rows,
+        collectionCols = cols,
+        canScrollDown = down.takeIf { it },
+        canScrollRight = right.takeIf { it },
+        canScrollForward = forward.takeIf { it },
+        pagerChild = pagerChild,
     )
 
-    /**
-     * Mimics Xiaomi / HyperOS Clock alarm tab: top tabs + ViewPager2 + alarm list.
-     */
-    private fun xiaomiClockAlarmTabFixture(): List<ScreenDistiller.DistilledNode> = listOf(
-        distilled(
-            id = 10,
-            text = "Будильник",
-            selected = true,
-            left = 16,
-            top = 140,
-            right = 220,
-            bottom = 220,
-        ),
-        distilled(
-            id = 11,
-            text = "Мировое время",
-            left = 230,
-            top = 140,
-            right = 520,
-            bottom = 220,
-        ),
-        distilled(
-            id = 12,
-            text = "Секундомер",
-            left = 530,
-            top = 140,
-            right = 780,
-            bottom = 220,
-        ),
-        distilled(
-            id = 13,
-            text = "Таймер",
-            left = 790,
-            top = 140,
-            right = 980,
-            bottom = 220,
-        ),
-        distilled(
-            id = 1,
-            cls = "ViewPager2",
-            scrollable = true,
-            left = 0,
-            top = 230,
-            right = 1080,
-            bottom = 2300,
-            collectionRows = 1,
-            collectionCols = 4,
-            canScrollLeft = true,
-            canScrollRight = true,
-        ),
-        distilled(
-            id = 2,
-            cls = "RecyclerView",
-            scrollable = true,
-            left = 0,
-            top = 360,
-            right = 1080,
-            bottom = 2100,
-            collectionRows = 14,
-            collectionCols = 1,
-            canScrollDown = true,
-            canScrollUp = true,
-            canScrollForward = true,
-            canScrollBackward = true,
-        ),
-        distilled(
-            id = 20,
-            text = "07:00",
-            left = 48,
-            top = 400,
-            right = 280,
-            bottom = 480,
-        ),
-        distilled(
-            id = 21,
-            text = "Включено",
-            cls = "SlidingButton",
-            selected = null,
-            left = 900,
-            top = 420,
-            right = 1040,
-            bottom = 500,
-        ),
-    )
+    fun tabs(alarmSelected: Boolean = true): List<ScreenDistiller.DistilledNode> =
+        listOf("Будильник", "Часы", "Секундомер", "Таймер").mapIndexed { i, label ->
+            node(
+                id = 10 + i,
+                cls = "TextView",
+                b = Bounds(i * 270, 2300, i * 270 + 270, 2440),
+                text = label,
+                clickable = true,
+                selected = if (alarmSelected) i == 0 else i == 1,
+            )
+        }
+
+    fun alarmTab(scrollOffset: Int = 0): List<ScreenDistiller.DistilledNode> {
+        val rows = (0 until 6).flatMap { i ->
+            val top = 500 + i * 260 - scrollOffset
+            if (top < 400) return@flatMap emptyList()
+            listOf(
+                node(20 + i * 2, "TextView", Bounds(48, top, 400, top + 100), text = "0${i + 1}:00"),
+                node(
+                    21 + i * 2, "SlidingButton", Bounds(900, top + 20, 1040, top + 100),
+                    text = "Включено", clickable = true, checked = true,
+                ),
+            )
+        }
+        return listOf(
+            node(3, "TextView", Bounds(48, 160, 600, 280), text = "Будильник"),
+            node(
+                PAGER_ID, "RecyclerView", Bounds(0, 0, 1080, 2300), scrollable = true,
+                rows = 1, cols = 4, right = true, forward = true, pagerChild = true,
+            ),
+            node(
+                LIST_ID, "RecyclerView", Bounds(0, 400, 1080, 2280), scrollable = true,
+                rows = 14, cols = 1, down = true, forward = true, viewId = "alarm_list",
+            ),
+        ) + rows + tabs()
+    }
 }

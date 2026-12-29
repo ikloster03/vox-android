@@ -20,7 +20,7 @@ interface ActionRecipeDeviceGateway {
 
     fun performSetText(nodeId: Int, text: String): Boolean
 
-    fun performScroll(nodeId: Int): Boolean
+    suspend fun performScroll(nodeId: Int): Boolean
 
     fun performBack(): Boolean
 

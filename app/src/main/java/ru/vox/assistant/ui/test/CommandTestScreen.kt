@@ -219,42 +219,17 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     }
                     "scroll", "scroll_down", "scroll_up", "scroll_forward", "scroll_backward" -> {
                         val backward = action == "scroll_up" || action == "scroll_backward"
-                        val dir = if (backward) {
-                            ru.vox.feature.a11y.ScrollTargetPolicy.Direction.UP
-                        } else {
-                            ru.vox.feature.a11y.ScrollTargetPolicy.Direction.DOWN
-                        }
-                        if (node != null) {
-                            val ok = service.performVerticalScroll(node, down = !backward).ok
-                            if (ok) {
-                                ToolResult.Ok(
-                                    spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.scroll(),
-                                )
-                            } else {
-                                ToolResult.Err("scroll failed")
-                            }
-                        } else {
-                            val guarded = ru.vox.feature.a11y.ScrollTargetPolicy.scrollWithTabGuard(
-                                direction = dir,
-                                readNodes = { service.currentDistilledNodes() },
-                                scrollNode = { id, down ->
-                                    val result = service.performVerticalScroll(id, down)
-                                    result.ok to result.method
-                                },
-                                clickNode = { id -> service.performSemanticClick(id) },
-                                log = { line ->
-                                    ru.vox.core.debug.VoxDebugLog.i("A11y", line)
-                                },
+                        val guarded = ru.vox.assistant.device.NavigationToolSupport.scrollVertically(
+                            service,
+                            backward,
+                            preferredId = node,
+                        )
+                        if (guarded.ok) {
+                            ToolResult.Ok(
+                                spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.scroll(),
                             )
-                            if (guarded.ok) {
-                                ToolResult.Ok(
-                                    spoken ?: ru.vox.core.agent.ActionStepSpeechFormatter.scroll(),
-                                )
-                            } else {
-                                ToolResult.Err(
-                                    guarded.message ?: "scroll failed: no scrollable node",
-                                )
-                            }
+                        } else {
+                            ToolResult.Err(guarded.message ?: "scroll failed")
                         }
                     }
                     "navigate_back", "back" -> {
