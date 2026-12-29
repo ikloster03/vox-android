@@ -87,6 +87,7 @@ fun AppExplorerListScreen(
         ?: batchState.completionBanner?.takeIf { !batchState.running }
         ?: sessionState.completionBanner?.takeIf { !sessionState.running && !batchState.running }
     val anyRunning = sessionState.running || batchState.running
+    var subsection by remember { mutableStateOf(ExplorerSubsection.EXPLORATION) }
 
     LaunchedEffect(bannerText) {
         if (!bannerText.isNullOrBlank()) {
@@ -94,7 +95,18 @@ fun AppExplorerListScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
+        ExplorerSubsectionTabs(
+            selected = subsection,
+            onSelect = { subsection = it },
+            modifier = Modifier
+                .padding(horizontal = SettingsChrome.SCREEN_HORIZONTAL_DP.dp)
+                .padding(top = 8.dp, bottom = 4.dp),
+        )
+        if (subsection == ExplorerSubsection.SCENARIOS) {
+            ScenariosTabContent(modifier = Modifier.fillMaxSize())
+        } else {
+    Box(modifier = Modifier.fillMaxSize()) {
         if (maps.isEmpty() && !anyRunning) {
             Column(
                 modifier = Modifier
@@ -345,6 +357,7 @@ fun AppExplorerListScreen(
             modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
+    } // else exploration
 
     pendingDelete?.let { map ->
         AlertDialog(
@@ -440,6 +453,7 @@ fun AppExplorerListScreen(
             },
         )
     }
+    } // Column
 }
 
 @OptIn(ExperimentalLayoutApi::class)

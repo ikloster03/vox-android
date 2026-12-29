@@ -4,12 +4,14 @@ import android.content.ContentValues
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.vox.core.data.notes.SqliteVoxNotesStore
+import ru.vox.core.data.scenarios.SqliteScenarioStore
 import ru.vox.core.data.tasks.SqliteVoxTasksStore
 
 @RunWith(RobolectricTestRunner::class)
@@ -79,6 +81,62 @@ class VoxLocalDbUpgradeTest {
     }
 
     @Test
+    fun upgrade_v2_to_v3_createsScenarioTables_andKeepsTasksNotes() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "vox_upgrade_v3_${System.nanoTime()}.db"
+        context.deleteDatabase(dbName)
+
+        val v2 = VoxLocalDbHelper(context, name = dbName, version = 2)
+        val notesStore = SqliteVoxNotesStore(v2)
+        val tasksStore = SqliteVoxTasksStore(v2)
+        tasksStore.createTask("Сохранить")
+        notesStore.createNote("Заметка", content = "ok")
+        v2.close()
+
+        val v3 = VoxLocalDbHelper(context, name = dbName, version = 3)
+        val db = v3.writableDatabase
+        assertEquals(3, db.version)
+        assertTableExists(db, VoxLocalDbHelper.TABLE_SCENARIO_PREFS)
+        assertTableExists(db, VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS)
+
+        assertEquals(1, SqliteVoxTasksStore(v3).listTasks().size)
+        assertEquals(1, SqliteVoxNotesStore(v3).listNotes().size)
+
+        val scenarios = SqliteScenarioStore(v3)
+        scenarios.setEnabled("clocks.alarm.create", false)
+        assertFalse(scenarios.isEnabled("clocks.alarm.create", defaultEnabled = true))
+        val custom = scenarios.createCustom(
+            categoryId = "clocks",
+            title = "Мой тест",
+            prompt = "Открой часы",
+        )
+        assertEquals("Мой тест", scenarios.getCustom(custom.id)?.title)
+
+        v3.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun fresh_v3_createsAllSchemas() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "vox_fresh_v3_${System.nanoTime()}.db"
+        context.deleteDatabase(dbName)
+        val helper = VoxLocalDbHelper(context, name = dbName, version = 3)
+        val db = helper.writableDatabase
+        val tables = mutableListOf<String>()
+        db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { c ->
+            while (c.moveToNext()) tables += c.getString(0)
+        }
+        assertTrue(tables.contains(VoxLocalDbHelper.TABLE_TASKS))
+        assertTrue(tables.contains(VoxLocalDbHelper.TABLE_NOTES))
+        assertTrue(tables.contains(VoxLocalDbHelper.TABLE_NOTE_NOTEBOOKS))
+        assertTrue(tables.contains(VoxLocalDbHelper.TABLE_SCENARIO_PREFS))
+        assertTrue(tables.contains(VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS))
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
     fun fresh_v2_createsBothSchemas() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "vox_fresh_v2_${System.nanoTime()}.db"
@@ -94,5 +152,14 @@ class VoxLocalDbUpgradeTest {
         assertTrue(tables.contains(VoxLocalDbHelper.TABLE_NOTE_NOTEBOOKS))
         helper.close()
         context.deleteDatabase(dbName)
+    }
+
+    private fun assertTableExists(db: android.database.sqlite.SQLiteDatabase, name: String) {
+        db.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+            arrayOf(name),
+        ).use { c ->
+            assertTrue("missing table $name", c.moveToFirst())
+        }
     }
 }

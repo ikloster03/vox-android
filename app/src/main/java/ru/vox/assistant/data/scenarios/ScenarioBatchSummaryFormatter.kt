@@ -1,0 +1,98 @@
+package ru.vox.assistant.data.scenarios
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import ru.vox.core.debug.SelfCheckRedactor
+
+/**
+ * Formats and redacts a scenario batch report for sharing.
+ * Technical fields only: scenario ids, category slugs, packages, statuses.
+ */
+object ScenarioBatchSummaryFormatter {
+
+    const val SHARED_SUBDIR = "shared_scenario_batch"
+
+    fun format(summary: ScenarioBatchSummary, localeIsRu: Boolean = true): String {
+        val sb = StringBuilder()
+        sb.appendLine(
+            if (localeIsRu) {
+                "=== Отчёт сценариев Vox ==="
+            } else {
+                "=== Vox scenarios report ==="
+            },
+        )
+        sb.appendLine("batch_status=${summary.batchStatus.name}")
+        sb.appendLine("scenarios=${summary.results.size}")
+        sb.appendLine("skipped=${summary.skipped.size}")
+        sb.appendLine("duration_s=${seconds(summary.totalDurationMs)}")
+        val counts = summary.results.groupingBy { it.status.name }.eachCount()
+        if (counts.isNotEmpty()) {
+            sb.appendLine(
+                "status_counts=" + counts.entries
+                    .sortedBy { it.key }
+                    .joinToString(",") { "${it.key}:${it.value}" },
+            )
+        }
+        sb.appendLine("---")
+        summary.results.forEachIndexed { index, item ->
+            sb.appendLine(
+                buildString {
+                    append(index + 1).append(". ")
+                    append("id=").append(sanitize(item.scenarioId, 80))
+                    append(" category=").append(sanitize(item.categoryId, 40))
+                    if (!item.packageName.isNullOrBlank()) {
+                        append(" pkg=").append(sanitize(item.packageName, 120))
+                    }
+                    append(" status=").append(item.status.name)
+                    append(" duration_s=").append(seconds(item.durationMs))
+                    append(" cleanup=").append(item.cleanupStatus.name)
+                    if (!item.verifierDetail.isNullOrBlank()) {
+                        append(" verifier=").append(sanitize(item.verifierDetail, 120))
+                    }
+                    if (!item.error.isNullOrBlank()) {
+                        append(" error=").append(sanitize(item.error, 120))
+                    }
+                },
+            )
+        }
+        if (summary.skipped.isNotEmpty()) {
+            sb.appendLine("---")
+            sb.appendLine(if (localeIsRu) "Пропущенные:" else "Skipped:")
+            summary.skipped.forEachIndexed { index, skip ->
+                sb.appendLine(
+                    buildString {
+                        append("S").append(index + 1).append(". ")
+                        append("id=").append(sanitize(skip.scenarioId, 80))
+                        append(" category=").append(sanitize(skip.categoryId, 40))
+                        if (!skip.packageName.isNullOrBlank()) {
+                            append(" pkg=").append(sanitize(skip.packageName, 120))
+                        }
+                        append(" reason=").append(sanitize(skip.reason, 40))
+                    },
+                )
+            }
+        }
+        sb.appendLine("---")
+        sb.appendLine("generated_at=${isoUtc(summary.finishedAtMs)}")
+        return sb.toString()
+    }
+
+    fun formatRedacted(summary: ScenarioBatchSummary, localeIsRu: Boolean = true): String =
+        redact(format(summary, localeIsRu))
+
+    fun redact(raw: String): String = SelfCheckRedactor.redact(raw)
+
+    private fun sanitize(value: String, max: Int): String =
+        value.replace('\n', ' ').replace('\r', ' ').take(max)
+
+    private fun seconds(ms: Long): String =
+        String.format(Locale.US, "%.1f", ms.coerceAtLeast(0L) / 1000.0)
+
+    private fun isoUtc(ms: Long): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("UTC")
+        return fmt.format(Date(ms))
+    }
+}

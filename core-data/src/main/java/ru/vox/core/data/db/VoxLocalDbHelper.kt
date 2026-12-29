@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /**
- * Shared offline SQLite for Vox built-in data (Tasks + Notes).
+ * Shared offline SQLite for Vox built-in data (Tasks + Notes + Scenarios).
  */
 class VoxLocalDbHelper(
     context: Context,
@@ -21,11 +21,15 @@ class VoxLocalDbHelper(
     override fun onCreate(db: SQLiteDatabase) {
         createTasksSchema(db)
         createNotesSchema(db)
+        createScenariosSchema(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createNotesSchema(db)
+        }
+        if (oldVersion < 3) {
+            createScenariosSchema(db)
         }
     }
 
@@ -44,14 +48,22 @@ class VoxLocalDbHelper(
         db.execSQL(SQL_INDEX_NOTES_UPDATED)
     }
 
+    private fun createScenariosSchema(db: SQLiteDatabase) {
+        db.execSQL(SQL_CREATE_SCENARIO_PREFS)
+        db.execSQL(SQL_CREATE_CUSTOM_SCENARIOS)
+        db.execSQL(SQL_INDEX_CUSTOM_SCENARIOS_CATEGORY)
+    }
+
     companion object {
         const val DATABASE_NAME = "vox_local.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         const val TABLE_TASK_PROJECTS = "task_projects"
         const val TABLE_TASKS = "tasks"
         const val TABLE_NOTE_NOTEBOOKS = "note_notebooks"
         const val TABLE_NOTES = "notes"
+        const val TABLE_SCENARIO_PREFS = "scenario_prefs"
+        const val TABLE_CUSTOM_SCENARIOS = "custom_scenarios"
 
         private const val SQL_CREATE_TASK_PROJECTS = """
             CREATE TABLE $TABLE_TASK_PROJECTS (
@@ -112,5 +124,29 @@ class VoxLocalDbHelper(
             "CREATE INDEX IF NOT EXISTS idx_notes_notebook ON $TABLE_NOTES(notebook_id)"
         private const val SQL_INDEX_NOTES_UPDATED =
             "CREATE INDEX IF NOT EXISTS idx_notes_updated ON $TABLE_NOTES(updated_at_ms)"
+
+        private const val SQL_CREATE_SCENARIO_PREFS = """
+            CREATE TABLE IF NOT EXISTS $TABLE_SCENARIO_PREFS (
+                scenario_id TEXT PRIMARY KEY NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1
+            )
+        """
+
+        private const val SQL_CREATE_CUSTOM_SCENARIOS = """
+            CREATE TABLE IF NOT EXISTS $TABLE_CUSTOM_SCENARIOS (
+                id TEXT PRIMARY KEY NOT NULL,
+                category_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                mutating INTEGER NOT NULL DEFAULT 0,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at_ms INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            )
+        """
+
+        private const val SQL_INDEX_CUSTOM_SCENARIOS_CATEGORY =
+            "CREATE INDEX IF NOT EXISTS idx_custom_scenarios_category " +
+                "ON $TABLE_CUSTOM_SCENARIOS(category_id)"
     }
 }
