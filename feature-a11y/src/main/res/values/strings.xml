@@ -3,4 +3,5 @@
     <string name="a11y_service_description">Vox reads the screen and performs semantic actions alongside TalkBack, without coordinate taps.</string>
     <string name="a11y_service_summary">Vox accessibility assistant</string>
     <string name="action_overlay_controlling">Vox is controlling</string>
+    <string name="action_overlay_stop_a11y">Stop agent</string>
 </resources>

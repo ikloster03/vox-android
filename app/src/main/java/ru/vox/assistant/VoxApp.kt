@@ -186,6 +186,12 @@ class VoxApp : Application() {
         )
         actionTransparency.installHooks()
         agentSession.actionTransparency = actionTransparency
+        // Overlay Stop: full cancel for agent + explorer + self-check (not auto-pause).
+        ru.vox.feature.a11y.ActionAutomationHooks.onStopRequested = {
+            agentSession.stopByUserOverlayButton()
+            runCatching { appExplorerSession.stop(reason = "overlay_stop") }
+            runCatching { selfCheckSession.stop() }
+        }
         agentSession.ensureTts()
         AssistRuntime.agentSession = agentSession
         AssistRuntime.actionTransparency = actionTransparency

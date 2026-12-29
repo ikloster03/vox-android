@@ -19,6 +19,8 @@
     <string name="plan_status_in_progress">Активна</string>
     <string name="plan_status_planned">Запланировано</string>
     <string name="plan_status_completed">Выполнено</string>
+    <string name="plan_status_cancelled">Отменена</string>
+    <string name="assist_stopped">Остановлено</string>
     <string name="plan_last_step">Последний шаг: %1$s</string>
     <string name="plan_add">Добавить задачу</string>
     <string name="plan_add_fab_a11y">Добавить задачу</string>

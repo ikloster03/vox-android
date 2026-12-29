@@ -20,6 +20,13 @@ object ActionAutomationHooks {
     @Volatile
     var onUserIntervention: () -> Unit = {}
 
+    /**
+     * Explicit Stop from the overlay button — full cancel, not auto-pause.
+     * Wired from app layer to cancel agent / explorer / self-check.
+     */
+    @Volatile
+    var onStopRequested: () -> Unit = {}
+
     /** Optional target highlight while a run is active (semantic click / gesture). */
     @Volatile
     var onHighlightBounds: (HighlightReport) -> Unit = {}

@@ -108,6 +108,9 @@ class ActionOverlayWindowPolicyTest {
         assertFalse(ActionOverlayWindowPolicy.isOverlayWindowTitle("Other"))
         assertFalse(ActionOverlayWindowPolicy.isOverlayWindowTitle(null))
         assertTrue(AccessibilityWindowPicker.isActionHighlightTitle("VoxActionHighlight"))
+        assertTrue(AccessibilityWindowPicker.isVoxActionOverlayTitle("VoxActionHighlight"))
+        assertTrue(AccessibilityWindowPicker.isVoxActionOverlayTitle("VoxActionStop"))
+        assertFalse(AccessibilityWindowPicker.isVoxActionOverlayTitle("Telegram"))
     }
 
     @Test

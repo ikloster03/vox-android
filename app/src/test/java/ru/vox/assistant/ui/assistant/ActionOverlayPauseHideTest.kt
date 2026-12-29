@@ -73,6 +73,7 @@ class ActionOverlayPauseHideTest {
         assertFalse(visibleFor(ActionRunState.IDLE))
         assertFalse(visibleFor(ActionRunState.COMPLETED))
         assertFalse(visibleFor(ActionRunState.FAILED))
+        assertFalse(visibleFor(ActionRunState.CANCELLED))
     }
 
     @Test

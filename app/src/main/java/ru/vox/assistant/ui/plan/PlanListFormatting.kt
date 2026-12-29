@@ -14,6 +14,7 @@ object PlanListFormatting {
         PlanTaskStatus.PAUSED -> strings(R.string.plan_status_paused)
         PlanTaskStatus.PLANNED -> strings(R.string.plan_status_planned)
         PlanTaskStatus.COMPLETED -> strings(R.string.plan_status_completed)
+        PlanTaskStatus.CANCELLED -> strings(R.string.plan_status_cancelled)
     }
 
     fun subtitle(task: PlanTask, strings: (Int) -> String): String {
@@ -45,7 +46,9 @@ object PlanListFormatting {
             )
 
     fun completedTasks(tasks: List<PlanTask>): List<PlanTask> =
-        tasks.filter { it.status == PlanTaskStatus.COMPLETED }
+        tasks.filter {
+            it.status == PlanTaskStatus.COMPLETED || it.status == PlanTaskStatus.CANCELLED
+        }
             .sortedByDescending { it.updatedAt }
 
     fun completedLinkLabel(count: Int, strings: (Int) -> String): String {

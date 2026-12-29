@@ -34,6 +34,7 @@ class VoxAccessibilityService : AccessibilityService() {
     private val screenshotCapturer = SecureScreenshotCapturer()
     private var debounceRunnable: Runnable? = null
     private var highlightOverlay: ActionHighlightOverlay? = null
+    private var stopOverlay: ActionStopOverlay? = null
 
     @Volatile
     var lastDistilledJson: String = "[]"
@@ -88,15 +89,18 @@ class VoxAccessibilityService : AccessibilityService() {
     fun updateHighlight(state: OverlayHighlightState) {
         ensureOverlay()
         highlightOverlay?.render(state)
+        syncStopOverlay(state.visible && !state.paused)
     }
 
     fun hideHighlightSoon() {
         highlightOverlay?.hideSoon()
+        stopOverlay?.hide()
     }
 
     /** Immediate detach — used on PAUSED / cancel / delete / idle. */
     fun hideHighlightImmediate() {
         highlightOverlay?.hideImmediate()
+        stopOverlay?.hideImmediate()
     }
 
     /** Manual smoke probe from the Test screen — no LLM turn required. */
@@ -112,6 +116,9 @@ class VoxAccessibilityService : AccessibilityService() {
         }
         VoxDebugLog.i(TAG, "probe highlight requested")
         overlay.showProbe(label = label, durationMs = durationMs)
+        syncStopOverlay(true)
+        // Probe auto-hides highlight soon — hide stop with the same delay path.
+        mainHandler.postDelayed({ syncStopOverlay(false) }, durationMs)
         return true
     }
 
@@ -121,12 +128,27 @@ class VoxAccessibilityService : AccessibilityService() {
             highlightOverlay = ActionHighlightOverlay(this)
             VoxDebugLog.i(TAG, "highlight overlay host created")
         }
+        if (stopOverlay == null) {
+            stopOverlay = ActionStopOverlay(this)
+            VoxDebugLog.i(TAG, "stop overlay host created")
+        }
+    }
+
+    private fun syncStopOverlay(show: Boolean) {
+        ensureOverlay()
+        if (show) {
+            stopOverlay?.show()
+        } else {
+            stopOverlay?.hideImmediate()
+        }
     }
 
     private fun tearDownOverlay() {
+        stopOverlay?.detach()
+        stopOverlay = null
         highlightOverlay?.detach()
         highlightOverlay = null
-        VoxDebugLog.i(TAG, "highlight overlay torn down")
+        VoxDebugLog.i(TAG, "highlight + stop overlays torn down")
     }
 
     private fun reportHighlightBounds(
@@ -311,9 +333,11 @@ class VoxAccessibilityService : AccessibilityService() {
     ): SecureScreenshotCapturer.CaptureResult {
         ensureOverlay()
         val overlay = highlightOverlay
+        val stop = stopOverlay
         val wasShowing = overlay?.isSessionVisible() == true
-        // Blank glow/pill so vision JPEG never includes overlay chrome.
+        // Blank glow/pill/stop so vision JPEG never includes overlay chrome.
         overlay?.suppressForScreenshot(true)
+        stop?.suppressForScreenshot(true)
         return try {
             screenshotCapturer.capture(
                 service = this,
@@ -332,7 +356,9 @@ class VoxAccessibilityService : AccessibilityService() {
                 runStillActive = overlay?.isSessionVisible() == true,
             )
             overlay?.suppressForScreenshot(false)
+            stop?.suppressForScreenshot(false)
             if (!restore && overlay?.isSessionVisible() != true) {
+                stop?.hideImmediate()
                 VoxDebugLog.i(TAG, "vision capture — overlay left hidden (not running)")
             }
         }
@@ -417,6 +443,17 @@ class VoxAccessibilityService : AccessibilityService() {
         start.getBoundsInScreen(startBounds)
         val spoken = start.text?.toString()?.takeIf { it.isNotBlank() }
             ?: start.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+        if (
+            VoxOverlayTapGuard.isExcludedTapTarget(
+                packageName = start.packageName?.toString(),
+                windowTitle = null,
+                contentDescription = spoken,
+                ownPackage = this.packageName ?: OWN_PACKAGE,
+            )
+        ) {
+            VoxDebugLog.w(TAG, "click refused — Vox overlay / stop control is not a tap target")
+            return false
+        }
         val clickLabel = ActionStepLabel.click(spoken)
         reportHighlightBounds(
             left = startBounds.left,
@@ -814,6 +851,8 @@ class VoxAccessibilityService : AccessibilityService() {
             )
             val probed = mutableListOf<Probed>()
             for (window in windowList) {
+                val title = window.title
+                if (AccessibilityWindowPicker.isVoxActionOverlayTitle(title)) continue
                 val root = window.root ?: continue
                 val pkg = root.packageName?.toString()
                 val nodeCount = estimateNodeCount(root)

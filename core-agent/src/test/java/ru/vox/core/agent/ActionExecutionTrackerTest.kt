@@ -129,6 +129,43 @@ class ActionExecutionTrackerTest {
     }
 
     @Test
+    fun cancel_setsCancelledThenIdle_andDoesNotPause() {
+        val logs = mutableListOf<String>()
+        var cancelledReason: String? = null
+        var paused = false
+        val tracker = ActionExecutionTracker(
+            listener = object : ActionExecutionTracker.Listener {
+                override fun onLog(tag: String, message: String) {
+                    logs += "$tag:$message"
+                }
+
+                override fun onPaused(snapshot: ActionRunSnapshot) {
+                    paused = true
+                }
+
+                override fun onCancelled(snapshot: ActionRunSnapshot, reason: String?) {
+                    cancelledReason = reason
+                }
+            },
+        )
+        tracker.start("Сделай шаг", planTaskId = "task-1")
+        val step = tracker.beginStep("open_app", "Открываю приложение")
+        tracker.completeStep(step)
+        val cancelled = tracker.cancel(reason = "overlay_stop")
+        assertEquals(ActionRunState.CANCELLED, cancelled.state)
+        assertEquals("overlay_stop", cancelledReason)
+        assertFalse(paused)
+        assertFalse(tracker.isRunning())
+        assertFalse(tracker.isPaused())
+        assertEquals(ActionRunState.IDLE, tracker.snapshot.value.state)
+        assertTrue(logs.any { it.contains("state=CANCELLED") && it.contains("overlay_stop") })
+        // Second cancel while idle is a no-op (no retry / no second onCancelled).
+        cancelledReason = null
+        tracker.cancel(reason = "overlay_stop_again")
+        assertEquals(null, cancelledReason)
+    }
+
+    @Test
     fun updateTarget_logsBoundsWithoutChangingRunState() {
         val logs = mutableListOf<String>()
         val tracker = ActionExecutionTracker(

@@ -117,6 +117,11 @@ object ActionStepSpeechFormatter {
         AgentLocale.EN -> "Done"
     }
 
+    fun cancelled(locale: AgentLocale = AgentLocale.RU): String = when (locale) {
+        AgentLocale.RU -> "Остановлено"
+        AgentLocale.EN -> "Stopped"
+    }
+
     fun failed(reason: String? = null, locale: AgentLocale = AgentLocale.RU): String {
         val clean = reason?.let { forSpeech(it, 80) }.orEmpty()
         return when (locale) {
