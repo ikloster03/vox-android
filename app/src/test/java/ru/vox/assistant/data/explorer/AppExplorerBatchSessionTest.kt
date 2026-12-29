@@ -54,14 +54,16 @@ class AppExplorerBatchSessionTest {
     private class FakeDriver(
         private val targetPackage: String,
         private val nodeCount: Int = 1,
+        private val navigates: Boolean = false,
         private val onClick: () -> Unit = {},
     ) : ExplorerTreeDriver {
         var clicks = 0
+        private var title = "Home"
 
         override fun currentSnapshot(): ExplorerScreenSnapshot =
             ExplorerScreenSnapshot(
                 packageName = targetPackage,
-                title = "Home",
+                title = title,
                 nodes = (1..nodeCount).map { id ->
                     ExplorerNode(
                         id = id,
@@ -79,11 +81,15 @@ class AppExplorerBatchSessionTest {
 
         override fun click(nodeId: Int): Boolean {
             clicks += 1
+            if (navigates && title == "Home") title = "Child $nodeId"
             onClick()
             return true
         }
 
-        override fun pressBack(): Boolean = true
+        override fun pressBack(): Boolean {
+            title = "Home"
+            return true
+        }
         override fun settle() = Unit
         override fun openApp(packageName: String): Boolean = true
     }
@@ -106,7 +112,6 @@ class AppExplorerBatchSessionTest {
     private fun config(maxSteps: Int = 2) = ExplorerConfig(
         maxSteps = maxSteps,
         timeoutMs = 5_000L,
-        foregroundWaitMs = 0L,
         foregroundPollMs = 0L,
         firstSnapshotTimeoutMs = 0L,
         firstSnapshotQuietMs = 0L,
@@ -123,6 +128,7 @@ class AppExplorerBatchSessionTest {
         onHome: (Int) -> Unit = {},
         onClick: (String) -> Unit = {},
         clock: () -> Long = { 1_000L },
+        navigates: Boolean = false,
     ) {
         val opened = mutableListOf<String>()
         val spoken = mutableListOf<String>()
@@ -148,7 +154,7 @@ class AppExplorerBatchSessionTest {
             },
             isA11yAlive = { a11yAlive },
             driverFactory = { pkg ->
-                FakeDriver(pkg, nodeCount) { onClick(pkg) }.also { drivers[pkg] = it }
+                FakeDriver(pkg, nodeCount, navigates) { onClick(pkg) }.also { drivers[pkg] = it }
             },
             setOverlay = { overlayVisible = it.visible && !it.paused },
             hideOverlay = { overlayVisible = false },
@@ -202,18 +208,49 @@ class AppExplorerBatchSessionTest {
 
     @Test
     fun failureContinuesToNextApp() {
-        val h = Harness(queueOf("com.bad", "com.good"), openOk = { it != "com.bad" })
+        val h = Harness(
+            queueOf("com.bad", "com.good"),
+            maxSteps = 10,
+            openOk = { it != "com.bad" },
+            navigates = true,
+        )
         h.batch.start()
         val results = h.batch.state.value.results
         assertEquals(ExplorerBatchStatus.COMPLETED_WITH_ERRORS, h.batch.state.value.batchStatus)
         assertEquals(ExplorerBatchAppStatus.FAILED, results[0].status)
-        assertTrue(
-            "second app should still run, got ${results[1].status}",
-            results[1].status == ExplorerBatchAppStatus.COMPLETED ||
-                results[1].status == ExplorerBatchAppStatus.NOTHING_TO_EXPLORE ||
-                results[1].status == ExplorerBatchAppStatus.BUDGET_REACHED,
+        assertEquals(ExplorerBatchAppStatus.COMPLETED, results[1].status)
+        assertEquals(listOf("com.bad", "com.bad", "com.good"), h.opened)
+        assertEquals(
+            mapOf("FAILED" to 1, "COMPLETED" to 1),
+            h.batch.state.value.summary!!.statusCounts,
         )
-        assertEquals(listOf("com.bad", "com.good"), h.opened)
+    }
+
+    @Test
+    fun skippedApps_areListedInSummaryAndReport() {
+        val queue = queueOf("com.a").copy(
+            skips = listOf(
+                ExplorerBatchQueueBuilder.Skip(
+                    "tasks",
+                    "ru.vox.assistant",
+                    ExplorerBatchQueueBuilder.SkipReason.VOX_BUILTIN,
+                    "vox_builtin",
+                ),
+                ExplorerBatchQueueBuilder.Skip(
+                    "mail",
+                    null,
+                    ExplorerBatchQueueBuilder.SkipReason.UNASSIGNED,
+                    "unassigned",
+                ),
+            ),
+        )
+        val h = Harness(queue)
+        h.batch.start()
+        val summary = h.summaryStore.load()!!
+        assertEquals(listOf("vox_self", "not_assigned"), summary.skipped.map { it.reason })
+        val report = h.batch.state.value.summaryFile!!.readText()
+        assertTrue(report.contains("category=tasks pkg=ru.vox.assistant reason=vox_self"))
+        assertTrue(report.contains("category=mail reason=not_assigned"))
     }
 
     @Test
@@ -408,15 +445,15 @@ class AppExplorerBatchSessionTest {
     }
 
     @Test
-    fun stall_isRecordedAsTimeoutAndQueueContinues() {
+    fun stall_isRecordedAsFailedAndQueueContinues() {
         val h = Harness(queueOf("com.a", "com.b"), maxSteps = 30, nodeCount = 20)
         h.batch.start()
         val results = h.batch.state.value.results
         assertEquals(2, results.size)
-        assertEquals(ExplorerBatchAppStatus.TIMEOUT, results[0].status)
+        assertEquals(ExplorerBatchAppStatus.FAILED, results[0].status)
         assertEquals(ExplorerBatchDriver.STALL_REASON, results[0].detail)
         assertTrue(h.drivers.getValue("com.a").clicks < 20)
-        assertEquals(ExplorerBatchStatus.COMPLETED, h.batch.state.value.batchStatus)
+        assertEquals(ExplorerBatchStatus.COMPLETED_WITH_ERRORS, h.batch.state.value.batchStatus)
     }
 
     @Test
@@ -424,14 +461,15 @@ class AppExplorerBatchSessionTest {
         var now = 1_000L
         val h = Harness(
             queueOf("com.a", "com.b"),
-            maxSteps = 5,
+            maxSteps = 20,
             nodeCount = 3,
             onClick = { pkg -> if (pkg == "com.a") now += 6_000L },
             clock = { now },
+            navigates = true,
         )
         h.batch.start()
         val results = h.batch.state.value.results
-        assertEquals(ExplorerBatchAppStatus.TIMEOUT, results[0].status)
+        assertEquals(ExplorerBatchAppStatus.BUDGET_REACHED, results[0].status)
         assertEquals("timeout", results[0].detail)
         assertEquals(ExplorerBatchAppStatus.COMPLETED, results[1].status)
     }

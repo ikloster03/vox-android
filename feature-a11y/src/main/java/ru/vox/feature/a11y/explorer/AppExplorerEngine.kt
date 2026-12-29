@@ -1,13 +1,13 @@
 package ru.vox.feature.a11y.explorer
 
-import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
-import ru.vox.feature.a11y.VoxAccessibilityService
+import ru.vox.core.debug.VoxDebugLog
+import ru.vox.feature.a11y.explorer.ExplorerForegroundPolicy.Foreground
 
 /**
- * Bounded read-only BFS crawler over an app accessibility tree.
+ * Bounded read-only crawler over an app accessibility tree.
  * Never types, toggles, or activates mutating controls — see [ExplorerActionGuard].
- * Strictly contained to [targetPackage]; recover via Back×N then openApp.
+ * Strictly contained to the target package; recovers via Back then relaunch.
  */
 class AppExplorerEngine(
     private val driver: ExplorerTreeDriver,
@@ -17,7 +17,8 @@ class AppExplorerEngine(
         if (ms > 0L) {
             try {
                 Thread.sleep(ms)
-            } catch (_: InterruptedException) {
+            } catch (e: InterruptedException) {
+                VoxDebugLog.w(TAG, "explorer wait interrupted: ${e.stackTraceToString()}")
                 Thread.currentThread().interrupt()
             }
         }
@@ -45,284 +46,130 @@ class AppExplorerEngine(
         cancelled.set(false)
         cancelReason = null
 
+        fun failed(reason: String) = AppUiMapDraft(
+            packageName = packageName,
+            appLabel = appLabel,
+            appVersionCode = appVersionCode,
+            appVersionName = appVersionName,
+            exploredAtMs = clockMs(),
+            status = ExplorationStatus.FAILED,
+            screens = emptyList(),
+            promptSummary = "",
+            cancelReason = reason,
+        )
+
         val pkgDecision = ExplorerActionGuard.canExplorePackage(packageName)
-        if (pkgDecision is ExplorerActionGuard.Decision.Block) {
-            return AppUiMapDraft(
-                packageName = packageName,
-                appLabel = appLabel,
-                appVersionCode = appVersionCode,
-                appVersionName = appVersionName,
-                exploredAtMs = clockMs(),
-                status = ExplorationStatus.FAILED,
-                screens = emptyList(),
-                promptSummary = "",
-                cancelReason = pkgDecision.reason,
-            )
-        }
+        if (pkgDecision is ExplorerActionGuard.Decision.Block) return failed(pkgDecision.code)
 
         val startedAt = clockMs()
         val screens = linkedMapOf<String, ExploredScreen>()
-        val visitedSignatures = mutableSetOf<String>()
         val externalExits = linkedSetOf<String>()
-        val queue = ArrayDeque<String>()
-        var steps = 0
-        var depth = 0
-        var recoveryAttempts = 0
-        var recoveries = 0
+        val deadEnds = mutableSetOf<String>()
+        val tried = mutableMapOf<String, MutableSet<String>>()
+        val pending = linkedSetOf<String>()
+        val resumedChildren = mutableSetOf<String>()
         val settleSamples = mutableListOf<Long>()
-        var stopReason: String? = null
+        var steps = 0
         var recoveryExhausted = false
-        var emptySnapshot = false
-        var actionableOnRoot = 0
-        var rootTitle = ""
-        var rootLabels: List<String> = emptyList()
-        var hasWebViewHint = false
+        var screenBudgetReached = false
 
         fun timedOut(): Boolean = clockMs() - startedAt >= config.timeoutMs
+        fun stopped(): Boolean = cancelled.get() || recoveryExhausted || timedOut()
+        fun budgetLeft(): Boolean = steps < config.maxSteps
+        fun foreground(snap: ExplorerScreenSnapshot) =
+            ExplorerForegroundPolicy.classify(snap.packageName, packageName)
+        fun onTarget(snap: ExplorerScreenSnapshot) = foreground(snap) == Foreground.TARGET
 
-        fun belongsToTarget(pkg: String?): Boolean =
-            pkg != null && pkg.equals(packageName, ignoreCase = true)
-
-        fun isIgnorableForeign(pkg: String?): Boolean {
-            if (pkg.isNullOrBlank()) return true
-            if (ExplorerActionGuard.isSystemUiOrImePackage(pkg)) return true
-            if (pkg.equals(VoxAccessibilityService.OWN_PACKAGE, ignoreCase = true)) return true
-            return false
+        fun progress(message: String, title: String? = null, node: ExplorerNode? = null) {
+            onProgress(
+                ExplorerProgress(
+                    stepsTaken = steps,
+                    screensFound = screens.size,
+                    currentTitle = title ?: screens.values.lastOrNull()?.title.orEmpty(),
+                    message = message,
+                    highlightLeft = node?.left,
+                    highlightTop = node?.top,
+                    highlightRight = node?.right,
+                    highlightBottom = node?.bottom,
+                ),
+            )
         }
 
-        fun isAwayFromTarget(pkg: String?): Boolean {
-            if (belongsToTarget(pkg)) return false
-            if (isIgnorableForeign(pkg)) return false
-            return true
+        fun wait(ms: Long) {
+            driver.onWaiting()
+            sleepMs(ms)
         }
 
-        fun wallOrExploreNow(): Long =
-            if (config.useExploreClockForWaits) clockMs() else System.currentTimeMillis()
-
-        fun doSleep(ms: Long) {
-            if (ms <= 0L) return
-            if (config.useExploreClockForWaits) {
-                // Fake clocks in tests advance externally; sleep is a no-op hook.
-                sleepMs(0L)
-            } else {
-                sleepMs(ms)
+        fun settleAfterAction(kind: String) {
+            if (config.settleMaxMs <= 0L) {
+                driver.settle()
+                settleSamples += 0L
+                progress("settleMs=0:$kind")
+                return
             }
-        }
-
-        fun settleAfterAction(reason: String): Long {
             val result = ExplorerUiSettle.waitUntilSettled(
                 minMs = config.settleMinMs,
                 maxMs = config.settleMaxMs,
                 quietMs = config.settleQuietMs,
                 pollMs = config.settlePollMs,
-                readFingerprint = {
-                    val snap = driver.currentSnapshot()
-                    ExplorerUiSettle.nodeCountHash(snap)
-                },
-                sleepMs = { ms ->
-                    if (config.useExploreClockForWaits) Unit else doSleep(ms)
-                },
-                nowMs = { wallOrExploreNow() },
+                readEventCount = { driver.uiEventCount() },
+                readFingerprint = { ExplorerUiSettle.nodeCountHash(driver.currentSnapshot()) },
+                sleepMs = ::wait,
+                nowMs = clockMs,
                 shouldAbort = { cancelled.get() },
             )
-            // Keep driver.settle as a no-op hook for OEM drivers when engine settle is disabled.
-            if (config.settleMaxMs <= 0L) {
-                driver.settle()
-            }
             settleSamples += result.elapsedMs
-            onProgress(
-                ExplorerProgress(
-                    stepsTaken = steps,
-                    screensFound = screens.size,
-                    currentTitle = screens.values.lastOrNull()?.title.orEmpty(),
-                    message = "settleMs=${result.elapsedMs}:$reason",
-                ),
-            )
-            return result.elapsedMs
+            VoxDebugLog.i(TAG, "settleMs=${result.elapsedMs} action=$kind settled=${result.settled}")
+            progress("settleMs=${result.elapsedMs}:$kind")
         }
 
-        fun waitForTargetForeground(): Boolean {
-            if (belongsToTarget(driver.currentSnapshot().packageName)) return true
-            if (config.foregroundWaitMs <= 0L) {
-                return belongsToTarget(driver.currentSnapshot().packageName)
-            }
-            val deadline = System.currentTimeMillis() + config.foregroundWaitMs
-            while (System.currentTimeMillis() < deadline) {
-                if (cancelled.get()) return false
-                val snap = driver.currentSnapshot()
-                if (belongsToTarget(snap.packageName)) return true
-                doSleep(config.foregroundPollMs.coerceAtMost(50L))
-            }
-            return belongsToTarget(driver.currentSnapshot().packageName)
+        fun awaitTarget(): ExplorerUiSettle.Result = ExplorerUiSettle.waitForStableTargetSnapshot(
+            timeoutMs = config.firstSnapshotTimeoutMs,
+            quietMs = config.firstSnapshotQuietMs,
+            pollMs = config.foregroundPollMs,
+            isTargetForeground = ::onTarget,
+            isNonEmpty = { it.nodes.isNotEmpty() || it.hasWebView },
+            readSnapshot = { driver.currentSnapshot() },
+            readEventCount = { driver.uiEventCount() },
+            sleepMs = ::wait,
+            nowMs = clockMs,
+            shouldAbort = { cancelled.get() },
+        )
+
+        fun relaunchTarget(): Boolean {
+            if (cancelled.get()) return false
+            if (!driver.openApp(packageName)) return false
+            val result = awaitTarget()
+            return result.settled && !result.aborted
         }
 
-        fun waitStableTarget(allowRelaunch: Boolean): Boolean {
-            fun attempt(): Boolean {
-                if (config.firstSnapshotTimeoutMs <= 0L) {
-                    val snap = driver.currentSnapshot()
-                    return belongsToTarget(snap.packageName) && snap.nodes.isNotEmpty()
-                }
-                val result = ExplorerUiSettle.waitForStableTargetSnapshot(
-                    timeoutMs = config.firstSnapshotTimeoutMs,
-                    quietMs = config.firstSnapshotQuietMs,
-                    pollMs = config.foregroundPollMs.coerceAtLeast(50L),
-                    isTargetForeground = { belongsToTarget(it.packageName) },
-                    isNonEmpty = { it.nodes.isNotEmpty() },
-                    readSnapshot = { driver.currentSnapshot() },
-                    sleepMs = { ms ->
-                        if (config.useExploreClockForWaits) {
-                            // Tests drive snapshots synchronously — no wall sleep.
-                        } else {
-                            doSleep(ms)
-                        }
-                    },
-                    nowMs = {
-                        if (config.useExploreClockForWaits) clockMs() else System.currentTimeMillis()
-                    },
-                    shouldAbort = { cancelled.get() },
-                )
-                return result.settled && !result.aborted
-            }
+        val recovery = ExplorerRecovery(
+            targetPackage = packageName,
+            maxBacks = config.maxBackRecovery,
+            maxRelaunches = config.maxRecoveryAttempts,
+            budget = config.maxRecoveriesPerApp,
+            readSnapshot = { driver.currentSnapshot() },
+            pressBack = { if (!cancelled.get()) driver.pressBack() },
+            relaunch = ::relaunchTarget,
+            settle = ::settleAfterAction,
+            shouldAbort = { cancelled.get() || timedOut() },
+            log = { message ->
+                VoxDebugLog.i(TAG, message)
+                progress(message, appLabel)
+            },
+        )
 
-            if (attempt()) return true
-            if (!allowRelaunch || cancelled.get()) return false
-            onProgress(
-                ExplorerProgress(
-                    stepsTaken = steps,
-                    screensFound = screens.size,
-                    currentTitle = appLabel,
-                    message = "relaunch_retry:$packageName",
-                ),
-            )
-            val opened = driver.openApp(packageName)
-            if (!config.useExploreClockForWaits) {
-                driver.settle()
+        fun recoverToTarget(): Boolean = when (recovery.recover()) {
+            ExplorerRecovery.Outcome.LOST -> {
+                recoveryExhausted = true
+                false
             }
-            if (!opened && !waitForTargetForeground()) return false
-            return attempt()
+            ExplorerRecovery.Outcome.ABORTED -> false
+            else -> true
         }
 
-        fun safePressBack(reason: String): Boolean {
-            if (depth <= 0) {
-                onProgress(
-                    ExplorerProgress(
-                        stepsTaken = steps,
-                        screensFound = screens.size,
-                        currentTitle = screens.values.lastOrNull()?.title.orEmpty(),
-                        message = "skip_back_at_root:$reason",
-                    ),
-                )
-                return false
-            }
-            val ok = driver.pressBack()
-            depth = (depth - 1).coerceAtLeast(0)
-            steps += 1
-            settleAfterAction("back:$reason")
-            return ok
-        }
-
-        /**
-         * Recover when we left [packageName].
-         * Back up to [ExplorerConfig.maxBackRecovery], then openApp + wait.
-         * Returns false when recovery failed and exploration should stop (LOST_APP).
-         */
-        fun recoverToTarget(
-            exitLabel: String?,
-            allowBack: Boolean,
-        ): Boolean {
-            if (exitLabel != null) externalExits += exitLabel
-            val currentPkg = driver.currentSnapshot().packageName
-            if (belongsToTarget(currentPkg) || isIgnorableForeign(currentPkg)) {
-                if (belongsToTarget(driver.currentSnapshot().packageName)) {
-                    depth = 0
-                    return true
-                }
-            }
-            recoveries += 1
-            onProgress(
-                ExplorerProgress(
-                    stepsTaken = steps,
-                    screensFound = screens.size,
-                    currentTitle = appLabel,
-                    message = "recovery_start:$currentPkg budget=${config.maxRecoveryAttempts}",
-                ),
-            )
-
-            if (allowBack) {
-                var backs = 0
-                while (backs < config.maxBackRecovery) {
-                    if (cancelled.get() || timedOut()) break
-                    val pkg = driver.currentSnapshot().packageName
-                    if (belongsToTarget(pkg)) {
-                        depth = 0
-                        onProgress(
-                            ExplorerProgress(
-                                stepsTaken = steps,
-                                screensFound = screens.size,
-                                currentTitle = appLabel,
-                                message = "recovered_via_back:$backs",
-                            ),
-                        )
-                        return true
-                    }
-                    if (isIgnorableForeign(pkg)) {
-                        // Wait for target / ignore overlay flicker.
-                        settleAfterAction("ignore_overlay")
-                        if (belongsToTarget(driver.currentSnapshot().packageName)) {
-                            depth = 0
-                            return true
-                        }
-                    }
-                    driver.pressBack()
-                    backs += 1
-                    steps += 1
-                    settleAfterAction("recovery_back:$backs")
-                    onProgress(
-                        ExplorerProgress(
-                            stepsTaken = steps,
-                            screensFound = screens.size,
-                            currentTitle = appLabel,
-                            message = "recovery_back:$backs pkg=${driver.currentSnapshot().packageName}",
-                        ),
-                    )
-                }
-            }
-
-            while (recoveryAttempts < config.maxRecoveryAttempts) {
-                recoveryAttempts += 1
-                val opened = driver.openApp(packageName)
-                settleAfterAction("recovery_open:$recoveryAttempts")
-                val ok = opened && waitStableTarget(allowRelaunch = false)
-                if (ok) {
-                    depth = 0
-                    onProgress(
-                        ExplorerProgress(
-                            stepsTaken = steps,
-                            screensFound = screens.size,
-                            currentTitle = appLabel,
-                            message = "recovered_relaunch:$packageName attempt=$recoveryAttempts",
-                        ),
-                    )
-                    return true
-                }
-            }
-            stopReason = ExplorerStatusClassifier.REASON_RECOVERY_EXHAUSTED
-            recoveryExhausted = true
-            cancel(ExplorerStatusClassifier.REASON_RECOVERY_EXHAUSTED)
-            onProgress(
-                ExplorerProgress(
-                    stepsTaken = steps,
-                    screensFound = screens.size,
-                    currentTitle = appLabel,
-                    message = "recovery_exhausted attempts=$recoveryAttempts",
-                ),
-            )
-            return false
-        }
-
-        fun elementsFrom(snap: ExplorerScreenSnapshot): List<ExplorerElement> =
+        fun actionable(snap: ExplorerScreenSnapshot): List<ExplorerNode> =
             snap.nodes
-                .asSequence()
                 .filter {
                     ExplorerActionGuard.canClickInTarget(
                         targetPackage = packageName,
@@ -332,8 +179,13 @@ class AppExplorerEngine(
                         navBarTopPx = snap.navBarTopPx,
                     ) is ExplorerActionGuard.Decision.Allow
                 }
+                .distinctBy { nodeKey(it) }
                 .take(config.maxElementsPerScreen)
-                .map {
+
+        fun recordScreen(snap: ExplorerScreenSnapshot): String {
+            val signature = screenSignature(snap)
+            if (signature !in screens) {
+                val elements = actionable(snap).map {
                     ExplorerElement(
                         label = it.displayLabel(),
                         text = it.text,
@@ -343,266 +195,237 @@ class AppExplorerEngine(
                         clickable = it.isClickable,
                     )
                 }
-                .distinctBy { it.label.lowercase() }
-                .toList()
-
-        fun screenIdFor(signature: String): String =
-            screens[signature]?.id
-                ?: "s${screens.size + 1}_${signature.hashCode().toUInt().toString(16)}"
-
-        fun snapshotScreen(): Pair<String, ExploredScreen>? {
-            val snap = driver.currentSnapshot()
-            if (!belongsToTarget(snap.packageName)) return null
-            if (snap.nodes.isEmpty()) return null
-            val signature = screenSignature(snap)
-            val elements = elementsFrom(snap)
-            val screen = ExploredScreen(
-                id = screenIdFor(signature),
-                signature = signature,
-                title = snap.title.ifBlank { elements.firstOrNull()?.label.orEmpty() },
-                activityHint = snap.activityHint,
-                elements = elements,
-                transitions = screens[signature]?.transitions.orEmpty(),
-            )
-            return signature to screen
-        }
-
-        // Wait until the target owns a stable non-empty foreground before any action.
-        if (!waitStableTarget(allowRelaunch = true)) {
-            emptySnapshot = true
-            val stillAway = isAwayFromTarget(driver.currentSnapshot().packageName) ||
-                !belongsToTarget(driver.currentSnapshot().packageName)
-            val reason = if (stillAway && driver.currentSnapshot().nodes.isEmpty()) {
-                ExplorerStatusClassifier.REASON_EMPTY_SNAPSHOT
-            } else if (!belongsToTarget(driver.currentSnapshot().packageName)) {
-                "target_not_foreground"
-            } else {
-                ExplorerStatusClassifier.REASON_EMPTY_SNAPSHOT
-            }
-            return AppUiMapDraft(
-                packageName = packageName,
-                appLabel = appLabel,
-                appVersionCode = appVersionCode,
-                appVersionName = appVersionName,
-                exploredAtMs = clockMs(),
-                status = ExplorationStatus.FAILED,
-                screens = emptyList(),
-                promptSummary = "",
-                cancelReason = reason,
-                settleAvgMs = 0L,
-                recoveries = recoveries,
-            )
-        }
-
-        val root = snapshotScreen()
-        if (root == null) {
-            emptySnapshot = true
-            return AppUiMapDraft(
-                packageName = packageName,
-                appLabel = appLabel,
-                appVersionCode = appVersionCode,
-                appVersionName = appVersionName,
-                exploredAtMs = clockMs(),
-                status = ExplorationStatus.FAILED,
-                screens = emptyList(),
-                promptSummary = "",
-                cancelReason = ExplorerStatusClassifier.REASON_EMPTY_SNAPSHOT,
-                settleAvgMs = 0L,
-                recoveries = recoveries,
-            )
-        }
-        screens[root.first] = root.second
-        visitedSignatures += root.first
-        queue.add(root.first)
-        depth = 0
-        actionableOnRoot = root.second.elements.size
-        rootTitle = root.second.title
-        rootLabels = root.second.elements.map { it.label }
-        hasWebViewHint = ExplorerStatusClassifier.looksLikeWebView(driver.currentSnapshot().nodes)
-        onProgress(
-            ExplorerProgress(
-                stepsTaken = 0,
-                screensFound = 1,
-                currentTitle = root.second.title,
-                message = "start",
-            ),
-        )
-
-        while (queue.isNotEmpty() &&
-            steps < config.maxSteps &&
-            screens.size < config.maxScreens &&
-            !cancelled.get() &&
-            !timedOut()
-        ) {
-            val currentSig = queue.removeFirst()
-            val current = screens[currentSig] ?: continue
-
-            val here = driver.currentSnapshot()
-            if (isAwayFromTarget(here.packageName)) {
-                if (!recoverToTarget(exitLabel = null, allowBack = true)) break
-            } else if (!belongsToTarget(here.packageName) && isIgnorableForeign(here.packageName)) {
-                settleAfterAction("wait_target_overlay")
-                if (isAwayFromTarget(driver.currentSnapshot().packageName)) {
-                    if (!recoverToTarget(null, allowBack = true)) break
-                }
-            }
-
-            val hereAfter = driver.currentSnapshot()
-            val hereSig = screenSignature(hereAfter)
-            if (belongsToTarget(hereAfter.packageName) && hereSig != currentSig) {
-                var unwind = 0
-                while (
-                    belongsToTarget(driver.currentSnapshot().packageName) &&
-                    screenSignature(driver.currentSnapshot()) != currentSig &&
-                    unwind < 6 &&
-                    depth > 0
-                ) {
-                    if (cancelled.get() || timedOut()) break
-                    if (!safePressBack("unwind_to:$currentSig")) break
-                    unwind += 1
-                    if (isAwayFromTarget(driver.currentSnapshot().packageName)) {
-                        if (!recoverToTarget(null, allowBack = true)) break
-                        break
-                    }
-                }
-            }
-
-            val live = driver.currentSnapshot()
-            if (isAwayFromTarget(live.packageName)) {
-                if (!recoverToTarget(null, allowBack = true)) break
-                continue
-            }
-            if (!belongsToTarget(live.packageName)) continue
-
-            val candidates = live.nodes.filter {
-                ExplorerActionGuard.canClickInTarget(
-                    targetPackage = packageName,
-                    foregroundPackage = live.packageName,
-                    element = it.toProbe(),
-                    statusBarBottomPx = live.statusBarBottomPx,
-                    navBarTopPx = live.navBarTopPx,
-                ) is ExplorerActionGuard.Decision.Allow
-            }
-            for (node in candidates) {
-                if (cancelled.get() || timedOut() || steps >= config.maxSteps) break
-                val label = node.displayLabel()
-                if (label in externalExits) continue
-                if (current.transitions.any { it.elementLabel.equals(label, ignoreCase = true) }) {
-                    continue
-                }
-
-                val beforeSnap = driver.currentSnapshot()
-                if (isAwayFromTarget(beforeSnap.packageName)) {
-                    if (!recoverToTarget(null, allowBack = true)) break
-                    break
-                }
-                if (!belongsToTarget(beforeSnap.packageName)) break
-                val gate = ExplorerActionGuard.canClickInTarget(
-                    targetPackage = packageName,
-                    foregroundPackage = beforeSnap.packageName,
-                    element = node.toProbe(),
-                    statusBarBottomPx = beforeSnap.statusBarBottomPx,
-                    navBarTopPx = beforeSnap.navBarTopPx,
+                screens[signature] = ExploredScreen(
+                    id = "s${screens.size + 1}_${signature.hashCode().toUInt().toString(16)}",
+                    signature = signature,
+                    title = snap.title.ifBlank { elements.firstOrNull()?.label.orEmpty() },
+                    activityHint = snap.activityHint,
+                    elements = elements,
                 )
-                if (gate is ExplorerActionGuard.Decision.Block) {
-                    continue
-                }
+            }
+            return signature
+        }
 
-                val beforeSig = screenSignature(beforeSnap)
-                onProgress(
-                    ExplorerProgress(
-                        stepsTaken = steps,
-                        screensFound = screens.size,
-                        currentTitle = current.title,
-                        message = "tap:$label",
-                        highlightLeft = node.left,
-                        highlightTop = node.top,
-                        highlightRight = node.right,
-                        highlightBottom = node.bottom,
-                    ),
-                )
+        fun markDeadEnd(node: ExplorerNode, kind: ExplorerForegroundPolicy.ExternalKind) {
+            externalExits += node.displayLabel()
+            deadEnds += nodeKey(node)
+            VoxDebugLog.i(TAG, "dead_end pkg=$packageName kind=${kind.wire}")
+            progress("external_exit:${kind.wire}")
+        }
+
+        /** Snapshot of the target, waiting briefly if the tree is momentarily empty. */
+        fun readAfterAction(): ExplorerScreenSnapshot {
+            var snap = driver.currentSnapshot()
+            if (onTarget(snap) && snap.nodes.isEmpty() && !cancelled.get()) {
+                settleAfterAction("empty")
+                snap = driver.currentSnapshot()
+            }
+            return snap
+        }
+
+        fun navigateBack(kind: String): ExplorerScreenSnapshot? {
+            if (stopped() || !budgetLeft()) return null
+            val before = driver.currentSnapshot()
+            if (!onTarget(before)) return null
+            driver.pressBack()
+            steps += 1
+            settleAfterAction(kind)
+            val after = readAfterAction()
+            if (!onTarget(after)) {
+                recoverToTarget()
+                return null
+            }
+            return after
+        }
+
+        fun exploreScreen(signature: String, depth: Int) {
+            val done = tried.getOrPut(signature) { mutableSetOf() }
+            val initial = driver.currentSnapshot()
+            if (!onTarget(initial)) return
+            val candidates = actionable(initial).filterNot(::isBackControl)
+            pending += signature
+            for (candidate in candidates) {
+                val key = nodeKey(candidate)
+                if (key in done || key in deadEnds) continue
+                if (stopped() || !budgetLeft()) return
+
+                var before = driver.currentSnapshot()
+                if (!onTarget(before)) {
+                    if (!recoverToTarget()) return
+                    before = driver.currentSnapshot()
+                }
+                if (!onTarget(before) || !sameScreen(signature, before)) return
+                // Node ids are positional, so re-resolve the candidate on the live tree.
+                val node = actionable(before).firstOrNull { nodeKey(it) == key }
+                done += key
+                if (node == null) continue
+
+                progress("tap:${node.displayLabel()}", screens[signature]?.title, node)
+                if (stopped()) return
                 val clicked = driver.click(node.id)
                 steps += 1
-                settleAfterAction("tap:$label")
+                settleAfterAction("tap")
+                if (cancelled.get()) return
                 if (!clicked) continue
 
-                val after = driver.currentSnapshot()
-                if (isAwayFromTarget(after.packageName)) {
-                    onProgress(
-                        ExplorerProgress(
-                            stepsTaken = steps,
-                            screensFound = screens.size,
-                            currentTitle = current.title,
-                            message = "external_exit:$label",
-                        ),
-                    )
-                    // Dead-end: share / browser / permission / other app.
-                    if (!recoverToTarget(exitLabel = label, allowBack = true)) break
+                val after = readAfterAction()
+                when (foreground(after)) {
+                    Foreground.FOREIGN -> {
+                        markDeadEnd(node, ExplorerForegroundPolicy.externalKind(after.packageName))
+                        if (!recoverToTarget()) return
+                        continue
+                    }
+                    Foreground.IGNORED_OVERLAY -> {
+                        val usedBefore = recovery.used
+                        if (!recoverToTarget()) return
+                        if (recovery.used > usedBefore) {
+                            markDeadEnd(node, ExplorerForegroundPolicy.ExternalKind.OTHER_APP)
+                        }
+                        continue
+                    }
+                    Foreground.TARGET -> Unit
+                }
+                if (after.nodes.isEmpty() || sameScreen(signature, after)) continue
+
+                val inAppDeadEnd = ExplorerForegroundPolicy.inAppDeadEnd(after)
+                if (inAppDeadEnd != null) {
+                    markDeadEnd(node, inAppDeadEnd)
+                    if (navigateBack("dismiss_dead_end") == null && stopped()) return
                     continue
                 }
 
                 val afterSig = screenSignature(after)
-                if (afterSig == beforeSig) {
-                    continue
+                val known = afterSig in screens
+                if (!known && screens.size >= config.maxScreens) {
+                    screenBudgetReached = true
+                    return
                 }
-
-                depth += 1
-                val elements = elementsFrom(after)
-                val newScreenBase = ExploredScreen(
-                    id = screenIdFor(afterSig),
-                    signature = afterSig,
-                    title = after.title.ifBlank { elements.firstOrNull()?.label.orEmpty() },
-                    activityHint = after.activityHint,
-                    elements = elements,
-                    transitions = screens[afterSig]?.transitions.orEmpty(),
-                )
-
-                val from = screens[beforeSig] ?: current
-                val transition = ExplorerTransition(
-                    elementLabel = label,
-                    targetScreenId = newScreenBase.id,
-                )
-                screens[beforeSig] = from.copy(
+                recordScreen(after)
+                val from = screens.getValue(signature)
+                val transition = ExplorerTransition(node.displayLabel(), screens.getValue(afterSig).id)
+                screens[signature] = from.copy(
                     transitions = (from.transitions + transition)
                         .distinctBy { it.elementLabel.lowercase() to it.targetScreenId },
                 )
+                progress("opened:${node.displayLabel()}", screens.getValue(afterSig).title)
 
-                if (afterSig !in visitedSignatures) {
-                    visitedSignatures += afterSig
-                    screens[afterSig] = newScreenBase
-                    queue.add(afterSig)
-                } else if (afterSig !in screens) {
-                    screens[afterSig] = newScreenBase
+                if (!known && depth + 1 <= config.maxDepth) {
+                    exploreScreen(afterSig, depth + 1)
                 }
+                if (stopped()) return
 
-                onProgress(
-                    ExplorerProgress(
-                        stepsTaken = steps,
-                        screensFound = screens.size,
-                        currentTitle = newScreenBase.title,
-                        message = "opened:$label",
-                    ),
-                )
-
-                if (screenSignature(driver.currentSnapshot()) != beforeSig) {
-                    if (!safePressBack("sibling_unwind")) {
-                        if (isAwayFromTarget(driver.currentSnapshot().packageName)) {
-                            if (!recoverToTarget(null, allowBack = true)) break
-                        }
-                    } else if (isAwayFromTarget(driver.currentSnapshot().packageName)) {
-                        if (!recoverToTarget(null, allowBack = true)) break
-                    }
+                val current = driver.currentSnapshot()
+                if (!onTarget(current)) {
+                    if (!recoverToTarget()) return
+                    continue
                 }
+                if (sameScreen(signature, current)) continue
+                // Only unwind when still on the child we opened.
+                if (!sameScreen(afterSig, current)) return
+                val back = navigateBack("back")
+                if (back == null) {
+                    if (stopped() || !budgetLeft()) return
+                    continue
+                }
+                if (!sameScreen(signature, back)) return
             }
+            // Resume children abandoned when a recovery relaunched the app.
+            for (candidate in candidates) {
+                val key = nodeKey(candidate)
+                if (key in deadEnds) continue
+                val edge = screens.getValue(signature).transitions
+                    .firstOrNull { it.elementLabel == candidate.displayLabel() } ?: continue
+                val childSig = screens.entries.firstOrNull { it.value.id == edge.targetScreenId }?.key
+                    ?: continue
+                if (childSig !in pending || childSig == signature) continue
+                if (stopped() || !budgetLeft() || screenBudgetReached) break
+                if (!resumedChildren.add(childSig)) continue
+                val before = driver.currentSnapshot()
+                if (!onTarget(before) || !sameScreen(signature, before)) return
+                val node = actionable(before).firstOrNull { nodeKey(it) == key } ?: continue
+                val clicked = driver.click(node.id)
+                steps += 1
+                settleAfterAction("resume")
+                if (cancelled.get()) return
+                val after = readAfterAction()
+                if (!onTarget(after)) {
+                    if (!recoverToTarget()) return
+                    continue
+                }
+                if (!clicked || !sameScreen(childSig, after)) {
+                    if (!sameScreen(signature, after)) navigateBack("back")
+                    continue
+                }
+                exploreScreen(childSig, depth + 1)
+                if (stopped()) return
+                val current = driver.currentSnapshot()
+                if (onTarget(current) && sameScreen(childSig, current)) navigateBack("back")
+            }
+            pending -= signature
+        }
+
+        var first = awaitTarget()
+        if (!first.settled && !cancelled.get()) {
+            VoxDebugLog.w(TAG, "first snapshot not ready pkg=$packageName — relaunching once")
+            progress("relaunch_retry", appLabel)
+            if (driver.openApp(packageName) || onTarget(driver.currentSnapshot())) {
+                first = awaitTarget()
+            }
+        }
+        if (cancelled.get()) return failed(cancelReason ?: "cancelled")
+        val rootSnap = first.snapshot
+        if (!first.settled || rootSnap == null || !onTarget(rootSnap) ||
+            (rootSnap.nodes.isEmpty() && !rootSnap.hasWebView)
+        ) {
+            val last = rootSnap ?: driver.currentSnapshot()
+            return failed(
+                if (onTarget(last)) ExplorerStatusClassifier.REASON_EMPTY_SNAPSHOT
+                else "target_not_foreground",
+            )
+        }
+
+        val rootSig = recordScreen(rootSnap)
+        val actionableOnRoot = screens.getValue(rootSig).elements.size
+        progress("start", screens.getValue(rootSig).title)
+
+        exploreScreen(rootSig, depth = 0)
+
+        // A relaunch may land on a different main screen than the first snapshot.
+        var resumes = 0
+        while (rootSig in pending && resumes < config.maxRecoveriesPerApp &&
+            !stopped() && budgetLeft() && !screenBudgetReached
+        ) {
+            resumes += 1
+            val snap = driver.currentSnapshot()
+            if (!onTarget(snap)) {
+                if (!recoverToTarget()) break
+                continue
+            }
+            if (snap.nodes.isEmpty()) break
+            val sig = if (sameScreen(rootSig, snap)) rootSig else screenSignature(snap)
+            if (sig != rootSig) {
+                if (sig !in screens && screens.size >= config.maxScreens) {
+                    screenBudgetReached = true
+                    break
+                }
+                val fresh = sig !in tried
+                recordScreen(snap)
+                if (!fresh && sig !in pending) break
+                exploreScreen(sig, depth = 0)
+                if (sig !in pending) {
+                    pending -= rootSig
+                    break
+                }
+                continue
+            }
+            val triedBefore = tried[rootSig]?.size ?: 0
+            exploreScreen(rootSig, depth = 0)
+            if (rootSig in pending && (tried[rootSig]?.size ?: 0) == triedBefore) break
         }
 
         val screenList = screens.values.toList()
         val recipes = screenList.sumOf { it.transitions.size }
-        val settleAvg = if (settleSamples.isEmpty()) {
-            0L
-        } else {
-            settleSamples.sum() / settleSamples.size
-        }
+        val settleAvg = if (settleSamples.isEmpty()) 0L else settleSamples.sum() / settleSamples.size
         val outcome = ExplorerStatusClassifier.classify(
             ExplorerStatusClassifier.Input(
                 screens = screenList.size,
@@ -612,19 +435,22 @@ class AppExplorerEngine(
                 maxSteps = config.maxSteps,
                 timedOut = timedOut(),
                 cancelled = cancelled.get(),
-                cancelReason = cancelReason ?: stopReason,
+                cancelReason = cancelReason,
                 recoveryExhausted = recoveryExhausted,
-                emptySnapshot = emptySnapshot,
-                queueEmpty = queue.isEmpty(),
-                rootTitle = rootTitle,
-                rootLabels = rootLabels,
-                hasWebViewHint = hasWebViewHint,
+                queueEmpty = pending.isEmpty() && !screenBudgetReached,
+                screenBudgetReached = screenBudgetReached,
+                rootTitle = rootSnap.title,
+                rootLabels = rootSnap.nodes.map { it.displayLabel() },
+                hasWebViewHint = rootSnap.hasWebView ||
+                    ExplorerStatusClassifier.looksLikeWebView(rootSnap.nodes),
+                hasPasswordField = rootSnap.nodes.any { it.isPassword },
             ),
         )
-        val summary = AppUiMapPromptBuilder.build(
-            appLabel = appLabel,
-            packageName = packageName,
-            screens = screenList,
+        VoxDebugLog.i(
+            TAG,
+            "explore result pkg=$packageName status=${outcome.status} detail=${outcome.detail} " +
+                "steps=$steps screens=${screenList.size} recipes=$recipes " +
+                "settle_avg_ms=$settleAvg recoveries=${recovery.used}/${config.maxRecoveriesPerApp}",
         )
         return AppUiMapDraft(
             packageName = packageName,
@@ -634,16 +460,42 @@ class AppExplorerEngine(
             exploredAtMs = clockMs(),
             status = outcome.status,
             screens = screenList,
-            promptSummary = summary,
+            promptSummary = AppUiMapPromptBuilder.build(appLabel, packageName, screenList),
             externalExits = externalExits.toList(),
             stepsTaken = steps,
-            cancelReason = outcome.detail ?: cancelReason ?: stopReason,
+            cancelReason = outcome.detail,
             settleAvgMs = settleAvg,
-            recoveries = recoveries,
+            recoveries = recovery.used,
         )
     }
 
     companion object {
+        private const val TAG = "AppExplorerEngine"
+
+        private val BACK_LABELS = setOf(
+            "back", "navigate up", "назад", "перейти вверх", "вернуться",
+        )
+
+        private fun nodeKey(node: ExplorerNode): String =
+            node.displayLabel().lowercase() + "|" + node.viewIdResourceName.orEmpty()
+
+        private fun isBackControl(node: ExplorerNode): Boolean =
+            node.displayLabel().lowercase() in BACK_LABELS
+
+        /** Same screen when signatures match or most labels overlap (live counters, clocks). */
+        internal fun sameScreen(signature: String, snap: ExplorerScreenSnapshot): Boolean {
+            val other = screenSignature(snap)
+            if (other == signature) return true
+            val a = signature.split('|', limit = 3)
+            val b = other.split('|', limit = 3)
+            if (a.size < 3 || b.size < 3 || a[0] != b[0] || a[1] != b[1]) return false
+            val left = a[2].split(',').filter { it.isNotEmpty() }.toSet()
+            val right = b[2].split(',').filter { it.isNotEmpty() }.toSet()
+            if (left.size < 4 || right.size < 4) return false
+            val overlap = left.intersect(right).size.toDouble()
+            return overlap / left.union(right).size >= 0.75
+        }
+
         fun screenSignature(snapshot: ExplorerScreenSnapshot): String {
             val labels = snapshot.nodes
                 .map { it.displayLabel().lowercase() }

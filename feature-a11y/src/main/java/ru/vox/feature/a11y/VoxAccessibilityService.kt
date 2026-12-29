@@ -63,7 +63,12 @@ class VoxAccessibilityService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
-            -> scheduleDistill()
+            -> {
+                if (!ru.vox.feature.a11y.explorer.ExplorerForegroundPolicy.isIgnoredOverlay(eventPackage)) {
+                    explorerUiEvents.incrementAndGet()
+                }
+                scheduleDistill()
+            }
         }
     }
 
@@ -840,6 +845,11 @@ class VoxAccessibilityService : AccessibilityService() {
      * from the live tree. When [targetPackage] is set, prefer that app's window so
      * SystemUI / IME never become the exploration root.
      */
+    private val explorerUiEvents = java.util.concurrent.atomic.AtomicLong()
+
+    /** Count of app window content/state changes, used for explorer idle detection. */
+    fun explorerUiEventCount(): Long = explorerUiEvents.get()
+
     fun currentExplorerSnapshot(targetPackage: String? = null): ExplorerScreenSnapshot {
         val selected = preferredRootSelection(targetPackage)
             ?: return ExplorerScreenSnapshot(
@@ -853,7 +863,8 @@ class VoxAccessibilityService : AccessibilityService() {
             val distilled = distiller.distillNodes(root)
             lastDistilledJson = distiller.encode(distilled)
             lastDistilledPackage = selected.packageName
-            val flagIndex = collectExplorerFlags(root)
+            var webView = false
+            val flagIndex = collectExplorerFlags(root) { webView = true }
             val nodes = distilled.map { node ->
                 val key = explorerFlagKey(
                     viewId = node.viewId,
@@ -890,6 +901,7 @@ class VoxAccessibilityService : AccessibilityService() {
                 nodes = nodes,
                 statusBarBottomPx = estimateStatusBarBottomPx(),
                 navBarTopPx = estimateNavBarTopPx(),
+                hasWebView = webView,
             )
         } finally {
             root.recycle()
@@ -979,11 +991,15 @@ class VoxAccessibilityService : AccessibilityService() {
 
     private fun collectExplorerFlags(
         root: AccessibilityNodeInfo,
+        onWebView: () -> Unit = {},
     ): Map<String, ExplorerFlags> {
         val out = linkedMapOf<String, ExplorerFlags>()
         fun walk(node: AccessibilityNodeInfo, depth: Int) {
             if (out.size >= 120 || depth > 24) return
             val snap = ScreenDistiller.NodeSnapshot.from(node)
+            if (ru.vox.feature.a11y.explorer.ExplorerStatusClassifier.isWebViewClass(snap.className)) {
+                onWebView()
+            }
             if (snap.isVisibleToUser) {
                 val key = explorerFlagKey(
                     viewId = snap.viewIdResourceName?.substringAfterLast('/'),
@@ -1063,6 +1079,26 @@ class VoxAccessibilityService : AccessibilityService() {
             }
             // Explorer containment: prefer the exact target app window when present.
             if (!targetPackage.isNullOrBlank()) {
+                val covering = ru.vox.feature.a11y.explorer.ExplorerForegroundPolicy.coveringWindow(
+                    probed.map {
+                        ru.vox.feature.a11y.explorer.ExplorerForegroundPolicy.Window(
+                            packageName = it.packageName,
+                            type = it.window.type,
+                            layer = it.window.layer,
+                            focused = it.window.isFocused || it.window.isActive,
+                        )
+                    },
+                    targetPackage,
+                )
+                if (covering != null) {
+                    val match = probed.firstOrNull {
+                        it.packageName == covering.packageName && it.window.layer == covering.layer
+                    }
+                    val root = match?.window?.root
+                    if (match != null && root != null) {
+                        return RootSelection(root, match.packageName, windowCount)
+                    }
+                }
                 val targetIdx = probed.indexOfFirst {
                     it.packageName.equals(targetPackage, ignoreCase = true) && it.hasContentHint
                 }.takeIf { it >= 0 }

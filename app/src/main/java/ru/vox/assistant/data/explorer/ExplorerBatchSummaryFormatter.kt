@@ -52,7 +52,7 @@ object ExplorerBatchSummaryFormatter {
                     append(" settle_avg_ms=").append(item.settleAvgMs.coerceAtLeast(0L))
                     append(" recoveries=").append(item.recoveries.coerceAtLeast(0))
                     if (!item.detail.isNullOrBlank()) {
-                        append(" detail=").append(sanitize(item.detail, 120))
+                        append(" detail=").append(code(item.detail))
                     }
                 },
             )
@@ -68,20 +68,14 @@ object ExplorerBatchSummaryFormatter {
                         if (!skip.packageName.isNullOrBlank()) {
                             append(" pkg=").append(sanitize(skip.packageName, 120))
                         }
-                        append(" reason=").append(sanitize(skip.reason, 40))
+                        append(" reason=").append(code(skip.reason))
                     },
                 )
             }
         }
         if (summary.results.any { it.status == ExplorerBatchAppStatus.BUDGET_REACHED }) {
             sb.appendLine("---")
-            sb.appendLine(
-                if (localeIsRu) {
-                    "note=BUDGET_REACHED apps can be re-run with a larger step budget (30/60/100)"
-                } else {
-                    "note=BUDGET_REACHED apps can be re-run with a larger step budget (30/60/100)"
-                },
-            )
+            sb.appendLine("note=BUDGET_REACHED apps can be re-run with a larger step budget (30/60/100)")
         }
         sb.appendLine("---")
         sb.appendLine(if (localeIsRu) "Конец отчёта" else "End of report")
@@ -101,6 +95,14 @@ object ExplorerBatchSummaryFormatter {
 
     /** Seconds keep counters short enough that the phone redactor leaves them intact. */
     private fun seconds(ms: Long): Long = ms.coerceAtLeast(0L) / 1000L
+
+    /** Only machine codes leave the device; free text could carry personal data. */
+    private fun code(value: String): String {
+        val trimmed = value.trim()
+        return if (CODE.matches(trimmed)) trimmed else "other"
+    }
+
+    private val CODE = Regex("[a-z][a-z0-9_]{0,47}")
 
     private fun sanitize(value: String, max: Int): String =
         value.trim().take(max).replace('\n', ' ').replace('\r', ' ')

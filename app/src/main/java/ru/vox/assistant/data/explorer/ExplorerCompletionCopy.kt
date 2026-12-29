@@ -26,9 +26,7 @@ object ExplorerCompletionCopy {
             } else {
                 "Exploration of \"$name\" complete: found $screenCount screens"
             }
-            status == ExplorationStatus.BUDGET_REACHED ||
-                @Suppress("DEPRECATION")
-                status == ExplorationStatus.PARTIAL -> if (localeIsRu) {
+            status == ExplorationStatus.BUDGET_REACHED -> if (localeIsRu) {
                 "Исследование «$name» достигло лимита шагов: найдено $screenCount экранов"
             } else {
                 "Exploration of \"$name\" reached step budget: found $screenCount screens"
@@ -70,9 +68,7 @@ object ExplorerCompletionCopy {
             } else {
                 "Exploration of $name is complete, found $screenCount screens"
             }
-            status == ExplorationStatus.BUDGET_REACHED ||
-                @Suppress("DEPRECATION")
-                status == ExplorationStatus.PARTIAL -> if (localeIsRu) {
+            status == ExplorationStatus.BUDGET_REACHED -> if (localeIsRu) {
                 "Исследование приложения $name достигло лимита шагов, найдено $screenCount экранов"
             } else {
                 "Exploration of $name reached the step budget, found $screenCount screens"
