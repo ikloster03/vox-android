@@ -19,7 +19,7 @@ class SqliteScenarioStore(
     private val helper: VoxLocalDbHelper,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val newId: () -> String = { UUID.randomUUID().toString() },
-) {
+): ScenarioStore {
     constructor(context: Context) : this(VoxLocalDbHelper(context))
 
     private val lock = ReentrantLock()
@@ -42,7 +42,11 @@ class SqliteScenarioStore(
         _prefs.value[scenarioId] ?: defaultEnabled
     }
 
-    fun setEnabled(scenarioId: String, enabled: Boolean) = lock.withLock {
+    override fun enablePrefs(): Map<String, Boolean> = lock.withLock {
+        queryPrefs(helper.readableDatabase)
+    }
+
+    override fun setEnabled(scenarioId: String, enabled: Boolean) = lock.withLock {
         val trimmed = scenarioId.trim()
         require(trimmed.isNotEmpty()) { "scenarioId must be non-empty" }
         val db = helper.writableDatabase
@@ -59,21 +63,21 @@ class SqliteScenarioStore(
         publish(db)
     }
 
-    fun listCustom(): List<CustomScenarioRow> = lock.withLock {
+    override fun listCustom(): List<CustomScenarioRow> = lock.withLock {
         queryCustoms(helper.readableDatabase)
     }
 
-    fun getCustom(id: String): CustomScenarioRow? = lock.withLock {
+    override fun getCustom(id: String): CustomScenarioRow? = lock.withLock {
         queryCustoms(helper.readableDatabase).firstOrNull { it.id == id }
     }
 
-    fun createCustom(
+    override fun createCustom(
         categoryId: String,
         title: String,
         prompt: String,
-        mutating: Boolean = false,
-        enabled: Boolean = true,
-        id: String? = null,
+        mutating: Boolean,
+        enabled: Boolean,
+        id: String?,
     ): CustomScenarioRow = lock.withLock {
         val cat = categoryId.trim()
         val t = title.trim()
@@ -98,13 +102,13 @@ class SqliteScenarioStore(
         row
     }
 
-    fun updateCustom(
+    override fun updateCustom(
         id: String,
-        title: String? = null,
-        prompt: String? = null,
-        categoryId: String? = null,
-        mutating: Boolean? = null,
-        enabled: Boolean? = null,
+        title: String?,
+        prompt: String?,
+        categoryId: String?,
+        mutating: Boolean?,
+        enabled: Boolean?,
     ): CustomScenarioRow? = lock.withLock {
         val db = helper.writableDatabase
         val existing = queryCustoms(db).firstOrNull { it.id == id } ?: return null
@@ -127,7 +131,7 @@ class SqliteScenarioStore(
         updated
     }
 
-    fun deleteCustom(id: String): Boolean = lock.withLock {
+    override fun deleteCustom(id: String): Boolean = lock.withLock {
         val db = helper.writableDatabase
         val deleted = db.delete(
             VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS,

@@ -5,13 +5,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.vox.core.data.scenarios.CustomScenarioRow
 import ru.vox.core.data.scenarios.ScenarioType
-import ru.vox.core.data.scenarios.SqliteScenarioStore
+import ru.vox.core.data.scenarios.ScenarioStore
 
 /**
  * Merges versioned builtin packs with SQLite enable prefs and custom scenarios.
  */
 class ScenarioRegistry(
-    private val store: SqliteScenarioStore,
+    private val store: ScenarioStore,
     private val builtins: () -> List<ScenarioDefinition> = { BuiltinScenarioPacks.all() },
 ) {
     private val _scenarios = MutableStateFlow<List<Scenario>>(emptyList())
@@ -22,7 +22,7 @@ class ScenarioRegistry(
     }
 
     fun refresh(): List<Scenario> {
-        val merged = merge(builtins(), store.prefs.value, store.customs.value)
+        val merged = merge(builtins(), store.enablePrefs(), store.listCustom())
         _scenarios.value = merged
         return merged
     }
@@ -96,7 +96,7 @@ class ScenarioRegistry(
             prefs: Map<String, Boolean>,
             customs: List<CustomScenarioRow>,
         ): List<Scenario> {
-            val builtinScenarios = builtins.map { def ->
+            val builtinScenarios = builtins.filterNot { it.cleanupOnly }.map { def ->
                 Scenario(
                     definition = def,
                     enabled = prefs[def.id] ?: def.enabledDefault,
@@ -120,7 +120,7 @@ class ScenarioRegistry(
             enabledDefault = enabled,
             prompt = prompt,
             promptEn = prompt,
-            mutating = mutating,
+            mutating = mutating || ScenarioDeleteSafety.looksLikeDelete(prompt),
         )
     }
 }

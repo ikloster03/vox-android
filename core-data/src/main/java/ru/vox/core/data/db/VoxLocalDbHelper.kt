@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
 class VoxLocalDbHelper(
     context: Context,
     name: String = DATABASE_NAME,
-    version: Int = DATABASE_VERSION,
+    private val version: Int = DATABASE_VERSION,
 ) : SQLiteOpenHelper(context.applicationContext, name, null, version) {
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -21,14 +21,14 @@ class VoxLocalDbHelper(
     override fun onCreate(db: SQLiteDatabase) {
         createTasksSchema(db)
         createNotesSchema(db)
-        createScenariosSchema(db)
+        if (version >= 3) createScenariosSchema(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createNotesSchema(db)
         }
-        if (oldVersion < 3) {
+        if (oldVersion < 3 && newVersion >= 3) {
             createScenariosSchema(db)
         }
     }

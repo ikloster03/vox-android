@@ -18,6 +18,8 @@ class ScenarioBatchSummaryFormatterTest {
                     appLabel = "Clock",
                     status = ScenarioRunStatus.PASSED,
                     error = "token=sk-secret-12345 bearer=abc",
+                    verifierDetail = "Сообщение от Мамы",
+                    steps = listOf(ScenarioStepResult("open", ScenarioRunStatus.PASSED)),
                 ),
             ),
             startedAtMs = 1L,
@@ -26,5 +28,8 @@ class ScenarioBatchSummaryFormatterTest {
         val text = ScenarioBatchSummaryFormatter.formatRedacted(summary, localeIsRu = true)
         assertTrue(text.contains("clocks.alarm.create"))
         assertFalse(text.contains("sk-secret-12345"))
+        assertFalse(text.contains("Мамы"))
+        assertFalse(text.contains("Clock"))
+        assertTrue(text.contains("steps=open:PASSED"))
     }
 }

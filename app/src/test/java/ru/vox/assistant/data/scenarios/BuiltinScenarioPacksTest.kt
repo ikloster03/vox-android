@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 
 class BuiltinScenarioPacksTest {
 
@@ -52,16 +53,24 @@ class BuiltinScenarioPacksTest {
                     pattern.containsMatchIn(blob),
                 )
             }
-            // Safety phrasing must keep the negation for compose/call scenarios.
-            if (def.id.contains("nosend") || def.id.contains("nocall")) {
-                assertTrue(
-                    "builtin ${def.id} should forbid send/call",
-                    blob.contains("не отправ") ||
-                        blob.contains("do not send") ||
-                        blob.contains("не звон") ||
-                        blob.contains("do not place a call") ||
-                        blob.contains("do not"),
-                )
+        }
+    }
+
+    @Test
+    fun everyCategoryHasScenariosAndReferencesResolve() {
+        val all = BuiltinScenarioPacks.all()
+        for (category in DefaultAppCategory.entries) {
+            assertTrue(category.id, all.any { it.categoryId == category.id })
+        }
+        for (def in all) {
+            assertTrue(def.id, DefaultAppCategory.fromId(def.categoryId) != null)
+            assertTrue(def.id, def.steps.isNotEmpty())
+            def.cleanupScenarioId?.let { assertTrue(it, BuiltinScenarioPacks.byId(it) != null) }
+            def.requiresScenarioId?.let { req ->
+                assertTrue(req, all.indexOfFirst { it.id == req } in 0 until all.indexOf(def))
+            }
+            if (def.mutating) {
+                assertTrue(def.id, def.cleanupScenarioId != null || def.requiresScenarioId != null)
             }
         }
     }

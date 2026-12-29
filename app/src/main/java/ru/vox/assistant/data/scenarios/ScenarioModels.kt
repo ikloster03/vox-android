@@ -17,6 +17,29 @@ enum class ScenarioCleanupStatus {
     PENDING,
 }
 
+enum class ScenarioArtifactKind(val wire: String, val removable: Boolean) {
+    ALARM("alarm", true),
+    WORLD_CITY("world_city", true),
+    TASK("task", true),
+    NOTE("note", true),
+    TIMER("timer", false),
+    STOPWATCH("stopwatch", false),
+    MEDIA("media", false),
+}
+
+/** An artifact this run created. Deletes may only target these. */
+data class ScenarioArtifact(
+    val kind: ScenarioArtifactKind,
+    val packageName: String,
+    val label: String,
+    val createdAtMs: Long,
+    val timeHhMm: String? = null,
+    /** Other time the same alarm may still show after an interrupted edit. */
+    val alternateTimeHhMm: String? = null,
+    val localId: Long? = null,
+    val verified: Boolean = false,
+)
+
 data class ScenarioStep(
     val id: String,
     val titleRu: String,
@@ -39,6 +62,15 @@ data class ScenarioDefinition(
     val cleanupScenarioId: String? = null,
     val createsArtifactLabel: String? = null,
     val deletesArtifactLabel: String? = null,
+    /** Artifact family this scenario creates or operates on. */
+    val artifact: ScenarioArtifactKind? = null,
+    /** Scenario that must create [artifact] earlier in the same run. */
+    val requiresScenarioId: String? = null,
+    /** Hidden helper that only runs as cleanup. */
+    val cleanupOnly: Boolean = false,
+    /** Natural-language request used to store a successful run in ActionMemory. */
+    val recipeQueryRu: String? = null,
+    val recipeQueryEn: String? = null,
 ) {
     fun title(localeIsRu: Boolean): String = if (localeIsRu) titleRu else titleEn
     fun promptFor(localeIsRu: Boolean): String = if (localeIsRu) prompt else promptEn
@@ -71,4 +103,6 @@ data class ScenarioResult(
     val verifierDetail: String? = null,
     val cleanupStatus: ScenarioCleanupStatus = ScenarioCleanupStatus.NOT_NEEDED,
     val error: String? = null,
+    /** Artifact left behind when cleanup did not succeed. */
+    val leftover: String? = null,
 )

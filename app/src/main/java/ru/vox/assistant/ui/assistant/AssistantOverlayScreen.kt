@@ -232,6 +232,7 @@ fun AssistantOverlayScreen(
     ) {
         val doneSeq = agentState.speakDoneSeq
         if (doneSeq <= 0L || doneSeq == lastHandledSpeakDoneSeq) return@LaunchedEffect
+        if (agentState.scenarioTurn) return@LaunchedEffect
         if (!PostTtsAutoListenPolicy.shouldAutoListen(
                 textMode = textMode,
                 busy = agentState.busy,

@@ -91,6 +91,10 @@ class VoxLocalDbUpgradeTest {
         val tasksStore = SqliteVoxTasksStore(v2)
         tasksStore.createTask("Сохранить")
         notesStore.createNote("Заметка", content = "ok")
+        v2.readableDatabase.rawQuery(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+            arrayOf(VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS),
+        ).use { c -> assertFalse(c.moveToFirst()) }
         v2.close()
 
         val v3 = VoxLocalDbHelper(context, name = dbName, version = 3)

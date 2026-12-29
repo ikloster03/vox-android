@@ -24,6 +24,7 @@ object ScenarioBatchSummaryFormatter {
             },
         )
         sb.appendLine("batch_status=${summary.batchStatus.name}")
+        sb.appendLine("pack_version=${BuiltinScenarioPacks.BUILTIN_PACK_VERSION}")
         sb.appendLine("scenarios=${summary.results.size}")
         sb.appendLine("skipped=${summary.skipped.size}")
         sb.appendLine("duration_s=${seconds(summary.totalDurationMs)}")
@@ -49,13 +50,21 @@ object ScenarioBatchSummaryFormatter {
                     append(" duration_s=").append(seconds(item.durationMs))
                     append(" cleanup=").append(item.cleanupStatus.name)
                     if (!item.verifierDetail.isNullOrBlank()) {
-                        append(" verifier=").append(sanitize(item.verifierDetail, 120))
+                        append(" verifier=").append(code(item.verifierDetail))
                     }
                     if (!item.error.isNullOrBlank()) {
-                        append(" error=").append(sanitize(item.error, 120))
+                        append(" error=").append(code(item.error))
+                    }
+                    if (!item.leftover.isNullOrBlank()) {
+                        append(" leftover=").append(code(item.leftover))
                     }
                 },
             )
+            if (item.steps.isNotEmpty()) {
+                sb.appendLine(
+                    "   steps=" + item.steps.joinToString(",") { "${code(it.stepId)}:${it.status.name}" },
+                )
+            }
         }
         if (summary.skipped.isNotEmpty()) {
             sb.appendLine("---")
@@ -83,6 +92,12 @@ object ScenarioBatchSummaryFormatter {
         redact(format(summary, localeIsRu))
 
     fun redact(raw: String): String = SelfCheckRedactor.redact(raw)
+
+    /** Only machine codes leave the device; free text is replaced. */
+    private fun code(value: String): String =
+        if (CODE.matches(value)) value else "redacted"
+
+    private val CODE = Regex("[a-z0-9_.]{1,48}")
 
     private fun sanitize(value: String, max: Int): String =
         value.replace('\n', ' ').replace('\r', ' ').take(max)

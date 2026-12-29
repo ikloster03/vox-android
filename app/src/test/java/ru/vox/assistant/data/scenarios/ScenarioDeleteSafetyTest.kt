@@ -4,44 +4,47 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.assistant.data.scenarios.ScenarioDeleteSafety.DeleteDecision
+import ru.vox.core.data.scenarios.ScenarioType
 
 class ScenarioDeleteSafetyTest {
 
+    private val pkg = "com.android.deskclock"
+    private val artifact = ScenarioArtifact(ScenarioArtifactKind.ALARM, pkg, "Vox тест", 1L, "10:30")
+
     @Test
-    fun requiresConfirmation_whenDeleteOrCleanupPresent() {
-        val create = BuiltinScenarioPacks.all().first { it.id == "clocks.alarm.create" }
-        val browse = BuiltinScenarioPacks.all().first { it.id == "browser.open_and_read_title" }
-        assertTrue(ScenarioDeleteSafety.requiresConfirmation(listOf(create)))
-        assertFalse(ScenarioDeleteSafety.requiresConfirmation(listOf(browse)))
+    fun onlyRunCreatedArtifactsCanBeDeleted() {
+        assertEquals(DeleteDecision.REFUSE, ScenarioDeleteSafety.canDeleteArtifact(null, pkg, 1))
+        assertEquals(DeleteDecision.REFUSE, ScenarioDeleteSafety.canDeleteArtifact(artifact, "other.app", 1))
+        assertEquals(DeleteDecision.ALLOW, ScenarioDeleteSafety.canDeleteArtifact(artifact, pkg, 1))
     }
 
     @Test
-    fun artifactPlan_listsCreateAndDelete() {
-        val create = BuiltinScenarioPacks.all().first { it.id == "clocks.alarm.create" }
-        val plan = ScenarioDeleteSafety.artifactPlan(listOf(create))
-        assertTrue(plan.creates.contains(BuiltinScenarioPacks.VOX_TEST_LABEL))
-        assertTrue(plan.deletes.contains(BuiltinScenarioPacks.VOX_TEST_LABEL))
-        assertTrue(plan.confirmationLinesRu().isNotEmpty())
+    fun unidentifiedOrAmbiguousArtifactIsSkipped() {
+        assertEquals(DeleteDecision.SKIP_UNIDENTIFIED, ScenarioDeleteSafety.canDeleteArtifact(artifact, pkg, 0))
+        assertEquals(DeleteDecision.SKIP_UNIDENTIFIED, ScenarioDeleteSafety.canDeleteArtifact(artifact, pkg, 2))
     }
 
     @Test
-    fun canDelete_onlyTrackedAndIdentified() {
-        val tracked = mutableSetOf("Vox тест")
+    fun confirmationListsExactlyWhatIsCreatedAndDeleted() {
+        val defs = listOf("clocks.alarm.create", "clocks.alarm.edit", "clocks.alarm.delete")
+            .map { BuiltinScenarioPacks.byId(it)!! }
+        assertTrue(ScenarioDeleteSafety.requiresConfirmation(defs))
         assertEquals(
-            ScenarioDeleteSafety.DeleteDecision.ALLOW,
-            ScenarioDeleteSafety.canDeleteArtifact("Vox тест", tracked, positivelyIdentified = true),
+            listOf("Будет создан и затем удалён будильник «Vox тест»"),
+            ScenarioDeleteSafety.artifactPlan(defs).confirmationLines(true),
         )
-        assertEquals(
-            ScenarioDeleteSafety.DeleteDecision.SKIP_UNIDENTIFIED,
-            ScenarioDeleteSafety.canDeleteArtifact("Vox тест", tracked, positivelyIdentified = false),
-        )
-        assertEquals(
-            ScenarioDeleteSafety.DeleteDecision.REFUSE,
-            ScenarioDeleteSafety.canDeleteArtifact("other", tracked, positivelyIdentified = true),
-        )
-        assertEquals(
-            ScenarioDeleteSafety.DeleteDecision.REFUSE,
-            ScenarioDeleteSafety.canDeleteArtifact(null, tracked, positivelyIdentified = true),
-        )
+    }
+
+    @Test
+    fun nonDeletingScenariosNeedNoConfirmation() {
+        val defs = listOf("browser.open_and_read_title", "clocks.timer.start").map { BuiltinScenarioPacks.byId(it)!! }
+        assertFalse(ScenarioDeleteSafety.requiresConfirmation(defs))
+    }
+
+    @Test
+    fun customDeletePromptNeedsConfirmation() {
+        val custom = ScenarioDefinition("c", "notes", "Свой", "Свой", ScenarioType.CUSTOM, prompt = "Удали заметку")
+        assertTrue(ScenarioDeleteSafety.requiresConfirmation(listOf(custom)))
     }
 }

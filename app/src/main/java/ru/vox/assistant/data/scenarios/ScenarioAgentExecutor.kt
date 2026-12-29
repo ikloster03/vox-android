@@ -2,166 +2,169 @@ package ru.vox.assistant.data.scenarios
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
-import ru.vox.assistant.device.AppLauncher
-import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.core.debug.VoxDebugLog
-import ru.vox.feature.a11y.VoxAccessibilityService
 
 /**
- * Runs one scenario prompt through the normal agent session after opening the target app.
+ * Runs a custom scenario prompt through the normal agent pipeline after
+ * opening the category's default app.
  */
 class ScenarioAgentExecutor(
-    private val openApp: (String) -> AppLauncher.LaunchResult,
-    private val agentSession: () -> AgentSessionController?,
-    private val awaitForegroundMs: Long = 8_000L,
-    private val awaitTurnMs: Long = 120_000L,
+    private val device: ScenarioDevice,
+    private val agent: Agent,
+    private val hasSendDefault: () -> Boolean = { true },
+    private val awaitTurnMs: Long = 150_000L,
     private val pollMs: Long = 250L,
-    private val foregroundPackage: () -> String? = {
-        VoxAccessibilityService.instance?.lastSnapshotPackage()
-    },
-    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
+    data class AgentState(
+        val busy: Boolean,
+        val completedSeq: Long,
+        val awaitingConfirmation: Boolean,
+        val confirmationSummary: String?,
+        val responseText: String,
+        val failed: Boolean,
+        val tools: List<String>,
+    )
+
+    interface Agent {
+        fun state(): AgentState
+        fun submit(text: String)
+        fun end()
+    }
+
     suspend fun execute(
         item: ScenarioQueueBuilder.QueueItem,
         ctx: ScenarioBatchSession.RunContext,
     ): ScenarioResult {
-        val started = clockMs()
         val def = item.scenario.definition
-        if (ctx.isStopRequested()) {
-            return ScenarioResult(
+        fun result(status: ScenarioRunStatus, code: String, steps: List<ScenarioStepResult> = emptyList()) =
+            ScenarioResult(
                 scenarioId = def.id,
                 categoryId = item.categoryId,
                 packageName = item.packageName,
                 appLabel = item.appLabel,
-                status = ScenarioRunStatus.SKIPPED,
-                durationMs = 0L,
-                error = "cancelled_before_start",
-            )
-        }
-
-        val launch = openApp(item.packageName)
-        if (!launch.ok) {
-            return ScenarioResult(
-                scenarioId = def.id,
-                categoryId = item.categoryId,
-                packageName = item.packageName,
-                appLabel = item.appLabel,
-                status = ScenarioRunStatus.FAILED,
-                durationMs = clockMs() - started,
-                error = "launch_failed:${launch.message}",
-            )
-        }
-
-        awaitTarget(item.packageName)
-        if (ctx.isStopRequested()) {
-            return ScenarioResult(
-                scenarioId = def.id,
-                categoryId = item.categoryId,
-                packageName = item.packageName,
-                appLabel = item.appLabel,
-                status = ScenarioRunStatus.SKIPPED,
-                durationMs = clockMs() - started,
-                error = "cancelled_after_launch",
-            )
-        }
-
-        val session = agentSession()
-            ?: return ScenarioResult(
-                scenarioId = def.id,
-                categoryId = item.categoryId,
-                packageName = item.packageName,
-                appLabel = item.appLabel,
-                status = ScenarioRunStatus.FAILED,
-                durationMs = clockMs() - started,
-                error = "no_agent_session",
+                status = status,
+                steps = steps,
+                verifierDetail = code,
+                error = code.takeIf { status != ScenarioRunStatus.PASSED },
             )
 
-        val prompt = buildPrompt(def, item, ctx.localeIsRu)
-        val beforeSeq = session.state.value.completedSeq
-        session.submit(prompt)
-
-        val outcome = awaitTurn(session, beforeSeq, ctx)
-        val status = ScenarioResultClassifier.classify(def, outcome)
-        if (status == ScenarioRunStatus.PASSED) {
-            ScenarioDeleteSafety.trackCreated(ctx.trackedArtifacts, def.createsArtifactLabel)
+        if (agent.state().busy) return result(ScenarioRunStatus.FAILED, "agent_busy")
+        var prompt = def.prompt
+        if (needsChannelConfirmation(prompt, hasSendDefault())) {
+            val question = if (ctx.localeIsRu) {
+                "В сценарии не указан канал отправки. Выполнить его в ${item.appLabel}?"
+            } else {
+                "This scenario names no sending channel. Run it in ${item.appLabel}?"
+            }
+            if (!ctx.askUser(question)) return result(ScenarioRunStatus.SKIPPED, "confirmation_declined")
+            prompt = if (ctx.localeIsRu) "$prompt (через ${item.appLabel})" else "$prompt (via ${item.appLabel})"
         }
-        return ScenarioResult(
-            scenarioId = def.id,
-            categoryId = item.categoryId,
-            packageName = item.packageName,
-            appLabel = item.appLabel,
-            status = status,
-            durationMs = clockMs() - started,
-            verifierDetail = outcome.assistantText?.take(200),
-            error = outcome.error,
+
+        if (!openTarget(item.packageName)) {
+            return result(
+                ScenarioRunStatus.FAILED,
+                "launch_failed",
+                listOf(ScenarioStepResult("open", ScenarioRunStatus.FAILED, "launch_failed")),
+            )
+        }
+        val outcome = try {
+            runTurns(prompt, item, ctx)
+        } finally {
+            agent.end()
+        }
+        val (status, code) = ScenarioResultClassifier.classify(outcome)
+        val toolSteps = outcome.toolsUsed.distinct().take(MAX_TOOL_STEPS).map {
+            ScenarioStepResult("tool_${it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }}", status)
+        }
+        return result(
+            status,
+            code,
+            listOf(ScenarioStepResult("open", ScenarioRunStatus.PASSED)) + toolSteps +
+                ScenarioStepResult("agent", status, code),
         )
     }
 
-    private fun buildPrompt(
-        def: ScenarioDefinition,
+    private suspend fun openTarget(pkg: String): Boolean {
+        if (!device.launch(pkg)) return false
+        repeat(15) {
+            device.settle(400L)
+            if (device.read().packageName.equals(pkg, ignoreCase = true)) return true
+        }
+        VoxDebugLog.w(TAG, "foreground wait expired pkg=$pkg")
+        return false
+    }
+
+    private suspend fun runTurns(
+        prompt: String,
         item: ScenarioQueueBuilder.QueueItem,
-        localeIsRu: Boolean,
-    ): String {
-        val body = def.promptFor(localeIsRu)
-        val target = if (localeIsRu) {
-            "Целевое приложение: ${item.appLabel} (пакет ${item.packageName})."
-        } else {
-            "Target app: ${item.appLabel} (package ${item.packageName})."
-        }
-        val safety = if (localeIsRu) {
-            "Не читай все узлы экрана вслух. Микрофон не используй."
-        } else {
-            "Do not read every screen node aloud. Do not use the microphone."
-        }
-        return "$target\n$safety\n\n$body"
-    }
-
-    private suspend fun awaitTarget(packageName: String) {
-        val deadline = clockMs() + awaitForegroundMs
-        while (clockMs() < deadline) {
-            val fg = foregroundPackage()
-            if (fg != null && fg.equals(packageName, ignoreCase = true)) return
-            delay(pollMs)
-        }
-        VoxDebugLog.w(TAG, "foreground wait expired pkg=$packageName last=${foregroundPackage()}")
-    }
-
-    private suspend fun awaitTurn(
-        session: AgentSessionController,
-        beforeSeq: Long,
         ctx: ScenarioBatchSession.RunContext,
     ): ScenarioResultClassifier.TurnOutcome {
-        val done = withTimeoutOrNull(awaitTurnMs) {
+        var next = prompt
+        val tools = mutableListOf<String>()
+        repeat(MAX_CONFIRMATIONS + 1) {
+            val before = agent.state().completedSeq
+            agent.submit(next)
+            val st = awaitTurn(before, ctx)
+                ?: return ScenarioResultClassifier.TurnOutcome(
+                    cancelled = ctx.isStopRequested(),
+                    error = "turn_timeout",
+                )
+            tools += st.tools
+            if (!st.awaitingConfirmation) {
+                return ScenarioResultClassifier.TurnOutcome(
+                    error = if (st.failed) "agent_failed" else null,
+                    assistantText = st.responseText,
+                    toolsUsed = tools.toList(),
+                )
+            }
+            val summary = st.confirmationSummary?.takeIf { it.isNotBlank() } ?: st.responseText
+            val resumePkg = device.read().packageName?.takeIf { it.isNotBlank() } ?: item.packageName
+            if (!ctx.askUser(summary)) {
+                return ScenarioResultClassifier.TurnOutcome(awaitingConfirmationAbandoned = true)
+            }
+            openTarget(resumePkg)
+            next = if (ctx.localeIsRu) "подтверждаю" else "confirm"
+        }
+        return ScenarioResultClassifier.TurnOutcome(awaitingConfirmationAbandoned = true)
+    }
+
+    private suspend fun awaitTurn(before: Long, ctx: ScenarioBatchSession.RunContext): AgentState? =
+        withTimeoutOrNull(awaitTurnMs) {
+            var sawBusy = false
+            var idlePolls = 0
             while (true) {
-                if (ctx.isStopRequested()) {
-                    session.stopByUserOverlayButton()
-                    return@withTimeoutOrNull ScenarioResultClassifier.TurnOutcome(cancelled = true)
-                }
-                val st = session.state.value
-                if (st.awaitingConfirmation) {
-                    // Deletes / sensitive tools: do not auto-confirm; abandon as skipped.
-                    VoxDebugLog.i(TAG, "awaiting confirmation — abandon scenario auto-confirm")
-                    session.cancelActive()
-                    return@withTimeoutOrNull ScenarioResultClassifier.TurnOutcome(
-                        awaitingConfirmationAbandoned = true,
-                        assistantText = st.confirmationSummary,
-                    )
-                }
-                if (!st.busy && st.completedSeq > beforeSeq) {
-                    return@withTimeoutOrNull ScenarioResultClassifier.TurnOutcome(
-                        assistantText = st.responseText,
-                        error = null,
-                    )
+                if (ctx.isStopRequested()) return@withTimeoutOrNull null
+                val st = agent.state()
+                if (st.busy) {
+                    sawBusy = true
+                    idlePolls = 0
+                } else if (st.completedSeq > before) {
+                    return@withTimeoutOrNull st
+                } else if (sawBusy || st.failed || ++idlePolls > START_POLLS) {
+                    return@withTimeoutOrNull st.copy(failed = true)
                 }
                 delay(pollMs)
             }
             @Suppress("UNREACHABLE_CODE")
-            ScenarioResultClassifier.TurnOutcome(error = "unreachable")
+            null
         }
-        return done ?: ScenarioResultClassifier.TurnOutcome(error = "turn_timeout")
-    }
 
     companion object {
         private const val TAG = "ScenarioAgent"
+        private const val MAX_CONFIRMATIONS = 3
+        private const val MAX_TOOL_STEPS = 12
+        private const val START_POLLS = 20
+
+        private val SEND_WORDS = listOf("отправ", "напиши", "перешли", "send", "message", "write to", "text ")
+        private val CHANNEL_WORDS = listOf(
+            "телеграм", "telegram", "whatsapp", "ватсап", "вотсап", "смс", "sms", "почт", "email",
+            "e-mail", "mail", "viber", "вайбер", "max", "макс", "vk", "вконтакте", "signal",
+        )
+
+        fun needsChannelConfirmation(prompt: String, hasSendDefault: Boolean): Boolean {
+            if (hasSendDefault) return false
+            val t = prompt.lowercase()
+            return SEND_WORDS.any { t.contains(it) } && CHANNEL_WORDS.none { t.contains(it) }
+        }
     }
 }

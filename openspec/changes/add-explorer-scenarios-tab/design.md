@@ -24,14 +24,22 @@ ScenarioResult { scenarioId, status(PASSED|FAILED|SKIPPED|UNSUPPORTED),
 ## Runner
 
 `ScenarioBatchSession` mirrors `AppExplorerBatchSession`:
-- Queue from enabled scenarios filtered by category/app assignment (skip unassigned / sensitive / not installed).
-- Modes: single id | category | all enabled.
-- Per scenario: open target app → run via `AgentSessionController.submit(prompt)` (custom + builtins with prompt/tool hints) → observe turn completion / confirmation → map to result.
-- Builtin delete/cleanup: pre-run confirmation dialog listing artifacts; runtime delete only if artifact tracked (`label`/`taskStartedAt`); else SKIPPED.
-- Always attempt `cleanupScenarioId` for mutating builtins after failure/Stop when possible.
+- Queue keeps pack order and is filtered by category/app assignment (skip unassigned / sensitive / not installed).
+- Modes: single id | category | all enabled. A dependent step pulls in the scenario that creates its artifact.
+- Builtins run through `BuiltinScenarioExecutor`, a deterministic routine over a `ScenarioDevice`.
+  Every press refuses send/call/purchase/post controls; delete presses are allowed only after
+  `ScenarioDeleteSafety` confirms exactly one match for an artifact this run created.
+- Custom scenarios open the category app and submit the prompt verbatim to `AgentSessionController`.
+  Agent confirmations are shown to the user in a dialog; declining skips the scenario.
+- `ScenarioArtifactLedger` records each creation attempt before it is issued. Creation is skipped
+  when an item with the same label already exists.
+- Cleanup is deferred until the last queued step that uses the artifact. After failure or Stop it
+  runs under a separate bounded context. A second Stop, user intervention, or Accessibility loss
+  abandons cleanup and reports the leftover.
 - Stop: register with `OverlayStopDispatcher` (cancel session + agent).
-- Report: `ScenarioBatchSummaryFormatter` + `SelfCheckRedactor`; share via FileProvider pattern like explorer batch.
-- On PASSED: optionally feed `ActionRecipeRecorder` when tools were used (same as normal agent turns — prefer session path so recorder already hooks).
+- Report: `ScenarioBatchSummaryFormatter` exports machine codes only and applies `SelfCheckRedactor`;
+  shared via FileProvider.
+- On PASSED, builtins with a recipe query feed `ActionRecipeRecorder`; custom runs use the agent path.
 
 ## Clock pack
 
@@ -41,7 +49,8 @@ Ids under `clocks.*`:
 - stopwatch.start / stopwatch.stop
 - worldclock.add_city (+ cleanup remove)
 
-Prompts / steps reference `set_toggle`, `AlarmGoalVerifier`, vertical-list scroll policy. Delete targets only the labeled test alarm.
+The executor uses `ToggleSetPolicy`, `AlarmGoalVerifier`, `ClickOcclusionPolicy` and
+`ScrollTargetPolicy.scrollWithTabGuard`. Alarm intents are pinned to the target package.
 
 ## UI
 

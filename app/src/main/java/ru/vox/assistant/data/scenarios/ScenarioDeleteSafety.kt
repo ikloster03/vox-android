@@ -1,5 +1,7 @@
 package ru.vox.assistant.data.scenarios
 
+import ru.vox.core.data.scenarios.ScenarioType
+
 /**
  * Pure delete-safety policy for Explorer scenarios.
  * Deletes may only target artifacts the run itself created and identified.
@@ -12,79 +14,123 @@ object ScenarioDeleteSafety {
         REFUSE,
     }
 
+    data class PlannedArtifact(val kind: ScenarioArtifactKind, val label: String)
+
     data class ArtifactPlan(
-        val creates: List<String>,
-        val deletes: List<String>,
+        val artifacts: List<PlannedArtifact>,
+        val customDeletes: List<String> = emptyList(),
     ) {
-        fun isEmpty(): Boolean = creates.isEmpty() && deletes.isEmpty()
+        fun isEmpty(): Boolean = artifacts.isEmpty() && customDeletes.isEmpty()
 
-        fun confirmationLinesRu(): List<String> {
-            val lines = mutableListOf<String>()
-            for (label in creates) {
-                lines += "Будет создан тестовый элемент «$label»"
+        fun confirmationLines(localeIsRu: Boolean): List<String> =
+            artifacts.map { line(it, localeIsRu) } + customDeletes.map { title ->
+                if (localeIsRu) {
+                    "Свой сценарий «$title» может удалить данные; агент запросит подтверждение"
+                } else {
+                    "Custom scenario «$title» may delete data; the agent will ask for confirmation"
+                }
             }
-            for (label in deletes) {
-                lines += "Будет удалён тестовый элемент «$label»"
-            }
-            return lines
-        }
 
-        fun confirmationLinesEn(): List<String> {
-            val lines = mutableListOf<String>()
-            for (label in creates) {
-                lines += "Will create test item «$label»"
+        private fun line(a: PlannedArtifact, ru: Boolean): String = when (a.kind) {
+            ScenarioArtifactKind.ALARM -> if (ru) {
+                "Будет создан и затем удалён будильник «${a.label}»"
+            } else {
+                "Alarm «${a.label}» will be created and then deleted"
             }
-            for (label in deletes) {
-                lines += "Will delete test item «$label»"
+            ScenarioArtifactKind.WORLD_CITY -> if (ru) {
+                "Будет добавлен и затем удалён город «${a.label}» в мировых часах"
+            } else {
+                "World clock city «${a.label}» will be added and then removed"
             }
-            return lines
+            ScenarioArtifactKind.TASK -> if (ru) {
+                "Будет создана и затем удалена задача «${a.label}»"
+            } else {
+                "Task «${a.label}» will be created and then deleted"
+            }
+            ScenarioArtifactKind.NOTE -> if (ru) {
+                "Будет создана и затем удалена заметка «${a.label}»"
+            } else {
+                "Note «${a.label}» will be created and then deleted"
+            }
+            else -> a.label
         }
     }
 
     fun requiresConfirmation(scenarios: List<ScenarioDefinition>): Boolean =
-        scenarios.any { it.deletesArtifactLabel != null || it.cleanupScenarioId != null }
+        !artifactPlan(scenarios).isEmpty()
 
-    fun artifactPlan(scenarios: List<ScenarioDefinition>): ArtifactPlan {
-        val creates = linkedSetOf<String>()
-        val deletes = linkedSetOf<String>()
+    fun artifactPlan(
+        scenarios: List<ScenarioDefinition>,
+        localeIsRu: Boolean = true,
+    ): ArtifactPlan {
+        val artifacts = linkedMapOf<ScenarioArtifactKind, PlannedArtifact>()
+        val custom = mutableListOf<String>()
         for (s in scenarios) {
-            s.createsArtifactLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { creates += it }
-            s.deletesArtifactLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { deletes += it }
-        }
-        // Cleanup targets count as deletes for confirmation.
-        val byId = scenarios.associateBy { it.id }
-        for (s in scenarios) {
-            val cleanupId = s.cleanupScenarioId ?: continue
-            byId[cleanupId]?.deletesArtifactLabel?.trim()?.takeIf { it.isNotEmpty() }
-                ?.let { deletes += it }
-            // If cleanup id not in the run list, still warn using known pack defs.
-            if (cleanupId !in byId) {
-                BuiltinScenarioPacks.all().firstOrNull { it.id == cleanupId }
-                    ?.deletesArtifactLabel?.trim()?.takeIf { it.isNotEmpty() }
-                    ?.let { deletes += it }
+            if (s.type == ScenarioType.CUSTOM) {
+                if (looksLikeDelete(s.prompt)) custom += s.titleRu
+                continue
             }
+            val kind = s.artifact ?: continue
+            if (!kind.removable) continue
+            val label = if (kind == ScenarioArtifactKind.WORLD_CITY && !localeIsRu) {
+                BuiltinScenarioPacks.WORLD_CITY_EN
+            } else {
+                s.createsArtifactLabel ?: s.deletesArtifactLabel
+                    ?: s.requiresScenarioId?.let { BuiltinScenarioPacks.byId(it)?.createsArtifactLabel }
+                    ?: continue
+            }
+            artifacts.putIfAbsent(kind, PlannedArtifact(kind, label))
         }
-        return ArtifactPlan(creates = creates.toList(), deletes = deletes.toList())
+        return ArtifactPlan(artifacts.values.toList(), custom)
+    }
+
+    fun looksLikeDelete(prompt: String): Boolean {
+        val t = prompt.lowercase()
+        return DELETE_WORDS.any { t.contains(it) }
     }
 
     /**
-     * @param label artifact the delete step wants to remove
-     * @param trackedLabels labels created earlier in this run
-     * @param positivelyIdentified UI/verifier confirmed the artifact on screen
+     * @param artifact artifact recorded by this run for the target package
+     * @param matches number of on-screen items matching that artifact's label/time
      */
     fun canDeleteArtifact(
-        label: String?,
-        trackedLabels: Set<String>,
-        positivelyIdentified: Boolean,
+        artifact: ScenarioArtifact?,
+        packageName: String,
+        matches: Int,
     ): DeleteDecision {
-        val key = label?.trim().orEmpty()
-        if (key.isEmpty()) return DeleteDecision.REFUSE
-        if (key !in trackedLabels) return DeleteDecision.REFUSE
-        if (!positivelyIdentified) return DeleteDecision.SKIP_UNIDENTIFIED
+        if (artifact == null) return DeleteDecision.REFUSE
+        if (!artifact.packageName.equals(packageName, ignoreCase = true)) return DeleteDecision.REFUSE
+        if (artifact.label.isBlank()) return DeleteDecision.REFUSE
+        if (matches != 1) return DeleteDecision.SKIP_UNIDENTIFIED
         return DeleteDecision.ALLOW
     }
 
-    fun trackCreated(tracker: MutableSet<String>, label: String?) {
-        label?.trim()?.takeIf { it.isNotEmpty() }?.let { tracker += it }
+    private val DELETE_WORDS = listOf(
+        "удал", "сотри", "стереть", "очист", "забудь", "убери",
+        "delete", "remove", "erase", "clear", "forget", "wipe",
+    )
+}
+
+/** Per-run ledger of artifacts created by that run. */
+class ScenarioArtifactLedger {
+    private val items = linkedMapOf<Pair<String, ScenarioArtifactKind>, ScenarioArtifact>()
+
+    @Synchronized
+    fun put(artifact: ScenarioArtifact) {
+        items[key(artifact.packageName, artifact.kind)] = artifact
     }
+
+    @Synchronized
+    fun get(packageName: String, kind: ScenarioArtifactKind): ScenarioArtifact? =
+        items[key(packageName, kind)]
+
+    @Synchronized
+    fun remove(packageName: String, kind: ScenarioArtifactKind) {
+        items.remove(key(packageName, kind))
+    }
+
+    @Synchronized
+    fun all(): List<ScenarioArtifact> = items.values.toList()
+
+    private fun key(pkg: String, kind: ScenarioArtifactKind) = pkg.lowercase() to kind
 }

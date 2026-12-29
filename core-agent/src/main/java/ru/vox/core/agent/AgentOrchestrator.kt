@@ -50,6 +50,12 @@ class AgentOrchestrator(
 
     fun progressState(): TaskProgressTracker.State = progressTracker.current()
 
+    /** Drops a pending confirmation or step-budget continuation. */
+    fun clearPending() {
+        confirmationGuard.clear()
+        pendingContinuation = null
+    }
+
     data class TurnResult(
         val assistantText: String?,
         val toolOutputs: List<String> = emptyList(),

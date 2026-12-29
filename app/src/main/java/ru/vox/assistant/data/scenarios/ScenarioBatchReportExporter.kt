@@ -15,6 +15,7 @@ object ScenarioBatchReportExporter {
         return try {
             val dir = File(context.cacheDir, ScenarioBatchSummaryFormatter.SHARED_SUBDIR)
             if (!dir.exists()) dir.mkdirs()
+            dir.listFiles()?.forEach { it.delete() }
             val file = File(dir, "vox_scenarios_${summary.finishedAtMs}.txt")
             file.writeText(
                 ScenarioBatchSummaryFormatter.formatRedacted(summary, localeIsRu),

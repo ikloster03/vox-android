@@ -1,213 +1,178 @@
 package ru.vox.assistant.data.scenarios
 
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import ru.vox.core.data.scenarios.ScenarioType
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScenarioBatchSessionTest {
 
-    private fun def(
-        id: String,
-        mutating: Boolean = false,
-        cleanup: String? = null,
-        creates: String? = null,
-        deletes: String? = null,
-    ) = ScenarioDefinition(
-        id = id,
-        categoryId = "clocks",
-        titleRu = id,
-        titleEn = id,
-        type = ScenarioType.BUILTIN,
-        prompt = id,
-        mutating = mutating,
-        cleanupScenarioId = cleanup,
-        createsArtifactLabel = creates,
-        deletesArtifactLabel = deletes,
-    )
+    private fun item(id: String, pkg: String = "com.android.deskclock"): ScenarioQueueBuilder.QueueItem {
+        val def = BuiltinScenarioPacks.byId(id)!!
+        return ScenarioQueueBuilder.QueueItem(Scenario(def, true), pkg, "App", def.categoryId)
+    }
 
-    private fun item(definition: ScenarioDefinition) = ScenarioQueueBuilder.QueueItem(
-        scenario = Scenario(definition, enabled = true),
-        packageName = "com.android.deskclock",
-        appLabel = "Clock",
-        categoryId = "clocks",
-    )
+    private fun result(q: ScenarioQueueBuilder.QueueItem, status: ScenarioRunStatus) =
+        ScenarioResult(q.scenario.id, q.categoryId, q.packageName, q.appLabel, status)
+
+    private fun createAlarm(q: ScenarioQueueBuilder.QueueItem, ctx: ScenarioBatchSession.RunContext) {
+        ctx.artifacts.put(ScenarioArtifact(ScenarioArtifactKind.ALARM, q.packageName, "Vox тест", 1L, "10:30"))
+    }
+
+    private var overlayHidden = 0
+    private var homes = 0
 
     private fun session(
         scope: TestScope,
         items: List<ScenarioQueueBuilder.QueueItem>,
         execute: suspend (ScenarioQueueBuilder.QueueItem, ScenarioBatchSession.RunContext) -> ScenarioResult,
-        resolveCleanup: (String) -> ScenarioDefinition? = { null },
     ): ScenarioBatchSession {
         val dispatcher = UnconfinedTestDispatcher(scope.testScheduler)
         return ScenarioBatchSession(
             scope = scope,
-            buildQueue = {
-                ScenarioQueueBuilder.Result(
-                    items = items,
-                    skips = emptyList(),
-                    estimatedDurationMs = 1L,
-                )
-            },
+            buildQueue = { ScenarioQueueBuilder.Result(items, emptyList(), 1L) },
             executeScenario = execute,
             writeSummaryFile = { null },
+            goHome = { homes++ },
+            hideOverlay = { overlayHidden++ },
             launchDispatcher = dispatcher,
             workDispatcher = dispatcher,
             betweenDelayMs = 0L,
-            resolveCleanup = resolveCleanup,
         )
     }
 
     @Test
-    fun pass_recordsPassed() = runTest {
-        val definition = def("ok")
-        val s = session(
-            scope = this,
-            items = listOf(item(definition)),
-            execute = { q, _ ->
-                ScenarioResult(
-                    scenarioId = q.scenario.id,
-                    categoryId = q.categoryId,
-                    packageName = q.packageName,
-                    appLabel = q.appLabel,
-                    status = ScenarioRunStatus.PASSED,
-                )
-            },
-        )
-        assertTrue(s.start(userConfirmedDeletes = true))
+    fun pass_recordsPassedAndHidesOverlay() = runTest {
+        val s = session(this, listOf(item("browser.open_and_read_title"))) { q, _ ->
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        assertTrue(s.start())
         advanceUntilIdle()
         assertEquals(ScenarioBatchStatus.COMPLETED, s.state.value.batchStatus)
         assertEquals(ScenarioRunStatus.PASSED, s.state.value.results.single().status)
+        assertTrue(overlayHidden > 0)
     }
 
     @Test
-    fun fail_continuesAndAggregatesErrors() = runTest {
-        val a = def("a")
-        val b = def("b")
+    fun fail_continuesAndGoesHomeBetweenApps() = runTest {
         val s = session(
-            scope = this,
-            items = listOf(item(a), item(b)),
-            execute = { q, _ ->
-                ScenarioResult(
-                    scenarioId = q.scenario.id,
-                    categoryId = q.categoryId,
-                    packageName = q.packageName,
-                    appLabel = q.appLabel,
-                    status = if (q.scenario.id == "a") {
-                        ScenarioRunStatus.FAILED
-                    } else {
-                        ScenarioRunStatus.PASSED
-                    },
-                )
-            },
-        )
-        s.start(userConfirmedDeletes = true)
+            this,
+            listOf(item("browser.open_and_read_title", "a.browser"), item("calendar.open_today", "b.cal")),
+        ) { q, _ ->
+            result(q, if (q.packageName == "a.browser") ScenarioRunStatus.FAILED else ScenarioRunStatus.PASSED)
+        }
+        s.start()
         advanceUntilIdle()
         assertEquals(ScenarioBatchStatus.COMPLETED_WITH_ERRORS, s.state.value.batchStatus)
         assertEquals(2, s.state.value.results.size)
-    }
-
-    @Test
-    fun stop_cancelsRemaining() = runTest {
-        val calls = AtomicInteger(0)
-        val items = listOf(item(def("1")), item(def("2")), item(def("3")))
-        lateinit var s: ScenarioBatchSession
-        s = session(
-            scope = this,
-            items = items,
-            execute = { q, ctx ->
-                calls.incrementAndGet()
-                if (q.scenario.id == "1") s.stop(reason = "test")
-                ScenarioResult(
-                    scenarioId = q.scenario.id,
-                    categoryId = q.categoryId,
-                    packageName = q.packageName,
-                    appLabel = q.appLabel,
-                    status = if (ctx.isStopRequested()) {
-                        ScenarioRunStatus.SKIPPED
-                    } else {
-                        ScenarioRunStatus.PASSED
-                    },
-                )
-            },
-        )
-        s.start(userConfirmedDeletes = true)
-        advanceUntilIdle()
-        assertEquals(ScenarioBatchStatus.CANCELLED, s.state.value.batchStatus)
-        assertTrue(calls.get() <= 2)
+        assertEquals(1, homes)
     }
 
     @Test
     fun cleanup_runsAfterFailure() = runTest {
-        val create = def("create", mutating = true, cleanup = "cleanup", creates = "Vox тест")
-        val cleanup = def("cleanup", mutating = true, deletes = "Vox тест")
         val seen = mutableListOf<String>()
-        val s = session(
-            scope = this,
-            items = listOf(item(create)),
-            execute = { q, ctx ->
-                seen += q.scenario.id
-                if (q.scenario.id == "create") {
-                    ScenarioDeleteSafety.trackCreated(ctx.trackedArtifacts, "Vox тест")
-                    ScenarioResult(
-                        scenarioId = q.scenario.id,
-                        categoryId = q.categoryId,
-                        packageName = q.packageName,
-                        appLabel = q.appLabel,
-                        status = ScenarioRunStatus.FAILED,
-                        error = "boom",
-                    )
-                } else {
-                    ScenarioResult(
-                        scenarioId = q.scenario.id,
-                        categoryId = q.categoryId,
-                        packageName = q.packageName,
-                        appLabel = q.appLabel,
-                        status = ScenarioRunStatus.PASSED,
-                    )
-                }
-            },
-            resolveCleanup = { if (it == "cleanup") cleanup else null },
-        )
+        val s = session(this, listOf(item("clocks.alarm.create"))) { q, ctx ->
+            seen += q.scenario.id
+            if (q.scenario.id == "clocks.alarm.create") {
+                createAlarm(q, ctx)
+                result(q, ScenarioRunStatus.FAILED)
+            } else {
+                assertTrue(ctx.isCleanup)
+                result(q, ScenarioRunStatus.PASSED)
+            }
+        }
         s.start(userConfirmedDeletes = true)
         advanceUntilIdle()
-        assertTrue(seen.contains("create"))
-        assertTrue(seen.contains("cleanup"))
+        assertEquals(listOf("clocks.alarm.create", "clocks.alarm.delete"), seen)
         assertEquals(ScenarioCleanupStatus.PASSED, s.state.value.results.single().cleanupStatus)
     }
 
     @Test
-    fun deleteConfirmation_requiredBeforeStart() = runTest {
-        val create = def(
-            "create",
-            mutating = true,
-            cleanup = "cleanup",
-            creates = "X",
-            deletes = "X",
-        )
+    fun cleanup_waitsForDependentStepsAndRunsOnce() = runTest {
+        val seen = mutableListOf<String>()
+        val ids = listOf("clocks.alarm.create", "clocks.alarm.edit", "clocks.alarm.delete")
+        val s = session(this, ids.map { item(it) }) { q, ctx ->
+            seen += q.scenario.id
+            if (q.scenario.id == "clocks.alarm.create") createAlarm(q, ctx)
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        s.start(userConfirmedDeletes = true)
+        advanceUntilIdle()
+        assertEquals(ids, seen)
+        assertEquals(ScenarioCleanupStatus.PASSED, s.state.value.results.first().cleanupStatus)
+    }
+
+    @Test
+    fun stop_cancelsImmediatelyAndStillCleansUp() = runTest {
+        val seen = mutableListOf<String>()
         val s = session(
-            scope = this,
-            items = listOf(item(create)),
-            execute = { q, _ ->
-                ScenarioResult(
-                    scenarioId = q.scenario.id,
-                    categoryId = q.categoryId,
-                    packageName = q.packageName,
-                    appLabel = q.appLabel,
-                    status = ScenarioRunStatus.PASSED,
-                )
-            },
-        )
-        assertFalse(s.start(userConfirmedDeletes = false))
+            this,
+            listOf(item("clocks.alarm.create"), item("clocks.alarm.edit"), item("browser.open_and_read_title")),
+        ) { q, ctx ->
+            seen += q.scenario.id
+            when (q.scenario.id) {
+                "clocks.alarm.create" -> createAlarm(q, ctx)
+                "clocks.alarm.edit" -> awaitCancellation()
+                "clocks.alarm.delete" -> assertFalse(ctx.isStopRequested())
+            }
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        s.start(userConfirmedDeletes = true)
+        runCurrent()
+        assertTrue(s.isRunning())
+        s.stop("overlay_stop")
+        advanceUntilIdle()
+        assertFalse(s.isRunning())
+        assertEquals(ScenarioBatchStatus.CANCELLED, s.state.value.batchStatus)
+        assertEquals(listOf("clocks.alarm.create", "clocks.alarm.edit", "clocks.alarm.delete"), seen)
+        assertEquals(ScenarioRunStatus.SKIPPED, s.state.value.results[1].status)
+        assertEquals(ScenarioCleanupStatus.PASSED, s.state.value.results[0].cleanupStatus)
+    }
+
+    @Test
+    fun userIntervention_reportsLeftover() = runTest {
+        val s = session(this, listOf(item("clocks.alarm.create"))) { q, ctx ->
+            createAlarm(q, ctx)
+            awaitCancellation()
+        }
+        s.start(userConfirmedDeletes = true)
+        runCurrent()
+        s.stop("user_intervention")
+        advanceUntilIdle()
+        val r = s.state.value.results.single()
+        assertEquals(ScenarioCleanupStatus.SKIPPED, r.cleanupStatus)
+        assertEquals("alarm", r.leftover)
+        assertTrue(s.state.value.completionBanner!!.contains("Не удалось убрать"))
+    }
+
+    @Test
+    fun deleteConfirmation_requiredBeforeStart() = runTest {
+        val s = session(this, listOf(item("clocks.alarm.create"))) { q, _ -> result(q, ScenarioRunStatus.PASSED) }
+        assertFalse(s.start())
         assertTrue(s.state.value.pendingConfirmation != null)
         assertEquals(ScenarioBatchStatus.IDLE, s.state.value.batchStatus)
+    }
+
+    @Test
+    fun agentConfirmation_isForwardedToUser() = runTest {
+        var answer: Boolean? = null
+        val s = session(this, listOf(item("browser.open_and_read_title"))) { q, ctx ->
+            answer = ctx.askUser("Удалить?")
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        s.start()
+        runCurrent()
+        assertEquals("Удалить?", s.state.value.agentConfirmation)
+        s.answerAgentConfirmation(true)
+        advanceUntilIdle()
+        assertEquals(true, answer)
     }
 }

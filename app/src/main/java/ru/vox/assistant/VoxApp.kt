@@ -18,10 +18,8 @@ import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.explorer.AppExplorerBatchSession
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.AppUiMapStore
-import ru.vox.assistant.data.scenarios.ScenarioAgentExecutor
-import ru.vox.assistant.data.scenarios.ScenarioBatchReportExporter
+import ru.vox.assistant.data.scenarios.ScenarioBatchFactory
 import ru.vox.assistant.data.scenarios.ScenarioBatchSession
-import ru.vox.assistant.data.scenarios.ScenarioQueueBuilder
 import ru.vox.assistant.data.scenarios.ScenarioRegistry
 import ru.vox.assistant.data.selfcheck.AndroidSelfCheckDeps
 import ru.vox.assistant.data.selfcheck.SelfCheckRunner
@@ -37,7 +35,6 @@ import ru.vox.assistant.data.models.ModelPreferences
 import ru.vox.assistant.data.models.ModelStorage
 import ru.vox.assistant.data.models.NetworkGuard
 import ru.vox.assistant.data.ondevice.OnDeviceModelStore
-import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.i18n.LanguagePreferences
@@ -211,37 +208,7 @@ class VoxApp : Application() {
         )
         actionTransparency.installHooks()
         agentSession.actionTransparency = actionTransparency
-        val scenarioExecutor = ScenarioAgentExecutor(
-            openApp = { pkg -> AppLauncher.open(this, pkg) },
-            agentSession = { agentSession },
-        )
-        scenarioBatchSession = ScenarioBatchSession(
-            scope = applicationScope,
-            buildQueue = {
-                val catalog = InstalledAppsCatalog.fromContext(this)
-                val launchable = catalog.installedPackageNames()
-                ScenarioQueueBuilder.build(
-                    scenarios = scenarioRegistry.listAll(),
-                    selections = defaultAppsStore.resolvedMap(
-                        installedPackages = launchable,
-                        clearStale = false,
-                    ),
-                    isInstalled = { pkg -> pkg in launchable },
-                    isLaunchable = { pkg -> pkg in launchable },
-                )
-            },
-            executeScenario = { item, ctx -> scenarioExecutor.execute(item, ctx) },
-            writeSummaryFile = { summary ->
-                val ru = resources.configuration.locales[0]
-                    .language.startsWith("ru", ignoreCase = true)
-                ScenarioBatchReportExporter.write(this, summary, ru)
-            },
-            speak = { phrase -> agentSession.speakStepPhrase(phrase) },
-            localeIsRu = {
-                resources.configuration.locales[0]
-                    .language.startsWith("ru", ignoreCase = true)
-            },
-        )
+        scenarioBatchSession = ScenarioBatchFactory.create(this)
         // Overlay Stop: full cancel for agent + explorer + scenarios + self-check.
         OverlayStopDispatcher.install(
             stopAgent = { agentSession.stopByUserOverlayButton() },

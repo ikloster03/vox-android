@@ -1,8 +1,6 @@
 package ru.vox.assistant.data.scenarios
 
-/**
- * Maps agent turn outcomes to scenario run statuses (pure).
- */
+/** Maps agent turn outcomes of custom scenarios to run statuses (pure). */
 object ScenarioResultClassifier {
 
     data class TurnOutcome(
@@ -14,25 +12,21 @@ object ScenarioResultClassifier {
         val awaitingConfirmationAbandoned: Boolean = false,
     )
 
-    fun classify(
-        definition: ScenarioDefinition,
-        outcome: TurnOutcome,
-    ): ScenarioRunStatus {
-        if (outcome.cancelled) return ScenarioRunStatus.SKIPPED
-        if (outcome.awaitingConfirmationAbandoned) return ScenarioRunStatus.SKIPPED
-        val text = outcome.assistantText.orEmpty()
-        if (looksUnsupported(text)) return ScenarioRunStatus.UNSUPPORTED
-        if (outcome.stalled) return ScenarioRunStatus.FAILED
-        if (!outcome.error.isNullOrBlank()) return ScenarioRunStatus.FAILED
-        if (looksFailed(text)) return ScenarioRunStatus.FAILED
-        // Mutating delete without tools is suspicious — treat as failed unless text claims skip.
-        if (definition.deletesArtifactLabel != null &&
-            outcome.toolsUsed.isEmpty() &&
-            looksSkippedDelete(text)
-        ) {
-            return ScenarioRunStatus.SKIPPED
+    fun classify(outcome: TurnOutcome): Pair<ScenarioRunStatus, String> {
+        if (outcome.cancelled) return ScenarioRunStatus.SKIPPED to "stopped"
+        if (outcome.awaitingConfirmationAbandoned) {
+            return ScenarioRunStatus.SKIPPED to "confirmation_declined"
         }
-        return ScenarioRunStatus.PASSED
+        val text = outcome.assistantText.orEmpty()
+        if (looksUnsupported(text)) return ScenarioRunStatus.UNSUPPORTED to "agent_unsupported"
+        if (outcome.stalled) return ScenarioRunStatus.FAILED to "agent_stalled"
+        if (!outcome.error.isNullOrBlank()) return ScenarioRunStatus.FAILED to outcome.error
+        if (looksFailed(text)) return ScenarioRunStatus.FAILED to "agent_reported_failure"
+        if (text.trimEnd().endsWith("?")) return ScenarioRunStatus.SKIPPED to "agent_asked_question"
+        if (outcome.toolsUsed.none { it !in PASSIVE_TOOLS }) {
+            return ScenarioRunStatus.FAILED to "no_tools_used"
+        }
+        return ScenarioRunStatus.PASSED to "agent_completed"
     }
 
     fun looksUnsupported(text: String): Boolean {
@@ -52,13 +46,5 @@ object ScenarioResultClassifier {
             t.contains("частично")
     }
 
-    fun looksSkippedDelete(text: String): Boolean {
-        val t = text.lowercase()
-        return t.contains("не удалял") ||
-            t.contains("не найден") ||
-            t.contains("не идентифиц") ||
-            t.contains("skip") ||
-            t.contains("cannot identify") ||
-            t.contains("not found")
-    }
+    private val PASSIVE_TOOLS = setOf("update_progress", "wait_for")
 }

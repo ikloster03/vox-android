@@ -23,7 +23,7 @@ The system SHALL model each `Scenario` with `id`, `categoryId` (default-app cate
 - **THEN** tasks and notes remain intact and scenario tables are created
 
 ### Requirement: Builtin Scenario Packs Are Safe
-Builtin packs MUST NOT send messages or email, place calls, purchase, or post. Other categories MAY only include safe non-sending scenarios.
+Builtin packs MUST NOT send messages or email, place calls, purchase, or post. Other categories MAY only include safe non-sending scenarios. Builtin scenarios SHALL run as deterministic routines that refuse such controls.
 
 #### Scenario: No sending builtins
 - **WHEN** the builtin registry is inspected
@@ -56,7 +56,7 @@ The system SHALL support running a single scenario, all enabled scenarios for on
 
 #### Scenario: Stop cancels promptly
 - **WHEN** the user presses overlay Stop during a scenario batch
-- **THEN** the active scenario and remaining queue stop without further mutating steps when possible, and partial results are kept
+- **THEN** the active scenario and remaining queue stop immediately, bounded cleanup of run-created artifacts follows, and partial results are kept
 
 #### Scenario: Run all enabled
 - **WHEN** the user confirms «Запустить все включённые»
