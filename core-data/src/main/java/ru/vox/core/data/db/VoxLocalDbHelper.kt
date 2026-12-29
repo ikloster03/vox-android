@@ -22,6 +22,7 @@ class VoxLocalDbHelper(
         createTasksSchema(db)
         createNotesSchema(db)
         if (version >= 3) createScenariosSchema(db)
+        if (version >= 4) createScenarioLeftoversSchema(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -30,6 +31,9 @@ class VoxLocalDbHelper(
         }
         if (oldVersion < 3 && newVersion >= 3) {
             createScenariosSchema(db)
+        }
+        if (oldVersion < 4 && newVersion >= 4) {
+            createScenarioLeftoversSchema(db)
         }
     }
 
@@ -54,9 +58,14 @@ class VoxLocalDbHelper(
         db.execSQL(SQL_INDEX_CUSTOM_SCENARIOS_CATEGORY)
     }
 
+    private fun createScenarioLeftoversSchema(db: SQLiteDatabase) {
+        db.execSQL(SQL_CREATE_SCENARIO_LEFTOVERS)
+        db.execSQL(SQL_INDEX_SCENARIO_LEFTOVERS_KIND)
+    }
+
     companion object {
         const val DATABASE_NAME = "vox_local.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         const val TABLE_TASK_PROJECTS = "task_projects"
         const val TABLE_TASKS = "tasks"
@@ -64,6 +73,7 @@ class VoxLocalDbHelper(
         const val TABLE_NOTES = "notes"
         const val TABLE_SCENARIO_PREFS = "scenario_prefs"
         const val TABLE_CUSTOM_SCENARIOS = "custom_scenarios"
+        const val TABLE_SCENARIO_LEFTOVERS = "scenario_leftovers"
 
         private const val SQL_CREATE_TASK_PROJECTS = """
             CREATE TABLE $TABLE_TASK_PROJECTS (
@@ -148,5 +158,20 @@ class VoxLocalDbHelper(
         private const val SQL_INDEX_CUSTOM_SCENARIOS_CATEGORY =
             "CREATE INDEX IF NOT EXISTS idx_custom_scenarios_category " +
                 "ON $TABLE_CUSTOM_SCENARIOS(category_id)"
+
+        private const val SQL_CREATE_SCENARIO_LEFTOVERS = """
+            CREATE TABLE IF NOT EXISTS $TABLE_SCENARIO_LEFTOVERS (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                package_name TEXT NOT NULL,
+                label TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                UNIQUE(kind, package_name, label)
+            )
+        """
+
+        private const val SQL_INDEX_SCENARIO_LEFTOVERS_KIND =
+            "CREATE INDEX IF NOT EXISTS idx_scenario_leftovers_kind " +
+                "ON $TABLE_SCENARIO_LEFTOVERS(kind, package_name)"
     }
 }

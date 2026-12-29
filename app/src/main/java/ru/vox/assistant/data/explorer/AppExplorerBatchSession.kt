@@ -19,7 +19,6 @@ import ru.vox.assistant.data.actionmemory.AppPackageVersions
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.DefaultAppSelection
 import ru.vox.assistant.data.defaultapps.DefaultAppsStore
-import ru.vox.assistant.data.mediacleanup.AndroidMediaCleanupDevice
 import ru.vox.assistant.data.mediacleanup.MediaCleanupCopy
 import ru.vox.assistant.data.mediacleanup.MediaCleanupReport
 import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
@@ -662,7 +661,7 @@ class AppExplorerBatchSession(
                     val steps = ExplorerStepBudgetStore(appContext).getMaxSteps()
                     ExplorerConfig(maxSteps = steps)
                 },
-                mediaCleanup = MediaCleanupRunner(AndroidMediaCleanupDevice(appContext)),
+                mediaCleanup = MediaCleanupRunner.forDevice(appContext),
             )
         }
     }

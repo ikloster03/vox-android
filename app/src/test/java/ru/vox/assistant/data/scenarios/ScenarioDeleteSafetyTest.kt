@@ -31,7 +31,10 @@ class ScenarioDeleteSafetyTest {
             .map { BuiltinScenarioPacks.byId(it)!! }
         assertTrue(ScenarioDeleteSafety.requiresConfirmation(defs))
         assertEquals(
-            listOf("Будет создан и затем удалён будильник «Vox тест»"),
+            listOf(
+                "Будет создан и затем удалён будильник «Vox тест». " +
+                    "Старые будильники «Vox тест» от прошлых тестов тоже будут удалены",
+            ),
             ScenarioDeleteSafety.artifactPlan(defs).confirmationLines(true),
         )
     }

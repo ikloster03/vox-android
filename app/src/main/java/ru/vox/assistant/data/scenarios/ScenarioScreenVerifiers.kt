@@ -109,7 +109,7 @@ object ScenarioScreenVerifiers {
             ?: ranked.first()
     }
 
-    private fun isClockTabLabel(n: DistilledNode, tab: ClockTab): Boolean {
+    fun isClockTabLabel(n: DistilledNode, tab: ClockTab): Boolean {
         if (ToggleSetPolicy.isToggleLike(n) || ToggleSetPolicy.extractTime(n.row) != null) return false
         val cls = norm(n.cls)
         if (cls.contains("viewpager") || cls.contains("view_pager") || n.scrollable) return false
@@ -215,6 +215,95 @@ object ScenarioScreenVerifiers {
             ?: candidates.firstOrNull { hay(it).contains(needle) }
             ?: candidates.firstOrNull()
     }
+
+    /** One alarm card identified by its label and time. */
+    data class AlarmCard(val body: DistilledNode, val time: String?, val members: List<DistilledNode>)
+
+    fun cardKey(n: DistilledNode): String = hay(n) + " " + norm(n.row)
+
+    /**
+     * Alarm cards carrying [label] (and [time] when given). Cards are matched by
+     * content only, never by list position.
+     */
+    fun alarmCards(nodes: List<DistilledNode>, label: String, time: String? = null): List<AlarmCard> {
+        val needle = norm(label)
+        if (needle.isEmpty()) return emptyList()
+        val wanted = time?.let { ToggleSetPolicy.normalizeTime(it) ?: return emptyList() }
+        val usable = nodes.filter { n ->
+            !n.editable && !n.scrollable && !ClickOcclusionPolicy.isNavigationTab(n) &&
+                !ClickOcclusionPolicy.looksLikeFab(n) && !isDeleteControl(n) &&
+                ClockTab.entries.none { isClockTabLabel(n, it) }
+        }
+        val anchors = usable.filter { cardKey(it).contains(needle) }.sortedBy { it.top ?: 0 }
+        val cards = mutableListOf<AlarmCard>()
+        for (anchor in anchors) {
+            if (cards.any { c -> c.members.any { it.id == anchor.id } }) continue
+            val members = cardMembers(usable, anchor)
+            val cardTime = ToggleSetPolicy.timeOf(anchor) ?: members.firstNotNullOfOrNull { ToggleSetPolicy.timeOf(it) }
+            val bodies = members.filter { !ToggleSetPolicy.isToggleLike(it) && it.checked == null }
+            val body = bodies.filter { it.clickable && cardKey(it).contains(needle) }.maxByOrNull(::area)
+                ?: bodies.filter { it.clickable }.maxByOrNull(::area)
+                ?: bodies.firstOrNull { hay(it).contains(needle) }
+                ?: bodies.firstOrNull()
+                ?: continue
+            cards += AlarmCard(body, cardTime, members)
+        }
+        return if (wanted == null) cards else cards.filter { it.time == wanted }
+    }
+
+    /** Nodes that belong to the same card as [anchor]. */
+    fun cardMembers(nodes: List<DistilledNode>, anchor: DistilledNode): List<DistilledNode> {
+        val top = anchor.top ?: return listOf(anchor)
+        val bottom = anchor.bottom ?: return listOf(anchor)
+        val screenH = nodes.maxOfOrNull { it.bottom ?: 0 } ?: 0
+        val container = nodes.filter { n ->
+            n.id != anchor.id && contains(n, anchor) && screenH > 0 && height(n) < screenH / 3 &&
+                nodes.count { c -> contains(n, c) && ToggleSetPolicy.isToggleLike(c) } <= 1
+        }.maxByOrNull(::area)
+        val band = if (container != null) {
+            nodes.filter { it.id == container.id || contains(container, it) }
+        } else {
+            val h = (bottom - top).coerceAtLeast(1)
+            nodes.filter { n ->
+                val nt = n.top ?: return@filter false
+                val nb = n.bottom ?: return@filter false
+                val mid = (nt + nb) / 2
+                mid in (top - h * 2)..(bottom + h) && height(n) <= maxOf(h * 4, 400)
+            }
+        }
+        val time = ToggleSetPolicy.timeOf(anchor) ?: band
+            .filter { ToggleSetPolicy.timeOf(it) != null }
+            .minByOrNull { abs((it.top ?: 0) - top) }
+            ?.let { ToggleSetPolicy.timeOf(it) }
+        val own = (listOf(anchor) + band).distinctBy { it.id }.filter { n ->
+            val t = ToggleSetPolicy.timeOf(n)
+            t == null || time == null || t == time
+        }
+        // Two cards with the same time: keep only the nearest switch.
+        val switches = own.filter { ToggleSetPolicy.isToggleLike(it) }
+        if (switches.size <= 1) return own
+        val nearest = switches.minBy { abs((it.top ?: 0) - top) }
+        val limit = switches.filter { it.id != nearest.id }.minOf { abs((it.top ?: 0) - (nearest.top ?: 0)) } / 2
+        return own.filter { n ->
+            n.id == anchor.id || abs((n.top ?: 0) - (nearest.top ?: 0)) < limit
+        }
+    }
+
+    fun contains(outer: DistilledNode, inner: DistilledNode): Boolean {
+        val ol = outer.left ?: return false
+        val ot = outer.top ?: return false
+        val or = outer.right ?: return false
+        val ob = outer.bottom ?: return false
+        val il = inner.left ?: return false
+        val it = inner.top ?: return false
+        val ir = inner.right ?: return false
+        val ib = inner.bottom ?: return false
+        return il >= ol && ir <= or && it >= ot && ib <= ob
+    }
+
+    fun height(n: DistilledNode): Int = ((n.bottom ?: 0) - (n.top ?: 0)).coerceAtLeast(0)
+    fun width(n: DistilledNode): Int = ((n.right ?: 0) - (n.left ?: 0)).coerceAtLeast(0)
+    fun area(n: DistilledNode): Long = width(n).toLong() * height(n)
 
     fun verifyAlarm(nodes: List<DistilledNode>, time: String, label: String, desired: Boolean): Check {
         val matches = alarmMatches(nodes, time, label)
@@ -383,9 +472,21 @@ object ScenarioScreenVerifiers {
 
     fun cityAliases(city: String): List<String> {
         val c = norm(city)
-        val known = listOf(norm(BuiltinScenarioPacks.WORLD_CITY), norm(BuiltinScenarioPacks.WORLD_CITY_EN))
-        return if (c in known) known else listOf(c)
+        val pair = WORLD_CITIES.firstOrNull { (ru, en) -> norm(ru) == c || norm(en) == c } ?: return listOf(c)
+        return listOf(norm(pair.first), norm(pair.second))
     }
+
+    /** Test cities in order of preference; the first one absent from the user's list is used. */
+    val WORLD_CITIES = listOf(
+        BuiltinScenarioPacks.WORLD_CITY to BuiltinScenarioPacks.WORLD_CITY_EN,
+        "Сеул" to "Seoul",
+        "Сингапур" to "Singapore",
+        "Сидней" to "Sydney",
+        "Осло" to "Oslo",
+        "Ванкувер" to "Vancouver",
+    )
+
+    fun worldCityCandidates(ru: Boolean): List<String> = WORLD_CITIES.map { if (ru) it.first else it.second }
 
     /** Distinct list entries naming [city]. */
     fun cityMatches(nodes: List<DistilledNode>, city: String): List<DistilledNode> {
@@ -456,24 +557,7 @@ object ScenarioScreenVerifiers {
             }
         }
 
-    /** True only when a multi-select screen holds exactly the one artifact. */
-    fun onlyOneSelected(nodes: List<DistilledNode>, isArtifact: (DistilledNode) -> Boolean): Boolean {
-        val boxes = nodes.filter { n ->
-            (n.checked == true || (n.selected == true && n.checked == null &&
-                ClockTab.entries.none { isClockTabLabel(n, it) })) &&
-                !ClickOcclusionPolicy.isNavigationTab(n) &&
-                !norm(n.cls).contains("switch") && !norm(n.cls).contains("slidingbutton")
-        }
-        val header = selectionHeaderCount(nodes)
-        if (header != null && header != 1) return false
-        if (boxes.size > 1) return false
-        if (boxes.isEmpty() && header == null) return false
-        val box = boxes.singleOrNull() ?: return true
-        if (isArtifact(box)) return true
-        return nodes.any { n -> n.id != box.id && isArtifact(n) && sameRow(n, box) }
-    }
-
-    private fun sameRow(a: DistilledNode, b: DistilledNode): Boolean {
+    fun sameRow(a: DistilledNode, b: DistilledNode): Boolean {
         val at = a.top ?: return false
         val ab = a.bottom ?: return false
         val bt = b.top ?: return false

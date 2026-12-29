@@ -14,6 +14,12 @@ class FakeMediaCleanupDevice(
     var foreground: String? = null
     var locked = false
     var shadeOpen = false
+    var quickSettingsOpen = false
+    var controlCenter: List<DistilledNode> = emptyList()
+    /** Packages omitted from Recents until the container is scrolled. */
+    val recentsOffScreen = linkedSetOf<String>()
+    var recentsScrolls = 0
+    var trackedWindows = setOf<String>()
     val sessions = mutableListOf<MediaSessionInfo>()
     val windows = mutableListOf<MediaWindowInfo>()
     var appNodes: List<DistilledNode> = emptyList()
@@ -170,6 +176,10 @@ class FakeMediaCleanupDevice(
 
     override fun back(): Boolean {
         backs++
+        if (quickSettingsOpen) {
+            quickSettingsOpen = false
+            return true
+        }
         if (shadeOpen) {
             shadeOpen = false
             return true
@@ -197,7 +207,8 @@ class FakeMediaCleanupDevice(
 
     override fun recentsSnapshot(): RecentsSnapshot =
         if (recentsOpen) {
-            HyperOsRecentsFixtures.snapshot(recentsPackages.toList(), recentsDismiss)
+            val visible = recentsPackages.filterNot { it in recentsOffScreen }
+            HyperOsRecentsFixtures.snapshot(visible, recentsDismiss)
         } else {
             HyperOsRecentsFixtures.homeScreen()
         }
@@ -217,6 +228,15 @@ class FakeMediaCleanupDevice(
         removeCardAt(swipe.startX, swipe.startY)
         return true
     }
+
+    override fun scrollRecents(container: RecentsNode, forward: Boolean): Boolean {
+        if (recentsOffScreen.isEmpty()) return false
+        recentsScrolls++
+        recentsOffScreen.clear()
+        return true
+    }
+
+    override fun stopWindowTracking(): Set<String> = trackedWindows
 
     private fun cardAt(x: Int, y: Int): String? {
         val snap = recentsSnapshot()
@@ -258,6 +278,27 @@ class FakeMediaCleanupDevice(
     }
 
     override fun shadeNodes(): List<DistilledNode> = if (shadeOpen) shade else emptyList()
+
+    override fun openQuickSettings(): Boolean {
+        quickSettingsOpen = true
+        shadeOpen = false
+        return true
+    }
+
+    override fun controlCenterNodes(): List<DistilledNode> =
+        if (quickSettingsOpen) controlCenter else emptyList()
+
+    override fun clickControlCenterNode(node: DistilledNode): Boolean {
+        if (!quickSettingsOpen) return false
+        clicks += labels(node)
+        val pausing = MediaNotificationControls.isPause(node)
+        controlCenter = controlCenter.map { n ->
+            if (n.id == node.id) n.copy(desc = if (pausing) "Воспроизвести" else "Пауза", text = null) else n
+        }
+        sessions.replaceAll { it.copy(playing = !pausing) }
+        musicActive = !pausing
+        return true
+    }
 
     override fun isDeviceLocked(): Boolean = locked
 

@@ -29,6 +29,13 @@ interface MediaCleanupDevice {
     fun performRecentsAction(node: RecentsNode, actionId: Int): Boolean
     fun clickRecentsNode(node: RecentsNode): Boolean
     fun swipeRecents(swipe: RecentsDismissPolicy.Swipe): Boolean
+    /** Semantic scroll of the Recents container; never dismisses a card. */
+    fun scrollRecents(container: RecentsNode, forward: Boolean): Boolean = false
+    /** Launchable app labels keyed by package. */
+    fun installedAppLabels(): Map<String, String> = emptyMap()
+    fun startWindowTracking() = Unit
+    /** Launchable packages that came to the foreground since [startWindowTracking]. */
+    fun stopWindowTracking(): Set<String> = emptySet()
     fun appLabel(packageName: String): String?
     fun killBackgroundProcess(packageName: String): Boolean
     /** Null when the process state of another app cannot be observed. */
@@ -38,6 +45,13 @@ interface MediaCleanupDevice {
     fun openNotificationShade(): Boolean
     fun dismissNotificationShade(): Boolean
     fun shadeNodes(): List<DistilledNode>
+    /** Opens Control Center / quick settings. */
+    fun openQuickSettings(): Boolean = false
+    /** Opens Control Center with a swipe from the top-right edge. */
+    fun openControlCenterGesture(): Boolean = false
+    /** Nodes from SystemUI / miui.systemui.plugin Control Center windows. */
+    fun controlCenterNodes(): List<DistilledNode> = emptyList()
+    fun clickControlCenterNode(node: DistilledNode): Boolean = false
     fun isDeviceLocked(): Boolean
     fun settle(ms: Long)
 }

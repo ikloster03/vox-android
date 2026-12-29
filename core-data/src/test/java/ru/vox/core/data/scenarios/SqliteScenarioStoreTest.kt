@@ -20,7 +20,7 @@ class SqliteScenarioStoreTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "scenarios_${System.nanoTime()}.db"
         context.deleteDatabase(name)
-        return SqliteScenarioStore(VoxLocalDbHelper(context, name = name, version = 3))
+        return SqliteScenarioStore(VoxLocalDbHelper(context, name = name, version = 4))
     }
 
     @Test

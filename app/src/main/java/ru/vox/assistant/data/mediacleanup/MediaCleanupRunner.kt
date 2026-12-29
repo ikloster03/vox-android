@@ -1,5 +1,12 @@
 package ru.vox.assistant.data.mediacleanup
 
+import ru.vox.assistant.data.mediacleanup.profile.GenericMediaControlsStrategy
+import ru.vox.assistant.data.mediacleanup.profile.GenericRecentsStrategy
+import ru.vox.assistant.data.mediacleanup.profile.MediaControlsOemStrategy
+import ru.vox.assistant.data.mediacleanup.profile.MediaControlsStrategyFactory
+import ru.vox.assistant.data.mediacleanup.profile.RecentsOemStrategy
+import ru.vox.assistant.data.mediacleanup.profile.RecentsStrategyFactory
+import ru.vox.assistant.data.scenarios.profile.DeviceProfileDetector
 import ru.vox.core.debug.VoxDebugLog
 
 /**
@@ -13,7 +20,19 @@ import ru.vox.core.debug.VoxDebugLog
  */
 class MediaCleanupRunner(
     private val device: MediaCleanupDevice,
+    recentsStrategy: RecentsOemStrategy = GenericRecentsStrategy(),
+    mediaControlsStrategy: MediaControlsOemStrategy = GenericMediaControlsStrategy(),
 ) {
+    private val appCloser = AppCloser(device, recentsStrategy)
+    private val controlsRunner = MediaNotificationControlsRunner(device, mediaControlsStrategy)
+
+    fun startWindowTracking() = device.startWindowTracking()
+
+    fun stopWindowTracking(): Set<String> = device.stopWindowTracking()
+
+    /** Dismisses leftover Recents cards of [packages]; null when Recents is unavailable. */
+    fun sweep(packages: Map<String, String?>): List<String>? = appCloser.sweep(packages)
+
     fun snapshotBefore(): MediaCleanupSnapshot = device.snapshot()
 
     fun cleanup(
@@ -28,8 +47,6 @@ class MediaCleanupRunner(
         val codes = mutableListOf<String>()
         val retries = if (quick) 1 else 3
         val settleMs = if (quick) 250L else 700L
-        val controlsRunner = MediaNotificationControlsRunner(device)
-
         val ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
             before,
             device.sessionsFor(packageName),
@@ -68,7 +85,7 @@ class MediaCleanupRunner(
         }
 
         val close = if (closeApp) {
-            AppCloser(device).close(packageName, appLabel, if (quick) 350L else settleMs).also {
+            appCloser.close(packageName, appLabel, if (quick) 350L else settleMs).also {
                 codes.addAll(0, it.codes)
             }
         } else {
@@ -170,7 +187,7 @@ class MediaCleanupRunner(
     /** Closes [packageName] once its group of scenarios and artifact cleanup are done. */
     fun closeApp(packageName: String, appLabel: String? = null, quick: Boolean = false): MediaCleanupReport {
         if (packageName.isBlank()) return MediaCleanupReport.skipped("no_package")
-        val close = AppCloser(device).close(packageName, appLabel, if (quick) 350L else 700L)
+        val close = appCloser.close(packageName, appLabel, if (quick) 350L else 700L)
         val report = MediaCleanupPolicy.buildReport(
             hadOwnPlayback = false,
             paused = null,
@@ -256,5 +273,15 @@ class MediaCleanupRunner(
 
     companion object {
         private const val TAG = "MediaCleanup"
+
+        /** Runner using the OEM strategies of the current device profile. */
+        fun forDevice(context: android.content.Context): MediaCleanupRunner {
+            val profile = DeviceProfileDetector.current(context)
+            return MediaCleanupRunner(
+                AndroidMediaCleanupDevice(context),
+                RecentsStrategyFactory.create(profile),
+                MediaControlsStrategyFactory.create(profile),
+            )
+        }
     }
 }

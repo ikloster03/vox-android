@@ -23,6 +23,8 @@ import ru.vox.assistant.data.mediacleanup.MediaCleanupSnapshot
 import ru.vox.assistant.data.mediacleanup.MediaTriState
 import ru.vox.assistant.data.mediacleanup.RecentsDismissPolicy
 import ru.vox.assistant.data.defaultapps.VoxBuiltInApps
+import ru.vox.assistant.data.scenarios.profile.DeviceRomProfile
+import ru.vox.assistant.data.scenarios.profile.ScenarioProfileReport
 import ru.vox.core.debug.VoxDebugLog
 
 /**
@@ -51,6 +53,7 @@ class ScenarioBatchSession(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val resolveCleanup: (String) -> ScenarioDefinition? = BuiltinScenarioPacks::byId,
     private val mediaCleanup: MediaCleanupRunner? = null,
+    private val deviceProfile: DeviceRomProfile = DeviceRomProfile.EMPTY,
 ) {
     data class State(
         val running: Boolean = false,
@@ -77,7 +80,11 @@ class ScenarioBatchSession(
         val isCleanup: Boolean = false,
         /** Shows an agent confirmation to the user and waits for the answer. */
         val askUser: suspend (String) -> Boolean = { false },
-    )
+        /** Artifact kinds whose deletion the user confirmed for this batch. */
+        val confirmedKinds: Set<ScenarioArtifactKind> = emptySet(),
+    ) {
+        val cleanLeftovers: Boolean get() = confirmedKinds.isNotEmpty()
+    }
 
     private class PendingCleanup(
         val owner: ScenarioQueueBuilder.QueueItem,
@@ -90,6 +97,7 @@ class ScenarioBatchSession(
         val queue: ScenarioQueueBuilder.Result,
         val startedAt: Long,
         val localeIsRu: Boolean,
+        val confirmedKinds: Set<ScenarioArtifactKind>,
     ) {
         val results = mutableListOf<ScenarioResult>()
         val artifacts = ScenarioArtifactLedger()
@@ -106,6 +114,7 @@ class ScenarioBatchSession(
         @Volatile var lastMediaCleanup: MediaCleanupReport? = null
         /** Result indexes whose package has not been closed yet. */
         val openApps = mutableListOf<Int>()
+        var appsLeftOpen: List<String> = emptyList()
     }
 
     private val lock = Any()
@@ -148,7 +157,8 @@ class ScenarioBatchSession(
                 VoxDebugLog.w(TAG, "start ignored — scenarios already running")
                 return false
             }
-            run = Run(queue, clockMs(), ru)
+            val confirmed = if (userConfirmedDeletes) plan.artifacts.map { it.kind }.toSet() else emptySet()
+            run = Run(queue, clockMs(), ru, confirmed)
             active = run
             _state.value = State(
                 running = true,
@@ -216,6 +226,7 @@ class ScenarioBatchSession(
     }
 
     private suspend fun execute(run: Run) {
+        guarded("window_tracking") { mediaCleanup?.startWindowTracking() }
         try {
             var previousPackage: String? = null
             val items = run.queue.items
@@ -258,6 +269,7 @@ class ScenarioBatchSession(
                 try {
                     for (pending in run.pending.toList()) cleanup(run, pending)
                     closeOpenApps(run, final = true)
+                    run.appsLeftOpen = finalSweep(run)
                 } catch (t: Throwable) {
                     VoxDebugLog.e(TAG, "final cleanup failed: ${t.stackTraceToString()}")
                 } finally {
@@ -280,6 +292,7 @@ class ScenarioBatchSession(
             isStopRequested = { run.stopStatus != null },
             localeIsRu = run.localeIsRu,
             askUser = { summary -> askUser(run, summary) },
+            confirmedKinds = run.confirmedKinds,
         )
         prerequisiteSkip(run, item)?.let { return it }
         val result = try {
@@ -420,7 +433,11 @@ class ScenarioBatchSession(
             val existing = run.pending.firstOrNull {
                 it.kind == kind && it.owner.packageName.equals(item.packageName, ignoreCase = true)
             }
-            if (existing != null && existing.cleanup.id == def.id && result.error != PREREQUISITE_FAILED) {
+            val retryClockStop = existing != null && existing.cleanup.id == def.id &&
+                def.id in CLOCK_STOPS && result.status != ScenarioRunStatus.PASSED
+            if (existing != null && existing.cleanup.id == def.id && result.error != PREREQUISITE_FAILED &&
+                !retryClockStop
+            ) {
                 // The queued cleanup step itself ran; do not run it twice.
                 run.pending.remove(existing)
                 applyCleanup(run, existing, result)
@@ -432,7 +449,7 @@ class ScenarioBatchSession(
                 }
             }
         }
-        run.results += stored
+        run.results += ScenarioProfileReport.stamp(stored, deviceProfile)
         if (mediaCleanup != null && item.packageName.isNotBlank() && result.error != PREREQUISITE_FAILED) {
             run.openApps += index
         }
@@ -549,7 +566,7 @@ class ScenarioBatchSession(
     private fun finish(run: Run) {
         hideOverlay()
         val summary = ScenarioBatchSummary(
-            batchStatus = run.stopStatus ?: ScenarioBatchSummary.aggregateStatus(run.results),
+            batchStatus = run.stopStatus ?: ScenarioBatchSummary.aggregateStatus(run.results, run.appsLeftOpen),
             results = run.results.toList(),
             startedAtMs = run.startedAt,
             finishedAtMs = clockMs(),
@@ -561,6 +578,8 @@ class ScenarioBatchSession(
                     reason = it.reason.name.lowercase(),
                 )
             },
+            deviceProfile = deviceProfile.wire,
+            appsLeftOpen = run.appsLeftOpen,
         )
         val file = try {
             writeSummaryFile(summary)
@@ -623,10 +642,40 @@ class ScenarioBatchSession(
         }
     }
 
+    /** Dismisses Recents cards of every package this batch opened. */
+    private fun finalSweep(run: Run): List<String> {
+        val runner = mediaCleanup ?: return emptyList()
+        val seen = runner.stopWindowTracking()
+        val unclosed = run.results.filter { it.appClosed == MediaTriState.NO.wire }
+            .mapNotNull { it.packageName }.distinct()
+        if (run.cleanupAborted || !isA11yAlive()) return unclosed
+        val packages = linkedMapOf<String, String?>()
+        for (r in run.results) {
+            val pkg = r.packageName?.takeIf { it.isNotBlank() } ?: continue
+            packages.putIfAbsent(pkg, r.appLabel)
+        }
+        for (pkg in seen) packages.putIfAbsent(pkg, null)
+        packages.keys.removeAll { VoxBuiltInApps.isVoxPackage(it) }
+        run.cleaning = true
+        val left = try {
+            runner.sweep(packages)
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "final sweep failed: ${t.stackTraceToString()}")
+            null
+        } finally {
+            run.cleaning = false
+        }
+        return left ?: unclosed
+    }
+
     companion object {
         private const val TAG = "ScenarioBatch"
         private const val CONFIRM_TIMEOUT_MS = 90_000L
         private const val FINAL_SPEECH_MS = 12_000L
         const val PREREQUISITE_FAILED = "prerequisite_failed"
+        private val CLOCK_STOPS = setOf(
+            "clocks.timer.stop",
+            "clocks.stopwatch.stop",
+        )
     }
 }

@@ -13,10 +13,14 @@ import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.ExplorerBatchSpeaker
 import ru.vox.assistant.data.mediacleanup.AndroidMediaCleanupDevice
 import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
+import ru.vox.assistant.data.mediacleanup.profile.MediaControlsStrategyFactory
+import ru.vox.assistant.data.mediacleanup.profile.RecentsStrategyFactory
+import ru.vox.assistant.data.scenarios.profile.DeviceProfileDetector
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.i18n.EffectiveAppLanguage
 import ru.vox.core.data.scenarios.ScenarioType
+import ru.vox.core.data.scenarios.SqliteScenarioLeftoverStore
 import ru.vox.feature.a11y.OverlayHighlightState
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
 import ru.vox.feature.a11y.VoxAccessibilityService
@@ -58,12 +62,11 @@ object ScenarioBatchFactory {
         val mainHandler = Handler(Looper.getMainLooper())
         val device = AndroidScenarioDevice(app)
         val mediaDevice = AndroidMediaCleanupDevice(app)
-        val builtin = BuiltinScenarioExecutor(
-            device = device,
-            tasks = app.voxTasksStore,
-            notes = app.voxNotesStore,
-            recipes = RecipeSink(app, ActionRecipeRecorder(app.actionMemoryStore)),
-            media = mediaDevice,
+        val romProfile = DeviceProfileDetector.current(app)
+        val mediaRunner = MediaCleanupRunner(
+            mediaDevice,
+            RecentsStrategyFactory.create(romProfile),
+            MediaControlsStrategyFactory.create(romProfile),
         )
         val custom = ScenarioAgentExecutor(
             device = device,
@@ -87,6 +90,19 @@ object ScenarioBatchFactory {
             hasSendDefault = {
                 listOf(DefaultAppCategory.MESSENGER, DefaultAppCategory.SMS, DefaultAppCategory.MAIL)
                     .any { app.defaultAppsStore.get(it) != null }
+            },
+        )
+        val builtin = BuiltinScenarioExecutor(
+            device = device,
+            tasks = app.voxTasksStore,
+            notes = app.voxNotesStore,
+            recipes = RecipeSink(app, ActionRecipeRecorder(app.actionMemoryStore)),
+            media = mediaDevice,
+            profile = romProfile,
+            leftovers = SqliteScenarioLeftoverStore(app),
+            agentFallback = { item, ctx, prompt ->
+                val def = item.scenario.definition.copy(prompt = prompt)
+                custom.execute(item.copy(scenario = Scenario(def, enabled = true)), ctx)
             },
         )
         return ScenarioBatchSession(
@@ -124,7 +140,8 @@ object ScenarioBatchFactory {
                     !app.agentSession.state.value.busy
             },
             localeIsRu = locale,
-            mediaCleanup = MediaCleanupRunner(mediaDevice),
+            mediaCleanup = mediaRunner,
+            deviceProfile = romProfile,
         )
     }
 

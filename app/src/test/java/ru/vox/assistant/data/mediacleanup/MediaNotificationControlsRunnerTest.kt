@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.assistant.data.mediacleanup.profile.HyperOsMediaControlsStrategy
+import ru.vox.assistant.data.scenarios.profile.ScenarioStrategyTier
 
 class MediaNotificationControlsRunnerTest {
 
@@ -50,6 +52,49 @@ class MediaNotificationControlsRunnerTest {
         val result = MediaNotificationControlsRunner(device).run(pkg)
         assertEquals(result.reason, MediaNotificationControlsRunner.Outcome.PASSED, result.outcome)
         assertEquals(listOf("shade", "pause", "play_notif", "pause_again", "dismiss"), result.steps.map { it.id })
+    }
+
+    @Test
+    fun hyperOsControlCenter_pausePlayPause_passes() {
+        val pkg = MediaShadeFixtures.YA_MUSIC
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            addPlayingSession(pkg, title = "Track")
+            controlCenter = ControlCenterFixtures.hyperOsMedia(playing = true, title = "Track")
+            shade = emptyList()
+        }
+        val strategy = HyperOsMediaControlsStrategy(ScenarioStrategyTier.OEM_VERIFIED)
+        val result = MediaNotificationControlsRunner(device, strategy).run(pkg)
+        assertEquals(MediaNotificationControlsRunner.Outcome.PASSED, result.outcome)
+        assertTrue(device.clicks.isNotEmpty())
+        assertFalse(device.shadeOpen)
+        assertFalse(device.quickSettingsOpen)
+    }
+
+    @Test
+    fun hyperOsControlCenter_unattributedPlayerIsNeverPressed() {
+        val pkg = MediaShadeFixtures.YOUTUBE
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            addPlayingSession(pkg, title = "Моё видео")
+            controlCenter = ControlCenterFixtures.hyperOsMedia(playing = true, title = "Чужой трек")
+        }
+        val strategy = HyperOsMediaControlsStrategy(ScenarioStrategyTier.OEM_VERIFIED)
+        val result = MediaNotificationControlsRunner(device, strategy).run(pkg)
+        assertEquals(MediaNotificationControlsRunner.Outcome.UNSUPPORTED, result.outcome)
+        assertEquals("package_notification_unmatched", result.reason)
+        assertTrue(device.clicks.isEmpty())
+        assertFalse(device.quickSettingsOpen)
+    }
+
+    @Test
+    fun hyperOsControlCenter_matchesInAppTitleWithoutSession() {
+        val pkg = MediaShadeFixtures.AUDIOBOOK
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            controlCenter = ControlCenterFixtures.hyperOsMedia(playing = true, title = "Глава третья")
+        }
+        val strategy = HyperOsMediaControlsStrategy(ScenarioStrategyTier.OEM_VERIFIED)
+        val result = MediaNotificationControlsRunner(device, strategy).run(pkg, titles = listOf("Глава третья"))
+        assertEquals(result.reason, MediaNotificationControlsRunner.Outcome.PASSED, result.outcome)
+        assertEquals("shade", result.steps.first().id)
     }
 
     @Test

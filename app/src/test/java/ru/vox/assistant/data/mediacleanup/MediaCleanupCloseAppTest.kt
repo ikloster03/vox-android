@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.assistant.data.mediacleanup.profile.HyperOsRecentsStrategy
+import ru.vox.assistant.data.scenarios.profile.ScenarioStrategyTier
 import ru.vox.assistant.data.mediacleanup.HyperOsRecentsFixtures as F
 import ru.vox.assistant.data.mediacleanup.RecentsDismissPolicy as P
 
@@ -78,6 +80,33 @@ class MediaCleanupCloseAppTest {
         val report = MediaCleanupRunner(d).closeApp(F.VLC)
         assertEquals(MediaTriState.NO, report.appClosed)
         assertTrue(report.detail.contains(P.REASON_PROCESS_RUNNING))
+    }
+
+    @Test
+    fun horizontalScroll_revealsOffScreenCard() {
+        val d = device().apply {
+            recentsOffScreen += F.YOUTUBE
+        }
+        val closer = AppCloser(d, HyperOsRecentsStrategy(ScenarioStrategyTier.OEM_VERIFIED))
+        val out = closer.close(F.YOUTUBE, F.label(F.YOUTUBE))
+        assertTrue(out.closed == true)
+        assertEquals(1, d.recentsScrolls)
+        assertEquals(listOf(F.VOX, F.VLC), d.recentsPackages.toList())
+    }
+
+    @Test
+    fun sweep_dismissesOnlyGivenPackages() {
+        val d = device().apply { recentsPackages += F.CLOCK }
+        val closer = AppCloser(d, HyperOsRecentsStrategy(ScenarioStrategyTier.OEM_VERIFIED))
+        val left = closer.sweep(mapOf(F.VLC to null, F.CLOCK to null, F.VOX to null))
+        assertEquals(emptyList<String>(), left)
+        assertEquals(listOf(F.VOX, F.YOUTUBE), d.recentsPackages.toList())
+    }
+
+    @Test
+    fun sweep_reportsCardsLeftOpen() {
+        val d = device().apply { recentsStuck = true }
+        assertEquals(listOf(F.VLC), AppCloser(d).sweep(mapOf(F.VLC to null)))
     }
 
     @Test

@@ -31,6 +31,10 @@ class VoxAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val distiller = ScreenDistiller()
+    /** Larger budget for deterministic scenarios so lower controls are not cut off. */
+    private val scenarioDistiller = ScreenDistiller(maxNodes = SCENARIO_MAX_NODES)
+    private val windowPackages = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var trackingWindows = false
     private val screenshotCapturer = SecureScreenshotCapturer()
     private var debounceRunnable: Runnable? = null
     private var highlightOverlay: ActionHighlightOverlay? = null
@@ -63,6 +67,11 @@ class VoxAccessibilityService : AccessibilityService() {
             return
         }
         maybeAutoPauseOnUserIntervention(event.eventType, eventPackage)
+        if (trackingWindows && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !eventPackage.isNullOrBlank()
+        ) {
+            windowPackages += eventPackage
+        }
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
@@ -864,6 +873,29 @@ class VoxAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** Scenario snapshot with a larger node budget; never used for TTS. */
+    fun scenarioNodes(): Pair<String?, List<ScreenDistiller.DistilledNode>> {
+        val selected = preferredRootSelection() ?: return null to emptyList()
+        val root = selected.root
+        return try {
+            selected.packageName to scenarioDistiller.distillNodes(root)
+        } finally {
+            root.recycle()
+        }
+    }
+
+    /** Starts recording packages seen in window-state events. */
+    fun startWindowTracking() {
+        windowPackages.clear()
+        trackingWindows = true
+    }
+
+    /** Stops recording and returns the packages seen since [startWindowTracking]. */
+    fun stopWindowTracking(): Set<String> {
+        trackingWindows = false
+        return windowPackages.toSet().also { windowPackages.clear() }
+    }
+
     /**
      * Uncapped browser evidence for [targetPackage]: omnibox, tab and window
      * titles, headings and WebView content. Never used for TTS.
@@ -1051,7 +1083,7 @@ class VoxAccessibilityService : AccessibilityService() {
 
     enum class ScenarioNodeAction {
         CLICK, CLICK_SELF, LONG_CLICK, SET_TEXT, STEP_FORWARD, STEP_BACKWARD,
-        TAP, LONG_PRESS, PASTE, FOCUS,
+        TAP, LONG_PRESS, PASTE, FOCUS, LONG_PRESS_GESTURE,
     }
 
     /**
@@ -1070,8 +1102,8 @@ class VoxAccessibilityService : AccessibilityService() {
         val root = selected.root
         try {
             if (!selected.packageName.equals(targetPackage, ignoreCase = true)) return false
-            val live = distiller.distillNodes(root)
-            val target = ScenarioNodeRematch.find(expected, live)
+            val target = ScenarioNodeRematch.find(expected, scenarioDistiller.distillNodes(root))
+                ?: ScenarioNodeRematch.find(expected, distiller.distillNodes(root))
             if (target == null) {
                 VoxDebugLog.w(TAG, "scenario action refused — target changed")
                 return false
@@ -1111,6 +1143,7 @@ class VoxAccessibilityService : AccessibilityService() {
                         stepPickerNode(node, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
                     ScenarioNodeAction.TAP -> clickWithFallbacks(node, allowGestureFallback = true)
                     ScenarioNodeAction.LONG_PRESS -> longClickSelfOrParent(node) || longPressGesture(node)
+                    ScenarioNodeAction.LONG_PRESS_GESTURE -> longPressGesture(node)
                     ScenarioNodeAction.FOCUS ->
                         node.isEditable && (node.isFocused || node.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
                     ScenarioNodeAction.PASTE -> {
@@ -1313,6 +1346,27 @@ class VoxAccessibilityService : AccessibilityService() {
         return ok
     }
 
+    /** Opens quick settings / Control Center. */
+    fun performGlobalQuickSettings(): Boolean {
+        VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
+        val ok = performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        VoxDebugLog.i(TAG, "global_quick_settings → $ok")
+        return ok
+    }
+
+    /** Swipe down from the top-right edge, which opens the HyperOS Control Center. */
+    fun performControlCenterGesture(): Boolean {
+        val m = resources.displayMetrics
+        if (m.widthPixels <= 1 || m.heightPixels <= 1) return false
+        VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
+        val x = m.widthPixels * 0.85f
+        val ok = dispatchSwipeGesture(
+            ScrollTargetPolicy.VerticalSwipe(x, 1f, x, m.heightPixels * 0.5f, 300L),
+        )
+        VoxDebugLog.i(TAG, "control_center_gesture → $ok")
+        return ok
+    }
+
     /** Opens Recents / Overview for verified app close after Explorer / Scenarios. */
     fun performGlobalRecents(): Boolean {
         VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
@@ -1396,6 +1450,56 @@ class VoxAccessibilityService : AccessibilityService() {
         return collected
     }
 
+    /** Nodes from HyperOS / AOSP Control Center windows (`miui.systemui.plugin`, SystemUI). */
+    fun distillControlCenterNodes(): List<ScreenDistiller.DistilledNode> {
+        val list = windows ?: return emptyList()
+        val collected = ArrayList<ScreenDistiller.DistilledNode>(64)
+        var nextId = 1
+        for (window in list) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            try {
+                val pkg = root.packageName?.toString().orEmpty()
+                if (!isControlCenterPackage(pkg)) continue
+                val nodes = scenarioDistiller.distillNodes(root)
+                for (node in nodes) {
+                    collected += node.copy(id = nextId++)
+                }
+            } finally {
+                runCatching { root.recycle() }
+            }
+        }
+        return collected
+    }
+
+    /** Clicks a matched control inside a Control Center window. */
+    fun clickControlCenterNode(expected: ScreenDistiller.DistilledNode): Boolean {
+        VoxActionMarker.markVoxAction(durationMs = SCENARIO_ACTION_GRACE_MS)
+        for (window in windows.orEmpty()) {
+            val root = window.root ?: continue
+            try {
+                if (!isControlCenterPackage(root.packageName?.toString().orEmpty())) continue
+                val target = ScenarioNodeRematch.find(expected, scenarioDistiller.distillNodes(root)) ?: continue
+                val node = findMatching(root, target) ?: continue
+                return try {
+                    clickWithFallbacks(node, allowGestureFallback = false)
+                } finally {
+                    if (node !== root) node.recycle()
+                }
+            } finally {
+                root.recycle()
+            }
+        }
+        return false
+    }
+
+    private fun isControlCenterPackage(packageName: String): Boolean {
+        val pkg = packageName.lowercase()
+        return pkg == "com.android.systemui" ||
+            pkg == "miui.systemui.plugin" ||
+            pkg == "com.miui.systemui" ||
+            pkg.startsWith("miui.systemui")
+    }
+
     /** Raw Recents / Overview tree from the launcher host (HyperOS `com.miui.home`). */
     fun recentsSnapshot(defaultHome: String? = null): RecentsSnapshot {
         val metrics = resources.displayMetrics
@@ -1454,7 +1558,7 @@ class VoxAccessibilityService : AccessibilityService() {
             id = id,
             parentId = parentId,
             text = node.text?.toString()?.take(120),
-            desc = node.contentDescription?.toString()?.take(120),
+            desc = recentsDesc(node),
             cls = node.className?.toString()?.substringAfterLast('.'),
             viewId = node.viewIdResourceName?.substringAfterLast('/'),
             hostPackage = host,
@@ -1474,6 +1578,14 @@ class VoxAccessibilityService : AccessibilityService() {
                 child.recycle()
             }
         }
+    }
+
+    /** Content description, or the task description some launchers expose elsewhere. */
+    private fun recentsDesc(node: AccessibilityNodeInfo): String? {
+        val desc = node.contentDescription?.toString()
+        if (!desc.isNullOrBlank()) return desc.take(120)
+        val extra = node.tooltipText ?: node.stateDescription ?: node.paneTitle
+        return extra?.toString()?.take(120) ?: desc
     }
 
     /** Performs [actionId] on the live Recents node matching [target]. */
@@ -1504,7 +1616,7 @@ class VoxAccessibilityService : AccessibilityService() {
             b.bottom == target.bottom &&
             node.viewIdResourceName?.substringAfterLast('/') == target.viewId &&
             node.text?.toString()?.take(120) == target.text &&
-            node.contentDescription?.toString()?.take(120) == target.desc
+            recentsDesc(node) == target.desc
         ) {
             return node
         }
@@ -1755,7 +1867,8 @@ class VoxAccessibilityService : AccessibilityService() {
         private const val TAG = "A11y"
         const val DEBOUNCE_MS = 300L
         private const val GESTURE_WAIT_MS = 800L
-        private const val LONG_PRESS_MS = 700L
+        private const val LONG_PRESS_MS = 900L
+        private const val SCENARIO_MAX_NODES = 300
         private const val SCENARIO_ACTION_GRACE_MS = 2_000L
         const val OWN_PACKAGE = "ru.vox.assistant"
         private const val VISION_PROBE_LIMIT = 400

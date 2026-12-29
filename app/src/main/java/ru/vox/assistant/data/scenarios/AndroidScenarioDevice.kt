@@ -34,8 +34,8 @@ class AndroidScenarioDevice(private val context: Context) : ScenarioDevice {
     override suspend fun read(): ScenarioScreen {
         val svc = service() ?: return ScenarioScreen(null, emptyList())
         if (svc.isOwnAppWindowActive()) return ScenarioScreen(context.packageName, emptyList())
-        val nodes = svc.currentDistilledNodes()
-        return ScenarioScreen(svc.lastSnapshotPackage(), nodes)
+        val (pkg, nodes) = svc.scenarioNodes()
+        return ScenarioScreen(pkg, nodes)
     }
 
     override suspend fun click(node: DistilledNode, packageName: String, selfOnly: Boolean): Boolean =
@@ -52,6 +52,9 @@ class AndroidScenarioDevice(private val context: Context) : ScenarioDevice {
 
     override suspend fun longPress(node: DistilledNode, packageName: String): Boolean =
         act(node, packageName, ScenarioNodeAction.LONG_PRESS)
+
+    override suspend fun longPressGesture(node: DistilledNode, packageName: String): Boolean =
+        act(node, packageName, ScenarioNodeAction.LONG_PRESS_GESTURE)
 
     override suspend fun focus(node: DistilledNode, packageName: String): Boolean =
         act(node, packageName, ScenarioNodeAction.FOCUS)
@@ -106,8 +109,10 @@ class AndroidScenarioDevice(private val context: Context) : ScenarioDevice {
     override suspend fun scroll(packageName: String, down: Boolean): Boolean {
         val svc = service() ?: return false
         suspend fun nodes(): List<DistilledNode> {
-            val screen = read()
-            return if (screen.packageName.equals(packageName, ignoreCase = true)) screen.nodes else emptyList()
+            if (svc.isOwnAppWindowActive()) return emptyList()
+            // Scroll targets are resolved by the default distiller's ids.
+            val nodes = svc.currentDistilledNodes()
+            return if (svc.lastSnapshotPackage().equals(packageName, ignoreCase = true)) nodes else emptyList()
         }
         val before = nodes()
         if (before.isEmpty()) return false

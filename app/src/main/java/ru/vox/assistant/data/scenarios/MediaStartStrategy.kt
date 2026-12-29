@@ -14,7 +14,12 @@ data class MediaStartStrategy(
     val itemIds: List<String> = emptyList(),
     val itemHints: List<String> = emptyList(),
     val pauseIds: List<String> = emptyList(),
+    /** Sub-tabs opened after the main tab, e.g. VLC Audio → Tracks. */
+    val subTabs: List<String> = emptyList(),
 ) {
+    val isVlc: Boolean get() = name.startsWith("vlc_")
+    val isYandexMusic: Boolean get() = name == "yandex_music"
+
     fun playControl(nodes: List<DistilledNode>): DistilledNode? =
         nodes.firstOrNull { n ->
             safe(n) && V.mediaPauseControl(listOf(n)) == null &&
@@ -24,7 +29,26 @@ data class MediaStartStrategy(
     fun pauseControl(nodes: List<DistilledNode>): DistilledNode? =
         V.mediaPauseControl(nodes) ?: nodes.firstOrNull { n ->
             pauseIds.any { V.viewId(n) == it } && V.labels(n).none { l -> V.isPlayLabel(l) }
+        } ?: if (isYandexMusic || isVlc) {
+            nodes.firstOrNull { n ->
+                V.labels(n).any { l -> PAUSE_HINTS.any { l.startsWith(it) || l.endsWith(" $it") } }
+            }
+        } else {
+            null
         }
+
+    /** Tab named by one of [words], whether or not it is selected. */
+    fun findTab(nodes: List<DistilledNode>, words: Collection<String>): DistilledNode? {
+        for (word in words) {
+            val hits = nodes.filter { n ->
+                safe(n) && !ToggleSetPolicy.isToggleLike(n) && !n.editable &&
+                    V.labels(n).any { l -> V.tabHead(l) == word }
+            }
+            (hits.firstOrNull { it.clickable || ClickOcclusionPolicy.isNavigationTab(it) } ?: hits.firstOrNull())
+                ?.let { return it }
+        }
+        return null
+    }
 
     fun tab(nodes: List<DistilledNode>, skip: Set<String> = emptySet()): DistilledNode? {
         for (word in tabs) {
@@ -49,7 +73,7 @@ data class MediaStartStrategy(
         val candidates = nodes.filter { n ->
             safe(n) && !n.editable && !n.scrollable && !ToggleSetPolicy.isToggleLike(n) &&
                 !ClickOcclusionPolicy.isNavigationTab(n) && !ClickOcclusionPolicy.looksLikeFab(n) &&
-                V.labels(n).none { l -> V.tabHead(l) in tabs || EXCLUDED.any { l.contains(it) } } &&
+                V.labels(n).none { l -> V.tabHead(l) in tabs || V.tabHead(l) in subTabs || V.tabHead(l) in VLC_CHROME || EXCLUDED.any { l.contains(it) } } &&
                 EXCLUDED_IDS.none { V.viewId(n).contains(it) }
         }
         val byId = candidates.filter { n ->
@@ -82,6 +106,58 @@ data class MediaStartStrategy(
 
     private fun safe(n: DistilledNode) = !V.isForbidden(n) && !V.isDeleteControl(n)
 
+    /** VLC shows an empty-library message instead of items. */
+    fun isEmptyLibrary(nodes: List<DistilledNode>): Boolean = isVlc && nodes.any { n ->
+        V.viewId(n) in EMPTY_IDS || V.labels(n).any { l -> EMPTY_LIBRARY.any { l.contains(it) } }
+    }
+
+    /** Onboarding or permission screen shown by VLC before its library. */
+    fun isOnboarding(nodes: List<DistilledNode>): Boolean {
+        if (!isVlc || findTab(nodes, tabs) != null) return false
+        return nodes.any { n ->
+            val id = V.viewId(n)
+            id.contains("onboarding") || id.contains("permission") ||
+                V.labels(n).any { l -> ONBOARDING.any { l.contains(it) } }
+        }
+    }
+
+    /** Control that skips onboarding without granting any permission. */
+    fun skipOnboarding(nodes: List<DistilledNode>): DistilledNode? {
+        val permission = nodes.any { n ->
+            V.viewId(n).contains("permission") || V.labels(n).any { l -> PERMISSION.any { l.contains(it) } }
+        }
+        val words = if (permission) DECLINE else DECLINE + ADVANCE
+        return nodes.firstOrNull { n ->
+            safe(n) && n.checked == null && V.labels(n).any { V.tabHead(it) in words } &&
+                V.labels(n).none { l -> GRANT.any { l.contains(it) } }
+        }
+    }
+
+    /** «Моя волна» play control on the Yandex Music home screen. */
+    fun vibeControl(nodes: List<DistilledNode>): DistilledNode? {
+        if (!isYandexMusic) return null
+        nodes.firstOrNull { n ->
+            safe(n) && V.viewId(n).let { id -> (id.contains("vibe") || id.contains("wave")) && id.contains("play") }
+        }?.let { return it }
+        val title = nodes.firstOrNull { n -> safe(n) && V.labels(n).any { l -> VIBE.any { l.contains(it) } } }
+            ?: return null
+        val near = nodes.filter { n ->
+            safe(n) && n.id != title.id && V.playControl(listOf(n)) != null &&
+                kotlin.math.abs((n.top ?: 0) - (title.top ?: 0)) < 600
+        }.minByOrNull { kotlin.math.abs((it.top ?: 0) - (title.top ?: 0)) }
+        return near ?: title.takeIf { it.clickable }
+    }
+
+    /** Mini-player toggle at the bottom of the screen. */
+    fun miniPlayerToggle(nodes: List<DistilledNode>): DistilledNode? {
+        val height = nodes.maxOfOrNull { it.bottom ?: 0 } ?: 0
+        return nodes.firstOrNull { n ->
+            val id = V.viewId(n)
+            safe(n) && (id.contains("play_pause") || id.contains("playpause") || id.contains("mini_player")) &&
+                (height <= 0 || (n.top ?: 0) > height / 2)
+        }
+    }
+
     companion object {
         val GENERIC = MediaStartStrategy(
             name = "generic",
@@ -93,7 +169,11 @@ data class MediaStartStrategy(
         )
 
         private val VLC_COMMON_PLAY = listOf("fab", "play_pause", "header_play_pause", "fab_play", "play_all")
-        private val VLC_ITEMS = listOf("container", "media_cover", "ml_item", "audio_item", "video_item")
+        private val VLC_ITEMS = listOf("container", "media_cover", "ml_item", "audio_item", "video_item", "ml_item_title")
+        private val VLC_CHROME = setOf(
+            "исполнители", "artists", "альбомы", "albums", "жанры", "genres", "обзор", "browse",
+            "плейлисты", "playlists", "еще", "more", "аудио", "audio", "видео", "video",
+        )
 
         fun forApp(packageName: String, categoryId: String): MediaStartStrategy =
             when (packageName.lowercase()) {
@@ -101,7 +181,8 @@ data class MediaStartStrategy(
                     val video = categoryId.contains("video")
                     MediaStartStrategy(
                         name = if (video) "vlc_video" else "vlc_audio",
-                        tabs = if (video) listOf("видео", "video") else listOf("аудио", "audio", "треки", "tracks", "песни", "songs"),
+                        tabs = if (video) listOf("видео", "video", "videos") else listOf("аудио", "audio"),
+                        subTabs = if (video) emptyList() else listOf("треки", "tracks", "песни", "songs"),
                         playIds = VLC_COMMON_PLAY,
                         itemIds = VLC_ITEMS,
                         itemHints = listOf(".mp3", ".flac", ".m4a", ".mp4", ".mkv", ".avi", ".webm"),
@@ -145,5 +226,23 @@ data class MediaStartStrategy(
             "search", "menu", "settings", "overflow", "more", "toolbar", "avatar", "profile", "close",
             "back", "like", "ad_", "banner", "notification",
         )
+
+
+        private val PAUSE_HINTS = listOf("пауза", "приостановить", "поставить на паузу", "pause")
+        private val VIBE = listOf("моя волна", "my vibe", "my wave")
+        private val EMPTY_IDS = setOf("empty_view", "empty_list_view", "no_media", "empty_text")
+        private val EMPTY_LIBRARY = listOf(
+            "нет медиа", "медиафайлы не найдены", "медиа не найдены", "нет файлов", "файлы не найдены",
+            "ничего не найдено", "список пуст", "no media", "media not found", "no files", "nothing to play",
+            "empty library", "нет видео", "нет аудио",
+        )
+        private val ONBOARDING = listOf(
+            "добро пожаловать", "welcome", "разрешени", "permission", "доступ к файлам", "доступ к медиа",
+            "storage access", "file access", "media access", "access to your files",
+        )
+        private val PERMISSION = listOf("разрешени", "permission", "доступ", "access")
+        private val DECLINE = setOf("пропустить", "skip", "не сейчас", "not now", "позже", "later", "отмена", "cancel")
+        private val ADVANCE = setOf("далее", "next", "готово", "done", "завершить", "finish")
+        private val GRANT = listOf("разрешить", "предоставить", "allow", "grant")
     }
 }

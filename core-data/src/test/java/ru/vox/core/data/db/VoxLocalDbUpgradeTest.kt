@@ -141,6 +141,44 @@ class VoxLocalDbUpgradeTest {
     }
 
     @Test
+    fun upgrade_v3_to_v4_createsLeftovers_andKeepsScenarios() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "vox_upgrade_v4_${System.nanoTime()}.db"
+        context.deleteDatabase(dbName)
+
+        val v3 = VoxLocalDbHelper(context, name = dbName, version = 3)
+        val scenarios = SqliteScenarioStore(v3)
+        scenarios.setEnabled("clocks.worldclock.add_city", false)
+        v3.close()
+
+        val v4 = VoxLocalDbHelper(context, name = dbName, version = 4)
+        val db = v4.writableDatabase
+        assertEquals(4, db.version)
+        assertTableExists(db, VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS)
+        assertFalse(SqliteScenarioStore(v4).isEnabled("clocks.worldclock.add_city", true))
+        val leftovers = ru.vox.core.data.scenarios.SqliteScenarioLeftoverStore(v4)
+        leftovers.put("com.android.deskclock", "world_city", "Токио", 1L)
+        assertEquals(listOf("Токио"), leftovers.list("com.android.deskclock", "world_city"))
+        leftovers.remove("com.android.deskclock", "world_city", "Токио")
+        assertEquals(emptyList<String>(), leftovers.list("com.android.deskclock", "world_city"))
+        v4.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun fresh_v4_createsLeftoversTable() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "vox_fresh_v4_${System.nanoTime()}.db"
+        context.deleteDatabase(dbName)
+        val helper = VoxLocalDbHelper(context, name = dbName, version = 4)
+        val db = helper.writableDatabase
+        assertTableExists(db, VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS)
+        assertTableExists(db, VoxLocalDbHelper.TABLE_SCENARIO_PREFS)
+        helper.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
     fun fresh_v2_createsBothSchemas() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dbName = "vox_fresh_v2_${System.nanoTime()}.db"
