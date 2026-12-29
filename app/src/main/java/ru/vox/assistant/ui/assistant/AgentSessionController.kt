@@ -499,19 +499,28 @@ class AgentSessionController(
                     )
                 }
                 val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)
+                val (gatedSpeech, gatedCompleted) = if (!isConfirmToken && handoff.markCompleted) {
+                    applyAlarmGoalGate(
+                        instruction = text,
+                        proposedSpeech = spoken,
+                        proposedMarkCompleted = handoff.markCompleted,
+                    )
+                } else {
+                    spoken to handoff.markCompleted
+                }
                 if (handoff.suppressPostTurnTts) {
                     // Dialer owns audio — stop step TTS and never start post-turn speak.
                     stopSpeaking()
                     VoxDebugLog.i(TAG, "voice-call handoff — skip TTS, complete plan, dismiss overlay")
                 } else {
-                    emitSpeak(spoken, UTTERANCE_ASSIST)
+                    emitSpeak(gatedSpeech, UTTERANCE_ASSIST)
                 }
-                actionTransparency?.onAgentTurnFinished(success = handoff.markCompleted)
+                actionTransparency?.onAgentTurnFinished(success = gatedCompleted)
                 _state.value = _state.value.copy(
                     busy = false,
                     awaitingConfirmation = false,
                     confirmationSummary = null,
-                    responseText = spoken,
+                    responseText = gatedSpeech,
                     statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
                     dismissOverlaySeq = if (handoff.dismissOverlay) {

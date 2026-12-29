@@ -173,6 +173,7 @@ class ActionTransparencyCoordinator(
             "Plan",
             "beginUserTask planTaskId=$resolvedId instruction=${trackerInstruction.take(80)}",
         )
+        AssistRuntime.toggleFlapGuard.reset()
         tracker.start(
             instruction = trackerInstruction,
             title = trackerTitle,

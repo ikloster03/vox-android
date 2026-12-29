@@ -822,12 +822,15 @@ class AgentOrchestratorTest {
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("поле row"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("Отключен насовсем"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА не переключай"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("set_toggle"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("Отмени будильник"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("scroll_up"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("выполняй ТОЛЬКО последнее"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА не доделывай"))
         assertTrue(AgentSystemPrompts.EN.contains("execute ONLY the latest"))
         assertTrue(AgentSystemPrompts.EN.contains("NEVER finish or repeat old action requests"))
         assertTrue(AgentSystemPrompts.EN.contains("set_alarm"))
+        assertTrue(AgentSystemPrompts.EN.contains("set_toggle"))
         assertTrue(AgentSystemPrompts.EN.contains("UI_CONFIRMATION_REQUIRED"))
         assertTrue(AgentSystemPrompts.EN.contains("New alarm"))
         assertTrue(AgentSystemPrompts.EN.contains("NEVER say the alarm is set"))
@@ -841,6 +844,7 @@ class AgentOrchestratorTest {
         assertEquals(ToolSensitivity.SAFE, registry.get(BuiltinTools.SET_ALARM)!!.sensitivity)
         assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("navigate_back"))
         assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("scrollable"))
+        assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("set_toggle"))
     }
 
     @Test

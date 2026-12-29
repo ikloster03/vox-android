@@ -92,6 +92,16 @@ class ScreenDistiller(
         return enrichWithRowContext(base)
     }
 
+    private fun resolveChecked(snap: NodeSnapshot): Boolean? {
+        if (snap.isCheckable) return snap.isChecked
+        if (!isToggleClass(snap.className?.substringAfterLast('.'))) return null
+        // MIUI SlidingButton may omit isCheckable; use stateDescription / isChecked.
+        ToggleSetPolicy.inferCheckedFromLabels(
+            listOf(snap.stateDescription, snap.text, snap.contentDescription),
+        )?.let { return it }
+        return if (snap.isChecked) true else null
+    }
+
     private fun toDistilled(id: Int, snap: NodeSnapshot): DistilledNode {
         val spoken = snap.spokenText()
         val hasBounds = snap.right > snap.left && snap.bottom > snap.top
@@ -104,7 +114,7 @@ class ScreenDistiller(
             clickable = snap.isClickable,
             editable = snap.isEditable,
             scrollable = snap.isScrollable,
-            checked = snap.isCheckable.takeIf { it }?.let { snap.isChecked },
+            checked = resolveChecked(snap),
             selected = snap.isSelected.takeIf { it },
             packageName = snap.packageName,
             left = snap.left.takeIf { hasBounds },

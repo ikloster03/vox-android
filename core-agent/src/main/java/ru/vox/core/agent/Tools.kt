@@ -226,9 +226,15 @@ object BuiltinTools {
             AgentTool(
                 name = UI_ACTION,
                 description = "Выполнить семантическое действие на элементе экрана " +
-                    "(click/tap/set_text/scroll/scroll_up/scroll_down/scroll_until_text/navigate_back). " +
+                    "(click/tap/set_text/set_toggle/ensure_checked/scroll/scroll_up/scroll_down/" +
+                    "scroll_until_text/navigate_back). " +
                     "Цель: node/node_id ИЛИ selector (text/text_contains/content_desc/resource_id/" +
                     "class_name/clickable_only/index) — предпочтительнее selector, когда id может сдвинуться. " +
+                    "Для Switch/SlidingButton/CompoundButton в списках (будильники) — ОБЯЗАТЕЛЬНО " +
+                    "set_toggle / ensure_checked с checked=true|false (или desired=on|off): " +
+                    "читает состояние до клика, кликает только если нужно, возвращает " +
+                    "before/after/desired/verified. Можно row_time=HH:mm (+ row_subtitle). " +
+                    "НЕ кликай Switch вслепую — это переключает туда-сюда. " +
                     "Для scroll* без цели — вертикальный scrollable-список " +
                     "(не горизонтальный pager/вкладки). " +
                     "scroll_until_text / scroll_until — скролл до текста/selector (direction down|up, " +
@@ -248,7 +254,8 @@ object BuiltinTools {
                             put("type", "string")
                             put(
                                 "description",
-                                "click | tap | set_text | scroll | scroll_up | scroll_down | " +
+                                "click | tap | set_text | set_toggle | ensure_checked | " +
+                                    "scroll | scroll_up | scroll_down | " +
                                     "scroll_until_text | scroll_until | navigate_back (alias: back)",
                             )
                         }
@@ -367,7 +374,36 @@ object BuiltinTools {
                             put("type", "string")
                             put(
                                 "description",
-                                "For set_text: typed string. For scroll_until_text: target text.",
+                                "For set_text: typed string. For scroll_until_text: target text. " +
+                                    "For set_toggle: optional HH:mm row time alias.",
+                            )
+                        }
+                        putJsonObject("checked") {
+                            put("type", "boolean")
+                            put(
+                                "description",
+                                "Desired switch state for set_toggle / ensure_checked (true=ON).",
+                            )
+                        }
+                        putJsonObject("desired") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Alias for checked: on|off|true|false|вкл|выкл.",
+                            )
+                        }
+                        putJsonObject("row_time") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "HH:mm of the alarm/list row whose switch to set.",
+                            )
+                        }
+                        putJsonObject("row_subtitle") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Optional subtitle hint to disambiguate duplicate times.",
                             )
                         }
                     }
