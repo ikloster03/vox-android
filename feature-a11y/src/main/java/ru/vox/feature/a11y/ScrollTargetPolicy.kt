@@ -1,27 +1,36 @@
 package ru.vox.feature.a11y
 
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
 /**
- * Pure policy for vertical scroll-without-node: pick the innermost vertical
- * list/scroll container, never a horizontal pager/tab strip; detect tab changes
- * after scroll; compute strictly vertical gesture geometry.
+ * Pure policy for vertical scrolling: pick the innermost vertical list/scroll
+ * container, never a horizontal pager/tab strip; detect tab changes after a
+ * scroll; compute strictly vertical gesture geometry.
  *
- * Android [AccessibilityNodeInfo] I/O stays in [VoxAccessibilityService].
+ * Android `AccessibilityNodeInfo` I/O stays in [VoxAccessibilityService].
  */
 object ScrollTargetPolicy {
 
-    const val MAX_TAB_REVERT_RETRIES = 2
+    /** One bounded recovery retry after a scroll that changed the tab. */
+    const val MAX_TAB_REVERT_RETRIES = 1
     const val VERTICAL_MARGIN_FRACTION = 0.15f
-    const val GESTURE_DURATION_MS = 280L
+    const val GESTURE_DURATION_MS = 320L
+    const val REVERTED_LOG = "scroll changed tab — reverted"
+
+    private const val MIN_SWIPE_PX = 80
+    private const val INNER_MIN_AREA_FRACTION = 0.4
 
     enum class Direction {
         DOWN,
         UP,
     }
 
-    enum class ScrollMethod {
-        ACTION_DIRECTIONAL,
-        ACTION_FORWARD_BACKWARD,
-        GESTURE,
+    enum class ScrollMethod(val logName: String) {
+        ACTION_DIRECTIONAL("action"),
+        ACTION_FORWARD_BACKWARD("action"),
+        GESTURE("gesture"),
     }
 
     data class ScrollActions(
@@ -32,16 +41,48 @@ object ScrollTargetPolicy {
         val forward: Boolean = false,
         val backward: Boolean = false,
     ) {
-        val hasVertical: Boolean get() = down || up || forward || backward
+        val hasVerticalDirectional: Boolean get() = down || up
         val hasHorizontal: Boolean get() = left || right
-        val horizontalOnly: Boolean get() = hasHorizontal && !down && !up && !forward && !backward
+        val any: Boolean get() = hasVerticalDirectional || hasHorizontal || forward || backward
+        val horizontalOnly: Boolean get() = hasHorizontal && !hasVerticalDirectional
+
+        fun directional(direction: Direction): Boolean =
+            if (direction == Direction.DOWN) down else up
+
+        fun forwardBackward(direction: Direction): Boolean =
+            if (direction == Direction.DOWN) forward else backward
+    }
+
+    data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        val width: Int get() = (right - left).coerceAtLeast(0)
+        val height: Int get() = (bottom - top).coerceAtLeast(0)
+        val area: Long get() = width.toLong() * height
+        val centerY: Int get() = top + height / 2
+
+        fun contains(other: Bounds): Boolean =
+            left <= other.left && top <= other.top && right >= other.right && bottom >= other.bottom
+
+        fun intersect(other: Bounds): Bounds? {
+            val r = Bounds(
+                max(left, other.left),
+                max(top, other.top),
+                min(right, other.right),
+                min(bottom, other.bottom),
+            )
+            return r.takeIf { it.area > 0 }
+        }
+
+        override fun toString(): String = "[$left,$top,$right,$bottom]"
     }
 
     data class Candidate(
         val id: Int,
         val cls: String? = null,
+        val viewId: String? = null,
         val text: String? = null,
         val desc: String? = null,
+        val clickable: Boolean = false,
+        val editable: Boolean = false,
         val scrollable: Boolean = false,
         val selected: Boolean? = null,
         val checked: Boolean? = null,
@@ -52,41 +93,35 @@ object ScrollTargetPolicy {
         val collectionRows: Int? = null,
         val collectionCols: Int? = null,
         val collectionHierarchical: Boolean = false,
+        val pagerChild: Boolean = false,
         val actions: ScrollActions = ScrollActions(),
     ) {
-        val width: Int
+        val bounds: Bounds?
             get() {
-                val l = left ?: return 0
-                val r = right ?: return 0
-                return (r - l).coerceAtLeast(0)
+                val b = Bounds(left ?: return null, top ?: return null, right ?: return null, bottom ?: return null)
+                return b.takeIf { it.area > 0 }
             }
-        val height: Int
-            get() {
-                val t = top ?: return 0
-                val b = bottom ?: return 0
-                return (b - t).coerceAtLeast(0)
-            }
-        val area: Long get() = width.toLong() * height
-        val simpleClass: String get() = cls?.substringAfterLast('.')?.trim().orEmpty()
+        val width: Int get() = bounds?.width ?: 0
+        val height: Int get() = bounds?.height ?: 0
+        val area: Long get() = bounds?.area ?: 0L
+        val simpleClass: String get() = simpleClassOf(cls)
         val label: String
-            get() = (text?.takeIf { it.isNotBlank() } ?: desc?.takeIf { it.isNotBlank() }).orEmpty()
+            get() = (text?.takeIf { it.isNotBlank() } ?: desc?.takeIf { it.isNotBlank() }).orEmpty().trim()
     }
 
     data class Selection(
         val id: Int,
         val cls: String?,
-        val left: Int?,
-        val top: Int?,
-        val right: Int?,
-        val bottom: Int?,
+        val bounds: Bounds,
+        val key: String,
         val preferredMethod: ScrollMethod,
     )
 
     data class TabFingerprint(
-        val selectedLabel: String?,
-        val selectedNodeId: Int?,
-        val selectedBoundsKey: String?,
-        val titleLabel: String?,
+        val label: String,
+        val nodeId: Int,
+        val strip: Bounds,
+        val isTab: Boolean,
     )
 
     data class VerticalSwipe(
@@ -97,19 +132,30 @@ object ScrollTargetPolicy {
         val durationMs: Long = GESTURE_DURATION_MS,
     )
 
-    data class AttemptPlan(
-        val selection: Selection?,
-        val tabBefore: TabFingerprint?,
-    )
-
-    data class AttemptOutcome(
-        val success: Boolean,
-        val tabChanged: Boolean,
-        val reverted: Boolean,
-        val excludeNodeId: Int?,
+    data class GuardedScrollResult(
+        val ok: Boolean,
+        val node: ScreenDistiller.DistilledNode?,
         val method: ScrollMethod?,
+        val attempts: Int,
+        val revertedTab: Boolean,
         val message: String?,
     )
+
+    /** Remembers scroll targets that changed the tab, per app screen. */
+    class ExclusionMemory {
+        private val byScreen = LinkedHashMap<String, MutableSet<String>>()
+
+        @Synchronized
+        fun excluded(screen: String): Set<String> = byScreen[screen]?.toSet().orEmpty()
+
+        @Synchronized
+        fun exclude(screen: String, key: String) {
+            if (byScreen.size >= 16 && screen !in byScreen) {
+                byScreen.remove(byScreen.keys.first())
+            }
+            byScreen.getOrPut(screen) { mutableSetOf() } += key
+        }
+    }
 
     private val VERTICAL_LIST_CLASSES = setOf(
         "RecyclerView",
@@ -118,25 +164,54 @@ object ScrollTargetPolicy {
         "NestedScrollView",
         "AbsListView",
         "GridView",
+        "ExpandableListView",
     )
 
-    private val HORIZONTAL_PAGER_CLASSES = setOf(
-        "ViewPager",
-        "ViewPager2",
+    private val PAGER_CLASSES = setOf("ViewPager", "ViewPager2")
+
+    private val TAB_STRIP_CLASSES = setOf(
         "HorizontalScrollView",
         "TabLayout",
         "TabHost",
+        "TabWidget",
         "SlidingTabLayout",
         "PagerTabStrip",
         "PagerTitleStrip",
+        "BottomNavigationView",
     )
+
+    private val NON_LIST_CLASSES = setOf(
+        "SeekBar",
+        "Slider",
+        "NumberPicker",
+        "EditText",
+        "AbsSeekBar",
+        "RatingBar",
+    )
+
+    private val HORIZONTAL_ID_HINTS = listOf("pager", "tab_layout", "tablayout", "tabs", "tab_strip", "carousel")
+
+    private val SELECTED_MARKERS = listOf(
+        "выбрано", "выбран", "выбрана", "не выбрано", "не выбран", "не выбрана",
+        "selected", "not selected", "unselected",
+    )
+
+    private fun simpleClassOf(cls: String?): String = cls?.substringAfterLast('.')?.trim().orEmpty()
+
+    fun isPagerClass(cls: String?): Boolean {
+        val simple = simpleClassOf(cls)
+        return simple in PAGER_CLASSES || simple.endsWith("ViewPager") || simple.endsWith("ViewPager2")
+    }
 
     fun fromDistilled(node: ScreenDistiller.DistilledNode): Candidate =
         Candidate(
             id = node.id,
             cls = node.cls,
+            viewId = node.viewId,
             text = node.text,
             desc = node.desc,
+            clickable = node.clickable,
+            editable = node.editable,
             scrollable = node.scrollable,
             selected = node.selected,
             checked = node.checked,
@@ -147,6 +222,7 @@ object ScrollTargetPolicy {
             collectionRows = node.collectionRows,
             collectionCols = node.collectionCols,
             collectionHierarchical = node.collectionHierarchical == true,
+            pagerChild = node.pagerChild,
             actions = ScrollActions(
                 down = node.canScrollDown == true,
                 up = node.canScrollUp == true,
@@ -161,394 +237,380 @@ object ScrollTargetPolicy {
         nodes.map { fromDistilled(it) }
 
     fun isHorizontalPagerOrStrip(candidate: Candidate): Boolean {
-        if (candidate.simpleClass in HORIZONTAL_PAGER_CLASSES) return true
+        val cls = candidate.simpleClass
+        if (isPagerClass(cls) || cls in TAB_STRIP_CLASSES || cls.endsWith("TabLayout")) return true
         if (candidate.actions.horizontalOnly) return true
+        if (candidate.actions.hasVerticalDirectional) return false
+        if (candidate.pagerChild) return true
         val rows = candidate.collectionRows
         val cols = candidate.collectionCols
-        if (rows != null && cols != null && cols > rows && rows <= 1) return true
-        // Thin wide strip near the top often is a tab row mistakenly marked scrollable.
-        if (candidate.scrollable &&
-            candidate.width > 0 &&
-            candidate.height > 0 &&
-            candidate.width >= candidate.height * 4 &&
-            candidate.height <= 200
-        ) {
-            return true
-        }
-        return false
+        if (rows != null && cols != null && rows >= 0 && cols > rows) return true
+        val id = candidate.viewId?.lowercase().orEmpty()
+        if (id.isNotEmpty() && HORIZONTAL_ID_HINTS.any { it in id }) return true
+        // A thin, wide scrollable strip is a tab row or carousel.
+        return candidate.scrollable && candidate.height > 0 && candidate.width >= candidate.height * 4
     }
 
     fun isVerticallyScrollableCandidate(candidate: Candidate): Boolean {
-        if (!candidate.scrollable) return false
+        if (!candidate.scrollable || candidate.editable) return false
         if (candidate.area <= 0L) return false
+        if (candidate.simpleClass in NON_LIST_CLASSES) return false
         if (isHorizontalPagerOrStrip(candidate)) return false
+        if (candidate.actions.hasVerticalDirectional) return true
         if (candidate.simpleClass in VERTICAL_LIST_CLASSES) return true
         if (candidate.collectionHierarchical) return true
         val rows = candidate.collectionRows
         if (rows != null && rows > 1) return true
-        if (candidate.actions.down || candidate.actions.up) return true
-        if (candidate.actions.horizontalOnly) return false
-        // Unknown scrollable with taller-or-square aspect and forward/backward → accept.
-        if (candidate.height >= candidate.width &&
-            (candidate.actions.forward || candidate.actions.backward ||
-                (!candidate.actions.hasHorizontal && !candidate.actions.hasVertical))
-        ) {
-            return true
-        }
-        // Wider than tall but list class already handled; reject remaining wide unknowns
-        // that look like pagers without class hints.
-        if (candidate.width > candidate.height * 2 &&
-            candidate.simpleClass !in VERTICAL_LIST_CLASSES
-        ) {
-            return false
-        }
-        return candidate.actions.hasVertical ||
-            (!candidate.actions.hasHorizontal && candidate.simpleClass.isNotEmpty())
+        // Unknown scrollable containers are accepted unless they look like a wide strip.
+        return candidate.width <= candidate.height * 2
+    }
+
+    fun targetKey(candidate: Candidate): String {
+        val b = candidate.bounds
+        val geometry = b?.let { "${it.left / 16},${it.top / 16},${it.right / 16},${it.bottom / 16}" }.orEmpty()
+        return "${candidate.simpleClass}|${candidate.viewId.orEmpty()}|$geometry"
+    }
+
+    fun screenBounds(candidates: List<Candidate>): Bounds? {
+        val all = candidates.mapNotNull { it.bounds }
+        if (all.isEmpty()) return null
+        return Bounds(
+            all.minOf { it.left },
+            all.minOf { it.top },
+            all.maxOf { it.right },
+            all.maxOf { it.bottom },
+        )
     }
 
     /**
-     * Ranks vertical candidates: innermost (does not fully contain another),
-     * then list-class boost, then larger content area among innermost.
+     * Picks the innermost vertical container. [preferredId] is an explicit caller
+     * target: kept when it is itself vertical, otherwise redirected to the vertical
+     * container inside it (pager) or around it (list item).
      */
     fun selectVerticalTarget(
         candidates: List<Candidate>,
-        excludedIds: Set<Int> = emptySet(),
+        excludedKeys: Set<String> = emptySet(),
         direction: Direction = Direction.DOWN,
+        preferredId: Int? = null,
     ): Selection? {
-        val vertical = candidates
-            .asSequence()
-            .filter { it.id !in excludedIds }
-            .filter { isVerticallyScrollableCandidate(it) }
-            .toList()
+        val screen = screenBounds(candidates) ?: return null
+        val content = contentArea(candidates, screen)
+        val vertical = candidates.filter { c ->
+            isVerticallyScrollableCandidate(c) &&
+                targetKey(c) !in excludedKeys &&
+                c.bounds?.intersect(content) != null
+        }
         if (vertical.isEmpty()) return null
 
-        val innermost = vertical.filter { candidate ->
-            vertical.none { other ->
-                other.id != candidate.id && fullyContains(candidate, other)
+        val preferred = preferredId?.let { id -> candidates.firstOrNull { it.id == id } }
+        if (preferred != null) {
+            if (preferred in vertical) return selectionOf(preferred, direction)
+            val pb = preferred.bounds
+            if (pb != null) {
+                val inside = vertical.filter { pb.contains(it.bounds!!) }
+                if (inside.isNotEmpty()) return selectionOf(pickInnermost(inside), direction)
+                val around = vertical.filter { it.bounds!!.contains(pb) }
+                if (around.isNotEmpty()) return selectionOf(around.minBy { it.area }, direction)
+            }
+        }
+        return selectionOf(pickInnermost(vertical), direction)
+    }
+
+    private fun pickInnermost(vertical: List<Candidate>): Candidate {
+        val innermost = vertical.filter { outer ->
+            val ob = outer.bounds!!
+            vertical.none { inner ->
+                inner.id != outer.id &&
+                    inner.area < outer.area &&
+                    inner.area >= outer.area * INNER_MIN_AREA_FRACTION &&
+                    ob.contains(inner.bounds!!)
             }
         }.ifEmpty { vertical }
-
-        val best = innermost.maxWithOrNull(
-            compareBy<Candidate> { listClassScore(it) }
-                .thenBy { it.area },
-        ) ?: return null
-
-        return Selection(
-            id = best.id,
-            cls = best.cls,
-            left = best.left,
-            top = best.top,
-            right = best.right,
-            bottom = best.bottom,
-            preferredMethod = preferredMethod(best, direction),
-        )
+        val largest = innermost.maxOf { it.area }
+        // Among containers of comparable size prefer real lists; otherwise the main content.
+        return innermost
+            .filter { it.area >= largest * INNER_MIN_AREA_FRACTION }
+            .maxWith(compareBy<Candidate> { listScore(it) }.thenBy { it.area })
     }
 
-    fun preferredMethod(candidate: Candidate, direction: Direction): ScrollMethod {
-        val hasDirectional = when (direction) {
-            Direction.DOWN -> candidate.actions.down
-            Direction.UP -> candidate.actions.up
-        }
-        if (hasDirectional) return ScrollMethod.ACTION_DIRECTIONAL
-        val hasForwardBack = when (direction) {
-            Direction.DOWN -> candidate.actions.forward ||
-                (!candidate.actions.hasVertical && !candidate.actions.hasHorizontal)
-            Direction.UP -> candidate.actions.backward ||
-                (!candidate.actions.hasVertical && !candidate.actions.hasHorizontal)
-        }
-        if (hasForwardBack) return ScrollMethod.ACTION_FORWARD_BACKWARD
-        return ScrollMethod.GESTURE
-    }
-
-    /**
-     * Ordered action ids / kinds for the service to try. Unit-tested preference order.
-     */
-    fun actionPreferenceOrder(direction: Direction): List<ScrollMethod> = listOf(
-        ScrollMethod.ACTION_DIRECTIONAL,
-        ScrollMethod.ACTION_FORWARD_BACKWARD,
-        ScrollMethod.GESTURE,
+    private fun selectionOf(candidate: Candidate, direction: Direction) = Selection(
+        id = candidate.id,
+        cls = candidate.cls,
+        bounds = candidate.bounds!!,
+        key = targetKey(candidate),
+        preferredMethod = preferredMethod(candidate.actions, direction),
     )
 
-    fun fullyContains(outer: Candidate, inner: Candidate): Boolean {
-        val ol = outer.left ?: return false
-        val ot = outer.top ?: return false
-        val or = outer.right ?: return false
-        val ob = outer.bottom ?: return false
-        val il = inner.left ?: return false
-        val it = inner.top ?: return false
-        val ir = inner.right ?: return false
-        val ib = inner.bottom ?: return false
-        return ol <= il && ot <= it && or >= ir && ob >= ib
+    private fun listScore(candidate: Candidate): Int {
+        var score = 0
+        if (candidate.simpleClass in VERTICAL_LIST_CLASSES) score += 2
+        if ((candidate.collectionRows ?: 0) > 1 || candidate.collectionHierarchical) score += 1
+        if (candidate.actions.hasVerticalDirectional) score += 1
+        if (candidate.height >= candidate.width) score += 1
+        return score
     }
 
-    private fun listClassScore(candidate: Candidate): Int =
-        when {
-            candidate.simpleClass in VERTICAL_LIST_CLASSES -> 2
-            candidate.collectionRows != null && candidate.collectionRows > 1 -> 1
-            else -> 0
-        }
-
-    fun captureTabFingerprint(candidates: List<Candidate>): TabFingerprint? {
-        val selectedTab = candidates.firstOrNull { looksLikeSelectedTab(it) }
-        val title = candidates
-            .asSequence()
-            .filter { !it.scrollable && it.label.isNotBlank() }
-            .filter { it.top != null && it.top < 280 }
-            .filter { it.height in 1..160 }
-            .maxByOrNull { it.width }
-        if (selectedTab == null && title == null) return null
-        return TabFingerprint(
-            selectedLabel = selectedTab?.label?.takeIf { it.isNotBlank() },
-            selectedNodeId = selectedTab?.id,
-            selectedBoundsKey = selectedTab?.let { boundsKey(it) },
-            titleLabel = title?.label?.takeIf { it.isNotBlank() },
-        )
-    }
-
-    fun captureTabFingerprintFromDistilled(
-        nodes: List<ScreenDistiller.DistilledNode>,
-    ): TabFingerprint? = captureTabFingerprint(fromDistilled(nodes))
-
-    fun tabChanged(before: TabFingerprint?, after: TabFingerprint?): Boolean {
-        if (before == null) return false
-        if (after == null) return true
-        if (!labelsEqual(before.selectedLabel, after.selectedLabel)) return true
-        if (!labelsEqual(before.selectedBoundsKey, after.selectedBoundsKey)) {
-            // Bounds alone can shift slightly; only treat as change when label also
-            // missing/differed above. If labels both null, bounds key change counts.
-            if (before.selectedLabel.isNullOrBlank() && after.selectedLabel.isNullOrBlank()) {
-                return true
-            }
-        }
-        if (!before.titleLabel.isNullOrBlank() &&
-            !after.titleLabel.isNullOrBlank() &&
-            !labelsEqual(before.titleLabel, after.titleLabel)
-        ) {
-            return true
-        }
-        return false
-    }
-
-    fun findTabRestoreTarget(
-        candidates: List<Candidate>,
-        before: TabFingerprint,
-    ): Int? {
-        val label = before.selectedLabel?.takeIf { it.isNotBlank() } ?: return before.selectedNodeId
-        val byLabel = candidates.firstOrNull {
-            it.label.equals(label, ignoreCase = true) &&
-                (it.selected != true) &&
-                looksLikeTabControl(it)
-        }
-        if (byLabel != null) return byLabel.id
-        return candidates.firstOrNull {
-            it.label.equals(label, ignoreCase = true)
-        }?.id ?: before.selectedNodeId
-    }
-
-    fun looksLikeSelectedTab(candidate: Candidate): Boolean {
-        if (candidate.selected != true && candidate.checked != true) return false
-        return looksLikeTabControl(candidate)
-    }
-
-    fun looksLikeTabControl(candidate: Candidate): Boolean {
-        if (candidate.scrollable) return false
-        if (candidate.label.isBlank()) return false
-        // Tabs are usually short labels near the top or bottom chrome.
-        val top = candidate.top ?: return candidate.label.length <= 40
-        if (top < 360 || top > 2200) return candidate.label.length <= 40
-        return candidate.simpleClass.contains("Tab", ignoreCase = true) ||
-            candidate.label.length <= 24
+    fun preferredMethod(actions: ScrollActions, direction: Direction): ScrollMethod = when {
+        actions.directional(direction) -> ScrollMethod.ACTION_DIRECTIONAL
+        actions.forwardBackward(direction) -> ScrollMethod.ACTION_FORWARD_BACKWARD
+        else -> ScrollMethod.GESTURE
     }
 
     /**
-     * Strictly vertical swipe inside [bounds], avoiding top/bottom 15%.
-     * Scroll-down (see lower content) swipes finger upward.
+     * True when the node advertises scrolling only in the opposite direction,
+     * i.e. it is already at the end of the list.
      */
-    fun verticalSwipe(
-        left: Int,
-        top: Int,
-        right: Int,
-        bottom: Int,
-        direction: Direction,
-    ): VerticalSwipe? {
-        if (right <= left || bottom <= top) return null
-        val width = right - left
-        val height = bottom - top
-        if (width < 2 || height < 8) return null
-        val margin = (height * VERTICAL_MARGIN_FRACTION).toInt().coerceAtLeast(1)
-        if (height - 2 * margin < 4) return null
-        val x = (left + right) / 2f
-        val low = (top + margin).toFloat()
-        val high = (bottom - margin).toFloat()
-        // Finger moves opposite to content direction.
-        val (startY, endY) = when (direction) {
-            Direction.DOWN -> high to low
-            Direction.UP -> low to high
-        }
-        return VerticalSwipe(
-            startX = x,
-            startY = startY,
-            endX = x,
-            endY = endY,
-        )
+    fun isAtEnd(actions: ScrollActions, direction: Direction): Boolean {
+        val opposite = if (direction == Direction.DOWN) Direction.UP else Direction.DOWN
+        val canMove = actions.directional(direction) || actions.forwardBackward(direction)
+        val canMoveBack = actions.directional(opposite) || actions.forwardBackward(opposite)
+        return !canMove && canMoveBack
     }
 
-    fun evaluateAfterScroll(
-        tabBefore: TabFingerprint?,
-        tabAfter: TabFingerprint?,
-        scrolledNodeId: Int,
-        method: ScrollMethod,
-        scrollOk: Boolean,
-    ): AttemptOutcome {
-        if (!scrollOk) {
-            return AttemptOutcome(
-                success = false,
-                tabChanged = false,
-                reverted = false,
-                excludeNodeId = null,
-                method = method,
-                message = "scroll failed",
-            )
+    // ---- Tab detection ----
+
+    private fun normalizeTabLabel(label: String): String =
+        label.split('·', ',')
+            .map { it.trim() }
+            .filter { part -> part.isNotEmpty() && part.lowercase() !in SELECTED_MARKERS }
+            .joinToString(" ")
+            .trim()
+
+    private fun isTabSelected(c: Candidate): Boolean {
+        if (c.selected == true || c.checked == true) return true
+        val parts = c.label.split('·', ',').map { it.trim().lowercase() }
+        return parts.drop(1).any { it == "выбрано" || it == "выбран" || it == "выбрана" || it == "selected" }
+    }
+
+    private fun isTabLike(c: Candidate, screen: Bounds): Boolean {
+        val b = c.bounds ?: return false
+        if (c.scrollable || c.editable) return false
+        if (ScreenDistiller.isToggleClass(c.simpleClass)) return false
+        if (b.height > screen.height * 0.15 || b.width > screen.width * 0.6) return false
+        val inChrome = b.centerY <= screen.top + screen.height * 0.3 ||
+            b.centerY >= screen.top + screen.height * 0.75
+        if (!inChrome) return false
+        val label = normalizeTabLabel(c.label)
+        return label.isNotEmpty() && label.length <= 40
+    }
+
+    private data class TabStrip(val tabs: List<Candidate>, val bounds: Bounds)
+
+    private fun findTabStrip(candidates: List<Candidate>, screen: Bounds): TabStrip? {
+        val lists = candidates.filter { isVerticallyScrollableCandidate(it) }.mapNotNull { it.bounds }
+        val tabLike = candidates.filter { c ->
+            isTabLike(c, screen) && lists.none { list -> list.contains(c.bounds!!) && list.area > c.area }
         }
-        if (tabChanged(tabBefore, tabAfter)) {
-            return AttemptOutcome(
-                success = false,
-                tabChanged = true,
-                reverted = false,
-                excludeNodeId = scrolledNodeId,
-                method = method,
-                message = "scroll changed tab — reverted",
+        val selected = tabLike.filter { isTabSelected(it) }
+        for (anchor in selected) {
+            val ab = anchor.bounds!!
+            val row = tabLike.filter { other ->
+                val ob = other.bounds!!
+                abs(ob.centerY - ab.centerY) <= max(ab.height, ob.height) / 2
+            }
+            val distinct = row.distinctBy { normalizeTabLabel(it.label).lowercase() }
+            if (distinct.size < 2) continue
+            val selectedLabels = row.filter { isTabSelected(it) }
+                .map { normalizeTabLabel(it.label).lowercase() }
+                .distinct()
+            if (selectedLabels.size != 1) continue
+            // Tabs sit side by side.
+            val xs = distinct.map { it.bounds!!.left }.distinct()
+            if (xs.size < 2) continue
+            val strip = Bounds(
+                row.minOf { it.bounds!!.left },
+                row.minOf { it.bounds!!.top },
+                row.maxOf { it.bounds!!.right },
+                row.maxOf { it.bounds!!.bottom },
             )
+            return TabStrip(row, strip)
         }
-        return AttemptOutcome(
-            success = true,
-            tabChanged = false,
-            reverted = false,
-            excludeNodeId = null,
-            method = method,
-            message = null,
-        )
+        return null
+    }
+
+    private fun tabStripBounds(candidates: List<Candidate>, screen: Bounds): Bounds? {
+        findTabStrip(candidates, screen)?.let { return it.bounds }
+        return candidates.firstOrNull { c ->
+            (c.simpleClass in TAB_STRIP_CLASSES || c.simpleClass.endsWith("TabLayout")) &&
+                c.bounds != null && c.height <= screen.height * 0.2
+        }?.bounds
+    }
+
+    private fun contentArea(candidates: List<Candidate>, screen: Bounds): Bounds {
+        val strip = tabStripBounds(candidates, screen) ?: return screen
+        val trimmed = if (strip.centerY < screen.centerY) {
+            screen.copy(top = max(screen.top, strip.bottom))
+        } else {
+            screen.copy(bottom = min(screen.bottom, strip.top))
+        }
+        return trimmed.takeIf { it.area > 0 } ?: screen
+    }
+
+    fun captureTabFingerprint(candidates: List<Candidate>): TabFingerprint? {
+        val screen = screenBounds(candidates) ?: return null
+        val strip = findTabStrip(candidates, screen)
+        if (strip != null) {
+            val tab = strip.tabs.first { isTabSelected(it) }
+            return TabFingerprint(normalizeTabLabel(tab.label), tab.id, strip.bounds, isTab = true)
+        }
+        // Title fallback only on screens that actually page horizontally.
+        val hasPager = candidates.any { it.scrollable && isHorizontalPagerOrStrip(it) }
+        if (!hasPager) return null
+        val lists = candidates.filter { isVerticallyScrollableCandidate(it) }.mapNotNull { it.bounds }
+        val title = candidates
+            .filter { c ->
+                val b = c.bounds ?: return@filter false
+                !c.scrollable && !c.editable && c.checked == null && c.label.isNotBlank() &&
+                    b.top <= screen.top + screen.height * 0.15 && b.height <= screen.height * 0.12 &&
+                    lists.none { it.contains(b) }
+            }
+            .minByOrNull { it.bounds!!.top } ?: return null
+        return TabFingerprint(normalizeTabLabel(title.label), title.id, title.bounds!!, isTab = false)
+    }
+
+    fun captureTabFingerprintFromDistilled(nodes: List<ScreenDistiller.DistilledNode>): TabFingerprint? =
+        captureTabFingerprint(fromDistilled(nodes))
+
+    fun tabChanged(before: TabFingerprint?, after: TabFingerprint?): Boolean {
+        if (before == null || after == null) return false
+        if (before.isTab != after.isTab) return false
+        return !before.label.equals(after.label, ignoreCase = true)
+    }
+
+    /** Finds the previously selected tab on the current screen; never reuses a stale id. */
+    fun findTabRestoreTarget(candidates: List<Candidate>, before: TabFingerprint): Int? {
+        val screen = screenBounds(candidates) ?: return null
+        val matches = candidates.filter { c ->
+            val b = c.bounds ?: return@filter false
+            if (c.scrollable || !normalizeTabLabel(c.label).equals(before.label, ignoreCase = true)) {
+                return@filter false
+            }
+            if (before.isTab) {
+                abs(b.centerY - before.strip.centerY) <= max(before.strip.height, b.height)
+            } else {
+                c.clickable && isTabLike(c, screen)
+            }
+        }
+        return (matches.firstOrNull { it.clickable } ?: matches.firstOrNull())?.id
+    }
+
+    // ---- Gesture ----
+
+    /**
+     * Strictly vertical swipe inside [bounds], clipped to [screen], avoiding
+     * [avoid] (tab strip) and the top/bottom 15%. Scrolling down moves the finger up.
+     */
+    fun verticalSwipe(
+        bounds: Bounds,
+        direction: Direction,
+        screen: Bounds? = null,
+        avoid: Bounds? = null,
+    ): VerticalSwipe? {
+        var area = if (screen != null) bounds.intersect(screen) ?: return null else bounds
+        if (avoid != null && area.intersect(avoid) != null) {
+            area = if (avoid.centerY < area.centerY) {
+                area.copy(top = max(area.top, avoid.bottom))
+            } else {
+                area.copy(bottom = min(area.bottom, avoid.top))
+            }
+        }
+        if (area.width < 2 || area.height <= 0) return null
+        val margin = (area.height * VERTICAL_MARGIN_FRACTION).toInt()
+        val upper = area.top + margin
+        val lower = area.bottom - margin
+        if (lower - upper < MIN_SWIPE_PX) return null
+        val x = area.left + area.width / 2f
+        val (startY, endY) = when (direction) {
+            Direction.DOWN -> lower to upper
+            Direction.UP -> upper to lower
+        }
+        return VerticalSwipe(startX = x, startY = startY.toFloat(), endX = x, endY = endY.toFloat())
+    }
+
+    fun verticalSwipeFor(
+        candidates: List<Candidate>,
+        target: Bounds,
+        direction: Direction,
+        screen: Bounds? = null,
+    ): VerticalSwipe? {
+        val bounds = screen ?: screenBounds(candidates)
+        val avoid = bounds?.let { tabStripBounds(candidates, it) }
+        return verticalSwipe(target, direction, bounds, avoid)
     }
 
     fun diagnosticsLine(
-        selection: Selection,
+        cls: String?,
+        bounds: Bounds,
         direction: Direction,
         method: ScrollMethod,
-    ): String {
-        val bounds = "[${selection.left},${selection.top},${selection.right},${selection.bottom}]"
-        return "scroll target id=${selection.id} cls=${selection.cls ?: "?"} " +
-            "bounds=$bounds direction=${direction.name.lowercase()} method=${method.name.lowercase()}"
-    }
+    ): String =
+        "scroll target cls=${cls ?: "?"} bounds=$bounds " +
+            "direction=${direction.name.lowercase()} method=${method.logName} kind=${method.name.lowercase()}"
 
-    data class GuardedScrollResult(
-        val ok: Boolean,
-        val nodeId: Int?,
-        val method: ScrollMethod?,
-        val attempts: Int,
-        val revertedTab: Boolean,
-        val message: String?,
-    )
+    // ---- Guarded execution ----
 
     /**
-     * Select → scroll → verify tab fingerprint; on tab change restore + exclude + retry
-     * (bounded by [MAX_TAB_REVERT_RETRIES]).
+     * Select → scroll → verify the tab. On a tab change: restore the previous tab,
+     * exclude that target for this screen and try the next candidate once.
      */
     suspend fun scrollWithTabGuard(
         direction: Direction,
-        excludedIds: MutableSet<Int> = mutableSetOf(),
+        preferredId: Int? = null,
+        memory: ExclusionMemory = ExclusionMemory(),
         maxRetries: Int = MAX_TAB_REVERT_RETRIES,
         readNodes: suspend () -> List<ScreenDistiller.DistilledNode>,
         scrollNode: suspend (nodeId: Int, down: Boolean) -> Pair<Boolean, ScrollMethod?>,
         clickNode: suspend (nodeId: Int) -> Boolean,
         settle: suspend () -> Unit = {},
+        shouldAbort: () -> Boolean = { false },
         log: (String) -> Unit = {},
     ): GuardedScrollResult {
         var attempts = 0
-        var lastMessage: String? = null
-        var anyRevert = false
-        val down = direction == Direction.DOWN
-        val budget = maxRetries.coerceAtLeast(0) + 1
+        var reverted = false
+        var preferred = preferredId
+        val budget = maxRetries.coerceIn(0, MAX_TAB_REVERT_RETRIES) + 1
+
+        fun failure(message: String, node: ScreenDistiller.DistilledNode? = null, method: ScrollMethod? = null) =
+            GuardedScrollResult(false, node, method, attempts, reverted, message)
 
         while (attempts < budget) {
+            if (shouldAbort()) return failure("scroll aborted")
             val nodes = readNodes()
             val candidates = fromDistilled(nodes)
             val tabBefore = captureTabFingerprint(candidates)
-            val selection = selectVerticalTarget(candidates, excludedIds, direction)
-            if (selection == null) {
-                return GuardedScrollResult(
-                    ok = false,
-                    nodeId = null,
-                    method = null,
-                    attempts = attempts,
-                    revertedTab = anyRevert,
-                    message = lastMessage ?: "scroll failed: no scrollable node",
-                )
-            }
-            log(diagnosticsLine(selection, direction, selection.preferredMethod))
-            val (scrollOk, method) = scrollNode(selection.id, down)
+            val screenKey = "${nodes.firstOrNull()?.packageName.orEmpty()}|${tabBefore?.label.orEmpty()}"
+            val selection = selectVerticalTarget(candidates, memory.excluded(screenKey), direction, preferred)
+                ?: return failure(if (reverted) "scroll failed: tab changed" else "scroll failed: no scrollable node")
+            val node = nodes.first { it.id == selection.id }
+            val (scrollOk, method) = scrollNode(selection.id, direction == Direction.DOWN)
             attempts++
+            if (!scrollOk) return failure("scroll failed", node, method)
+            if (tabBefore == null) {
+                return GuardedScrollResult(true, node, method, attempts, reverted, null)
+            }
             settle()
-            val afterNodes = readNodes()
-            val tabAfter = captureTabFingerprint(fromDistilled(afterNodes))
-            val outcome = evaluateAfterScroll(
-                tabBefore = tabBefore,
-                tabAfter = tabAfter,
-                scrolledNodeId = selection.id,
-                method = method ?: selection.preferredMethod,
-                scrollOk = scrollOk,
-            )
-            if (outcome.success) {
-                return GuardedScrollResult(
-                    ok = true,
-                    nodeId = selection.id,
-                    method = outcome.method,
-                    attempts = attempts,
-                    revertedTab = anyRevert,
-                    message = null,
-                )
+            val after = fromDistilled(readNodes())
+            val tabAfter = captureTabFingerprint(after)
+            if (!tabChanged(tabBefore, tabAfter)) {
+                return GuardedScrollResult(true, node, method, attempts, reverted, null)
             }
-            if (outcome.tabChanged) {
-                anyRevert = true
-                lastMessage = outcome.message
-                val restoreId = tabBefore?.let { findTabRestoreTarget(fromDistilled(afterNodes), it) }
-                if (restoreId != null) {
-                    clickNode(restoreId)
-                    settle()
-                }
-                log(outcome.message ?: "scroll changed tab — reverted")
-                excludedIds += selection.id
-                continue
+            memory.exclude(screenKey, selection.key)
+            val restoreId = findTabRestoreTarget(after, tabBefore)
+            val restored = restoreId != null && clickNode(restoreId)
+            if (!restored) {
+                log("scroll changed tab — revert failed")
+                return failure("scroll failed: tab changed", node, method)
             }
-            return GuardedScrollResult(
-                ok = false,
-                nodeId = selection.id,
-                method = outcome.method,
-                attempts = attempts,
-                revertedTab = anyRevert,
-                message = outcome.message ?: "scroll failed",
-            )
+            settle()
+            reverted = true
+            log(REVERTED_LOG)
+            val now = captureTabFingerprint(fromDistilled(readNodes()))
+            if (tabChanged(tabBefore, now)) {
+                log("scroll changed tab — revert not confirmed")
+                return failure("scroll failed: tab changed", node, method)
+            }
+            preferred = null
         }
-        return GuardedScrollResult(
-            ok = false,
-            nodeId = null,
-            method = null,
-            attempts = attempts,
-            revertedTab = anyRevert,
-            message = lastMessage ?: "scroll failed: tab changed",
-        )
-    }
-
-    private fun boundsKey(candidate: Candidate): String? {
-        val l = candidate.left ?: return null
-        val t = candidate.top ?: return null
-        val r = candidate.right ?: return null
-        val b = candidate.bottom ?: return null
-        return "$l,$t,$r,$b"
-    }
-
-    private fun labelsEqual(a: String?, b: String?): Boolean {
-        if (a.isNullOrBlank() && b.isNullOrBlank()) return true
-        if (a.isNullOrBlank() || b.isNullOrBlank()) return false
-        return a.equals(b, ignoreCase = true)
+        return failure("scroll failed: tab changed")
     }
 }

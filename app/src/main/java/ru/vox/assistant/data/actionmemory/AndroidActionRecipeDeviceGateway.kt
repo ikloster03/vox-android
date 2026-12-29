@@ -3,6 +3,7 @@ package ru.vox.assistant.data.actionmemory
 import android.content.Context
 import kotlinx.coroutines.delay
 import ru.vox.assistant.device.AppLauncher
+import ru.vox.assistant.device.NavigationToolSupport
 import ru.vox.assistant.device.ScreenSnapshotWaiter
 import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.core.agent.ActionStepSpeechFormatter
@@ -60,9 +61,15 @@ class AndroidActionRecipeDeviceGateway(
         return service.performSetText(nodeId, text)
     }
 
-    override fun performScroll(nodeId: Int): Boolean {
+    override suspend fun performScroll(nodeId: Int): Boolean {
         val service = VoxAccessibilityService.instance ?: return false
-        return service.performScrollForward(nodeId)
+        // Older recipes may point at a tab pager; the guard redirects to the vertical list.
+        return NavigationToolSupport.scrollVertically(
+            service,
+            backward = false,
+            preferredId = nodeId,
+            tracker = transparency()?.tracker,
+        ).ok
     }
 
     override fun performBack(): Boolean {

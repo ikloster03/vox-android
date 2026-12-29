@@ -62,7 +62,7 @@ class ActionRecipeReplayerTest {
             return true
         }
 
-        override fun performScroll(nodeId: Int): Boolean = true
+        override suspend fun performScroll(nodeId: Int): Boolean = true
 
         override fun performBack(): Boolean = true
 

@@ -2,6 +2,7 @@ package ru.vox.assistant.device
 
 import ru.vox.core.agent.ActionExecutionTracker
 import ru.vox.core.agent.ToolResult
+import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.DeliveryOutcome
 import ru.vox.feature.a11y.PostActionScreenPayload
 import ru.vox.feature.a11y.ScreenChangeFlags
@@ -9,6 +10,7 @@ import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.ScreenSettleMode
 import ru.vox.feature.a11y.ScreenSettleWaiter
 import ru.vox.feature.a11y.ScreenSignature
+import ru.vox.feature.a11y.ScrollTargetPolicy
 import ru.vox.feature.a11y.ScrollUntilSnapshot
 import ru.vox.feature.a11y.UiNodeSelector
 import ru.vox.feature.a11y.VoxAccessibilityService
@@ -96,6 +98,28 @@ object NavigationToolSupport {
             screenJson = snap.screenJson,
         )
     }
+
+    /** Vertical scroll on the best list target, reverting if the tab changed. */
+    suspend fun scrollVertically(
+        service: VoxAccessibilityService,
+        backward: Boolean,
+        preferredId: Int? = null,
+        tracker: ActionExecutionTracker? = null,
+    ): ScrollTargetPolicy.GuardedScrollResult =
+        ScrollTargetPolicy.scrollWithTabGuard(
+            direction = if (backward) ScrollTargetPolicy.Direction.UP else ScrollTargetPolicy.Direction.DOWN,
+            preferredId = preferredId,
+            memory = service.scrollExclusions,
+            readNodes = { service.currentDistilledNodes() },
+            scrollNode = { id, down ->
+                val result = service.performVerticalScroll(id, down)
+                result.ok to result.method
+            },
+            clickNode = { id -> service.performSemanticClick(id) },
+            settle = { settleAndCapture(service, ScreenSettleMode.FAST, tracker) },
+            shouldAbort = { shouldAbort(tracker) },
+            log = { line -> VoxDebugLog.i("A11y", line) },
+        )
 
     fun scrollUntilSnapshot(service: VoxAccessibilityService?): ScrollUntilSnapshot {
         val snap = capture(service)
