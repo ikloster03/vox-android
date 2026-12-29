@@ -15,6 +15,7 @@ import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
 import ru.vox.assistant.data.actionmemory.ActionRecipeReplayer
 import ru.vox.assistant.data.actionmemory.AndroidActionRecipeDeviceGateway
 import ru.vox.assistant.data.defaultapps.DefaultAppsStore
+import ru.vox.assistant.data.explorer.AppExplorerBatchSession
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.AppUiMapStore
 import ru.vox.assistant.data.selfcheck.AndroidSelfCheckDeps
@@ -38,6 +39,7 @@ import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
+import ru.vox.assistant.ui.assistant.OverlayStopDispatcher
 import ru.vox.core.data.db.VoxLocalDbHelper
 import ru.vox.core.data.notes.SqliteVoxNotesStore
 import ru.vox.core.data.notes.VoxNotesStore
@@ -86,6 +88,8 @@ class VoxApp : Application() {
         private set
     lateinit var appExplorerSession: AppExplorerSession
         private set
+    lateinit var appExplorerBatchSession: AppExplorerBatchSession
+        private set
     lateinit var selfCheckSession: SelfCheckSession
         private set
     lateinit var applicationScope: CoroutineScope
@@ -125,6 +129,12 @@ class VoxApp : Application() {
         appExplorerSession = AppExplorerSession(
             appContext = this,
             store = appUiMapStore,
+            scope = applicationScope,
+        )
+        appExplorerBatchSession = AppExplorerBatchSession.create(
+            appContext = this,
+            store = appUiMapStore,
+            defaultAppsStore = defaultAppsStore,
             scope = applicationScope,
         )
         selfCheckSession = SelfCheckSession(
@@ -187,11 +197,13 @@ class VoxApp : Application() {
         actionTransparency.installHooks()
         agentSession.actionTransparency = actionTransparency
         // Overlay Stop: full cancel for agent + explorer + self-check (not auto-pause).
-        ru.vox.feature.a11y.ActionAutomationHooks.onStopRequested = {
-            agentSession.stopByUserOverlayButton()
-            runCatching { appExplorerSession.stop(reason = "overlay_stop") }
-            runCatching { selfCheckSession.stop() }
-        }
+        OverlayStopDispatcher.install(
+            stopAgent = { agentSession.stopByUserOverlayButton() },
+            explorer = appExplorerSession,
+            batch = appExplorerBatchSession,
+            stopSelfCheck = { selfCheckSession.stop() },
+        )
+        OverlayStopDispatcher.installBatchLifecycle(appExplorerBatchSession)
         agentSession.ensureTts()
         AssistRuntime.agentSession = agentSession
         AssistRuntime.actionTransparency = actionTransparency
