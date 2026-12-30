@@ -20,4 +20,4 @@
 ## 5. Tests and gates
 - [x] 5.1 Regression tests per item (incl. negative: unknown stopwatch, unrecorded city, unmatched control, no personal text)
 - [x] 5.2 lintDebug, testDebugUnitTest, assembleDebug, releaseE2eSmokeTest ×2
-- [ ] 5.3 Draft PR vs main with Device Verification Checklist (no merge)
+- [x] 5.3 Draft PR vs main with Device Verification Checklist (no merge)
