@@ -60,11 +60,14 @@ announced as saved.
 
 | Path | On `PersistFailed` |
 | --- | --- |
-| `markInProgress` / resume | Do not start or claim resume; return honest error |
-| `beginUserTask` add | Do not start the tracker |
-| `savePausedFromRun` / pause | Overlay still hides immediately; Plan row stays at last committed status; no crash; voice turn can finish |
-| `markCompleted` / `markCancelled` / `delete` | Do **not** clear `TelegramResumeSendGuard` or `unconfirmedTelegramSends` |
+| `markInProgress` / resume | Do not start the agent; user hears that resume was not saved; Telegram guard stays |
+| `beginUserTask` add | Settle the prior run, then start with an ephemeral id, overlay, and in-memory guard; one notice that the plan was not saved |
+| `savePausedFromRun` / pause | Overlay hides before disk work; status and unconfirmed sends commit together; Plan row stays at last committed status; user hears that the pause was not saved |
+| `markCompleted` | Keep the resend guard; tell the user the action was done but the plan mark was not saved |
+| `markCancelled` / overlay stop | Keep the resend guard; tell the user the stop was not saved in the plan |
+| `delete` | Commit first; only then clear the tracker and cancel the agent. A failed delete leaves the live run |
 | `setUnconfirmedTelegramSends` | In-memory resend guard stays active; disk unchanged |
+| `IN_PROGRESS` without a live tracker | Treat as interrupted and resumable; do not claim PAUSED was saved |
 
 ### Load
 
@@ -73,7 +76,10 @@ announced as saved.
 | Valid primary | Use it (including legitimate empty `[]`) — never fall back to backup |
 | Missing primary + missing backup | First run → empty plan, no error |
 | Corrupt primary (readable but undecodable) + valid backup | Restore backup into memory, recover orphaned `IN_PROGRESS` → `PAUSED`, rewrite primary+backup only after that commit succeeds |
-| Temporary I/O error reading primary | Not treated as corrupt; leave files untouched; surface load error; do not overwrite with empty or silently swap backup |
+| Temporary I/O error reading primary | Not treated as corrupt; leave files untouched; surface load error. Before any later mutation or lookup, retry the load. If it still fails, return PersistFailed and change no files |
+| Corrupt primary + backup I/O error | Report IoError; do not quarantine a backup that may still be healthy |
+| Quarantine move fails | Fail the mutation, keep the quarantine flag, leave damaged files in place |
+| Backup refresh fails after a commit | Delete the stale backup; if delete fails, retry on the next mutation and log only the kind |
 | Both primary and backup missing/unreadable as corrupt | Leave both untouched; surface unrecoverable load error; visible list stays empty |
 | New write while unrecoverable | Quarantine damaged primary/backup under unique `*.corrupt.<epochMs>` names, then commit the new snapshot; quarantine is for manual recovery only (not auto-restored — may contain deleted rows / message text) |
 | Leftover staging | Deleted; ignored as data source |
@@ -97,10 +103,12 @@ simple names only.
 
 ### Performance
 
-Plan mutations can run on the main thread (Compose save, quick-add, tool
-callbacks). Writes stay synchronous under the lock so ordering and
-commit-before-publish hold. Payloads are small; one `fsync` of the staging file
-per commit is acceptable. Do not move publishes to an unordered background queue.
+Compose add, edit and delete run on `Dispatchers.IO` with a double-submit guard
+and keep typed text until success. Tool callbacks may still write under the
+repository lock. Overlay hide happens before disk work. Pause combines status
+and unconfirmed sends into one commit. Do not move publishes to an unordered
+background queue. TalkBack errors use a live region and are shown inside the
+quick-add sheet.
 
 ### Out-of-scope stores still using `writeText`
 
@@ -113,8 +121,8 @@ exporters. Listed only — not changed here.
 - Same-content backup does not protect against primary corruption in the narrow
   window before backup refresh (documented above).
 - Quarantine files retain sensitive Plan text until the user clears app storage.
-- Synchronous `fsync` on main thread could hitch on a pathological flash device;
-  Plan JSON size keeps this rare.
+- Tool-callback writes can still `fsync` on the caller thread; Compose mutations
+  no longer do.
 
 ## Verification
 

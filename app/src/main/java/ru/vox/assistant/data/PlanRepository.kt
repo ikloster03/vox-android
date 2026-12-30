@@ -82,6 +82,10 @@ class PlanRepository(
     @Volatile
     private var quarantineBeforeNextWrite: Boolean = false
 
+    /** Backup is one generation behind and must be refreshed or deleted before the next commit. */
+    @Volatile
+    private var staleBackupNeedsCleanup: Boolean = false
+
     init {
         lock.withLock {
             bootstrapLocked()
@@ -133,7 +137,10 @@ class PlanRepository(
             is LoadOutcome.IoError -> {
                 quarantineBeforeNextWrite = false
                 _loadHealth.value = PlanLoadHealth.IoError(loaded.kind)
-                _tasks.value = emptyList()
+                // Keep any previously published snapshot; never treat this as an empty plan.
+                if (_tasks.value.isEmpty()) {
+                    _tasks.value = emptyList()
+                }
                 VoxDebugLog.e(TAG, "plan load io error kind=${loaded.kind}")
             }
             is LoadOutcome.Unrecoverable -> {
@@ -196,6 +203,7 @@ class PlanRepository(
         scheduledNote: String? = null,
         status: PlanTaskStatus = PlanTaskStatus.PLANNED,
         lastCompletedStep: String? = null,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend> = emptyList(),
         nowMs: Long = System.currentTimeMillis(),
     ): PlanMutationResult<PlanTask> {
         val task = PlanTask(
@@ -205,10 +213,12 @@ class PlanRepository(
             status = status,
             lastCompletedStep = lastCompletedStep,
             scheduledNote = scheduledNote?.trim()?.ifBlank { null },
+            unconfirmedTelegramSends = unconfirmedTelegramSends,
             createdAt = nowMs,
             updatedAt = nowMs,
         )
         return lock.withLock {
+            blockedByUnreadableStoreLocked()?.let { return@withLock it }
             val next = _tasks.value + task
             when (val commit = commitLocked(next)) {
                 is CommitOutcome.Success -> {
@@ -237,6 +247,7 @@ class PlanRepository(
         nowMs: Long = System.currentTimeMillis(),
     ): PlanMutationResult<PlanTask> {
         return lock.withLock {
+            blockedByUnreadableStoreLocked()?.let { return@withLock it }
             val index = findIndexLocked(idOrTitle) ?: return@withLock PlanMutationResult.NotFound
             val current = _tasks.value[index]
             val updated = current.copy(
@@ -277,6 +288,7 @@ class PlanRepository(
 
     fun delete(idOrTitle: String): PlanMutationResult<Unit> {
         return lock.withLock {
+            blockedByUnreadableStoreLocked()?.let { return@withLock it }
             val index = findIndexLocked(idOrTitle) ?: return@withLock PlanMutationResult.NotFound
             val removed = _tasks.value[index]
             val next = _tasks.value.toMutableList().also { it.removeAt(index) }
@@ -295,6 +307,7 @@ class PlanRepository(
     }
 
     fun find(idOrTitle: String): PlanTask? = lock.withLock {
+        if (blockedByUnreadableStoreLocked() != null) return@withLock null
         findIndexLocked(idOrTitle)?.let { _tasks.value[it] }
     }
 
@@ -308,6 +321,7 @@ class PlanRepository(
         title: String?,
         lastCompletedStep: String?,
         existingTaskId: String? = null,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): PlanMutationResult<PlanTask> {
         if (!existingTaskId.isNullOrBlank()) {
@@ -316,23 +330,36 @@ class PlanRepository(
                     idOrTitle = existingTaskId,
                     status = PlanTaskStatus.PAUSED,
                     lastCompletedStep = lastCompletedStep,
+                    unconfirmedTelegramSends = unconfirmedTelegramSends,
                     nowMs = nowMs,
                 )
             ) {
                 is PlanMutationResult.Ok -> return edited
                 is PlanMutationResult.PersistFailed -> return edited
-                PlanMutationResult.NotFound -> Unit
+                // A deleted or never-saved id must not fall through and re-add the row.
+                PlanMutationResult.NotFound -> return PlanMutationResult.NotFound
             }
         }
-        val existing = _tasks.value.firstOrNull {
-            it.status == PlanTaskStatus.IN_PROGRESS &&
-                it.details.equals(instruction.trim(), ignoreCase = true)
+        val existing = lock.withLock {
+            if (blockedByUnreadableStoreLocked() != null) {
+                return@withLock null
+            }
+            _tasks.value.firstOrNull {
+                it.status == PlanTaskStatus.IN_PROGRESS &&
+                    it.details.equals(instruction.trim(), ignoreCase = true)
+            }
+        }
+        if (_loadHealth.value is PlanLoadHealth.IoError) {
+            return PlanMutationResult.PersistFailed(
+                (_loadHealth.value as PlanLoadHealth.IoError).kind,
+            )
         }
         if (existing != null) {
             return edit(
                 idOrTitle = existing.id,
                 status = PlanTaskStatus.PAUSED,
                 lastCompletedStep = lastCompletedStep,
+                unconfirmedTelegramSends = unconfirmedTelegramSends,
                 nowMs = nowMs,
             )
         }
@@ -341,6 +368,7 @@ class PlanRepository(
             details = instruction,
             status = PlanTaskStatus.PAUSED,
             lastCompletedStep = lastCompletedStep,
+            unconfirmedTelegramSends = unconfirmedTelegramSends.orEmpty(),
             nowMs = nowMs,
         )
     }
@@ -464,10 +492,8 @@ class PlanRepository(
                 return LoadOutcome.Ready(decodeTasks(backup.content), fromBackup = true)
             }
             is FileRead.IoError -> {
-                // Backup I/O while primary was missing: surface I/O, do not treat as corrupt.
-                if (primary is FileRead.Missing) {
-                    return LoadOutcome.IoError(backup.kind)
-                }
+                // Primary missing or corrupt and backup unread: the backup may be healthy.
+                return LoadOutcome.IoError(backup.kind)
             }
             FileRead.Missing, is FileRead.Corrupt -> Unit
         }
@@ -485,22 +511,41 @@ class PlanRepository(
         }
     }
 
-    private fun quarantineDamagedLocked(nowMs: Long = System.currentTimeMillis()) {
-        fun moveAside(target: File) {
-            if (!fs.exists(target)) return
+    /** @return false when a damaged file could not be moved aside. */
+    private fun quarantineDamagedLocked(nowMs: Long = System.currentTimeMillis()): Boolean {
+        fun moveAside(target: File): Boolean {
+            if (!fs.exists(target)) return true
             val dest = File(target.parentFile, "${target.name}.corrupt.$nowMs")
-            try {
+            return try {
                 fs.atomicMove(target, dest)
                 VoxDebugLog.w(TAG, "quarantined ${target.name}")
+                true
             } catch (t: Throwable) {
                 VoxDebugLog.e(
                     TAG,
                     "quarantine failed name=${target.name} kind=${t.javaClass.simpleName}",
                 )
+                false
             }
         }
-        moveAside(file)
-        moveAside(backupFile)
+        if (!moveAside(file)) return false
+        if (!moveAside(backupFile)) return false
+        return true
+    }
+
+    /**
+     * Under IoError, retry the load before any mutation or lookup.
+     * @return PersistFailed when the store is still unreadable; null when the caller may proceed.
+     */
+    private fun blockedByUnreadableStoreLocked(): PlanMutationResult<Nothing>? {
+        if (_loadHealth.value !is PlanLoadHealth.IoError) return null
+        bootstrapLocked()
+        val health = _loadHealth.value
+        return if (health is PlanLoadHealth.IoError) {
+            PlanMutationResult.PersistFailed(health.kind)
+        } else {
+            null
+        }
     }
 
     /**
@@ -513,15 +558,22 @@ class PlanRepository(
         } catch (t: Throwable) {
             return CommitOutcome.Failed(t.javaClass.simpleName)
         }
+        if (staleBackupNeedsCleanup) {
+            cleanupStaleBackupLocked()
+            if (staleBackupNeedsCleanup) {
+                return CommitOutcome.Failed("StaleBackup")
+            }
+        }
         if (quarantineBeforeNextWrite) {
-            quarantineDamagedLocked()
+            if (!quarantineDamagedLocked()) {
+                return CommitOutcome.Failed("QuarantineFailed")
+            }
             quarantineBeforeNextWrite = false
         }
         clearLeftoverStagingLocked()
         return try {
             fs.writeUtf8Sync(stagingFile, payload)
             fs.atomicMove(stagingFile, file)
-            // Primary is committed. Refresh backup to the same bytes (best-effort).
             refreshBackupLocked(payload)
             if (_loadHealth.value !is PlanLoadHealth.Ok &&
                 _loadHealth.value !is PlanLoadHealth.RestoredFromBackup
@@ -542,13 +594,31 @@ class PlanRepository(
             fs.deleteIfExists(backupStaging)
             fs.writeUtf8Sync(backupStaging, payload)
             fs.atomicMove(backupStaging, backupFile)
+            staleBackupNeedsCleanup = false
         } catch (t: Throwable) {
             fs.deleteIfExists(backupStaging)
-            VoxDebugLog.e(
-                TAG,
-                "backup refresh failed kind=${t.javaClass.simpleName}",
-            )
+            VoxDebugLog.e(TAG, "backup refresh failed kind=${t.javaClass.simpleName}")
+            val removed = try {
+                fs.deleteIfExists(backupFile) && !fs.exists(backupFile)
+            } catch (deleteError: Throwable) {
+                VoxDebugLog.e(
+                    TAG,
+                    "stale backup delete failed kind=${deleteError.javaClass.simpleName}",
+                )
+                false
+            }
+            staleBackupNeedsCleanup = !removed
         }
+    }
+
+    private fun cleanupStaleBackupLocked() {
+        val removed = try {
+            fs.deleteIfExists(backupFile) && !fs.exists(backupFile)
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "stale backup retry failed kind=${t.javaClass.simpleName}")
+            false
+        }
+        if (removed) staleBackupNeedsCleanup = false
     }
 
     private fun deriveTitle(details: String): String {

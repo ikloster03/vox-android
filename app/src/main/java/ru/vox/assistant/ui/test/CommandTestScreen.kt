@@ -47,6 +47,7 @@ import ru.vox.assistant.appfunctions.AppFunctionsCatalog
 import ru.vox.assistant.appfunctions.AppFunctionsStatus
 import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.assistant.data.LlmFactory
+import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.settings.SettingsChrome
@@ -688,7 +689,13 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
     suspend fun runTrackedCommand(text: String): String {
         val trimmed = text.trim()
         val coord = transparency()
-        coord.beginUserTask(trimmed)
+        val startNotice = when (val begun = coord.beginUserTask(trimmed)) {
+            is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked -> {
+                return begun.notice
+            }
+            is ActionTransparencyCoordinator.BeginUserTaskResult.Started -> begun.notice
+            else -> null
+        }
         return try {
             val screen = VoxAccessibilityService.instance?.currentScreenJson()
             val result = buildOrchestrator().handleUserText(trimmed, screenJson = screen)
@@ -707,6 +714,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     result.toolOutputs.forEach { line -> appendLine(" - $line") }
                 }
                 result.error?.let { err -> appendLine("error: $err") }
+                startNotice?.let { notice -> appendLine("plan: $notice") }
+                coord.consumeUserNotice()?.let { notice -> appendLine("plan: $notice") }
                 appendLine()
                 appendLine("screen:")
                 append(screen ?: VoxAccessibilityService.instance?.lastDistilledJson ?: "[]")

@@ -17,16 +17,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanLoadHealth
@@ -59,7 +66,17 @@ fun PlanScreen(
     var showQuickAdd by remember { mutableStateOf(false) }
     var quickAdd by remember { mutableStateOf(VoxQuickAddLogic.PlanQuickAddDraft()) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var errorSeq by remember { mutableIntStateOf(0) }
+    var sheetError by remember { mutableStateOf<String?>(null) }
+    var sheetErrorSeq by remember { mutableIntStateOf(0) }
+    var mutationInFlight by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val health by plan.loadHealth.collectAsState()
+
+    fun announce(message: String) {
+        actionError = message
+        errorSeq += 1
+    }
 
     val open = remember(tasks) { PlanListFormatting.openTasks(tasks) }
     val doneCount = remember(tasks) { PlanListFormatting.completedTasks(tasks).size }
@@ -90,15 +107,16 @@ fun PlanScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
             ) {
-                val banner = actionError ?: healthMessage
+                val banner = if (showQuickAdd) null else (actionError ?: healthMessage)
                 if (banner != null) {
-                    item {
+                    item(key = "plan-banner-$errorSeq") {
                         Text(
                             text = banner,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.semantics {
                                 contentDescription = banner
+                                liveRegion = LiveRegionMode.Assertive
                             },
                         )
                     }
@@ -117,9 +135,8 @@ fun PlanScreen(
                     }
                 } else {
                     items(open, key = { it.id }) { task ->
-                        val canResume = task.status == PlanTaskStatus.PAUSED ||
-                            task.status == PlanTaskStatus.PLANNED
-                        val canStop = task.status == PlanTaskStatus.IN_PROGRESS
+                        val canResume = transparency.canResumeTask(task)
+                        val canStop = transparency.isLiveRun(task.id)
                         PlanTaskRow(
                             task = task,
                             onOpen = { onOpenTask(task.id) },
@@ -177,28 +194,39 @@ fun PlanScreen(
         visible = showQuickAdd,
         onDismiss = {
             showQuickAdd = false
+            sheetError = null
             quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
         },
         primaryText = quickAdd.title,
         onPrimaryTextChange = { quickAdd = quickAdd.copy(title = it) },
         placeholder = stringResource(R.string.plan_quick_add_placeholder),
         primaryFieldContentDescription = stringResource(R.string.plan_field_title),
+        errorText = sheetError,
+        errorAnnounceSeq = sheetErrorSeq,
         onSubmit = {
+            if (mutationInFlight) return@VoxQuickAddSheet
             val payload = VoxQuickAddLogic.buildPlanPayload(quickAdd) ?: return@VoxQuickAddSheet
-            when (
-                plan.add(
-                    title = payload.title,
-                    details = payload.details,
-                    scheduledNote = payload.scheduledNote,
-                )
-            ) {
-                is PlanMutationResult.Ok -> {
-                    actionError = null
-                    showQuickAdd = false
-                    quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+            mutationInFlight = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    plan.add(
+                        title = payload.title,
+                        details = payload.details,
+                        scheduledNote = payload.scheduledNote,
+                    )
                 }
-                else -> {
-                    actionError = context.getString(R.string.plan_persist_failed)
+                mutationInFlight = false
+                when (result) {
+                    is PlanMutationResult.Ok -> {
+                        sheetError = null
+                        actionError = null
+                        showQuickAdd = false
+                        quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+                    }
+                    else -> {
+                        sheetError = context.getString(R.string.plan_persist_failed)
+                        sheetErrorSeq += 1
+                    }
                 }
             }
         },
@@ -255,14 +283,17 @@ fun PlanScreen(
             task = task,
             onDismiss = { pendingDelete = null },
             onConfirm = {
-                when (transparency.deletePlanTaskFromUi(task.id)) {
-                    is PlanMutationResult.Ok -> {
-                        actionError = null
-                        pendingDelete = null
+                if (mutationInFlight) return@PlanDeleteConfirmDialog
+                mutationInFlight = true
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) {
+                        transparency.deletePlanTaskFromUi(task.id)
                     }
-                    else -> {
-                        actionError = context.getString(R.string.plan_delete_persist_failed)
-                        pendingDelete = null
+                    mutationInFlight = false
+                    pendingDelete = null
+                    when (deleted) {
+                        is PlanMutationResult.Ok -> actionError = null
+                        else -> announce(context.getString(R.string.plan_delete_persist_failed))
                     }
                 }
             },

@@ -20,6 +20,26 @@ successful primary commit.
 - **WHEN** both primary and backup are corrupt and the user successfully adds a task
 - **THEN** the damaged files are moved aside under unique names and a fresh committed snapshot is published
 
+#### Scenario: Quarantine move fails
+- **WHEN** both plan files are corrupt and moving a damaged file aside fails
+- **THEN** the mutation fails, the damaged files stay in place, and the next write still attempts quarantine
+
+#### Scenario: Temporary I/O error does not wipe the plan
+- **WHEN** the primary cannot be read because of a temporary I/O error and a mutation is requested
+- **THEN** the store retries the load and either applies the mutation to the recovered snapshot or fails without changing either file
+
+#### Scenario: Corrupt primary and unreadable backup
+- **WHEN** the primary is corrupt and the backup cannot be read because of an I/O error
+- **THEN** the store reports an I/O error and does not quarantine the backup
+
+#### Scenario: Backup refresh fails after delete
+- **WHEN** a delete commits and refreshing the backup fails
+- **THEN** the stale backup is removed or retried so a later corrupt primary cannot resurrect the deleted task or unconfirmed message text
+
+#### Scenario: Pause save fails
+- **WHEN** pausing a run fails to persist
+- **THEN** the overlay is already hidden, the row stays at the last committed status, and the user hears that the pause was not saved
+
 #### Scenario: First run with no plan files
 - **WHEN** the app starts with neither primary nor backup present
 - **THEN** the plan is empty with no load error
@@ -32,6 +52,22 @@ successful primary commit.
 - **WHEN** an add, edit, delete, pause, resume, or completion fails to persist
 - **THEN** callers receive a typed persist-failed result and MUST NOT announce the mutation as saved
 
+#### Scenario: Resume save fails
+- **WHEN** the user resumes an existing Plan task and marking it in progress fails to persist
+- **THEN** the agent does not run, the user hears that the resume was not saved, and the Telegram resend guard stays intact
+
+#### Scenario: New task save fails
+- **WHEN** a new user task cannot be saved to the plan
+- **THEN** the run still starts with its own ephemeral id, overlay, and in-memory resend guard, after the prior run is settled, and the user hears once that the plan was not saved
+
+#### Scenario: Failed delete keeps the live run
+- **WHEN** deleting the active Plan task fails to persist
+- **THEN** the row stays and the live tracker is not cleared
+
+#### Scenario: Interrupted in-progress task is resumable
+- **WHEN** a Plan row is IN_PROGRESS and no live tracker owns that id
+- **THEN** the task can be resumed and is not claimed as a saved pause
+
 #### Scenario: Completion save fails while a resend guard is active
 - **WHEN** marking a task completed fails to persist
-- **THEN** the in-memory Telegram resend guard for that task is not cleared
+- **THEN** the in-memory Telegram resend guard for that task is not cleared and the user is told the action was done but the plan mark was not saved

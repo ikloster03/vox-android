@@ -69,11 +69,60 @@ class ActionTransparencyPersistFailureTest {
     }
 
     @Test
-    fun beginUserTask_addPersistFailed_doesNotStartTracker() {
+    fun beginUserTask_addPersistFailed_runsWithEphemeralId() {
         fs.failNextWrite = true
-        coord.beginUserTask("Новая задача")
-        assertFalse(coord.tracker.isActive())
+        val begun = coord.beginUserTask("который час")
+        assertTrue(begun is ActionTransparencyCoordinator.BeginUserTaskResult.Started)
+        val started = begun as ActionTransparencyCoordinator.BeginUserTaskResult.Started
+        assertFalse(started.savedToPlan)
+        assertTrue(started.planTaskId.startsWith("ephemeral-"))
+        assertTrue(coord.tracker.isRunning())
         assertTrue(repo.list().isEmpty())
+        assertTrue(started.notice!!.contains("не сохранена"))
+        assertTrue(coord.consumeUserNotice() == null)
+    }
+
+    @Test
+    fun beginUserTask_addPersistFailed_doesNotReusePreviousTaskId() {
+        coord.beginUserTask("первая")
+        val previousId = repo.list().single().id
+        coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        fs.failNextWrite = true
+        val begun = coord.beginUserTask("который час")
+        val started = begun as ActionTransparencyCoordinator.BeginUserTaskResult.Started
+        assertTrue(started.planTaskId.startsWith("ephemeral-"))
+        assertTrue(started.planTaskId != previousId)
+        assertEquals(started.planTaskId, coord.tracker.snapshot.value.planTaskId)
+        assertEquals(PlanTaskStatus.COMPLETED, repo.find(previousId)!!.status)
+    }
+
+    @Test
+    fun rearmCurrentRun_resumePersistFailed_doesNotStart() {
+        coord.beginUserTask("Длинная")
+        val id = repo.list().single().id
+        coord.onAgentTurnFinished(AgentTurnOutcome.Exhausted)
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
+        fs.failNextWrite = true
+        val rearmed = coord.rearmCurrentRun()
+        assertTrue(rearmed is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked)
+        assertFalse(coord.tracker.isRunning())
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
+    }
+
+    @Test
+    fun beginUserTask_resumePersistFailed_doesNotStart() {
+        val task = repo.add(
+            title = "P",
+            details = "do",
+            status = PlanTaskStatus.PAUSED,
+        ).requireOk()
+        TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = task.id)
+        fs.failNextWrite = true
+        val begun = coord.beginUserTask("do", planTaskId = task.id)
+        assertTrue(begun is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked)
+        assertFalse(coord.tracker.isRunning())
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(task.id)!!.status)
+        assertNotNull(TelegramResumeSendGuard.blockReason("chat", "text", planTaskId = task.id))
     }
 
     @Test
@@ -84,6 +133,10 @@ class ActionTransparencyPersistFailureTest {
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
         // Completed was not committed — last disk snapshot stays IN_PROGRESS.
         assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
+        assertTrue(coord.canResumeTask(repo.find(id)!!))
+        val notice = coord.consumeUserNotice()
+        assertTrue(notice!!.contains("Действие выполнено"))
+        assertTrue(notice.contains("отметку в плане сохранить не удалось"))
     }
 
     @Test
@@ -95,6 +148,7 @@ class ActionTransparencyPersistFailureTest {
         assertTrue(coord.cancelFromOverlayStop())
         assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
         assertNotNull(TelegramResumeSendGuard.blockReason("chat", "text"))
+        assertTrue(coord.consumeUserNotice()!!.contains("Остановка не сохранена"))
     }
 
     @Test
@@ -130,6 +184,8 @@ class ActionTransparencyPersistFailureTest {
         coord.interruptActiveRun(reason = "user")
         // Status may remain IN_PROGRESS (pause not saved); must not throw.
         assertEquals(PlanTaskStatus.IN_PROGRESS, repo.list().single().status)
+        assertTrue(coord.canResumeTask(repo.list().single()))
+        assertTrue(coord.consumeUserNotice()!!.contains("паузу"))
     }
 
     @Test
@@ -139,5 +195,28 @@ class ActionTransparencyPersistFailureTest {
         val result = coord.deletePlanTaskFromUi(task.id)
         assertTrue(result is PlanMutationResult.PersistFailed)
         assertNotNull(repo.find(task.id))
+    }
+
+    @Test
+    fun deletePersistFailed_leavesLiveTracker() {
+        coord.beginUserTask("Активная")
+        val id = repo.list().single().id
+        fs.failNextWrite = true
+        val result = coord.deletePlanTaskFromUi(id)
+        assertTrue(result is PlanMutationResult.PersistFailed)
+        assertTrue(coord.tracker.isRunning())
+        assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
+    }
+
+    @Test
+    fun interruptedInProgress_isResumable() {
+        val task = repo.add(
+            title = "Stuck",
+            details = "run",
+            status = PlanTaskStatus.IN_PROGRESS,
+        ).requireOk()
+        assertTrue(coord.canResumeTask(task))
+        coord.beginUserTask("run", planTaskId = task.id)
+        assertFalse(coord.canResumeTask(repo.find(task.id)!!))
     }
 }

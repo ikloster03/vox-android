@@ -11,15 +11,22 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanMutationResult
@@ -40,6 +47,9 @@ fun PlanCompletedScreen(
     val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var errorSeq by remember { mutableIntStateOf(0) }
+    var mutationInFlight by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val done = remember(tasks) { PlanListFormatting.completedTasks(tasks) }
 
     SettingsSubScreenScaffold(
@@ -57,13 +67,14 @@ fun PlanCompletedScreen(
             verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
         ) {
             actionError?.let { message ->
-                item {
+                item(key = "completed-error-$errorSeq") {
                     Text(
                         text = message,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.semantics {
                             contentDescription = message
+                            liveRegion = LiveRegionMode.Assertive
                         },
                     )
                 }
@@ -96,14 +107,20 @@ fun PlanCompletedScreen(
             task = task,
             onDismiss = { pendingDelete = null },
             onConfirm = {
-                when (transparency.deletePlanTaskFromUi(task.id)) {
-                    is PlanMutationResult.Ok -> {
-                        actionError = null
-                        pendingDelete = null
+                if (mutationInFlight) return@PlanDeleteConfirmDialog
+                mutationInFlight = true
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) {
+                        transparency.deletePlanTaskFromUi(task.id)
                     }
-                    else -> {
-                        actionError = context.getString(R.string.plan_delete_persist_failed)
-                        pendingDelete = null
+                    mutationInFlight = false
+                    pendingDelete = null
+                    when (deleted) {
+                        is PlanMutationResult.Ok -> actionError = null
+                        else -> {
+                            actionError = context.getString(R.string.plan_delete_persist_failed)
+                            errorSeq += 1
+                        }
                     }
                 }
             },

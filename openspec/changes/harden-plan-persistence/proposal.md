@@ -6,7 +6,8 @@ PlanRepository publishes changes before overwriting JSON and maps decoding failu
 
 ## What Changes
 
-- Keep the last committed Plan snapshot recoverable across write failures and corrupted input.
+- Keep the last committed Plan snapshot recoverable across write failures, temporary I/O errors and corrupted input.
+- On a failed resume, do not run the agent under the previous task. A new task may run unsaved with its own id.
 - Inject short writes, malformed primary and backup, missing first-run file and restart after successful replacement.
 
 ## Capabilities

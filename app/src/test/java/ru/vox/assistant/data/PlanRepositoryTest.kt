@@ -318,6 +318,115 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun addWhileIoErrorStillFailing_leavesBothFilesByteIdentical() {
+        val fs = ControllablePlanFileSystem()
+        val first = repo(fs)
+        first.add(title = "Keep", details = "stay").requireOk()
+        val primaryBytes = planFile().readBytes()
+        val backupBytes = backupFile().readBytes()
+
+        fs.failReads = true
+        fs.failReadNameContains = PlanRepository.FILE_NAME
+        val broken = PlanRepository(planFile(), fs)
+        assertTrue(broken.loadHealth.value is PlanLoadHealth.IoError)
+        val failed = broken.add(title = "New", details = "must not wipe")
+        assertTrue(failed is PlanMutationResult.PersistFailed)
+        assertTrue(primaryBytes.contentEquals(planFile().readBytes()))
+        assertTrue(backupBytes.contentEquals(backupFile().readBytes()))
+    }
+
+    @Test
+    fun addAfterIoErrorRecovery_keepsOldTasksPlusNew() {
+        val fs = ControllablePlanFileSystem()
+        val first = repo(fs)
+        val kept = first.add(title = "Keep", details = "stay").requireOk()
+
+        fs.failReads = true
+        fs.failReadNameContains = PlanRepository.FILE_NAME
+        val broken = PlanRepository(planFile(), fs)
+        assertTrue(broken.loadHealth.value is PlanLoadHealth.IoError)
+        fs.failReads = false
+        val added = broken.add(title = "New", details = "after recovery").requireOk()
+        assertEquals(2, broken.list().size)
+        assertNotNull(broken.find(kept.id))
+        assertNotNull(broken.find(added.id))
+        assertEquals(2, repo().list().size)
+    }
+
+    @Test
+    fun quarantineMoveFailure_failsMutationAndKeepsDamagedFiles() {
+        planFile().writeText("CORRUPT_PRIMARY")
+        backupFile().writeText("CORRUPT_BACKUP")
+        val fs = ControllablePlanFileSystem()
+        val broken = PlanRepository(planFile(), fs)
+        assertEquals(PlanLoadHealth.Unrecoverable, broken.loadHealth.value)
+        fs.failMoveTargetContains = ".corrupt."
+        val failed = broken.add(title = "Fresh", details = "no")
+        assertTrue(failed is PlanMutationResult.PersistFailed)
+        assertEquals("CORRUPT_PRIMARY", planFile().readText())
+        assertEquals("CORRUPT_BACKUP", backupFile().readText())
+        assertTrue(broken.list().isEmpty())
+    }
+
+    @Test
+    fun primaryCorrupt_backupIoError_reportsIoErrorWithoutQuarantine() {
+        val fs = ControllablePlanFileSystem()
+        val seed = repo()
+        seed.add(title = "Safe", details = "backup").requireOk()
+        backupFile().writeText(planFile().readText())
+        planFile().writeText("{not-json")
+        fs.failReads = true
+        fs.failReadNameContains = PlanRepository.BACKUP_NAME
+        val loaded = PlanRepository(planFile(), fs)
+        assertTrue(loaded.loadHealth.value is PlanLoadHealth.IoError)
+        assertEquals("{not-json", planFile().readText())
+        assertTrue(backupFile().exists())
+        val failed = loaded.add(title = "X", details = "y")
+        assertTrue(failed is PlanMutationResult.PersistFailed)
+        assertEquals("{not-json", planFile().readText())
+        assertTrue(tmp.root.listFiles()?.none { it.name.contains(".corrupt.") } == true)
+    }
+
+    @Test
+    fun deleteWithFailedBackupRefresh_doesNotResurrectAfterPrimaryCorrupt() {
+        val fs = ControllablePlanFileSystem()
+        val first = repo(fs)
+        val task = first.add(title = "Temp", details = "remove me").requireOk()
+        first.setUnconfirmedTelegramSends(
+            task.id,
+            listOf(UnconfirmedTelegramSend(chatNorm = "chat", textNorm = "secret-text")),
+        ).requireOk()
+        fs.failWriteNameContains = PlanRepository.BACKUP_NAME
+        first.delete(task.id).requireOk()
+        assertTrue(first.list().isEmpty())
+        assertFalse(backupFile().exists() && backupFile().readText().contains("secret-text"))
+
+        planFile().writeText("{broken")
+        val reloaded = repo()
+        assertTrue(reloaded.list().none { it.id == task.id })
+        assertFalse(reloaded.list().any { sends ->
+            sends.unconfirmedTelegramSends.any { it.textNorm == "secret-text" }
+        })
+    }
+
+    @Test
+    fun staleBackupDeleteFailure_retriesOnNextMutation() {
+        val fs = ControllablePlanFileSystem()
+        val first = repo(fs)
+        val task = first.add(title = "Temp", details = "remove me").requireOk()
+        fs.failWriteNameContains = PlanRepository.BACKUP_NAME
+        fs.failDeleteNameContains = PlanRepository.BACKUP_NAME
+        first.delete(task.id).requireOk()
+        assertTrue(backupFile().exists())
+        val blocked = first.add(title = "Next", details = "later")
+        assertTrue(blocked is PlanMutationResult.PersistFailed)
+        fs.failDeleteNameContains = null
+        val added = first.add(title = "Next", details = "later").requireOk()
+        assertEquals(added.id, first.list().single().id)
+        assertFalse(backupFile().readText().contains("remove me"))
+    }
+
+    @Test
     fun primaryIoError_isNotTreatedAsCorrupt() {
         val fs = ControllablePlanFileSystem()
         val first = repo(fs)

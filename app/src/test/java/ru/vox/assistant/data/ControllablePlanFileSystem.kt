@@ -28,9 +28,26 @@ class ControllablePlanFileSystem(
     @Volatile
     var failMoveTargetContains: String? = null
 
+    /** When true, reads of files whose name contains [failReadNameContains] throw. */
+    @Volatile
+    var failReads: Boolean = false
+
+    @Volatile
+    var failReadNameContains: String? = null
+
+    /** When true, delete of files whose name contains [failDeleteNameContains] fails. */
+    @Volatile
+    var failDeleteNameContains: String? = null
+
     override fun exists(file: File): Boolean = delegate.exists(file)
 
-    override fun readUtf8(file: File): String = delegate.readUtf8(file)
+    override fun readUtf8(file: File): String {
+        val filter = failReadNameContains
+        if (failReads && filter != null && file.name == filter) {
+            throw IOException("injected read failure")
+        }
+        return delegate.readUtf8(file)
+    }
 
     override fun writeUtf8Sync(file: File, content: String) {
         val nameFilter = failWriteNameContains
@@ -66,7 +83,13 @@ class ControllablePlanFileSystem(
         delegate.atomicMove(from, to)
     }
 
-    override fun deleteIfExists(file: File): Boolean = delegate.deleteIfExists(file)
+    override fun deleteIfExists(file: File): Boolean {
+        val filter = failDeleteNameContains
+        if (filter != null && file.name.contains(filter)) {
+            return false
+        }
+        return delegate.deleteIfExists(file)
+    }
 
     override fun listFiles(dir: File): Array<File>? = delegate.listFiles(dir)
 }
