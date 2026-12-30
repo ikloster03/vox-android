@@ -47,6 +47,7 @@ import ru.vox.assistant.appfunctions.AppFunctionsCatalog
 import ru.vox.assistant.appfunctions.AppFunctionsStatus
 import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.assistant.data.LlmFactory
+import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.settings.SettingsChrome
@@ -83,6 +84,7 @@ import ru.vox.core.audio.SttListener
 import ru.vox.core.debug.DiagnosticReport
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.TelegramAdapter
+import ru.vox.feature.a11y.TelegramRecipientGate
 import ru.vox.feature.a11y.VoxAccessibilityService
 
 @Composable
@@ -169,8 +171,20 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
                 val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
-                val matchedNode = node?.let { id ->
-                    service.currentDistilledNodes().firstOrNull { it.id == id }
+                val nodes = service.currentDistilledNodes()
+                val matchedNode = node?.let { id -> nodes.firstOrNull { it.id == id } }
+                val guardedAction = when (action) {
+                    "click" -> TelegramRecipientGate.Action.CLICK_SEND
+                    "set_text" -> TelegramRecipientGate.Action.SET_TEXT
+                    else -> null
+                }
+                if (guardedAction != null) {
+                    val gate = TelegramRecipientGate.beforeTypeOrSend(
+                        nodes, service.lastSnapshotPackage(), emptyList(), matchedNode, guardedAction,
+                    )
+                    if (!gate.allowed) {
+                        return@defaultRegistry ToolResult.Err(gate.abortMessage ?: TelegramAdapter.MSG_RECIPIENT_REQUIRED)
+                    }
                 }
                 if (action in setOf("click", "tap", "tap_node") && node != null && matchedNode == null) {
                     return@defaultRegistry ToolResult.Err(
@@ -385,25 +399,41 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             addPlanTask = { title, details, note ->
                 AssistRuntime.actionTransparency?.addPlanTask(title, details, note)
                     ?: run {
-                        val task = app.planRepository.add(title, details, note)
-                        ToolResult.Ok("Добавил задачу в план: ${task.title}")
+                        when (
+                            val task = app.planRepository.add(title, details, note)
+                        ) {
+                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
+                                ToolResult.Ok("Добавил задачу в план: ${task.value.title}")
+                            else ->
+                                ToolResult.Err("Не удалось сохранить задачу в план.")
+                        }
                     }
             },
             editPlanTask = { idOrTitle, title, details, note ->
                 AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
                     ?: run {
-                        val updated = app.planRepository.edit(idOrTitle, title, details, note)
-                            ?: return@defaultRegistry ToolResult.Err("Задача не найдена: $idOrTitle")
-                        ToolResult.Ok("Обновил задачу «${updated.title}»")
+                        when (
+                            val updated = app.planRepository.edit(idOrTitle, title, details, note)
+                        ) {
+                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
+                                ToolResult.Ok("Обновил задачу «${updated.value.title}»")
+                            ru.vox.assistant.data.PlanMutationResult.NotFound ->
+                                ToolResult.Err("Задача не найдена: $idOrTitle")
+                            is ru.vox.assistant.data.PlanMutationResult.PersistFailed ->
+                                ToolResult.Err("Не удалось сохранить изменения задачи.")
+                        }
                     }
             },
             deletePlanTask = { idOrTitle ->
                 AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
                     ?: run {
-                        if (app.planRepository.delete(idOrTitle)) {
-                            ToolResult.Ok("Удалил задачу: $idOrTitle")
-                        } else {
-                            ToolResult.Err("Задача не найдена: $idOrTitle")
+                        when (val deleted = app.planRepository.delete(idOrTitle)) {
+                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
+                                ToolResult.Ok("Удалил задачу: $idOrTitle")
+                            ru.vox.assistant.data.PlanMutationResult.NotFound ->
+                                ToolResult.Err("Задача не найдена: $idOrTitle")
+                            is ru.vox.assistant.data.PlanMutationResult.PersistFailed ->
+                                ToolResult.Err("Не удалось удалить задачу: изменения не сохранены.")
                         }
                     }
             },
@@ -659,16 +689,19 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
     suspend fun runTrackedCommand(text: String): String {
         val trimmed = text.trim()
         val coord = transparency()
-        coord.beginUserTask(trimmed)
+        when (val begun = coord.beginUserTask(trimmed)) {
+            is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked -> {
+                return begun.notice
+            }
+            else -> Unit
+        }
         return try {
             val screen = VoxAccessibilityService.instance?.currentScreenJson()
             val result = buildOrchestrator().handleUserText(trimmed, screenJson = screen)
-            if (!result.awaitingConfirmation) {
-                coord.onAgentTurnFinished(
-                    success = result.error == null &&
-                        !result.stepBudgetExhausted &&
-                        !result.stalled,
-                )
+            if (!result.awaitingConfirmation && !result.awaitingClarification) {
+                coord.onAgentTurnFinished(result.outcome)
+            } else {
+                coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.NeedsInput)
             }
             buildString {
                 appendLine("assistant: ${result.assistantText ?: "—"}")
@@ -680,12 +713,13 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     result.toolOutputs.forEach { line -> appendLine(" - $line") }
                 }
                 result.error?.let { err -> appendLine("error: $err") }
+                coord.consumeUserNotice()?.let { notice -> appendLine("plan: $notice") }
                 appendLine()
                 appendLine("screen:")
                 append(screen ?: VoxAccessibilityService.instance?.lastDistilledJson ?: "[]")
             }
         } catch (t: Throwable) {
-            coord.onAgentTurnFinished(success = false)
+            coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Failed)
             throw t
         }
     }

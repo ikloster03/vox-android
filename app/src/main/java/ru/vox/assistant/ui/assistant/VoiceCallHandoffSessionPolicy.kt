@@ -1,10 +1,14 @@
 package ru.vox.assistant.ui.assistant
 
 import ru.vox.core.agent.AgentOrchestrator
+import ru.vox.core.agent.AgentTurnOutcome
 
 /**
  * Pure session decisions after a ReAct [AgentOrchestrator.TurnResult].
  * Keeps voice-call handoff effects testable without Android TTS / Activity.
+ *
+ * Plan completion, overlay dismiss and recipe eligibility come only from
+ * [AgentTurnOutcome] — never from a null error or assistant wording.
  */
 object VoiceCallHandoffSessionPolicy {
 
@@ -18,15 +22,19 @@ object VoiceCallHandoffSessionPolicy {
     )
 
     fun effectsFor(result: AgentOrchestrator.TurnResult): Effects {
-        // Incomplete = stalled / budget exhausted only. Do NOT treat
-        // recordActionMemory=false as failure: local time/date answers skip
-        // recipe persistence (no UI steps) but MUST still mark Plan COMPLETED.
-        val incomplete = result.stepBudgetExhausted || result.stalled
-        val handoff = result.voiceCallHandoff && result.error == null && !incomplete
+        val completed = when (val outcome = result.outcome) {
+            AgentTurnOutcome.Completed -> true
+            AgentTurnOutcome.NeedsInput,
+            AgentTurnOutcome.Rejected,
+            AgentTurnOutcome.Failed,
+            AgentTurnOutcome.Stalled,
+            AgentTurnOutcome.Exhausted -> false
+        }
+        val handoff = result.voiceCallHandoff && completed
         return Effects(
             suppressPostTurnTts = handoff,
             dismissOverlay = handoff,
-            markCompleted = result.error == null && !incomplete,
+            markCompleted = completed,
         )
     }
 }

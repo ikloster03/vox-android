@@ -35,6 +35,11 @@
     <string name="plan_delete_confirm">Удалить</string>
     <string name="plan_cancel">Отмена</string>
     <string name="plan_save">Сохранить</string>
+    <string name="plan_persist_failed">Не удалось сохранить план. Предыдущие задачи не изменились.</string>
+    <string name="plan_delete_persist_failed">Не удалось удалить задачу. Она осталась в плане.</string>
+    <string name="plan_load_unrecoverable">Не удалось прочитать файл плана. Повреждённые файлы оставлены на диске. Сохранение новой задачи перенесёт их в сторону и начнёт новый план.</string>
+    <string name="plan_load_io_error">Сейчас не удалось прочитать план. Попробуйте чуть позже. Файлы не изменялись.</string>
+    <string name="plan_restored_from_backup">План восстановлен из резервной копии после повреждения файла.</string>
     <string name="plan_field_title">Название</string>
     <string name="plan_field_details">Описание / инструкция</string>
     <string name="plan_field_note">Пометка времени (необязательно)</string>
@@ -50,6 +55,7 @@
     <string name="status_paused">На паузе</string>
     <string name="status_no_data">Нет данных</string>
     <string name="status_need_confirmation">Нужно подтверждение</string>
+    <string name="status_need_clarification">Нужно уточнение</string>
     <string name="assist_confirm_prompt_prefix">Подтвердите действие: </string>
     <string name="assist_confirm_prompt_fallback">чувствительная операция</string>
     <string name="settings_permissions">Разрешения</string>
@@ -476,7 +482,9 @@
     <string name="chat_status_listening">Слушаю…</string>
     <string name="chat_status_thinking">Думаю…</string>
     <string name="chat_status_awaiting_confirmation">Ожидает подтверждения</string>
+    <string name="chat_status_awaiting_clarification">Нужно уточнение</string>
     <string name="chat_status_need_confirmation">Нужно подтверждение — скажите «подтверждаю» или «отмена»</string>
+    <string name="chat_status_need_clarification">Нужно уточнение — напишите или скажите ответ</string>
     <string name="chat_a11y_history">История чата</string>
     <string name="chat_a11y_clear">Очистить чат</string>
     <string name="chat_a11y_confirm_clear">Подтвердить очистку чата</string>
