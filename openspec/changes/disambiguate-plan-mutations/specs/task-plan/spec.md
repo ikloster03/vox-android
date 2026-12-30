@@ -212,3 +212,29 @@ recipe.
 #### Scenario: Resume without a label keeps latest paused
 - **WHEN** the model calls `resume_plan_task` without `id_or_title`
 - **THEN** Vox resumes the latest paused task as before
+
+### Requirement: Constrained Plan clarification
+
+An unresolved free-text Plan choice SHALL allow the model to propose only one
+shown id for the pending operation. Vox SHALL execute the original arguments
+with that id and retain the choice if the response is invalid.
+
+#### Scenario: Another operation or target is proposed
+- **WHEN** the model proposes an unlisted id, conflicting ids, another tool or a batch
+- **THEN** Vox repeats the question and executes no tool
+
+#### Scenario: The model changes the requested new title
+- **WHEN** the model selects a shown id but supplies a different edit payload
+- **THEN** only the original edit payload is applied to the selected id
+
+#### Scenario: A selected UUID disappears before execution
+- **WHEN** the chosen UUID no longer exists and another task mentions it
+- **THEN** Vox reports a missing task and leaves the other row unchanged
+
+#### Scenario: Invalid position or unrelated question
+- **WHEN** the user names an unavailable or conflicting position
+- **THEN** Vox asks again without delegating the position to the model
+
+#### Scenario: Confirm deletion of similar tasks
+- **WHEN** a selected task has details distinct from its title
+- **THEN** the voice and UI confirmations include the title and a bounded detail snippet

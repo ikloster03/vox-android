@@ -1560,6 +1560,56 @@ class AgentOrchestratorTest {
         assertEquals(0, opened)
     }
 
+    @Test
+    fun planChoiceModelMayOnlySupplyAnOfferedId() = runBlocking {
+        val edits = mutableListOf<Pair<String, String?>>()
+        var calls = 0
+        val registry = BuiltinTools.defaultRegistry(
+            editPlanTask = { target, title, _, _ ->
+                if (target == "купить") {
+                    ToolResult.NeedsClarification(
+                        "Какую задачу?",
+                        choiceIds = listOf("milk", "bread"),
+                        choiceTitles = listOf("Купить молоко", "Купить хлеб"),
+                    )
+                } else {
+                    edits += target to title
+                    ToolResult.Ok("Обновил задачу")
+                }
+            },
+            callContact = { calls++; ToolResult.Ok("Звоню") },
+        )
+        fun tool(name: String, args: String) = LlmResult.Success(
+            LlmResponse(
+                ChatMessage(
+                    role = "assistant",
+                    toolCalls = listOf(ToolCall("choice", function = ToolFunctionCall(name, args))),
+                ),
+            ),
+        )
+        val llm = ScriptedLlm(
+            tool(BuiltinTools.EDIT_PLAN_TASK, """{"id_or_title":"купить","title":"Покупки"}"""),
+            tool(BuiltinTools.EDIT_PLAN_TASK, """{"id_or_title":"outside","title":"Другое"}"""),
+            tool(BuiltinTools.CALL_CONTACT, """{"name":"мама"}"""),
+            tool(BuiltinTools.EDIT_PLAN_TASK, """{"id":"milk","id_or_title":"bread"}"""),
+            tool(BuiltinTools.EDIT_PLAN_TASK, """{"id_or_title":"bread","title":"Подмена"}"""),
+            LlmResult.Success(LlmResponse(ChatMessage(role = "assistant", content = "Готово"))),
+        )
+        val agent = AgentOrchestrator(llm, registry)
+        assertTrue(agent.handleUserText("переименуй купить в Покупки").awaitingClarification)
+        for (invalid in listOf("3", "первую или вторую", "подтверждаю", "-1")) {
+            assertTrue(invalid, agent.handleUserText(invalid).awaitingClarification)
+        }
+        assertEquals(1, llm.completionCount)
+        repeat(3) {
+            assertTrue(agent.handleUserText("из пекарни").awaitingClarification)
+            assertTrue(edits.isEmpty())
+            assertEquals(0, calls)
+        }
+        assertEquals(AgentTurnOutcome.Completed, agent.handleUserText("из пекарни").outcome)
+        assertEquals(listOf("bread" to "Покупки"), edits)
+    }
+
     private class ScriptedLlm(
         private vararg val results: LlmResult,
     ) : LlmProvider {

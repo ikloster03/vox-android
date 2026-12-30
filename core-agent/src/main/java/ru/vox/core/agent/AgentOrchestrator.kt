@@ -199,16 +199,7 @@ class AgentOrchestrator(
                         )
                     }
                 }
-                ClarificationOfferMatch.Ambiguous -> {
-                    pendingClarification = heldClarification
-                    clarificationSourceText = heldClarification.originalUserText
-                    return TurnResult(
-                        assistantText = heldClarification.question,
-                        awaitingClarification = true,
-                        recordActionMemory = false,
-                        outcome = AgentTurnOutcome.NeedsInput,
-                    )
-                }
+                ClarificationOfferMatch.Ambiguous -> return repeatChoice(heldClarification)
                 ClarificationOfferMatch.None -> Unit
             }
             val hasPlanChoices = heldClarification.choices.isNotEmpty()
@@ -220,6 +211,9 @@ class AgentOrchestrator(
             } else {
                 answeringClarification = true
                 clarificationSourceText = heldClarification.originalUserText
+                if (hasPlanChoices) {
+                    return resolvePlanReply(heldClarification, userText, screenJson, history)
+                }
                 clarificationToInject = heldClarification
             }
         }
@@ -1314,10 +1308,53 @@ class AgentOrchestrator(
             }
             if (offered.isNotBlank()) {
                 append("Ordered choice ids for this reply only (never speak them): $offered. ")
+                append("Suggest exactly one pending tool call with id_or_title set to an offered id. ")
+                append("If the reply is ambiguous, ask again without calling tools. ")
             }
             append("A delete choice must still ask for explicit confirmation.")
         }
         history.add(ChatMessage(role = "system", content = body))
+    }
+
+    private fun repeatChoice(pending: PendingClarification): TurnResult {
+        pendingClarification = pending
+        clarificationSourceText = pending.originalUserText
+        return TurnResult(
+            assistantText = pending.question,
+            awaitingClarification = true,
+            recordActionMemory = false,
+            outcome = AgentTurnOutcome.NeedsInput,
+        )
+    }
+
+    /** The model may suggest a shown id. It cannot change the pending operation or its payload. */
+    private suspend fun resolvePlanReply(
+        pending: PendingClarification,
+        reply: String,
+        screenJson: String?,
+        history: MutableList<ChatMessage>,
+    ): TurnResult {
+        val prompt = history.toMutableList()
+        sanitizeHistoryMetaTags(prompt)
+        ensureSystemPrompt(prompt)
+        injectClarificationContext(prompt, pending)
+        prompt.add(ChatMessage(role = "user", content = reply))
+        val response = llm.complete(
+            LlmRequest(
+                messages = prompt,
+                tools = BuiltinTools.toLlmDefinitions(registry).filter { it.function.name == pending.toolName },
+            ),
+        )
+        val choice = (response as? LlmResult.Success)?.response?.message?.toolCalls
+            ?.singleOrNull()?.function ?: return repeatChoice(pending)
+        if (choice.name != pending.toolName) return repeatChoice(pending)
+        val targets = listOfNotNull(
+            Args.string(choice.arguments, "id"),
+            Args.string(choice.arguments, "id_or_title"),
+        ).distinct()
+        val id = targets.singleOrNull() ?: return repeatChoice(pending)
+        if (pending.choices.take(pending.shownCount).none { it.id == id }) return repeatChoice(pending)
+        return applyChosenClarification(pending, id, reply, screenJson, history)
     }
 
     private suspend fun applyChosenClarification(

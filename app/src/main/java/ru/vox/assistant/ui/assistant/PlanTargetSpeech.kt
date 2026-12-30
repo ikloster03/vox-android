@@ -100,11 +100,18 @@ object PlanTargetSpeech {
         }
     }
 
+    /** Repeat the same short distinction in the voice prompt and the TalkBack dialog. */
+    fun deletionLabel(task: PlanTask): String {
+        val detail = task.details.trim().replace(Regex("""\s+"""), " ")
+        if (detail.isEmpty() || detail.equals(task.title, ignoreCase = true)) return task.title
+        return "${task.title} — ${detail.take(DETAIL_SNIPPET)}" + if (detail.length > DETAIL_SNIPPET) "…" else ""
+    }
+
     fun deleteSummary(task: PlanTask, locale: AgentLocale): String = when (locale) {
         AgentLocale.RU ->
-            "Удалить задачу из плана: «${task.title}» (${statusLabel(task.status, locale)})"
+            "Удалить задачу из плана: «${deletionLabel(task)}» (${statusLabel(task.status, locale)})"
         AgentLocale.EN ->
-            "Delete Plan task: “${task.title}” (${statusLabel(task.status, locale)})"
+            "Delete Plan task: “${deletionLabel(task)}” (${statusLabel(task.status, locale)})"
     }
 
     fun notFoundMessage(locale: AgentLocale): String = when (locale) {

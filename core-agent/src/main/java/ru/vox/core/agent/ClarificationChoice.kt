@@ -106,6 +106,7 @@ object ClarificationChoiceMatcher {
         if (shownCount <= 0) return null
         val n = VoiceConfirmationMatcher.normalize(utterance)
         if (n.isEmpty()) return null
+        if (n.any { it == '-' || it == '−' }) return null
         val tokens = tokenize(n).filterNot { it in fillerWords }
         val compact = tokens.joinToString(" ").ifBlank { n }
         compact.toIntOrNull()?.let { value ->
@@ -150,7 +151,16 @@ object ClarificationChoiceMatcher {
             in 2..Int.MAX_VALUE -> return ClarificationOfferMatch.Ambiguous
         }
 
-        if (isBareConfirm(n)) return ClarificationOfferMatch.Ambiguous
+        if (isBareConfirm(n) || n in VoiceConfirmationMatcher.CONFIRM_PHRASES) {
+            return ClarificationOfferMatch.Ambiguous
+        }
+        // Valid positions were consumed by parseIndex. Never reinterpret an invalid
+        // number or two conflicting positions as title fragments or model input.
+        val positions = tokenize(n).filterNot { it in fillerWords || it in functionWords || it == "или" || it == "or" }
+        if (positions.isNotEmpty() && positions.all { token ->
+                token.all { it.isDigit() } || ordinals.any { it.first.matches(token) }
+            }
+        ) return ClarificationOfferMatch.Ambiguous
         // Negated reply that is not an exact title: re-ask while choices pending.
         if (hasNegation(n)) return ClarificationOfferMatch.Ambiguous
 
@@ -174,7 +184,7 @@ object ClarificationChoiceMatcher {
         // 2. Whole-word phrase matches on title, then details.
         val titlePhraseHits = options.filter { option ->
             val titleTokens = contentTokens(VoiceConfirmationMatcher.normalize(option.title))
-            titleTokens.isNotEmpty() && isContiguousPhrase(contentTokens, titleTokens)
+            titleTokens.isNotEmpty() && isContiguousPhrase(titleTokens, contentTokens)
         }.distinctBy { it.id }
         when (titlePhraseHits.size) {
             1 -> return ClarificationOfferMatch.Unique(titlePhraseHits[0].id)
@@ -183,7 +193,7 @@ object ClarificationChoiceMatcher {
 
         val detailPhraseHits = options.filter { option ->
             val detailTokens = contentTokens(VoiceConfirmationMatcher.normalize(option.details))
-            detailTokens.isNotEmpty() && isContiguousPhrase(contentTokens, detailTokens)
+            detailTokens.isNotEmpty() && isContiguousPhrase(detailTokens, contentTokens)
         }.distinctBy { it.id }
         when (detailPhraseHits.size) {
             1 -> return ClarificationOfferMatch.Unique(detailPhraseHits[0].id)
@@ -272,31 +282,9 @@ object ClarificationChoiceMatcher {
         }
     }
 
-    /**
-     * Contiguous subsequence match (whole tokens only — never raw substring).
-     * Also allows the utterance content tokens to equal the phrase.
-     */
-    private fun isContiguousPhrase(haystack: List<String>, needle: List<String>): Boolean {
-        if (needle.isEmpty() || haystack.isEmpty()) return false
-        if (haystack == needle) return true
-        if (needle.size <= haystack.size) {
-            outer@ for (i in 0..(haystack.size - needle.size)) {
-                for (j in needle.indices) {
-                    if (haystack[i + j] != needle[j]) continue@outer
-                }
-                return true
-            }
-        }
-        if (haystack.size < needle.size) {
-            outer2@ for (i in 0..(needle.size - haystack.size)) {
-                for (j in haystack.indices) {
-                    if (needle[i + j] != haystack[j]) continue@outer2
-                }
-                return true
-            }
-        }
-        return false
-    }
+    /** The entire reply must fit the candidate. A question may contain a short title. */
+    private fun isContiguousPhrase(candidate: List<String>, reply: List<String>): Boolean =
+        reply.isNotEmpty() && candidate.windowed(reply.size).any { it == reply }
 
     /** Command-led with no verb-form overlap against offered titles → may become a new request. */
     private fun startsUnrelatedCommand(

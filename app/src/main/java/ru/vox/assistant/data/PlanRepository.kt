@@ -348,6 +348,10 @@ class PlanRepository(
             return@withLock PlanLookupResult.Unique(byId)
         }
 
+        // A selected row can disappear while Vox waits for the user's answer.
+        // Never reinterpret its UUID as text in some other task.
+        if (TASK_UUID.matches(needle)) return@withLock PlanLookupResult.NotFound
+
         val searchable = _tasks.value.filter { it.id !in excludeFuzzyIds }
         resolveLevel(searchable.filter { it.title.equals(needle, ignoreCase = true) }, "title")
             ?.let { return@withLock it }
@@ -760,6 +764,10 @@ class PlanRepository(
     }
 
     companion object {
+        private val TASK_UUID = Regex(
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+            RegexOption.IGNORE_CASE,
+        )
         private const val TAG = "Plan"
         const val FILE_NAME = "plan_tasks.json"
         const val BACKUP_NAME = "plan_tasks.json.bak"

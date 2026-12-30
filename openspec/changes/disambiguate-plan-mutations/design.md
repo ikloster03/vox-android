@@ -32,6 +32,7 @@ writes). Owner approved OpenSpec apply for this change.
 ### Resolution order
 
 1. Exact id → `Unique` (the current run’s own row may still be addressed by id).
+   A missing canonical UUID returns NotFound before any label search.
 2. Exact title (ignoreCase), collecting **all** matches after excluding the
    current run id from title/details matching:
    - one → `Unique`; more than one → `Ambiguous` (stop; do not fall through).
@@ -99,6 +100,8 @@ Cancel for clarifications is **whole-phrase refusal only** («нет», «отм
 The main system prompt is installed **first**. Clarification context is a
 **separate** system message (prefixed) that `ensureSystemPrompt` /
 `refreshSystemPrompt` must not overwrite.
+
+For an unresolved Plan reply, use a temporary prompt with only the pending tool. Accept a single matching call with one offered id, ignore generated edit fields and reuse the original arguments. Repeat the offer on invalid input. Keep the candidate context out of subsequent turns. Invalid positions never reach the model. The entire reply must fit a title or detail phrase so a longer unrelated question cannot select a short title.
 
 Choosing a delete target still asks for the yes. Chosen **edit** and
 **resume** both continue the ReAct loop after a typed Ok; skipped later tools

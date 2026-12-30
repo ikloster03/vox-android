@@ -55,6 +55,17 @@ class PlanLookupDisambiguationTest {
     }
 
     @Test
+    fun goneId_cannotBeResolvedAsTitleOrDetails() {
+        val store = repo()
+        val selected = store.add("Купить молоко", "магазин").requireOk()
+        store.delete(selected.id).requireOk()
+        val replacement = store.add(selected.id, "другая задача").requireOk()
+        assertEquals(PlanLookupResult.NotFound, store.lookup(selected.id))
+        store.edit(replacement.id, title = "Другая", details = "архив ${selected.id}").requireOk()
+        assertEquals(PlanLookupResult.NotFound, store.lookup(selected.id))
+    }
+
+    @Test
     fun exactId_winsOverTitle() {
         val repository = repo()
         val task = repository.add(title = "A", details = "d").requireOk()

@@ -69,6 +69,17 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
+    fun deletePrompt_distinguishesSameTitleWithoutReadingTheWholeTask() {
+        val a = repo.add("Купить", "молоко").requireOk()
+        val b = repo.add("Купить", "билеты на вечерний поезд, закрытая часть").requireOk()
+        assertTrue(PlanTargetSpeech.deletionLabel(a).contains("молоко"))
+        val ready = coord.prepareDeleteConfirmation("""{"id":"${b.id}"}""", "") as SensitiveCallPrep.Ready
+        assertTrue(ready.summary.contains("билеты"))
+        assertFalse(ready.summary.contains("закрытая часть"))
+        assertFalse(ready.summary.contains(b.id))
+    }
+
+    @Test
     fun delete_prepare_ambiguous_doesNotPublishConsent() {
         repo.add(title = "Купить молоко", details = "а").requireOk()
         repo.add(title = "Купить билеты", details = "б").requireOk()

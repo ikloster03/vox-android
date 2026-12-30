@@ -208,6 +208,22 @@ class ClarificationChoiceMatcherTest {
     }
 
     @Test
+    fun unrelatedQuestionContainingShortTitle_doesNotSelect() {
+        val options = listOf(
+            ClarificationChoiceOption("a", "Погода"),
+            ClarificationChoiceOption("b", "Прогноз", "погода завтра"),
+        )
+        assertEquals(
+            ClarificationOfferMatch.None,
+            ClarificationChoiceMatcher.matchOffered("какая погода", options),
+        )
+        assertEquals(
+            ClarificationOfferMatch.Unique("b"),
+            ClarificationChoiceMatcher.matchOffered("завтра", options),
+        )
+    }
+
+    @Test
     fun looksUnrelatedNewRequest_weather() {
         assertTrue(ClarificationChoiceMatcher.looksUnrelatedNewRequest("какая погода"))
         assertFalse(ClarificationChoiceMatcher.looksUnrelatedNewRequest("вторую"))
