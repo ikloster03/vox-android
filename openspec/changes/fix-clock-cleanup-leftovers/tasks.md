@@ -18,4 +18,4 @@
 ## 4. Tests and gates
 - [x] 4.1 Regression tests for each item above
 - [x] 4.2 openspec validate --strict; lintDebug; testDebugUnitTest; assembleDebug; releaseE2eSmokeTest ×2
-- [ ] 4.3 PR against main with Device Verification Checklist (no merge)
+- [x] 4.3 PR against main with Device Verification Checklist (no merge)
