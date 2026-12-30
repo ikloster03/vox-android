@@ -104,7 +104,7 @@ class MediaCleanupRunner(
         // Bounded re-check for package-bound pause / new session only — never foreign apps.
         if (!hadOwn && !quick && !skipMediaPause) {
             val lateRetries = if (retries <= 1) 1 else 2
-            repeat(lateRetries) { attempt ->
+            for (attempt in 0 until lateRetries) {
                 device.settle(settleMs)
                 ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
                     before,
@@ -126,7 +126,7 @@ class MediaCleanupRunner(
                 )
                 if (hadOwn) {
                     codes += "late_own_playback_$attempt"
-                    return@repeat
+                    break
                 }
             }
         }
@@ -159,7 +159,7 @@ class MediaCleanupRunner(
 
         var notification = verifyNotification(packageName, before, settleMs, codes)
         if (notification == MediaNotificationOutcome.PLAYING && hadOwn) {
-            pauseOwnPlayback(
+            paused = pauseOwnPlayback(
                 packageName,
                 before,
                 MediaCleanupPolicy.sessionsStartedForPackage(
@@ -179,7 +179,7 @@ class MediaCleanupRunner(
         } || notification == MediaNotificationOutcome.PLAYING
 
         if (hadOwn) {
-            paused = !stillPlaying
+            paused = paused == true && !stillPlaying
         }
 
         val report = MediaCleanupPolicy.buildReport(
@@ -227,15 +227,13 @@ class MediaCleanupRunner(
                 device.sessionsFor(packageName),
                 packageName,
             ).filter { it.playing }
-            if (playing.isEmpty()) return true
+            // Without session access the UI may be the only evidence of playback.
+            val pauseVisible = device.windowNodes(packageName).any { MediaNotificationControls.isPause(it) }
+            if (playing.isEmpty() && !pauseVisible) return true
             codes += "pause_retry_$attempt"
         }
-        if (playing.isNotEmpty()) {
-            codes += MediaCleanupPolicy.NO_TARGETED_CONTROL
-        } else if (!usedTargeted) {
-            codes += MediaCleanupPolicy.NO_TARGETED_CONTROL
-        }
-        return playing.isEmpty()
+        codes += if (usedTargeted) "pause_unverified" else MediaCleanupPolicy.NO_TARGETED_CONTROL
+        return false
     }
 
     /** Closes [packageName] once its group of scenarios and artifact cleanup are done. */

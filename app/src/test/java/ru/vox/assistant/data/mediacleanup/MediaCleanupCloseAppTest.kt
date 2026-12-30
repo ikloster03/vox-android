@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.feature.a11y.RecentsNode
 import ru.vox.assistant.data.mediacleanup.profile.HyperOsRecentsStrategy
 import ru.vox.assistant.data.scenarios.profile.ScenarioStrategyTier
 import ru.vox.assistant.data.mediacleanup.HyperOsRecentsFixtures as F
@@ -16,6 +17,24 @@ class MediaCleanupCloseAppTest {
         recentsPackages.clear()
         recentsPackages += listOf(F.VOX, F.VLC, F.YOUTUBE)
         recentsDismiss = mode
+    }
+
+    @Test
+    fun lostOverviewDuringVerification_isNotAConfirmedClose() {
+        val fake = device()
+        val device = object : MediaCleanupDevice by fake {
+            private var lostOverview = false
+            override fun scrollRecents(container: RecentsNode, forward: Boolean): Boolean {
+                lostOverview = fake.recentsOpens >= 2
+                return lostOverview
+            }
+
+            override fun recentsSnapshot() =
+                if (lostOverview) F.homeScreen() else fake.recentsSnapshot()
+        }
+        val report = MediaCleanupRunner(device).closeApp(F.VLC)
+        assertEquals(MediaTriState.NO, report.appClosed)
+        assertTrue(report.detail.contains(P.REASON_VERIFY_FAILED))
     }
 
     @Test

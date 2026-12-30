@@ -29,3 +29,9 @@
 - [x] 6.3 Release sticky media ownership after confirmed pause+close; keep when close/pause unknown
 - [x] 6.4 Gates on final head: openspec validate --strict, commitlint, lintDebug, testDebugUnitTest, assembleDebug, releaseE2eSmokeTest ×2
 - [x] 6.5 Draft PR body updated; no merge, no archive
+
+## 7. Review follow-up
+- [x] 7.1 Protect pre-existing playback from group close and final window sweep
+- [x] 7.2 Act on the first late session and reject an unconfirmed pause or interrupted close verification
+- [x] 7.3 Filter exported diagnostics and cleanup details in both report formats
+- [ ] 7.4 Repeat releaseE2eSmokeTest twice and complete device verification on the updated head

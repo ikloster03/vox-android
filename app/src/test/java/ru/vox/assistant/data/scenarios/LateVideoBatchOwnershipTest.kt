@@ -195,6 +195,7 @@ class LateVideoBatchOwnershipTest {
         val media = FakeMediaCleanupDevice(vlc).apply {
             sessionAccess = false
             processRunning = false
+            trackedWindows = setOf(vlc)
             addPlayingSession(vlc, title = "user.mp4")
             shade = MediaShadeFixtures.vlcShade(playing = true)
             appNodes = MediaShadeFixtures.vlcPipPlayer()
@@ -211,6 +212,11 @@ class LateVideoBatchOwnershipTest {
         val r = session.state.value.results.single()
         assertEquals(ScenarioRunStatus.SKIPPED, r.status)
         assertEquals("already_in_use", r.error)
+        assertEquals("n/a", r.appClosed)
+        assertTrue(r.cleanupDetail.orEmpty().contains("foreign_playback"))
+        assertEquals(0, media.kills)
+        assertTrue(media.recentsActions.isEmpty())
+        assertTrue(vlc in media.recentsPackages)
         assertTrue("user playback must not be paused", device.playing)
         assertTrue(media.sessions.any { it.playing })
         assertEquals(0, device.pauseClicks)

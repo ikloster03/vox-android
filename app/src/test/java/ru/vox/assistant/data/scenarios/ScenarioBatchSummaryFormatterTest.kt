@@ -172,6 +172,36 @@ class ScenarioBatchSummaryFormatterTest {
     }
 
     @Test
+    fun exportedDiagnosticsRejectFreeTextAndUnknownFields() {
+        val summary = ScenarioBatchSummary(
+            batchStatus = ScenarioBatchStatus.COMPLETED_WITH_ERRORS,
+            results = listOf(
+                ScenarioResult(
+                    scenarioId = "clocks.world", categoryId = "clocks",
+                    packageName = "com.android.deskclock", appLabel = "Clock",
+                    status = ScenarioRunStatus.FAILED,
+                    cleanupDetail = "cards=3,cleanup_reason=Мария Иванова,process=unknown,contact=alice",
+                    diag = "tabs=4;city=London;name=Alice;ids=foo@example.com;listener=no;cls=ImageButton",
+                ),
+            ),
+            startedAtMs = 0L,
+            finishedAtMs = 1L,
+        )
+        for (report in listOf(
+            ScenarioBatchSummaryFormatter.format(summary),
+            ScenarioBatchSummaryFormatter.formatRedacted(summary),
+        )) {
+            for (privateText in listOf("Мария", "Иванова", "London", "alice", "example.com")) {
+                assertFalse(privateText, report.contains(privateText, ignoreCase = true))
+            }
+            assertTrue(report.contains("cards=3"))
+            assertTrue(report.contains("process=unknown"))
+            assertTrue(report.contains("listener=no"))
+            assertTrue(report.contains("cls=ImageButton"))
+        }
+    }
+
+    @Test
     fun clipDetail_neverCutsMidCode() {
         val long = "notification_access_off;package_notification_unmatched," +
             "cards=3,scan_end=yes,process=unknown,not_in_recents_unverified,closed_via=none"

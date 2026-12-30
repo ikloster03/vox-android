@@ -132,6 +132,8 @@ class ScenarioBatchSession(
         @Volatile var lastMediaCleanup: MediaCleanupReport? = null
         /** Result indexes whose package has not been closed yet. */
         val openApps = mutableListOf<Int>()
+        // Window tracking also sees players that were already running before this batch.
+        val protectedMediaPackages = mutableSetOf<String>()
         var appsLeftOpen: List<String> = emptyList()
         var clockLeftovers: List<String> = emptyList()
         /** Sticky media ownership across scenarios in this batch (survives artifact clear). */
@@ -345,15 +347,20 @@ class ScenarioBatchSession(
                 val quick = run.stopStatus != null
                 val alreadyControls = item.scenario.id.endsWith(".notification_controls")
                 val clockPkg = isClockPackage(pkg) || item.categoryId == "clocks"
-                val foreignSkip = scenarioError == "already_in_use"
+                if (!clockPkg && scenarioError == "already_in_use") {
+                    run.protectedMediaPackages += pkg.lowercase()
+                }
                 val report = runCatching {
+                    if (pkg.lowercase() in run.protectedMediaPackages) {
+                        return@runCatching MediaCleanupReport.skipped("foreign_playback")
+                    }
                     runner.cleanup(
                         pkg,
                         before,
                         quick = quick,
-                        runNotificationControls = !alreadyControls && !clockPkg && !foreignSkip,
+                        runNotificationControls = !alreadyControls && !clockPkg,
                         closeApp = false,
-                        skipMediaPause = clockPkg || foreignSkip,
+                        skipMediaPause = clockPkg,
                     )
                 }.getOrElse {
                     VoxDebugLog.e(TAG, "media cleanup threw: ${it.stackTraceToString()}")
@@ -504,6 +511,7 @@ class ScenarioBatchSession(
         for ((pkg, indexes) in groups) {
             if (!final && run.pending.any { it.owner.packageName.equals(pkg, ignoreCase = true) }) continue
             run.openApps.removeAll(indexes.toSet())
+            if (pkg in run.protectedMediaPackages) continue
             val owner = run.results[indexes.first()]
             val report = if (VoxBuiltInApps.isVoxPackage(owner.packageName)) {
                 MediaCleanupReport.skipped(RecentsDismissPolicy.REASON_VOX_SKIPPED)
@@ -746,7 +754,9 @@ class ScenarioBatchSession(
             packages.putIfAbsent(pkg, r.appLabel)
         }
         for (pkg in seen) packages.putIfAbsent(pkg, null)
-        packages.keys.removeAll { VoxBuiltInApps.isVoxPackage(it) }
+        packages.keys.removeAll {
+            VoxBuiltInApps.isVoxPackage(it) || it.lowercase() in run.protectedMediaPackages
+        }
         run.cleaning = true
         val left = try {
             runner.sweep(packages)

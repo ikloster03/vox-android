@@ -140,9 +140,10 @@ object ScenarioBatchSummaryFormatter {
         }
         val out = mutableListOf<String>()
         var len = 0
-        for (part in parts) {
+        for (token in parts) {
+            val part = if (isMachineDetailToken(token)) token else "redacted"
             val add = if (out.isEmpty()) part.length else part.length + 1
-            if (out.isNotEmpty() && len + add > max) break
+            if (len + add > max) break
             out += part
             len += add
         }
@@ -151,43 +152,50 @@ object ScenarioBatchSummaryFormatter {
 
     /** Comma-token that is a machine code, `key=value`, or `;`-joined codes. */
     private fun isMachineDetailToken(part: String): Boolean {
-        if (part.any { it in '\u0400'..'\u04FF' } || part.contains(' ')) return false
-        if ('=' in part) {
-            val key = part.substringBefore('=')
-            val value = part.substringAfter('=')
-            return CODE.matches(key) && DETAIL_VALUE.matches(value)
+        if ('=' !in part) return code(part) == part
+        val value = part.substringAfter('=')
+        return when (part.substringBefore('=')) {
+            "cards" -> COUNT.matches(value)
+            "scan_end" -> value == "yes" || value == "no"
+            "process" -> value in STATES
+            "closed_via" -> value in CLOSE_METHODS
+            "notification_controls" -> value in CONTROL_RESULTS
+            "media_notification" -> value in NOTIFICATION_STATES
+            "cleanup_reason" -> code(value) == value
+            else -> false
         }
-        return code(part) == part
     }
-
-    private val DETAIL_VALUE = Regex("[a-z0-9_.;/]{1,64}")
 
     private val CODE = Regex("[a-z0-9_.]{1,48}")
+    private val COUNT = Regex("[0-9]{1,4}")
+    private val STATES = setOf("yes", "no", "unknown")
+    private val CLOSE_METHODS = setOf("recents_dismiss", "kill_bg", "none", "not_in_recents")
+    private val CONTROL_RESULTS = setOf("passed", "failed", "unsupported", "skipped")
+    private val NOTIFICATION_STATES = setOf("gone", "paused", "playing", "n/a")
+    private val CLOCK_STATES = setOf("idle", "running", "paused", "unknown")
+    private val STRATEGIES = setOf("generic", "vlc_video", "vlc_audio", "youtube", "yandex_music", "audiobook")
+    private val IDENTIFIER = Regex("[a-zA-Z_][a-zA-Z0-9_]{0,63}")
 
-    /**
-     * Compact privacy-safe diagnostics: keep tokens like `tabs=4`, `ids=a,b`,
-     * drop anything that looks like free text / personal content.
-     */
-    internal fun sanitizeDiag(raw: String, max: Int = 240): String {
-        val cleaned = raw.replace('\n', ' ').replace('\r', ' ')
-            .split(';')
-            .map { it.trim() }
-            .filter { part ->
-                part.isNotEmpty() && DIAG_TOKEN.matches(part.substringBefore('=').trim()) &&
-                    part.length <= 80 && !looksPersonal(part)
+    /** Only export the technical fields produced by clock and media diagnostics. */
+    internal fun sanitizeDiag(raw: String, max: Int = 240): String = buildString {
+        for (token in raw.split(';')) {
+            val part = token.trim()
+            if ('=' !in part || part.length > 80) continue
+            val value = part.substringAfter('=')
+            val valid = when (part.substringBefore('=')) {
+                "tabs", "selected", "alarms", "sessions" -> COUNT.matches(value)
+                "selection", "listener" -> value in STATES
+                "ids", "cls" -> value.split(',').all(IDENTIFIER::matches)
+                "clock_state" -> value in CLOCK_STATES
+                "strategy" -> value in STRATEGIES
+                "music" -> value == "true" || value == "false"
+                else -> false
             }
-            .joinToString(";")
-        return cleaned.take(max)
+            if (!valid || length + part.length + (if (isEmpty()) 0 else 1) > max) continue
+            if (isNotEmpty()) append(';')
+            append(part)
+        }
     }
-
-    private fun looksPersonal(part: String): Boolean {
-        val v = part.substringAfter('=', "")
-        if (v.isEmpty()) return false
-        // Cyrillic or spaces in values usually means a label/name leaked in.
-        return v.any { it in '\u0400'..'\u04FF' } || v.contains(' ')
-    }
-
-    private val DIAG_TOKEN = Regex("[a-z0-9_]+")
 
     private fun sanitize(value: String, max: Int): String =
         value.replace('\n', ' ').replace('\r', ' ').take(max)

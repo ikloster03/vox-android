@@ -79,6 +79,10 @@ AND `isProcessRunning == false`. Otherwise close SHALL report
 - **WHEN** Recents was fully scanned and the process is confirmed not running
 - **THEN** close may report `not_in_recents` with `app_closed=yes`
 
+#### Scenario: Verification interrupted after dismiss
+- **WHEN** the overview disappears during the verification scan
+- **THEN** the report shows `app_closed=no` and the package remains in `apps_left_open`
+
 ### Requirement: Recents Close Privacy-Safe Evidence
 Close reports SHALL include privacy-safe evidence codes only: card count,
 `scan_end=yes|no`, `process=yes|no|unknown` — never card titles. Contacts/Phone
@@ -126,6 +130,10 @@ removal after cleanup PASSED. Foreign apps' playback MUST never be paused.
 - **WHEN** a prior scenario in the batch started media for the package
 - **THEN** the next media scenario does not skip with `already_in_use`
 
+#### Scenario: Pause control remains visible without session access
+- **WHEN** targeted pause retries finish with the package pause control still visible
+- **THEN** cleanup fails with `media_paused=no` even if the session list is empty
+
 ### Requirement: Foreign Playback Is Never Paused
 Playback the batch never started MUST skip as `already_in_use` and MUST NOT
 be paused by scenario cleanup.
@@ -133,6 +141,7 @@ be paused by scenario cleanup.
 #### Scenario: Pre-existing playback is foreign
 - **WHEN** the package is already playing and this batch never started it
 - **THEN** the scenario skips with `already_in_use` and playback is not paused
+- **AND** neither group cleanup nor the final window sweep dismisses or kills the player
 
 ### Requirement: Release Media Ownership After Confirmed Close
 Sticky ownership SHALL be released only after cleanup confirms playback paused
@@ -188,3 +197,7 @@ header SHALL include Vox `version` and `versionCode`.
 #### Scenario: Header versions
 - **WHEN** a batch report is formatted
 - **THEN** it includes `version=` and `versionCode=`
+
+#### Scenario: Unknown diagnostics and free text
+- **WHEN** cleanup details or diagnostics contain unknown fields or free text
+- **THEN** both report formats reject those tokens while retaining valid technical fields

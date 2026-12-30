@@ -112,6 +112,9 @@ class FakeMediaCleanupDevice(
         a11yPauses++
         val pause = appNodes.firstOrNull { MediaNotificationControls.isPause(it) }
         if (pause != null) {
+            appNodes = appNodes.map {
+                if (it == pause) it.copy(desc = "Play", text = "Play", viewId = "btn_play") else it
+            }
             musicActive = false
             sessions.replaceAll {
                 if (it.id.packageName.equals(packageName, ignoreCase = true)) {

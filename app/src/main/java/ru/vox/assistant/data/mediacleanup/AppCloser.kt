@@ -80,12 +80,13 @@ class AppCloser(
         if (killed) codes += "kill_bg"
 
         val check = openOverview(settleMs)
-        val stillThere = check?.let { locate(it, packageName, label, settleMs).card != null }
+        val verified = check?.let { locate(it, packageName, label, settleMs) }
         device.home()
         device.settle(settleMs / 2)
         when {
-            stillThere == null -> return fail(P.REASON_VERIFY_FAILED, codes)
-            stillThere -> return fail(P.REASON_DISMISS_FAILED, codes)
+            verified == null -> return fail(P.REASON_VERIFY_FAILED, codes)
+            verified.card != null -> return fail(P.REASON_DISMISS_FAILED, codes)
+            !verified.scanReachedEnd -> return fail(P.REASON_VERIFY_FAILED, codes)
         }
         if (device.isProcessRunning(packageName) == true) {
             return fail(P.REASON_PROCESS_RUNNING, codes)
