@@ -98,6 +98,9 @@ object ScenarioBatchSummaryFormatter {
         }
         sb.appendLine("---")
         sb.appendLine("apps_left_open=[${summary.appsLeftOpen.joinToString(",") { sanitize(it, 80) }}]")
+        sb.appendLine(
+            "clock_leftovers=[${summary.clockLeftovers.joinToString(",") { code(it) }}]",
+        )
         sb.appendLine("generated_at=${isoUtc(summary.finishedAtMs)}")
         return sb.toString()
     }

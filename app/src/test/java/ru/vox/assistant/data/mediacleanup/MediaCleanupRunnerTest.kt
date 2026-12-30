@@ -45,6 +45,33 @@ class MediaCleanupRunnerTest {
     }
 
     @Test
+    fun cleanup_clockSkipMedia_doesNotPauseOrPressControls() {
+        val pkg = "com.android.deskclock"
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            foreground = pkg
+            addPlayingSession(pkg, tag = "timer")
+            musicActive = true
+            shade = listOf(
+                DistilledNode(
+                    1, text = "Пауза", clickable = true, packageName = pkg,
+                    left = 0, top = 100, right = 200, bottom = 200,
+                ),
+            )
+            a11yPauses = 0
+        }
+        val before = MediaCleanupSnapshot(emptySet(), musicActive = false)
+        val report = MediaCleanupRunner(device).cleanup(
+            pkg, before, closeApp = false, skipMediaPause = true,
+        )
+        assertFalse(report.failed)
+        assertEquals(MediaTriState.NA, report.mediaPaused)
+        assertEquals(0, device.a11yPauses)
+        assertTrue(device.pausedSessions.isEmpty())
+        assertTrue(report.detail.contains("clock_skip_media"))
+        assertTrue(device.sessions.any { it.playing })
+    }
+
+    @Test
     fun cleanup_neverUsesGlobalMediaKeys_reportsNoTargetedControl() {
         val pkg = "com.example.player"
         val device = FakeMediaCleanupDevice(pkg).apply {

@@ -185,13 +185,69 @@ object ScenarioScreenVerifiers {
     // Keep the entire suffix so additional user text cannot match the test label.
     fun matchesAlarmLabel(node: DistilledNode, label: String): Boolean {
         val expected = norm(label)
-        return expected.isNotEmpty() && (labels(node) + norm(node.row)).any {
-            it == expected || ('|' in it && it.substringAfter('|').trim() == expected)
+        if (expected.isEmpty()) return false
+        return (labels(node) + norm(node.row)).any {
+            it == expected ||
+                ('|' in it && it.substringAfter('|').trim() == expected) ||
+                // Editor field / "Метка" row may show only the typed value.
+                (node.editable && it == expected)
         }
     }
 
     fun hasAlarmLabel(nodes: List<DistilledNode>, label: String): Boolean =
-        nodes.any { matchesAlarmLabel(it, label) }
+        nodes.any { matchesAlarmLabel(it, label) } ||
+            nodes.any { n -> n.editable && norm(n.text) == norm(label) }
+
+    /**
+     * Cards that appeared after [before] at [time], optionally requiring [label].
+     * Used when create left an unlabeled (or mis-labelled) alarm.
+     */
+    fun newAlarmCards(
+        nodes: List<DistilledNode>,
+        before: Set<String>,
+        time: String,
+        label: String? = null,
+    ): List<AlarmCard> {
+        val wanted = ToggleSetPolicy.normalizeTime(time) ?: return emptyList()
+        val after = alarmFingerprints(nodes)
+        val added = after - before
+        val atTime = added.filter { it.substringBefore('|') == wanted }
+        if (atTime.size != 1) return emptyList()
+        val key = atTime.single()
+        val keyLabel = key.substringAfter('|', "")
+        if (!label.isNullOrBlank() && keyLabel.isNotEmpty() && norm(keyLabel) != norm(label)) {
+            return emptyList()
+        }
+        return if (keyLabel.isNotEmpty()) {
+            alarmCards(nodes, keyLabel, wanted)
+        } else {
+            unlabeledAlarmCards(nodes, wanted)
+        }
+    }
+
+    /** Alarm cards at [time] whose subtitle has no custom label. */
+    fun unlabeledAlarmCards(nodes: List<DistilledNode>, time: String): List<AlarmCard> {
+        val wanted = ToggleSetPolicy.normalizeTime(time) ?: return emptyList()
+        val usable = nodes.filter { n ->
+            !n.editable && !n.scrollable && !ClickOcclusionPolicy.isNavigationTab(n) &&
+                !ClickOcclusionPolicy.looksLikeFab(n) && !isDeleteControl(n) &&
+                ClockTab.entries.none { isClockTabLabel(n, it) }
+        }
+        val switches = usable.filter {
+            ToggleSetPolicy.isToggleLike(it) && ToggleSetPolicy.timeOf(it) == wanted
+        }
+        val cards = mutableListOf<AlarmCard>()
+        for (sw in switches) {
+            val members = cardMembers(usable, sw)
+            val labelled = members.any { matchesAlarmLabel(it, BuiltinScenarioPacks.VOX_TEST_LABEL) } ||
+                members.any { customAlarmLabelOf(it) != null }
+            if (labelled) continue
+            val bodies = members.filter { !ToggleSetPolicy.isToggleLike(it) && it.checked == null }
+            val body = bodies.firstOrNull { it.clickable } ?: bodies.firstOrNull() ?: sw
+            cards += AlarmCard(body, wanted, members)
+        }
+        return cards
+    }
 
     fun alarmMatches(nodes: List<DistilledNode>, time: String, label: String): List<DistilledNode> {
         val direct = ToggleSetPolicy.togglesForTime(nodes, time, label).filter { matchesAlarmLabel(it, label) }
@@ -454,30 +510,99 @@ object ScenarioScreenVerifiers {
         headControl(nodes, PAUSE_WORDS, listOf("pause"))
 
     fun resetControl(nodes: List<DistilledNode>): DistilledNode? =
-        headControl(nodes, RESET_WORDS, listOf("reset"))
+        headControl(nodes, RESET_WORDS, listOf("reset", "cancel", "btn_cancel", "delete"))
+
+    /** Cancel / dismiss of an active timer or stopwatch (not a pause). */
+    fun cancelControlClock(nodes: List<DistilledNode>): DistilledNode? =
+        headControl(nodes, CANCEL_CLOCK_WORDS, listOf("cancel", "btn_cancel", "delete", "stop"))
+            ?: resetControl(nodes)
 
     private fun headControl(nodes: List<DistilledNode>, words: Set<String>, ids: List<String>): DistilledNode? {
-        val hits = nodes.filter { n -> labels(n).any { tabHead(it) in words } }
+        val hits = nodes.filter { n ->
+            labels(n).any { l ->
+                val h = tabHead(l)
+                h in words || words.any { w -> h.startsWith(w) && h.length <= w.length + 12 }
+            }
+        }
         return hits.firstOrNull { it.clickable } ?: hits.firstOrNull() ?: findById(nodes, ids)
     }
 
+    /** Duration picker or presets that mark a fresh timer page. */
+    fun hasTimerDurationUi(nodes: List<DistilledNode>): Boolean =
+        pickers(nodes).isNotEmpty() || timerPreset(nodes) != null
+
+    /**
+     * RUNNING = pause visible; PAUSED = resume/start + cancel/reset without pause;
+     * IDLE = duration UI (or start alone) with no cancel/reset/pause;
+     * otherwise UNKNOWN. Paused must never classify as idle.
+     */
     fun runState(nodes: List<DistilledNode>): RunState {
         val pause = pauseControl(nodes)
         val start = startControl(nodes)
-        val reset = resetControl(nodes)
+        val cancel = cancelControlClock(nodes)
         return when {
             pause != null -> RunState.RUNNING
-            start != null && reset != null -> RunState.PAUSED
-            start != null -> RunState.IDLE
+            start != null && cancel != null -> RunState.PAUSED
+            cancel != null && !hasTimerDurationUi(nodes) -> RunState.UNKNOWN
+            hasTimerDurationUi(nodes) && pause == null && cancel == null -> RunState.IDLE
+            start != null && cancel == null -> RunState.IDLE
             else -> RunState.UNKNOWN
         }
     }
 
     fun verifyRunning(nodes: List<DistilledNode>, running: Boolean): Check {
         val state = runState(nodes)
-        val passed = if (running) state == RunState.RUNNING else state == RunState.IDLE
+        val passed = if (running) {
+            state == RunState.RUNNING
+        } else {
+            state == RunState.IDLE
+        }
         return Check(passed, "clock_${state.name.lowercase(Locale.ROOT)}")
     }
+
+    /** Zero stopwatch / timer readout (00:00, 0:00.00, …). */
+    fun isZeroReadout(nodes: List<DistilledNode>): Boolean {
+        val texts = nodes.mapNotNull { label(it).takeIf { t -> READOUT_ZERO.containsMatchIn(t) } }
+        return texts.isNotEmpty() && texts.all { READOUT_ZERO.matches(it) || it in setOf("0", "00", "0:00", "00:00") }
+    }
+
+    /** Fingerprint of one alarm card for pre/post create diffs. */
+    fun alarmFingerprint(time: String?, label: String?): String {
+        val t = time?.let { ToggleSetPolicy.normalizeTime(it) }.orEmpty()
+        val l = norm(label)
+        return "$t|$l"
+    }
+
+    /** All alarm cards on screen as time|label fingerprints (blank label allowed). */
+    fun alarmFingerprints(nodes: List<DistilledNode>): Set<String> {
+        val usable = nodes.filter { n ->
+            !n.editable && !n.scrollable && !ClickOcclusionPolicy.isNavigationTab(n) &&
+                !ClickOcclusionPolicy.looksLikeFab(n) && !isDeleteControl(n) &&
+                ClockTab.entries.none { isClockTabLabel(n, it) }
+        }
+        val out = linkedSetOf<String>()
+        val switches = usable.filter { ToggleSetPolicy.isToggleLike(it) && ToggleSetPolicy.timeOf(it) != null }
+        for (sw in switches) {
+            val time = ToggleSetPolicy.timeOf(sw) ?: continue
+            val members = cardMembers(usable, sw)
+            val lbl = members.firstNotNullOfOrNull { n -> customAlarmLabelOf(n) }.orEmpty()
+            out += alarmFingerprint(time, lbl)
+        }
+        return out
+    }
+
+    /** Custom label after «|», ignoring schedule-only words like «Однократно». */
+    fun customAlarmLabelOf(node: DistilledNode): String? {
+        for (raw in labels(node) + listOfNotNull(norm(node.row).takeIf { it.isNotEmpty() })) {
+            if ('|' in raw) {
+                val suffix = raw.substringAfter('|').trim()
+                if (suffix.isNotEmpty() && suffix !in SCHEDULE_ONLY) return suffix
+            }
+        }
+        return null
+    }
+
+    private fun extractTimeLike(text: String): String? = ToggleSetPolicy.extractTime(text)
 
     fun cityAliases(city: String): List<String> {
         val c = norm(city)
@@ -726,8 +851,20 @@ object ScenarioScreenVerifiers {
     private val TIMER_PRESET = Regex("""\d{1,2}\s*(мин|минут[аы]?|min|mins|minutes?)\.?""")
     private val GOOGLE_DOMAIN = Regex("""(^|[^a-z0-9-])(www\.)?google\.(com|ru)(?![a-z0-9-])""")
     private val OMNIBOX_IDS = listOf("url", "omnibox", "address", "location_bar", "bro_omnibox", "search_box")
-    private val PAUSE_WORDS = setOf("пауза", "pause", "стоп", "stop", "остановить", "приостановить")
-    private val RESET_WORDS = setOf("сброс", "сбросить", "reset", "отмена", "cancel", "обнулить")
+    // Stop/остановить are cancel on HyperOS paused timers — not pause.
+    private val PAUSE_WORDS = setOf("пауза", "pause", "приостановить")
+    private val RESET_WORDS = setOf(
+        "сброс", "сбросить", "reset", "отмена", "отменить", "cancel", "обнулить",
+    )
+    private val CANCEL_CLOCK_WORDS = setOf(
+        "сброс", "сбросить", "reset", "отмена", "отменить", "cancel", "обнулить",
+        "стоп", "stop", "остановить", "удалить", "delete", "закрыть", "close",
+    )
+    private val READOUT_ZERO = Regex("""^0+:?0{1,2}([.:]0+)?$|^0$""")
+    private val SCHEDULE_ONLY = setOf(
+        "однократно", "once", "без повтора", "не повторять", "every day", "ежедневно",
+        "пн", "вт", "ср", "чт", "пт", "сб", "вс", "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+    )
     private val ADD_WORDS = setOf("+", "добавить", "add")
     private val SEARCH_WORDS = listOf("поиск", "найти", "search", "искать")
     private val COMPOSE_WORDS = listOf(

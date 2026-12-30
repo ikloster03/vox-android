@@ -121,6 +121,26 @@ class ScenarioBatchSessionTest {
     }
 
     @Test
+    fun unverifiedClose_listedEvenWhenSweepFindsNoCard() = runTest {
+        val gmail = "com.google.android.gm"
+        val device = FakeMediaCleanupDevice(gmail).apply {
+            recentsPackages.clear()
+            recentsPackages += ownPackage
+        }
+        closer = MediaCleanupRunner(device)
+        val s = session(this, listOf(item("calls.open_search_nocall", gmail))) { q, _ ->
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        s.start()
+        advanceUntilIdle()
+        val r = s.state.value.results.single()
+        assertEquals("no", r.appClosed)
+        assertTrue(r.cleanupDetail.orEmpty().contains("recents_card_not_found"))
+        assertEquals(listOf(gmail), s.state.value.summary!!.appsLeftOpen)
+        assertEquals(ScenarioBatchStatus.COMPLETED_WITH_ERRORS, s.state.value.batchStatus)
+    }
+
+    @Test
     fun skippedDependent_stillCleansLeftoverArtifact() = runTest {
         val seen = mutableListOf<Boolean>()
         val s = session(this, listOf(item("clocks.alarm.create"), item("clocks.alarm.delete"))) { q, ctx ->

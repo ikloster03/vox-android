@@ -115,6 +115,7 @@ class ScenarioBatchSession(
         /** Result indexes whose package has not been closed yet. */
         val openApps = mutableListOf<Int>()
         var appsLeftOpen: List<String> = emptyList()
+        var clockLeftovers: List<String> = emptyList()
     }
 
     private val lock = Any()
@@ -270,6 +271,7 @@ class ScenarioBatchSession(
                     for (pending in run.pending.toList()) cleanup(run, pending)
                     closeOpenApps(run, final = true)
                     run.appsLeftOpen = finalSweep(run)
+                    run.clockLeftovers = finalClockCheck(run)
                 } catch (t: Throwable) {
                     VoxDebugLog.e(TAG, "final cleanup failed: ${t.stackTraceToString()}")
                 } finally {
@@ -298,26 +300,27 @@ class ScenarioBatchSession(
         val result = try {
             guardedRun(run, item, ctx, scenarioTimeoutMs)
         } finally {
-            // Media cleanup always runs for the tested package (any category).
+            // Media cleanup always runs for the tested package (any category),
+            // except Clock — its ongoing notification must not be treated as media.
             val pkg = item.packageName
             val runner = mediaCleanup
             if (pkg.isNotBlank() && runner != null) {
                 val quick = run.stopStatus != null
-                // Scenario already exercised shade controls — skip opportunistic re-run.
                 val alreadyControls = item.scenario.id.endsWith(".notification_controls")
+                val clockPkg = isClockPackage(pkg) || item.categoryId == "clocks"
                 val report = runCatching {
                     runner.cleanup(
                         pkg,
                         before,
                         quick = quick,
-                        runNotificationControls = !alreadyControls,
+                        runNotificationControls = !alreadyControls && !clockPkg,
                         closeApp = false,
+                        skipMediaPause = clockPkg,
                     )
                 }.getOrElse {
                     VoxDebugLog.e(TAG, "media cleanup threw: ${it.stackTraceToString()}")
                     MediaCleanupReport(detail = "cleanup_exception", failed = true)
                 }
-                // Attach fields after guardedRun returns — see applyMediaCleanup below.
                 run.lastMediaCleanup = report
             }
         }
@@ -548,7 +551,10 @@ class ScenarioBatchSession(
             run.artifacts.remove(pending.owner.packageName, pending.kind)
             setCleanup(run, pending, status, null)
         } else {
-            setCleanup(run, pending, status, pending.kind.wire)
+            val wire = result.leftover?.takeIf { it.isNotBlank() }
+                ?: result.error?.takeIf { it in ALARM_LEFTOVER_WIRES }
+                ?: pending.kind.wire
+            setCleanup(run, pending, status, wire)
         }
     }
 
@@ -566,7 +572,8 @@ class ScenarioBatchSession(
     private fun finish(run: Run) {
         hideOverlay()
         val summary = ScenarioBatchSummary(
-            batchStatus = run.stopStatus ?: ScenarioBatchSummary.aggregateStatus(run.results, run.appsLeftOpen),
+            batchStatus = run.stopStatus
+                ?: ScenarioBatchSummary.aggregateStatus(run.results, run.appsLeftOpen, run.clockLeftovers),
             results = run.results.toList(),
             startedAtMs = run.startedAt,
             finishedAtMs = clockMs(),
@@ -580,6 +587,7 @@ class ScenarioBatchSession(
             },
             deviceProfile = deviceProfile.wire,
             appsLeftOpen = run.appsLeftOpen,
+            clockLeftovers = run.clockLeftovers,
         )
         val file = try {
             writeSummaryFile(summary)
@@ -612,11 +620,18 @@ class ScenarioBatchSession(
         }
         guarded("return") { returnToList() }
         val mediaWarn = summary.results.any { it.mediaCleanupFailed }
-        if (run.stopReason != "overlay_stop" || summary.results.any { it.leftover != null }) {
+        if (run.stopReason != "overlay_stop" || summary.results.any { it.leftover != null } ||
+            summary.clockLeftovers.isNotEmpty()
+        ) {
             guarded("speak") { speak(banner) }
             if (mediaWarn) {
                 guarded("speak_media") {
                     speak(MediaCleanupCopy.cleanupFailedWarning(run.localeIsRu))
+                }
+            }
+            if (summary.clockLeftovers.isNotEmpty() && run.localeIsRu) {
+                guarded("speak_clock") {
+                    speak(ScenarioBatchCopy.clockLeftoverWarning(summary.clockLeftovers))
                 }
             }
             releaseSpeech(FINAL_SPEECH_MS)
@@ -665,17 +680,113 @@ class ScenarioBatchSession(
         } finally {
             run.cleaning = false
         }
-        return left ?: unclosed
+        // Every unverified close must appear, even when the sweep finds no Recents card.
+        return (unclosed + (left ?: emptyList())).distinct()
+    }
+
+    /**
+     * Reopens Clock and retries bounded cleanup for any remaining run artifacts.
+     * Returns leftover wire codes still present.
+     */
+    private suspend fun finalClockCheck(run: Run): List<String> {
+        if (run.cleanupAborted || !isA11yAlive()) {
+            return run.results.mapNotNull { it.leftover }.distinct()
+        }
+        val clockResults = run.results.filter {
+            it.categoryId == "clocks" || isClockPackage(it.packageName.orEmpty())
+        }
+        if (clockResults.isEmpty()) return emptyList()
+        val found = linkedSetOf<String>()
+        found += run.results.mapNotNull { it.leftover }
+        // Retry pending-style cleanups still reflected as leftovers on owner results.
+        val retryKinds = listOf(
+            ScenarioArtifactKind.ALARM,
+            ScenarioArtifactKind.TIMER,
+            ScenarioArtifactKind.STOPWATCH,
+            ScenarioArtifactKind.WORLD_CITY,
+        )
+        for (kind in retryKinds) {
+            val owners = run.results.filter {
+                val kindMatch = BuiltinScenarioPacks.byId(it.scenarioId)?.artifact == kind
+                val leftoverMatch = it.leftover == kind.wire ||
+                    (kind == ScenarioArtifactKind.ALARM && it.leftover in ALARM_LEFTOVER_WIRES)
+                val failedCleanup = it.cleanupStatus == ScenarioCleanupStatus.FAILED ||
+                    it.cleanupStatus == ScenarioCleanupStatus.SKIPPED
+                leftoverMatch || (failedCleanup && kindMatch)
+            }
+            if (owners.isEmpty() && run.artifacts.all().none { it.kind == kind }) continue
+            for (attempt in 0 until CLOCK_LEFTOVER_RETRIES) {
+                val artifact = run.artifacts.all().firstOrNull { it.kind == kind } ?: break
+                val cleanupId = when (kind) {
+                    ScenarioArtifactKind.ALARM -> "clocks.alarm.delete"
+                    ScenarioArtifactKind.TIMER -> "clocks.timer.stop"
+                    ScenarioArtifactKind.STOPWATCH -> "clocks.stopwatch.stop"
+                    ScenarioArtifactKind.WORLD_CITY -> "clocks.worldclock.remove_city"
+                    else -> null
+                } ?: break
+                val cleanupDef = resolveCleanup(cleanupId) ?: break
+                val ownerItem = run.queue.items.firstOrNull {
+                    it.packageName.equals(artifact.packageName, ignoreCase = true) &&
+                        it.scenario.definition.artifact == kind
+                } ?: continue
+                val pending = PendingCleanup(ownerItem, cleanupDef, kind, 0)
+                run.cleaning = true
+                try {
+                    val item = ownerItem.copy(scenario = Scenario(cleanupDef, enabled = true))
+                    val ctx = RunContext(
+                        artifacts = run.artifacts,
+                        isStopRequested = { run.cleanupAborted },
+                        localeIsRu = run.localeIsRu,
+                        isCleanup = true,
+                    )
+                    val result = guardedRun(run, item, ctx, cleanupTimeoutMs)
+                    if (result.status == ScenarioRunStatus.PASSED) {
+                        run.artifacts.remove(artifact.packageName, kind)
+                        found.remove(kind.wire)
+                        found.removeAll(ALARM_LEFTOVER_WIRES)
+                    } else {
+                        result.leftover?.let { found += it }
+                        result.error?.takeIf { it in ALARM_LEFTOVER_WIRES }?.let { found += it }
+                        found += kind.wire
+                    }
+                } catch (t: Throwable) {
+                    VoxDebugLog.e(TAG, "final clock check failed: ${t.stackTraceToString()}")
+                    found += kind.wire
+                } finally {
+                    run.cleaning = false
+                }
+            }
+        }
+        // Any leftover still marked on results after retries.
+        for (r in run.results) {
+            r.leftover?.let { found += it }
+        }
+        for (a in run.artifacts.all()) {
+            if (a.kind in retryKinds) found += a.kind.wire
+        }
+        return found.toList()
     }
 
     companion object {
         private const val TAG = "ScenarioBatch"
         private const val CONFIRM_TIMEOUT_MS = 90_000L
         private const val FINAL_SPEECH_MS = 12_000L
+        private const val CLOCK_LEFTOVER_RETRIES = 2
         const val PREREQUISITE_FAILED = "prerequisite_failed"
         private val CLOCK_STOPS = setOf(
             "clocks.timer.stop",
             "clocks.stopwatch.stop",
         )
+        private val ALARM_LEFTOVER_WIRES = setOf("alarm_enabled", "alarm_disabled", "alarm")
+        private val CLOCK_PACKAGES = setOf(
+            "com.android.deskclock",
+            "com.google.android.deskclock",
+            "com.android.deskclock.go",
+            "com.huawei.deskclock",
+            "com.oneplus.deskclock",
+        )
+
+        fun isClockPackage(packageName: String): Boolean =
+            packageName.lowercase() in CLOCK_PACKAGES || packageName.contains("deskclock", ignoreCase = true)
     }
 }

@@ -121,6 +121,17 @@ data class MediaStartStrategy(
         }
     }
 
+    /** Permission wall with no readable library list (distinct from a confirmed empty library). */
+    fun isPermissionWall(nodes: List<DistilledNode>): Boolean {
+        if (!isVlc) return false
+        val permission = nodes.any { n ->
+            V.viewId(n).contains("permission") || V.labels(n).any { l -> PERMISSION.any { l.contains(it) } }
+        }
+        if (!permission) return false
+        // Grant/deny buttons must not count as a media library.
+        return !isEmptyLibrary(nodes) && findTab(nodes, tabs) == null && playControl(nodes) == null
+    }
+
     /** Control that skips onboarding without granting any permission. */
     fun skipOnboarding(nodes: List<DistilledNode>): DistilledNode? {
         val permission = nodes.any { n ->
