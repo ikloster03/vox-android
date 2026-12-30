@@ -32,6 +32,8 @@ Cross-tool alternative routes that cannot be tied to the same action identity st
 
 Where reliable post-action verification does not yet exist (notes UI save, email Sent folder, some call_telegram screen paths), the handoff stays unresolved and the turn fails safe rather than inventing evidence.
 
+Voice and UI resume restore the same Plan-scoped guard before dispatch. Screen checks and explicit retry replies apply only to the active row. A remaining unconfirmed send vetoes completion and recipe persistence. Tap aliases share an identity when their target matches.
+
 ## Verification
 
 Cover confirmed success, rejection, follow-up, tool failure, exhausted budget, local answers, lost-failure recovery, continuation re-arm and clarification in the session policy and release smoke suite. Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.

@@ -664,6 +664,44 @@ class TurnFailureLedgerTest {
         assertFalse(result.outcome.marksPlanCompleted)
     }
 
+    @Test
+    fun tapRetryWithEquivalentSelectorClearsOnlyThatButton() {
+        val ledger = TurnFailureLedger()
+        ledger.record(BuiltinTools.UI_ACTION, ToolResult.Err("miss"), """{"action":"tap","text":"Готово"}""")
+        ledger.record(BuiltinTools.UI_ACTION, ToolResult.Ok("ok"), """{"action":"click","text":"Назад"}""")
+        assertTrue(ledger.hasUnresolved())
+        ledger.record(
+            BuiltinTools.UI_ACTION, ToolResult.Ok("ok"),
+            """{"action":"tap_node","node":7,"selector":{"contentDesc":"готово"}}""",
+        )
+        assertFalse(ledger.hasUnresolved())
+    }
+
+    @Test
+    fun unrelatedTaskAndNoteSuccessCannotEraseFailure() {
+        for ((tool, field) in listOf(
+            VoxTasksTools.UPDATE to "task_id_or_title",
+            VoxNotesTools.EDIT to "note_id_or_title",
+        )) {
+            val ledger = TurnFailureLedger()
+            val args = """{"$field":"first"}"""
+            ledger.record(tool, ToolResult.Err("failed"), args)
+            ledger.record(tool, ToolResult.Ok("ok"), """{"$field":"second"}""")
+            assertTrue(tool, ledger.hasUnresolved())
+            ledger.record(tool, ToolResult.Ok("ok"), args)
+            assertFalse(tool, ledger.hasUnresolved())
+        }
+    }
+
+    @Test
+    fun openingChatDoesNotVerifyEarlierHandoff() {
+        val ledger = TurnFailureLedger()
+        val args = """{"chat":"мама","text":"привет"}"""
+        ledger.record(BuiltinTools.SEND_TELEGRAM_MESSAGE, ToolResult.Err("Продолжи через экран"), args)
+        ledger.record(BuiltinTools.SEND_TELEGRAM_MESSAGE, ToolResult.Ok("Открыл чат"), args)
+        assertTrue(ledger.hasUnresolved())
+    }
+
     private suspend fun run(
         registry: ToolRegistry,
         vararg script: LlmResult,

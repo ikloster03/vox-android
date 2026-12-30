@@ -226,7 +226,6 @@ class AgentSessionController(
     fun submit(userText: String, planTaskId: String? = null, scenarioTurn: Boolean = false) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
-        TelegramResumeSendGuard.noteUserText(trimmed)
         ensureTts()
         if (!_state.value.busy) {
             _state.value = _state.value.copy(
@@ -439,6 +438,9 @@ class AgentSessionController(
                 orchestrator?.hasPendingClarification() == true
             ) {
                 actionTransparency?.rearmCurrentRun()
+                if (planTaskId == null && orchestrator?.hasPendingClarification() == true) {
+                    actionTransparency?.activePlanTaskId()?.let { TelegramResumeSendGuard.noteUserText(text, it) }
+                }
                 AssistRuntime.toggleFlapGuard.reset()
                 val resumeText = actionTransparency?.currentRunInstruction()
                     ?: text
@@ -452,7 +454,7 @@ class AgentSessionController(
 
             var agentText = text
 
-            if (!isPendingReply) {
+            if (!isPendingReply && actionTransparency?.hasUnconfirmedTelegramSend() != true) {
                 val match = actionRecipeMatcher?.findMatch(
                     userQuery = text,
                     defaultApps = defaultAppsProvider(),
@@ -608,7 +610,11 @@ class AgentSessionController(
                 val applyGoalGate = handoff.markCompleted &&
                     !handoff.suppressPostTurnTts &&
                     (!isPendingReply || resumePendingRun)
-                val (rawReply, gatedCompleted) = if (applyGoalGate) {
+                val uncertainSend = actionTransparency?.hasUnconfirmedTelegramSend() == true
+                val (rawReply, gatedCompleted) = if (uncertainSend && result.outcome == AgentTurnOutcome.Completed) {
+                    AssistRuntime.alarmContext.finishTask(null)
+                    "Отправка в Telegram не подтверждена. Проверьте чат." to false
+                } else if (applyGoalGate) {
                     applyAlarmGoalGate(
                         context = appContext,
                         toolsUsed = result.toolsUsed,

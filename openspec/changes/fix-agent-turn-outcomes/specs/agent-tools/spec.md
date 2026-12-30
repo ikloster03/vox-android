@@ -81,3 +81,11 @@ Vox SHALL use a single explicit outcome to drive Plan completion, overlay feedba
 #### Scenario: Ordinary chat question still finishes
 - **WHEN** a chat reply ends with a polite question such as «Чем помочь?»
 - **THEN** the turn Completes normally
+
+#### Scenario: Voice resume after process restart
+- **WHEN** a paused task with an unconfirmed Telegram send is resumed by voice after restart
+- **THEN** the adapter and UI Send MUST restore the same protection as a Plan resume and a plain completion reply MUST leave the task paused until verification
+
+#### Scenario: Independent retry authorizations
+- **WHEN** two Plan rows have pending sends and the user answers a retry clarification or the screen is checked for one row
+- **THEN** only that row MAY be unlocked and unrelated or negated requests MUST NOT authorize a resend

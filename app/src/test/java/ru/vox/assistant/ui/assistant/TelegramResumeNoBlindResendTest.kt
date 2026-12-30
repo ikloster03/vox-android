@@ -285,6 +285,7 @@ class TelegramResumeNoBlindResendTest {
         )
         // Complete Мама only — Папа must stay protected.
         coord.beginUserTask(mama.details, planTaskId = mama.id)
+        TelegramResumeSendGuard.noteVerified("мама", "привет", mama.id)
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
         assertTrue(repo.find(mama.id)!!.unconfirmedTelegramSends.isEmpty())
         assertNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
@@ -437,6 +438,58 @@ class TelegramResumeNoBlindResendTest {
     }
 
     @Test
+    fun voiceResumeAfterRestart_blocksAdapterAndUiForSamePlan() = runBlocking {
+        val file = File(tmp.root, PlanRepository.FILE_NAME)
+        val first = ActionTransparencyCoordinator(PlanRepository(file), {}, {})
+        first.beginUserTask("Напиши маме в Telegram привет")
+        val id = first.activePlanTaskId()!!
+        var calls = 0
+        suspend fun attempt(coord: ActionTransparencyCoordinator) = TelegramResumeSendGuard.dispatch(
+            "мама", "привет", coord.activePlanTaskId(),
+        ) {
+            calls++
+            TelegramResumeSendGuard.noteUnconfirmed("мама", "привет", coord.activePlanTaskId())
+            coord.persistUnconfirmedTelegramSends()
+            ToolResult.Err(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
+        }
+        attempt(first)
+        first.onAgentTurnFinished(AgentTurnOutcome.Failed)
+        TelegramResumeSendGuard.reset()
+
+        val repo = PlanRepository(file)
+        val resumed = ActionTransparencyCoordinator(repo, {}, {})
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
+        assertTrue(resumed.resumePlanTask(null) is ToolResult.Ok)
+        assertEquals(id, resumed.activePlanTaskId())
+        assertTrue(attempt(resumed) is ToolResult.Err)
+        assertEquals(1, calls)
+        assertNotNull(TelegramUiSendDecision.blockUiSendIfNeeded("мама", "привет", id))
+        assertEquals(1, repo.list().size)
+    }
+
+    @Test
+    fun onlyActivePlanCanUnlockItsOwnSend() {
+        for (id in listOf("a", "b")) TelegramResumeSendGuard.noteUnconfirmed("мама", "привет", id)
+        TelegramResumeSendGuard.noteUserText("Не отправь ещё раз", "a")
+        TelegramResumeSendGuard.noteUserText("Проверь ещё раз", "a")
+        assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет", "a"))
+        TelegramResumeSendGuard.noteUserText("Отправь ещё раз!", "a")
+        assertNull(TelegramResumeSendGuard.blockReason("мама", "привет", "a"))
+        assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет", "b"))
+        TelegramResumeSendGuard.evaluateScreenCheck(uniqueMamaChat(bubbleText = null), tgPkg, planTaskId = "a")
+        assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет", "b"))
+    }
+
+    @Test
+    fun swappedArgumentsCannotBypassAdapterGuard() = runBlocking {
+        TelegramResumeSendGuard.noteUnconfirmed("мама", "Как твои дела?", "p")
+        val result = TelegramResumeSendGuard.dispatch("Как твои дела?", "мама", "p") {
+            error("adapter must not run")
+        }
+        assertTrue(result is ToolResult.Err)
+    }
+
+    @Test
     fun explicitResendUnlocksAdapter_separately() {
         TelegramResumeSendGuard.noteUnconfirmed("мама", "привет")
         assertTrue(TelegramResumeSendGuard.blockReason("мама", "привет") != null)
@@ -490,7 +543,8 @@ class TelegramResumeNoBlindResendTest {
         assertTrue(AssistRuntime.resumeGuardAllowAsk)
 
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
-        assertTrue(repo.find(id)!!.unconfirmedTelegramSends.isEmpty())
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
+        assertEquals(1, repo.find(id)!!.unconfirmedTelegramSends.size)
     }
 
     @Test

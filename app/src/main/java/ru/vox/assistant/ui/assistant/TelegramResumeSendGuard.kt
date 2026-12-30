@@ -3,6 +3,7 @@ package ru.vox.assistant.ui.assistant
 import java.time.Instant
 import java.time.ZoneId
 import ru.vox.assistant.data.UnconfirmedTelegramSend
+import ru.vox.core.agent.ToolResult
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.TelegramChatContext
 import ru.vox.feature.a11y.TelegramRecipientGate
@@ -49,15 +50,18 @@ object TelegramResumeSendGuard {
 
     private val pending = linkedMapOf<String, Pending>()
 
+    @Synchronized
     fun reset() {
         pending.clear()
     }
 
+    @Synchronized
     fun clearForPlan(planTaskId: String) {
         if (planTaskId.isBlank()) return
         pending.keys.filter { pending[it]?.planTaskId == planTaskId }.forEach { pending.remove(it) }
     }
 
+    @Synchronized
     fun noteUnconfirmed(
         chat: String,
         text: String,
@@ -79,6 +83,7 @@ object TelegramResumeSendGuard {
         )
     }
 
+    @Synchronized
     fun noteVerified(chat: String, text: String, planTaskId: String? = null) {
         val c = norm(chat)
         val t = norm(text)
@@ -92,35 +97,17 @@ object TelegramResumeSendGuard {
         }.forEach { pending.remove(it) }
     }
 
-    fun noteExplicitResendAllowed(chat: String? = null, text: String? = null) {
-        if (chat != null && text != null) {
-            val c = norm(chat)
-            val t = norm(text)
-            pending.keys.toList().forEach { k ->
-                val p = pending[k] ?: return@forEach
-                if (p.chatNorm == c && p.textNorm == t) {
-                    pending[k] = p.copy(explicitResend = true)
-                }
-            }
-            return
-        }
-        pending.keys.toList().forEach { k ->
-            val p = pending[k] ?: return@forEach
-            pending[k] = p.copy(explicitResend = true)
-        }
-    }
-
-    /** When [userText] clearly asks to send again, unlock blocked resends. */
-    fun noteUserText(userText: String?) {
-        val t = userText?.lowercase().orEmpty()
-        if (t.isEmpty()) return
-        val explicit = t.contains("ещё раз") ||
-            t.contains("еще раз") ||
-            t.contains("отправь повторно") ||
-            t.contains("повтори отправ") ||
-            t.contains("send again") ||
-            t.contains("resend")
-        if (explicit) noteExplicitResendAllowed()
+    /** Only an unambiguous reply for one pending send may authorize a retry. */
+    @Synchronized
+    fun noteUserText(userText: String?, planTaskId: String = "") {
+        val command = norm(userText.orEmpty()).trimEnd('.', '!')
+        if (command !in setOf(
+                "отправь ещё раз", "отправь еще раз", "отправь повторно",
+                "повтори отправку", "send again", "resend",
+            )
+        ) return
+        val entry = pending.values.singleOrNull { it.planTaskId == planTaskId } ?: return
+        pending[entry.key()] = entry.copy(explicitResend = true)
     }
 
     /**
@@ -135,12 +122,14 @@ object TelegramResumeSendGuard {
      * Ambiguous / bubble-only screens ask only when [allowAskUser]; otherwise the
      * normal screen is returned so unrelated navigation is not interrupted.
      */
+    @Synchronized
     fun evaluateScreenCheck(
         nodes: List<ScreenDistiller.DistilledNode>,
         packageName: String?,
         allowAskUser: Boolean = false,
         now: Instant = Instant.now(),
         zone: ZoneId = ZoneId.systemDefault(),
+        planTaskId: String? = null,
     ): ScreenCheckResult {
         if (pending.isEmpty()) return ScreenCheckResult.NoMatch
         if (!TelegramRecipientGate.isTelegramPackage(packageName) &&
@@ -150,6 +139,7 @@ object TelegramResumeSendGuard {
         }
         var ask: String? = null
         for (p in pending.values.toList()) {
+            if (planTaskId != null && p.planTaskId != planTaskId) continue
             val queries = TelegramSendPlanner.chatSearchQueries(p.chatNorm)
             val evidence = TelegramChatContext.evaluateRecipient(nodes, queries)
             when (evidence.status) {
@@ -188,7 +178,8 @@ object TelegramResumeSendGuard {
             }
             val countUp = afterCount > p.beforeMessageCount
             val timeTied = correlation?.matchesTaskWindow == true && afterCount > 0
-            if (countUp || timeTied) {
+            val stale = correlation?.latestParsed != null && !timeTied
+            if (!stale && (countUp || timeTied)) {
                 noteVerified(p.chatNorm, p.textNorm, p.planTaskId)
                 return ScreenCheckResult.AlreadySent(p.chatNorm, p.textNorm)
             }
@@ -210,20 +201,38 @@ object TelegramResumeSendGuard {
     /**
      * @return block message when send must not run, or null when allowed.
      */
-    fun blockReason(chat: String, text: String): String? {
+    @Synchronized
+    fun blockReason(chat: String, text: String, planTaskId: String? = null): String? {
         val c = norm(chat)
         val t = norm(text)
-        val p = pending.values.firstOrNull { it.chatNorm == c && it.textNorm == t } ?: return null
-        if (p.chatChecked || p.explicitResend) return null
+        val matches = pending.values.filter { it.chatNorm == c && it.textNorm == t }
+        if (matches.isEmpty()) return null
+        val current = if (planTaskId == null) matches.singleOrNull() else matches.find { it.planTaskId == planTaskId }
+        if (current?.chatChecked == true || current?.explicitResend == true) return null
         return "Сначала проверь чат через read_screen — повторная отправка заблокирована. " +
             TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY
     }
 
+    /** Check the same normalized recipient and body that the adapter will use. */
+    suspend fun dispatch(
+        chat: String,
+        text: String,
+        planTaskId: String?,
+        send: suspend () -> ToolResult,
+    ): ToolResult {
+        val args = TelegramSendPlanner.normalizeChatAndText(chat, text)
+        blockReason(args.chat, args.text, planTaskId.orEmpty())?.let { return ToolResult.Err(it) }
+        return send()
+    }
+
+    @Synchronized
     fun hasPending(): Boolean = pending.isNotEmpty()
 
+    @Synchronized
     fun pendingCount(): Int = pending.size
 
     /** Persistable copy for one Plan row — callers must not log [UnconfirmedTelegramSend.textNorm]. */
+    @Synchronized
     fun snapshotForPlan(planTaskId: String): List<UnconfirmedTelegramSend> {
         val id = planTaskId.trim()
         if (id.isEmpty()) return emptyList()
@@ -242,6 +251,7 @@ object TelegramResumeSendGuard {
     /**
      * Replace pending entries for [planTaskId] only — other Plan rows stay intact.
      */
+    @Synchronized
     fun restoreFromPlan(planTaskId: String, entries: List<UnconfirmedTelegramSend>) {
         val id = planTaskId.trim()
         if (id.isEmpty()) return

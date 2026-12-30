@@ -305,63 +305,63 @@ class DefaultAssistRuntimeHost(
                     BuiltinTools.SEND_TELEGRAM_MESSAGE,
                     """{"chat":"$chat","text":"$text"}""",
                 )
-                TelegramResumeSendGuard.blockReason(chat, text)?.let { blocked ->
-                    return@defaultRegistry ToolResult.Err(blocked)
-                }
                 val turn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
-                turn?.queries = emptyList()
-                val result = telegram.sendMessage(chat, text)
-                // Only recover a pre-send navigation failure. Never authorize a second
-                // generic Send after success, an ambiguous selection or an uncertain click.
-                if (!result.ok && TelegramSendRecoveryPolicy.shouldArmUiRecovery(result.message)) {
-                    val recipient = TelegramSendPlanner.normalizeChatAndText(chat, text).chat
-                    turn?.queries = TelegramSendPlanner.chatSearchQueries(recipient)
-                    turn?.pendingChat = recipient
-                    turn?.pendingText = TelegramSendPlanner.normalizeChatAndText(chat, text).text
-                    turn?.beforeMessageCount = telegram.countVisibleMessages(
-                        turn?.pendingText.orEmpty(),
-                    )
-                    turn?.sendStartedAt = java.time.Instant.now()
-                }
-                if (!result.ok &&
-                    (
-                        result.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY) ||
-                            TurnFailureLedger.isUnconfirmedGoal(result.message)
+                turn?.clearPendingHandoff()
+                val planId = AssistRuntime.actionTransparency?.activePlanTaskId()
+                TelegramResumeSendGuard.dispatch(chat, text, planId) {
+                    val normalized = TelegramSendPlanner.normalizeChatAndText(chat, text)
+                    val result = telegram.sendMessage(chat, text)
+                    // Only recover a pre-send navigation failure. Never authorize a second
+                    // generic Send after success, an ambiguous selection or an uncertain click.
+                    if (!result.ok && TelegramSendRecoveryPolicy.shouldArmUiRecovery(result.message)) {
+                        val recipient = normalized.chat
+                        turn?.queries = TelegramSendPlanner.chatSearchQueries(recipient)
+                        turn?.pendingChat = recipient
+                        turn?.pendingText = normalized.text
+                        turn?.beforeMessageCount = telegram.countVisibleMessages(
+                            turn?.pendingText.orEmpty(),
                         )
-                ) {
-                    val planId = AssistRuntime.actionTransparency?.activePlanTaskId()
-                    val before = result.beforeMessageCount
-                        ?: turn?.beforeMessageCount
-                        ?: telegram.countVisibleMessages(
-                            TelegramSendPlanner.normalizeChatAndText(chat, text).text,
-                        )
-                    val started = result.sendStartedAtEpochMs?.let { java.time.Instant.ofEpochMilli(it) }
-                        ?: turn?.sendStartedAt
-                        ?: java.time.Instant.now()
-                    TelegramResumeSendGuard.noteUnconfirmed(
-                        chat = chat,
-                        text = text,
-                        planTaskId = planId,
-                        beforeMessageCount = before,
-                        sendStartedAt = started,
-                    )
-                    AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
-                }
-                when {
-                    result.ok -> {
-                        TelegramResumeSendGuard.noteVerified(
-                            chat,
-                            text,
-                            AssistRuntime.actionTransparency?.activePlanTaskId(),
-                        )
-                        turn?.clearPendingHandoff()
-                        AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
-                        ToolResult.Ok(result.message)
+                        turn?.sendStartedAt = java.time.Instant.now()
                     }
-                    result.message.contains(TelegramAdapter.MSG_RECIPIENT_AMBIGUOUS) ||
-                        result.message.contains(TelegramAdapter.MSG_RECIPIENT_REQUIRED) ->
-                        ToolResult.NeedsClarification(result.message)
-                    else -> ToolResult.Err(result.message)
+                    if (!result.ok &&
+                        (
+                            result.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY) ||
+                                TurnFailureLedger.isUnconfirmedGoal(result.message)
+                            )
+                    ) {
+                        val before = result.beforeMessageCount
+                            ?: turn?.beforeMessageCount
+                            ?: telegram.countVisibleMessages(
+                                normalized.text,
+                            )
+                        val started = result.sendStartedAtEpochMs?.let { java.time.Instant.ofEpochMilli(it) }
+                            ?: turn?.sendStartedAt
+                            ?: java.time.Instant.now()
+                        TelegramResumeSendGuard.noteUnconfirmed(
+                            chat = normalized.chat,
+                            text = normalized.text,
+                            planTaskId = planId,
+                            beforeMessageCount = before,
+                            sendStartedAt = started,
+                        )
+                        AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
+                    }
+                    when {
+                        result.ok -> {
+                            TelegramResumeSendGuard.noteVerified(
+                                normalized.chat,
+                                normalized.text,
+                                planId,
+                            )
+                            turn?.clearPendingHandoff()
+                            AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
+                            ToolResult.Ok(result.message)
+                        }
+                        result.message.contains(TelegramAdapter.MSG_RECIPIENT_AMBIGUOUS) ||
+                            result.message.contains(TelegramAdapter.MSG_RECIPIENT_REQUIRED) ->
+                            ToolResult.NeedsClarification(result.message)
+                        else -> ToolResult.Err(result.message)
+                    }
                 }
             },
             uiAction = { args ->
@@ -748,10 +748,11 @@ class DefaultAssistRuntimeHost(
                                             targetFound = true,
                                         )
                                     } else {
-                                        val uiBlock = TelegramUiSendDecision.blockUiSendIfNeeded(
+                                        val uiBlock = if (sendGate.evidence != null) TelegramUiSendDecision.blockUiSendIfNeeded(
                                             telegramTurn?.pendingChat,
                                             telegramTurn?.pendingText,
-                                        )
+                                            AssistRuntime.actionTransparency?.activePlanTaskId().orEmpty(),
+                                        ) else null
                                         if (uiBlock != null) {
                                             RawUi(
                                                 ok = false,
@@ -1061,6 +1062,7 @@ class DefaultAssistRuntimeHost(
                             nodes = nodes,
                             packageName = pkg,
                             allowAskUser = AssistRuntime.resumeGuardAllowAsk,
+                            planTaskId = AssistRuntime.actionTransparency?.activePlanTaskId().orEmpty(),
                         )
                     ) {
                         is TelegramResumeSendGuard.ScreenCheckResult.AlreadySent -> {

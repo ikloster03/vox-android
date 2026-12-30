@@ -67,9 +67,13 @@ object TelegramUiSendDecision {
     fun shouldConsultGuardForSendClick(pendingChat: String?, pendingText: String?): Boolean =
         !pendingChat.isNullOrBlank() && !pendingText.isNullOrBlank()
 
-    fun blockUiSendIfNeeded(pendingChat: String?, pendingText: String?): String? {
+    fun blockUiSendIfNeeded(
+        pendingChat: String?,
+        pendingText: String?,
+        planTaskId: String? = null,
+    ): String? {
         if (!shouldConsultGuardForSendClick(pendingChat, pendingText)) return null
-        return TelegramResumeSendGuard.blockReason(pendingChat!!, pendingText!!)
+        return TelegramResumeSendGuard.blockReason(pendingChat!!, pendingText!!, planTaskId)
     }
 
     fun chatFromIdentityArgs(identityArgsJson: String): String? {

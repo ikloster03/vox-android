@@ -127,22 +127,7 @@ class ActionTransparencyCoordinator(
             resolvedId = existing.id
             trackerInstruction = cleanDetails
             trackerTitle = existing.title
-            // Restore unconfirmed sends after process restart / Plan resume.
-            // Scoped to this Plan row — other entries' pending stays intact.
-            if (existing.unconfirmedTelegramSends.isNotEmpty()) {
-                TelegramResumeSendGuard.restoreFromPlan(
-                    resolvedId,
-                    existing.unconfirmedTelegramSends,
-                )
-                AssistRuntime.resumeGuardAllowAsk = true
-                VoxDebugLog.i(
-                    "Plan",
-                    "restored ${existing.unconfirmedTelegramSends.size} unconfirmed telegram send(s) " +
-                        "for planTaskId=$resolvedId",
-                )
-            } else {
-                AssistRuntime.resumeGuardAllowAsk = false
-            }
+            restoreTelegramGuard(existing)
         } else {
             AssistRuntime.resumeGuardAllowAsk = false
             val matchInProgress = planRepository.list().firstOrNull {
@@ -363,6 +348,11 @@ class ActionTransparencyCoordinator(
         return ok
     }
 
+    private fun restoreTelegramGuard(task: PlanTask) {
+        TelegramResumeSendGuard.restoreFromPlan(task.id, task.unconfirmedTelegramSends)
+        AssistRuntime.resumeGuardAllowAsk = task.unconfirmedTelegramSends.isNotEmpty()
+    }
+
     /** Active Plan row id for tying unconfirmed Telegram sends. */
     fun activePlanTaskId(): String? =
         tracker.snapshot.value.planTaskId ?: lastPlanTaskId
@@ -411,6 +401,8 @@ class ActionTransparencyCoordinator(
                 planTaskId = clean.id,
             )
         }
+        lastPlanTaskId = clean.id
+        restoreTelegramGuard(clean)
         return ToolResult.Ok(buildResumeMessage(clean))
     }
 
@@ -468,9 +460,15 @@ class ActionTransparencyCoordinator(
         beginUserTask(task.details, planTaskId = id)
     }
 
+    fun hasUnconfirmedTelegramSend(): Boolean =
+        activePlanTaskId()?.let { TelegramResumeSendGuard.snapshotForPlan(it).isNotEmpty() } == true
+
     fun onAgentTurnFinished(outcome: AgentTurnOutcome) {
         val id = tracker.snapshot.value.planTaskId
-        when (outcome) {
+        val effective = if (outcome == AgentTurnOutcome.Completed && hasUnconfirmedTelegramSend()) {
+            AgentTurnOutcome.Failed
+        } else outcome
+        when (effective) {
             AgentTurnOutcome.Completed -> {
                 if (tracker.isRunning()) {
                     tracker.complete()
@@ -494,13 +492,13 @@ class ActionTransparencyCoordinator(
                 when {
                     tracker.isRunning() -> {
                         // fail() → onFailed → persistPaused (recoverable)
-                        tracker.fail(outcome.javaClass.simpleName.lowercase())
+                        tracker.fail(effective.javaClass.simpleName.lowercase())
                         hideOverlayNow()
                     }
                     tracker.isPaused() -> {
                         persistPaused(
                             tracker.snapshot.value,
-                            reason = "${outcome.javaClass.simpleName.lowercase()}_while_paused",
+                            reason = "${effective.javaClass.simpleName.lowercase()}_while_paused",
                         )
                         hideOverlayNow()
                     }

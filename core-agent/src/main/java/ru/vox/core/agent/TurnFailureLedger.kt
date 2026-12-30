@@ -81,6 +81,8 @@ class TurnFailureLedger {
                         clearSoftObservations()
                         clearUiActionMissesFor(key)
                     }
+                    unresolved[key]?.detail?.startsWith("handoff:") == true ||
+                        unresolved[key]?.detail?.startsWith("unconfirmed:") == true -> Unit
                     isPassive(toolName) -> {
                         // Own later success only — never settle another action's failure.
                         unresolved.remove(key)
@@ -579,9 +581,7 @@ class TurnFailureLedger {
                         ?: string(obj, "viewId")
                         ?: string(obj, "resource_id")
                         ?: string(obj, "resourceId")
-                        ?: string(obj, "row")
-                        ?: string(obj, "cls")
-                        ?: string(obj, "class_name"),
+                        ?: string(obj, "row"),
                 )
                 return label
             }
@@ -592,26 +592,28 @@ class TurnFailureLedger {
             val root = runCatching {
                 json.parseToJsonElement(argsJson).jsonObject
             }.getOrNull()
-            val action = norm(
+            val rawAction = norm(
                 root?.let { string(it, "action") } ?: Args.string(argsJson, "action"),
             ) ?: "act"
+            val action = when (rawAction) {
+                "tap", "tap_node" -> "click"
+                "input_text", "type" -> "set_text"
+                else -> rawAction
+            }
             val selector = root?.get("selector") as? JsonObject
+            fun field(vararg names: String) = names.firstNotNullOfOrNull {
+                string(selector, it) ?: string(root, it)
+            }
             val label = norm(
-                string(selector, "text_contains")
+                field("row_time", "rowTime", "time")
                     ?: string(selector, "text")
-                    ?: string(selector, "content_desc")
-                    ?: string(selector, "contentDescription")
-                    ?: string(selector, "resource_id")
-                    ?: string(selector, "resourceId")
-                    ?: string(root, "text_contains")
-                    ?: string(root, "content_desc")
-                    ?: string(root, "contentDescription")
-                    ?: string(root, "resource_id")
-                    ?: string(root, "resourceId")
-                    ?: string(root, "row_time")
-                    ?: string(root, "rowTime"),
+                    ?: field("text_contains", "textContains", "contains")
+                    ?: field("content_desc", "contentDesc", "content_description", "contentDescription", "desc")
+                    ?: field("resource_id", "resourceId", "view_id", "viewId")
+                    ?: string(root, "text").takeIf { action == "click" || action == "act" },
             )
-            if (label != null) return "a=$action|sel=$label"
+            val index = field("index")?.let { "|index=$it" }.orEmpty()
+            if (label != null) return "a=$action|sel=$label$index"
             val node = Args.int(argsJson, "node") ?: Args.int(argsJson, "node_id")
             if (node != null) {
                 val resolved = resolveNodeIdentity(node, screenJson)
