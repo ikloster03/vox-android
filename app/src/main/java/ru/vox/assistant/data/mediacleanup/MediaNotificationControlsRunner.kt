@@ -49,6 +49,10 @@ class MediaNotificationControlsRunner(
         return strategy.match(nodes, packageName, evidence(packageName))
     }
 
+    private fun unmatchedReason(): String =
+        if (!device.hasMediaSessionAccess()) "notification_access_off"
+        else "package_notification_unmatched"
+
     /** Counts only — never logs titles, session names, or node text. */
     private fun logUnmatched(packageName: String) {
         val nodes = if (inControlCenter) device.controlCenterNodes() else device.shadeNodes()
@@ -121,11 +125,12 @@ class MediaNotificationControlsRunner(
                 device.settle(settleMs / 2)
                 if (!openControlCenter(packageName, settleMs)) {
                     logUnmatched(packageName)
+                    val reason = unmatchedReason()
                     return Result(
                         Outcome.UNSUPPORTED,
-                        "package_notification_unmatched",
+                        reason,
                         listOf(
-                            Step("shade", Outcome.UNSUPPORTED, "package_notification_unmatched"),
+                            Step("shade", Outcome.UNSUPPORTED, reason),
                             Step("dismiss", Outcome.PASSED),
                         ),
                     )
@@ -160,7 +165,7 @@ class MediaNotificationControlsRunner(
         var controls = controlsFor(packageName)
         if (!controls.present) {
             logUnmatched(packageName)
-            return Result(Outcome.UNSUPPORTED, "package_notification_unmatched")
+            return Result(Outcome.UNSUPPORTED, unmatchedReason())
         }
         pass("shade", "pause")
 

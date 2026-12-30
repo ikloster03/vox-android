@@ -49,6 +49,16 @@ object ScenarioBatchCopy {
         else -> wire
     }
 
+    /** Short RU/EN hint for machine reason codes shown in the UI. */
+    fun reasonHint(code: String, localeIsRu: Boolean): String? = when (code) {
+        "notification_access_off" -> if (localeIsRu) {
+            "Включите доступ Vox к уведомлениям в настройках Android."
+        } else {
+            "Enable Vox notification access in Android settings."
+        }
+        else -> null
+    }
+
     /** One short Russian warning naming remaining clock leftovers. */
     fun clockLeftoverWarning(leftovers: List<String>): String {
         val names = leftovers.map { leftoverName(it, ru = true) }.distinct()

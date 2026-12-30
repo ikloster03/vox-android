@@ -121,11 +121,34 @@ class ScenarioBatchSessionTest {
     }
 
     @Test
-    fun unverifiedClose_listedEvenWhenSweepFindsNoCard() = runTest {
+    fun absentRecentsCard_withoutWindow_isNotInRecents() = runTest {
         val gmail = "com.google.android.gm"
         val device = FakeMediaCleanupDevice(gmail).apply {
             recentsPackages.clear()
             recentsPackages += ownPackage
+        }
+        closer = MediaCleanupRunner(device)
+        val s = session(this, listOf(item("calls.open_search_nocall", gmail))) { q, _ ->
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        s.start()
+        advanceUntilIdle()
+        val r = s.state.value.results.single()
+        assertEquals("yes", r.appClosed)
+        assertEquals("not_in_recents", r.closedVia)
+        assertTrue(r.cleanupDetail.orEmpty().contains("not_in_recents"))
+        assertTrue(s.state.value.summary!!.appsLeftOpen.isEmpty())
+    }
+
+    @Test
+    fun unverifiedClose_listedWhenCardMissingButWindowRemains() = runTest {
+        val gmail = "com.google.android.gm"
+        val device = FakeMediaCleanupDevice(gmail).apply {
+            recentsPackages.clear()
+            recentsPackages += ownPackage
+            windows += ru.vox.assistant.data.mediacleanup.MediaWindowInfo(
+                gmail, isPip = false, isFloating = true,
+            )
         }
         closer = MediaCleanupRunner(device)
         val s = session(this, listOf(item("calls.open_search_nocall", gmail))) { q, _ ->

@@ -169,6 +169,23 @@ data class MediaStartStrategy(
         }
     }
 
+    /**
+     * Recognizable non-playback walls. Returns a machine reason or null when the
+     * screen does not clearly match a known blocker.
+     */
+    fun playbackBlockerReason(nodes: List<DistilledNode>): String? {
+        fun hit(words: Collection<String>): Boolean =
+            nodes.any { n -> V.labels(n).any { l -> words.any { l.contains(it) } } } ||
+                nodes.any { n -> words.any { V.viewId(n).contains(it.replace(' ', '_')) } }
+        return when {
+            hit(LOGIN_WORDS) -> "media_login_required"
+            hit(PAYWALL_WORDS) -> "media_paywall"
+            hit(ONBOARDING_BLOCK) -> "media_onboarding"
+            hit(NO_NETWORK_WORDS) -> "media_no_network"
+            else -> null
+        }
+    }
+
     companion object {
         val GENERIC = MediaStartStrategy(
             name = "generic",
@@ -255,5 +272,20 @@ data class MediaStartStrategy(
         private val DECLINE = setOf("пропустить", "skip", "не сейчас", "not now", "позже", "later", "отмена", "cancel")
         private val ADVANCE = setOf("далее", "next", "готово", "done", "завершить", "finish")
         private val GRANT = listOf("разрешить", "предоставить", "allow", "grant")
+        private val LOGIN_WORDS = listOf(
+            "войти", "вход", "авторизац", "логин", "login", "sign in", "log in", "зарегистрир", "sign up",
+        )
+        private val PAYWALL_WORDS = listOf(
+            "подписк", "premium", "премиум", "plus", "оформить", "попробовать бесплатно", "trial",
+            "купить", "purchase", "subscribe",
+        )
+        private val ONBOARDING_BLOCK = listOf(
+            "добро пожаловать", "welcome", "выберите интересы", "choose your interests",
+            "разрешени", "permission",
+        )
+        private val NO_NETWORK_WORDS = listOf(
+            "нет сети", "нет интернета", "проверьте соединение", "no internet", "no network",
+            "offline", "без сети", "connection error", "ошибка сети",
+        )
     }
 }

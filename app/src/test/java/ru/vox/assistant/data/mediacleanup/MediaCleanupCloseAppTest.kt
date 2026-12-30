@@ -35,14 +35,27 @@ class MediaCleanupCloseAppTest {
     }
 
     @Test
-    fun missingCard_isFailure() {
+    fun missingCard_withoutWindow_isNotInRecents() {
         val d = device().apply { recentsPackages.remove(F.VLC) }
+        val report = MediaCleanupRunner(d).closeApp(F.VLC)
+        assertEquals(MediaTriState.YES, report.appClosed)
+        assertEquals(P.CLOSED_VIA_NOT_IN_RECENTS, report.closedVia)
+        assertTrue(report.wireDetail().contains(P.REASON_NOT_IN_RECENTS))
+        assertFalse(report.failed)
+        assertTrue(d.recentsActions.isEmpty())
+    }
+
+    @Test
+    fun missingCard_withWindow_isFailure() {
+        val d = device().apply {
+            recentsPackages.remove(F.VLC)
+            windows += MediaWindowInfo(F.VLC, isPip = false, isFloating = true)
+        }
         val report = MediaCleanupRunner(d).closeApp(F.VLC)
         assertEquals(MediaTriState.NO, report.appClosed)
         assertEquals(P.CLOSED_VIA_NONE, report.closedVia)
         assertTrue(report.wireDetail().startsWith(P.REASON_CARD_NOT_FOUND))
         assertTrue(report.failed)
-        assertTrue(d.recentsActions.isEmpty())
     }
 
     @Test

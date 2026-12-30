@@ -54,6 +54,8 @@ class ScenarioBatchSession(
     private val resolveCleanup: (String) -> ScenarioDefinition? = BuiltinScenarioPacks::byId,
     private val mediaCleanup: MediaCleanupRunner? = null,
     private val deviceProfile: DeviceRomProfile = DeviceRomProfile.EMPTY,
+    private val voxVersion: String? = null,
+    private val voxVersionCode: Int? = null,
 ) {
     data class State(
         val running: Boolean = false,
@@ -535,7 +537,10 @@ class ScenarioBatchSession(
             return
         }
         if (run.cleanupAborted || !isA11yAlive()) {
-            setCleanup(run, pending, ScenarioCleanupStatus.SKIPPED, pending.kind.wire)
+            setCleanup(
+                run, pending, ScenarioCleanupStatus.SKIPPED, pending.kind.wire,
+                if (run.cleanupAborted) "cleanup_aborted" else "a11y_dead",
+            )
             return
         }
         run.cleaning = true
@@ -564,12 +569,14 @@ class ScenarioBatchSession(
         }
         if (status == ScenarioCleanupStatus.PASSED) {
             run.artifacts.remove(pending.owner.packageName, pending.kind)
-            setCleanup(run, pending, status, null)
+            setCleanup(run, pending, status, null, null)
         } else {
             val wire = result.leftover?.takeIf { it.isNotBlank() }
                 ?: result.error?.takeIf { it in ALARM_LEFTOVER_WIRES }
                 ?: pending.kind.wire
-            setCleanup(run, pending, status, wire)
+            val reason = result.error?.takeIf { it.isNotBlank() }
+                ?: result.verifierDetail?.takeIf { it.isNotBlank() }
+            setCleanup(run, pending, status, wire, reason)
         }
     }
 
@@ -578,9 +585,18 @@ class ScenarioBatchSession(
         pending: PendingCleanup,
         status: ScenarioCleanupStatus,
         leftover: String?,
+        reason: String? = null,
     ) {
         val owner = run.results[pending.resultIndex]
-        run.results[pending.resultIndex] = owner.copy(cleanupStatus = status, leftover = leftover)
+        val detail = listOfNotNull(
+            owner.cleanupDetail,
+            reason?.takeIf { it.isNotBlank() }?.let { "cleanup_reason=$it" },
+        ).filter { it.isNotBlank() }.distinct().joinToString(",").ifBlank { null }?.take(120)
+        run.results[pending.resultIndex] = owner.copy(
+            cleanupStatus = status,
+            leftover = leftover,
+            cleanupDetail = detail,
+        )
         update { it.copy(results = run.results.toList()) }
     }
 
@@ -603,6 +619,8 @@ class ScenarioBatchSession(
             deviceProfile = deviceProfile.wire,
             appsLeftOpen = run.appsLeftOpen,
             clockLeftovers = run.clockLeftovers,
+            voxVersion = voxVersion,
+            voxVersionCode = voxVersionCode,
         )
         val file = try {
             writeSummaryFile(summary)

@@ -138,11 +138,14 @@ object ScenarioScreenVerifiers {
         if (header) return true
         return when (tab) {
             ClockTab.ALARM -> alarmTimes(nodes).isNotEmpty()
-            ClockTab.TIMER -> pickers(nodes).isNotEmpty() && saveControl(nodes) == null
+            ClockTab.TIMER ->
+                (pickers(nodes).isNotEmpty() && saveControl(nodes) == null) ||
+                    pauseControl(nodes) != null ||
+                    (cancelControlClock(nodes) != null && pickers(nodes).isEmpty())
             ClockTab.STOPWATCH -> nodes.any { n ->
                 viewId(n).contains("stopwatch") || viewId(n).contains("lap") ||
                     labels(n).any { it == "круг" || it == "lap" }
-            }
+            } || (isZeroReadout(nodes) && pickers(nodes).isEmpty() && pauseControl(nodes) == null)
             ClockTab.WORLD -> nodes.any { n ->
                 viewId(n).contains("world") || viewId(n).contains("city")
             }
@@ -533,7 +536,7 @@ object ScenarioScreenVerifiers {
 
     /**
      * RUNNING = pause visible; PAUSED = resume/start + cancel/reset without pause;
-     * IDLE = duration UI (or start alone) with no cancel/reset/pause;
+     * IDLE = duration UI, start alone, or positive zero readout with no pause/reset;
      * otherwise UNKNOWN. Paused must never classify as idle.
      */
     fun runState(nodes: List<DistilledNode>): RunState {
@@ -546,8 +549,28 @@ object ScenarioScreenVerifiers {
             cancel != null && !hasTimerDurationUi(nodes) -> RunState.UNKNOWN
             hasTimerDurationUi(nodes) && pause == null && cancel == null -> RunState.IDLE
             start != null && cancel == null -> RunState.IDLE
+            // Positive stopwatch/timer idle: zero readout and no active controls.
+            isZeroReadout(nodes) && pause == null && cancel == null -> RunState.IDLE
             else -> RunState.UNKNOWN
         }
+    }
+
+    /**
+     * Stopwatch idle that does not rely on a selected tab: zero (or absent) readout,
+     * no pause, no resume+reset pair, no lone reset/cancel.
+     */
+    fun isPositiveStopwatchIdle(nodes: List<DistilledNode>): Boolean {
+        if (pauseControl(nodes) != null) return false
+        val start = startControl(nodes)
+        val cancel = cancelControlClock(nodes)
+        if (start != null && cancel != null) return false
+        if (cancel != null) return false
+        val hasReadout = nodes.any { n ->
+            val t = label(n)
+            READOUT_ZERO.containsMatchIn(t) || READOUT_ANY.containsMatchIn(t)
+        }
+        if (hasReadout && !isZeroReadout(nodes)) return false
+        return start != null || isZeroReadout(nodes) || !hasReadout
     }
 
     fun verifyRunning(nodes: List<DistilledNode>, running: Boolean): Check {
@@ -861,6 +884,7 @@ object ScenarioScreenVerifiers {
         "стоп", "stop", "остановить", "удалить", "delete", "закрыть", "close",
     )
     private val READOUT_ZERO = Regex("""^0+:?0{1,2}([.:]0+)?$|^0$""")
+    private val READOUT_ANY = Regex("""\d{1,2}[:.,]\d{2}|\d+\s*(сек|sec|мин|min)""")
     private val SCHEDULE_ONLY = setOf(
         "однократно", "once", "без повтора", "не повторять", "every day", "ежедневно",
         "пн", "вт", "ср", "чт", "пт", "сб", "вс", "mon", "tue", "wed", "thu", "fri", "sat", "sun",

@@ -39,7 +39,16 @@ class AppCloser(
         if (found == null) {
             device.home()
             device.settle(settleMs / 2)
+            val fg = device.foregroundPackage()
+            val inForeground = fg != null && fg.equals(packageName, ignoreCase = true)
+            val hasWindow = device.packageWindows(packageName).isNotEmpty()
             if (device.killBackgroundProcess(packageName)) codes += "kill_bg"
+            // No card and verifiably not on screen — truthful absent state, not recents_dismiss.
+            if (!inForeground && !hasWindow) {
+                codes.add(0, P.REASON_NOT_IN_RECENTS)
+                codes += "app_closed"
+                return Outcome(true, P.CLOSED_VIA_NOT_IN_RECENTS, codes)
+            }
             return fail(P.REASON_CARD_NOT_FOUND, codes)
         }
 

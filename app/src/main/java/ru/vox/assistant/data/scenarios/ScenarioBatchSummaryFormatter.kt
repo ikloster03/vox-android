@@ -24,6 +24,8 @@ object ScenarioBatchSummaryFormatter {
             },
         )
         sb.appendLine("batch_status=${summary.batchStatus.name}")
+        sb.appendLine("version=${sanitize(summary.voxVersion ?: "unknown", 32)}")
+        sb.appendLine("versionCode=${summary.voxVersionCode ?: -1}")
         sb.appendLine("device_profile=${sanitize(summary.deviceProfile ?: "unknown", 80)}")
         sb.appendLine("verified_profile=${sanitize(summary.verifiedProfile, 80)}")
         sb.appendLine("pack_version=${BuiltinScenarioPacks.BUILTIN_PACK_VERSION}")
@@ -71,6 +73,9 @@ object ScenarioBatchSummaryFormatter {
                     if (!item.leftover.isNullOrBlank()) {
                         append(" leftover=").append(code(item.leftover))
                     }
+                    if (!item.diag.isNullOrBlank()) {
+                        append(" diag=").append(sanitizeDiag(item.diag))
+                    }
                 },
             )
             if (item.steps.isNotEmpty()) {
@@ -115,6 +120,31 @@ object ScenarioBatchSummaryFormatter {
         if (CODE.matches(value)) value else "redacted"
 
     private val CODE = Regex("[a-z0-9_.]{1,48}")
+
+    /**
+     * Compact privacy-safe diagnostics: keep tokens like `tabs=4`, `ids=a,b`,
+     * drop anything that looks like free text / personal content.
+     */
+    internal fun sanitizeDiag(raw: String, max: Int = 240): String {
+        val cleaned = raw.replace('\n', ' ').replace('\r', ' ')
+            .split(';')
+            .map { it.trim() }
+            .filter { part ->
+                part.isNotEmpty() && DIAG_TOKEN.matches(part.substringBefore('=').trim()) &&
+                    part.length <= 80 && !looksPersonal(part)
+            }
+            .joinToString(";")
+        return cleaned.take(max)
+    }
+
+    private fun looksPersonal(part: String): Boolean {
+        val v = part.substringAfter('=', "")
+        if (v.isEmpty()) return false
+        // Cyrillic or spaces in values usually means a label/name leaked in.
+        return v.any { it in '\u0400'..'\u04FF' } || v.contains(' ')
+    }
+
+    private val DIAG_TOKEN = Regex("[a-z0-9_]+")
 
     private fun sanitize(value: String, max: Int): String =
         value.replace('\n', ' ').replace('\r', ' ').take(max)

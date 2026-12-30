@@ -15,6 +15,8 @@ object RecentsDismissPolicy {
     const val CLOSED_VIA_RECENTS = "recents_dismiss"
     const val CLOSED_VIA_KILL = "kill_bg"
     const val CLOSED_VIA_NONE = "none"
+    /** No Recents card and app verified absent from foreground/windows. */
+    const val CLOSED_VIA_NOT_IN_RECENTS = "not_in_recents"
 
     const val REASON_VOX_SKIPPED = "vox_package_skipped"
     const val REASON_CARD_NOT_FOUND = "recents_card_not_found"
@@ -22,6 +24,7 @@ object RecentsDismissPolicy {
     const val REASON_VERIFY_FAILED = "recents_verify_failed"
     const val REASON_UNAVAILABLE = "recents_unavailable"
     const val REASON_PROCESS_RUNNING = "process_still_running"
+    const val REASON_NOT_IN_RECENTS = "not_in_recents"
 
     data class Card(
         /** Node whose bounds cover the whole task card. */
