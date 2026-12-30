@@ -77,6 +77,11 @@ class AgentOrchestrator(
         val stepBudgetExhausted: Boolean = false,
         val stalled: Boolean = false,
         val pendingContinuation: StepBudgetContinuation? = null,
+        /**
+         * Authoritative turn result for Plan, overlay, TTS completion and recipes.
+         * Required — never default to [AgentTurnOutcome.Completed].
+         */
+        val outcome: AgentTurnOutcome,
     )
 
     suspend fun handleUserText(
@@ -92,25 +97,26 @@ class AgentOrchestrator(
                         ?: return TurnResult(
                             assistantText = null,
                             error = AgentUserCopy.unknownTool(agentLocale),
+                            recordActionMemory = false,
+                            outcome = AgentTurnOutcome.Failed,
                         )
                     val result = tool.execute(
                         pending.arguments,
                         ToolContext(screenJson = screenJson),
                     )
-                    TurnResult(
-                        assistantText = formatConfirmedToolResult(result),
-                        toolOutputs = listOf(result.toLog()),
-                        toolSummary = "${pending.toolName}: ${result.toLog()}",
-                        toolsUsed = listOf(pending.toolName),
-                    )
+                    confirmedToolTurnResult(pending.toolName, result)
                 }
                 ConfirmationGuard.Decision.DENY -> TurnResult(
                     assistantText = AgentUserCopy.cancelled(agentLocale),
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.Rejected,
                 )
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> TurnResult(
                     assistantText = AgentUserCopy.confirmationPrompt(agentLocale, pending.summary),
                     awaitingConfirmation = true,
                     confirmationSummary = pending.summary,
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.NeedsInput,
                 )
             }
         }
@@ -159,6 +165,7 @@ class AgentOrchestrator(
                     return TurnResult(
                         assistantText = reply,
                         recordActionMemory = false,
+                        outcome = AgentTurnOutcome.Rejected,
                     )
                 }
                 else -> {
@@ -205,10 +212,14 @@ class AgentOrchestrator(
         VoxDebugLog.i(TAG, "time fast-path local answer len=${text.length}")
         // Successful local answer: Plan/ActionStep must COMPLETE. ActionMemory still
         // skips recipe persistence when there are no UI steps (success=true path).
+        val failed = result is ToolResult.Err
         return TurnResult(
             assistantText = text,
             toolOutputs = listOf(text),
             toolsUsed = listOf(BuiltinTools.GET_CURRENT_TIME),
+            recordActionMemory = false,
+            error = if (failed) text else null,
+            outcome = if (failed) AgentTurnOutcome.Failed else AgentTurnOutcome.Completed,
         )
     }
 
@@ -243,6 +254,8 @@ class AgentOrchestrator(
         var actionHallucinationRetried = false
         var incompleteActionRetried = false
         var screenAccessDenialRetried = false
+        /** Last tool batch left an error / unverified goal — final text must not be Completed. */
+        var unresolvedToolProblem = false
 
         while (steps < stepBudget) {
             steps += 1
@@ -269,6 +282,8 @@ class AgentOrchestrator(
                         error = llmResult.message,
                         toolSummary = summarizeTools(allOutputs),
                         toolsUsed = toolsUsed.toList(),
+                        recordActionMemory = false,
+                        outcome = AgentTurnOutcome.Failed,
                     )
                 }
                 is LlmResult.Success -> {
@@ -356,6 +371,8 @@ class AgentOrchestrator(
                                 error = AgentUserCopy.noToolCalled(agentLocale),
                                 toolSummary = summarizeTools(allOutputs),
                                 toolsUsed = toolsUsed.toList(),
+                                recordActionMemory = false,
+                                outcome = AgentTurnOutcome.Failed,
                             )
                         }
                         // False «нет доступа к экрану» while Accessibility is on — one nudge.
@@ -403,11 +420,18 @@ class AgentOrchestrator(
                         }
                         progressTracker.clear()
                         pendingContinuation = null
+                        val finalOutcome = if (unresolvedToolProblem) {
+                            AgentTurnOutcome.Failed
+                        } else {
+                            AgentTurnOutcome.Completed
+                        }
                         return TurnResult(
                             assistantText = text?.let { AssistantMetaTags.strip(it) },
                             toolOutputs = allOutputs,
                             toolSummary = summarizeTools(allOutputs),
                             toolsUsed = toolsUsed.toList(),
+                            recordActionMemory = finalOutcome.allowsRecipePersist,
+                            outcome = finalOutcome,
                         )
                     }
 
@@ -423,6 +447,7 @@ class AgentOrchestrator(
                             toolsUsed = toolsUsed.toList(),
                             recordActionMemory = false,
                             stalled = true,
+                            outcome = AgentTurnOutcome.Stalled,
                         )
                     }
                     if (step.awaitingConfirmation) {
@@ -430,6 +455,8 @@ class AgentOrchestrator(
                             toolOutputs = allOutputs,
                             toolSummary = summarizeTools(allOutputs),
                             toolsUsed = toolsUsed.toList(),
+                            recordActionMemory = false,
+                            outcome = AgentTurnOutcome.NeedsInput,
                         )
                     }
                     if (step.voiceCallHandoff) {
@@ -442,8 +469,10 @@ class AgentOrchestrator(
                             toolSummary = summarizeTools(allOutputs),
                             toolsUsed = toolsUsed.toList(),
                             voiceCallHandoff = true,
+                            outcome = AgentTurnOutcome.Completed,
                         )
                     }
+                    unresolvedToolProblem = toolOutputsIndicateUnresolvedProblem(step.toolOutputs)
                     // Continue loop so the LLM can turn tool results into a natural answer.
                     // Do NOT return raw tool JSON to the user here.
                 }
@@ -467,6 +496,7 @@ class AgentOrchestrator(
             recordActionMemory = false,
             stepBudgetExhausted = true,
             pendingContinuation = cont,
+            outcome = AgentTurnOutcome.Exhausted,
         )
     }
 
@@ -504,6 +534,8 @@ class AgentOrchestrator(
                         awaitingConfirmation = true,
                         confirmationSummary = summary,
                         toolsUsed = used.toList(),
+                        recordActionMemory = false,
+                        outcome = AgentTurnOutcome.NeedsInput,
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> {
@@ -585,6 +617,7 @@ class AgentOrchestrator(
                             toolsUsed = used.toList(),
                             recordActionMemory = false,
                             stalled = true,
+                            outcome = AgentTurnOutcome.Stalled,
                         )
                     }
                     if (CallContactHandoffPolicy.isTerminalSuccess(tool.name, result)) {
@@ -598,17 +631,70 @@ class AgentOrchestrator(
                             toolOutputs = outputs,
                             toolsUsed = used.toList(),
                             voiceCallHandoff = true,
+                            outcome = AgentTurnOutcome.Completed,
                         )
                     }
                 }
             }
         }
 
+        // Intermediate tool batch — outcome is finalized by runReactLoop.
         return TurnResult(
             assistantText = null,
             toolOutputs = outputs,
             toolsUsed = used.toList(),
+            outcome = AgentTurnOutcome.NeedsInput,
         )
+    }
+
+    private fun confirmedToolTurnResult(toolName: String, result: ToolResult): TurnResult {
+        val logged = result.toLog()
+        val text = formatConfirmedToolResult(result)
+        return when (result) {
+            is ToolResult.Ok -> {
+                val incomplete = CallActionHeuristics.toolOutputNeedsFollowup(result.output)
+                val handoff = CallContactHandoffPolicy.isTerminalSuccess(toolName, result)
+                TurnResult(
+                    assistantText = text,
+                    toolOutputs = listOf(logged),
+                    toolSummary = "$toolName: $logged",
+                    toolsUsed = listOf(toolName),
+                    voiceCallHandoff = handoff && !incomplete,
+                    recordActionMemory = !incomplete,
+                    outcome = if (incomplete) {
+                        AgentTurnOutcome.Failed
+                    } else {
+                        AgentTurnOutcome.Completed
+                    },
+                )
+            }
+            is ToolResult.Err -> TurnResult(
+                assistantText = text,
+                toolOutputs = listOf(logged),
+                toolSummary = "$toolName: $logged",
+                toolsUsed = listOf(toolName),
+                error = result.message,
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.Failed,
+            )
+            is ToolResult.NeedsConfirmation -> TurnResult(
+                assistantText = text,
+                toolOutputs = listOf(logged),
+                toolSummary = "$toolName: $logged",
+                toolsUsed = listOf(toolName),
+                awaitingConfirmation = true,
+                confirmationSummary = result.summary,
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.NeedsInput,
+            )
+        }
+    }
+
+    private fun toolOutputsIndicateUnresolvedProblem(outputs: List<String>): Boolean {
+        val last = outputs.lastOrNull() ?: return false
+        if (last.startsWith("error:", ignoreCase = true)) return true
+        if (last.startsWith("Denied:", ignoreCase = true)) return true
+        return CallActionHeuristics.toolOutputNeedsFollowup(last)
     }
 
     private fun applyUpdateProgress(argsJson: String): ToolResult {

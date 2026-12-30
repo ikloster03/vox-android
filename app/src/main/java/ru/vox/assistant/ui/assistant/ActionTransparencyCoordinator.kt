@@ -8,6 +8,7 @@ import ru.vox.core.agent.ActionRunSnapshot
 import ru.vox.core.agent.ActionRunState
 import ru.vox.core.agent.ActionStepBounds
 import ru.vox.core.agent.ActionStepSpeechFormatter
+import ru.vox.core.agent.AgentTurnOutcome
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.ActionAutomationHooks
@@ -399,25 +400,41 @@ class ActionTransparencyCoordinator(
         val agentText: String,
     )
 
-    fun onAgentTurnFinished(success: Boolean) {
+    fun onAgentTurnFinished(outcome: AgentTurnOutcome) {
         val id = tracker.snapshot.value.planTaskId
-        when {
-            success && tracker.isRunning() -> {
-                tracker.complete()
-                if (!id.isNullOrBlank()) {
-                    planRepository.markCompleted(id)
-                    VoxDebugLog.i("Plan", "markCompleted id=$id")
+        when (outcome) {
+            AgentTurnOutcome.Completed -> {
+                if (tracker.isRunning()) {
+                    tracker.complete()
+                    if (!id.isNullOrBlank()) {
+                        planRepository.markCompleted(id)
+                        VoxDebugLog.i("Plan", "markCompleted id=$id")
+                    }
+                    hideOverlayNow()
                 }
-                hideOverlayNow()
             }
-            !success && tracker.isRunning() -> {
-                // fail() → onFailed → persistPaused
-                tracker.fail("agent_error")
-                hideOverlayNow()
+            AgentTurnOutcome.NeedsInput -> {
+                // Confirmation / clarification — leave Plan IN_PROGRESS; overlay stays.
+                VoxDebugLog.i("Plan", "turn needs input — leave running id=$id")
             }
-            !success && tracker.isPaused() -> {
-                persistPaused(tracker.snapshot.value, reason = "agent_error_while_paused")
-                hideOverlayNow()
+            AgentTurnOutcome.Rejected,
+            AgentTurnOutcome.Failed,
+            AgentTurnOutcome.Stalled,
+            AgentTurnOutcome.Exhausted -> {
+                when {
+                    tracker.isRunning() -> {
+                        // fail() → onFailed → persistPaused (recoverable)
+                        tracker.fail(outcome.javaClass.simpleName.lowercase())
+                        hideOverlayNow()
+                    }
+                    tracker.isPaused() -> {
+                        persistPaused(
+                            tracker.snapshot.value,
+                            reason = "${outcome.javaClass.simpleName.lowercase()}_while_paused",
+                        )
+                        hideOverlayNow()
+                    }
+                }
             }
         }
     }

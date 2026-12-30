@@ -23,6 +23,7 @@ import ru.vox.assistant.data.actionmemory.ActionRecipeMatcher
 import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
 import ru.vox.assistant.data.actionmemory.ActionRecipeReplayer
 import ru.vox.core.agent.AgentOrchestrator
+import ru.vox.core.agent.AgentTurnOutcome
 import ru.vox.core.agent.StepBudgetPolicy
 import ru.vox.core.agent.VoiceControlPhrases
 import ru.vox.core.debug.VoxDebugLog
@@ -445,6 +446,11 @@ class AgentSessionController(
                                 proposedMarkCompleted = true,
                                 clockPackage = clockPackage,
                             )
+                            val replayOutcome = if (replayCompleted) {
+                                AgentTurnOutcome.Completed
+                            } else {
+                                AgentTurnOutcome.Failed
+                            }
                             host.recordTurn(
                                 role = ChatMemoryStore.ROLE_ASSISTANT,
                                 text = rawReply,
@@ -452,7 +458,7 @@ class AgentSessionController(
                                 toolsUsed = listOf("action_memory_replay"),
                             )
                             emitSpeak(rawReply, UTTERANCE_ASSIST)
-                            actionTransparency?.onAgentTurnFinished(success = replayCompleted)
+                            actionTransparency?.onAgentTurnFinished(replayOutcome)
                             _state.value = _state.value.copy(
                                 busy = false,
                                 awaitingConfirmation = false,
@@ -460,7 +466,7 @@ class AgentSessionController(
                                 responseText = rawReply,
                                 statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                                 completedSeq = seq.incrementAndGet(),
-                                lastTurnFailed = !replayCompleted,
+                                lastTurnFailed = replayOutcome.reportsAsFailure,
                                 lastTurnTools = listOf("action_memory_replay"),
                             )
                             return
@@ -510,7 +516,7 @@ class AgentSessionController(
                 )
             }
             currentCoroutineContext().ensureActive()
-            if (result.awaitingConfirmation) {
+            if (result.awaitingConfirmation || result.outcome is AgentTurnOutcome.NeedsInput) {
                 // Prefer the orchestrator's human-readable summary / prompt (no JSON / tool names).
                 val summary = result.confirmationSummary
                     ?.takeIf { it.isNotBlank() }
@@ -529,6 +535,8 @@ class AgentSessionController(
                     }
                 synchronized(this) {
                     if (runner !== orchestrator) return
+                    // NeedsInput: do not complete Plan / recipes / announce success.
+                    actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
                     emitSpeak(prompt, UTTERANCE_CONFIRM)
                     _state.value = _state.value.copy(
                         busy = false,
@@ -537,6 +545,8 @@ class AgentSessionController(
                         responseText = summary,
                         statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_confirmation),
                         completedSeq = seq.incrementAndGet(),
+                        lastTurnFailed = false,
+                        lastTurnTools = result.toolsUsed,
                     )
                 }
             } else {
@@ -561,6 +571,15 @@ class AgentSessionController(
                     if (!isPendingReply) AssistRuntime.alarmContext.finishTask(null)
                     modelReply to handoff.markCompleted
                 }
+                val effectiveOutcome = when (val base = result.outcome) {
+                    AgentTurnOutcome.Completed ->
+                        if (gatedCompleted) AgentTurnOutcome.Completed else AgentTurnOutcome.Failed
+                    AgentTurnOutcome.NeedsInput,
+                    AgentTurnOutcome.Rejected,
+                    AgentTurnOutcome.Failed,
+                    AgentTurnOutcome.Stalled,
+                    AgentTurnOutcome.Exhausted -> base
+                }
                 // Keep full technical context in history for the next ReAct turn / debugging;
                 // speak and show a short human summary without ScreenFailureContext dumps.
                 val spoken = ru.vox.core.agent.UserFacingSpeechSanitizer.forSpeech(rawReply)
@@ -576,20 +595,17 @@ class AgentSessionController(
                         assistantText = rawReply,
                     )
                     actionRecipeRecorder?.commitIfSuccessful(
-                        turnSuccess = result.error == null &&
-                            !result.stepBudgetExhausted &&
-                            !result.stalled &&
-                            gatedCompleted,
+                        turnSuccess = effectiveOutcome.allowsRecipePersist,
                     )
                 }
-                if (handoff.suppressPostTurnTts) {
+                if (handoff.suppressPostTurnTts && effectiveOutcome is AgentTurnOutcome.Completed) {
                     // Dialer owns audio — stop step TTS and never start post-turn speak.
                     stopSpeaking()
                     VoxDebugLog.i(TAG, "voice-call handoff — skip TTS, complete plan, dismiss overlay")
                 } else {
                     emitSpeak(spoken, UTTERANCE_ASSIST)
                 }
-                actionTransparency?.onAgentTurnFinished(success = gatedCompleted)
+                actionTransparency?.onAgentTurnFinished(effectiveOutcome)
                 _state.value = _state.value.copy(
                     busy = false,
                     awaitingConfirmation = false,
@@ -597,10 +613,11 @@ class AgentSessionController(
                     responseText = spoken,
                     statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
-                    lastTurnFailed = result.error != null || result.stepBudgetExhausted ||
-                        result.stalled || !gatedCompleted,
+                    lastTurnFailed = effectiveOutcome.reportsAsFailure,
                     lastTurnTools = result.toolsUsed,
-                    dismissOverlaySeq = if (handoff.dismissOverlay) {
+                    dismissOverlaySeq = if (
+                        handoff.dismissOverlay && effectiveOutcome is AgentTurnOutcome.Completed
+                    ) {
                         seq.incrementAndGet()
                     } else {
                         _state.value.dismissOverlaySeq
@@ -628,7 +645,7 @@ class AgentSessionController(
             val detail = e.message ?: e.javaClass.simpleName
             val err = ru.vox.core.agent.AgentUserCopy.errorWith(locale, detail)
             host.recordTurn(role = ChatMemoryStore.ROLE_ASSISTANT, text = err)
-            actionTransparency?.onAgentTurnFinished(success = false)
+            actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.Failed)
             emitSpeak(err, UTTERANCE_ASSIST)
             _state.value = _state.value.copy(
                 busy = false,
