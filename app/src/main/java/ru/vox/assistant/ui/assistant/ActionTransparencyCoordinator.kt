@@ -486,6 +486,9 @@ class ActionTransparencyCoordinator(
                 return ToolResult.NeedsClarification(
                     clarify.question,
                     choiceIds = clarify.choiceIds,
+                    choiceTitles = clarify.choiceTitles,
+                    choiceDetails = clarify.choiceDetails,
+                    choiceStatuses = clarify.choiceStatuses,
                 )
             }
             PlanLookupResult.NotFound ->
@@ -555,6 +558,9 @@ class ActionTransparencyCoordinator(
                 SensitiveCallPrep.Clarify(
                     clarify.question,
                     choiceIds = clarify.choiceIds,
+                    choiceTitles = clarify.choiceTitles,
+                    choiceDetails = clarify.choiceDetails,
+                    choiceStatuses = clarify.choiceStatuses,
                 )
             }
             PlanLookupResult.NotFound ->
@@ -562,21 +568,6 @@ class ActionTransparencyCoordinator(
             is PlanLookupResult.StoreUnreadable ->
                 SensitiveCallPrep.Fail(PlanTargetSpeech.storeUnreadable(locale))
         }
-    }
-
-    fun prepareDeleteForChosenId(id: String): SensitiveCallPrep {
-        val task = planRepository.find(id)
-            ?: return SensitiveCallPrep.Fail(PlanTargetSpeech.selectAgainNotFound(locale))
-        val consent = PlanConsentSnapshot.of(task)
-        val args = buildJsonObject {
-            put("id", consent.id)
-            put("confirmed_title", consent.title)
-            put("confirmed_details", consent.details)
-        }.toString()
-        return SensitiveCallPrep.Ready(
-            arguments = args,
-            summary = PlanTargetSpeech.deleteSummary(task, locale),
-        )
     }
 
     fun deletePlanTask(
@@ -600,6 +591,9 @@ class ActionTransparencyCoordinator(
                 return ToolResult.NeedsClarification(
                     clarify.question,
                     choiceIds = clarify.choiceIds,
+                    choiceTitles = clarify.choiceTitles,
+                    choiceDetails = clarify.choiceDetails,
+                    choiceStatuses = clarify.choiceStatuses,
                 )
             }
             PlanLookupResult.NotFound ->
@@ -759,6 +753,9 @@ class ActionTransparencyCoordinator(
                             return ToolResult.NeedsClarification(
                                 clarify.question,
                                 choiceIds = clarify.choiceIds,
+                                choiceTitles = clarify.choiceTitles,
+                                choiceDetails = clarify.choiceDetails,
+                                choiceStatuses = clarify.choiceStatuses,
                             )
                         }
                     }

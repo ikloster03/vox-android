@@ -158,37 +158,69 @@ class AgentOrchestrator(
 
         val heldClarification = pendingClarification
         var answeringClarification = heldClarification != null
+        var clarificationToInject: PendingClarification? = null
         pendingClarification = null
         clarificationSourceText = heldClarification?.originalUserText ?: userText
 
         if (heldClarification != null) {
-            when (VoiceConfirmationMatcher.match(userText)) {
-                VoiceConfirmationMatcher.Result.CANCEL -> {
-                    clarificationSourceText = null
-                    return TurnResult(
-                        assistantText = AgentUserCopy.cancelled(agentLocale),
-                        recordActionMemory = false,
-                        outcome = AgentTurnOutcome.Rejected,
-                    )
-                }
-                else -> Unit
+            if (ClarificationChoiceMatcher.isWholePhraseCancel(userText)) {
+                clarificationSourceText = null
+                return TurnResult(
+                    assistantText = AgentUserCopy.cancelled(agentLocale),
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.Rejected,
+                )
             }
-            val shown = heldClarification.shownCount.coerceAtMost(heldClarification.choiceIds.size)
-            val chosen = ClarificationChoiceMatcher.parseIndex(userText, shown)
-            if (chosen != null && heldClarification.toolName != null) {
-                val chosenId = heldClarification.choiceIds[chosen - 1]
+            val shown = heldClarification.shownCount.coerceAtMost(heldClarification.choices.size)
+            val byIndex = ClarificationChoiceMatcher.parseIndex(userText, shown)
+            if (byIndex != null && heldClarification.toolName != null) {
                 return applyChosenClarification(
                     pending = heldClarification,
-                    chosenId = chosenId,
+                    chosenId = heldClarification.choices[byIndex - 1].id,
+                    choiceUtterance = userText,
                     screenJson = screenJson,
                     history = history,
                 )
             }
-            if (ClarificationChoiceMatcher.looksUnrelatedNewRequest(userText)) {
+            when (
+                val offered = ClarificationChoiceMatcher.matchOffered(
+                    userText,
+                    heldClarification.choices,
+                )
+            ) {
+                is ClarificationOfferMatch.Unique -> {
+                    if (heldClarification.toolName != null) {
+                        return applyChosenClarification(
+                            pending = heldClarification,
+                            chosenId = offered.id,
+                            choiceUtterance = userText,
+                            screenJson = screenJson,
+                            history = history,
+                        )
+                    }
+                }
+                ClarificationOfferMatch.Ambiguous -> {
+                    pendingClarification = heldClarification
+                    clarificationSourceText = heldClarification.originalUserText
+                    return TurnResult(
+                        assistantText = heldClarification.question,
+                        awaitingClarification = true,
+                        recordActionMemory = false,
+                        outcome = AgentTurnOutcome.NeedsInput,
+                    )
+                }
+                ClarificationOfferMatch.None -> Unit
+            }
+            val hasPlanChoices = heldClarification.choices.isNotEmpty()
+            if (hasPlanChoices &&
+                ClarificationChoiceMatcher.looksUnrelatedNewRequest(userText)
+            ) {
                 answeringClarification = false
                 clarificationSourceText = userText
             } else {
-                injectClarificationContext(history, heldClarification)
+                answeringClarification = true
+                clarificationSourceText = heldClarification.originalUserText
+                clarificationToInject = heldClarification
             }
         }
 
@@ -255,6 +287,7 @@ class AgentOrchestrator(
 
         sanitizeHistoryMetaTags(history)
         ensureSystemPrompt(history)
+        clarificationToInject?.let { injectClarificationContext(history, it) }
         history.add(ChatMessage(role = "user", content = userText))
         VoxDebugLog.i(TAG, "handleUserText len=${userText.length} llm=${llm.id}")
 
@@ -653,6 +686,9 @@ class AgentOrchestrator(
                                 prep.question,
                                 prep.agentHint,
                                 prep.choiceIds,
+                                prep.choiceTitles,
+                                prep.choiceDetails,
+                                prep.choiceStatuses,
                             ),
                             tool.name,
                         )
@@ -674,6 +710,9 @@ class AgentOrchestrator(
                             toolArguments = call.function.arguments,
                             toolCallId = call.id,
                             choiceIds = prep.choiceIds,
+                            choiceTitles = prep.choiceTitles,
+                            choiceDetails = prep.choiceDetails,
+                            choiceStatuses = prep.choiceStatuses,
                         )
                         return TurnResult(
                             assistantText = prep.question,
@@ -808,6 +847,9 @@ class AgentOrchestrator(
                             toolArguments = call.function.arguments,
                             toolCallId = call.id,
                             choiceIds = result.choiceIds,
+                            choiceTitles = result.choiceTitles,
+                            choiceDetails = result.choiceDetails,
+                            choiceStatuses = result.choiceStatuses,
                         )
                         return TurnResult(
                             assistantText = result.question,
@@ -1058,7 +1100,10 @@ class AgentOrchestrator(
 
     private fun ensureSystemPrompt(history: MutableList<ChatMessage>) {
         val prompt = buildSystemPrompt()
-        val idx = history.indexOfFirst { it.role == "system" }
+        val idx = history.indexOfFirst {
+            it.role == "system" &&
+                it.content?.startsWith(CLARIFICATION_CONTEXT_PREFIX) != true
+        }
         if (idx < 0) {
             history.add(0, ChatMessage(role = "system", content = prompt))
         } else {
@@ -1216,15 +1261,26 @@ class AgentOrchestrator(
         toolArguments: String?,
         toolCallId: String?,
         choiceIds: List<String>,
+        choiceTitles: List<String> = emptyList(),
+        choiceDetails: List<String> = emptyList(),
+        choiceStatuses: List<String> = emptyList(),
     ) {
+        val choices = choiceIds.mapIndexed { index, id ->
+            ClarificationChoiceOption(
+                id = id,
+                title = choiceTitles.getOrNull(index).orEmpty(),
+                details = choiceDetails.getOrNull(index).orEmpty(),
+                statusLabel = choiceStatuses.getOrNull(index).orEmpty(),
+            )
+        }
         pendingClarification = PendingClarification(
             originalUserText = userText,
             question = question,
             toolName = toolName,
             toolArguments = toolArguments,
             toolCallId = toolCallId,
-            choiceIds = choiceIds,
-            shownCount = choiceIds.size,
+            choices = choices,
+            shownCount = choices.size,
         )
     }
 
@@ -1232,20 +1288,32 @@ class AgentOrchestrator(
         history: MutableList<ChatMessage>,
         pending: PendingClarification,
     ) {
-        history.add(ChatMessage(role = "user", content = pending.originalUserText))
-        history.add(ChatMessage(role = "assistant", content = pending.question))
+        // Keep as a separate system message so refreshSystemPrompt never overwrites
+        // the main prompt or drops ids / original tool arguments.
+        history.removeAll {
+            it.role == "system" && it.content?.startsWith(CLARIFICATION_CONTEXT_PREFIX) == true
+        }
         val args = pending.toolArguments
         val tool = pending.toolName
-        val ids = pending.choiceIds.mapIndexed { i, id -> "${i + 1}=$id" }.joinToString(",")
+        val offered = pending.choices.mapIndexed { i, option ->
+            buildString {
+                append("${i + 1}=${option.id}")
+                if (option.title.isNotEmpty()) append(" title=\"${option.title}\"")
+                if (option.details.isNotEmpty()) append(" details=\"${option.details}\"")
+                if (option.statusLabel.isNotEmpty()) append(" status=${option.statusLabel}")
+            }
+        }.joinToString("; ")
         val body = buildString {
+            append(CLARIFICATION_CONTEXT_PREFIX)
             append("The user is answering a pending clarification. ")
             append("Original request: ${pending.originalUserText}. ")
+            append("Clarification question: ${pending.question}. ")
             if (!tool.isNullOrBlank()) append("Pending tool: $tool. ")
             if (!args.isNullOrBlank()) {
                 append("Keep the original tool arguments, including any new title or details: $args. ")
             }
-            if (ids.isNotBlank()) {
-                append("Ordered choice ids for this reply only (never speak them): $ids. ")
+            if (offered.isNotBlank()) {
+                append("Ordered choice ids for this reply only (never speak them): $offered. ")
             }
             append("A delete choice must still ask for explicit confirmation.")
         }
@@ -1255,6 +1323,7 @@ class AgentOrchestrator(
     private suspend fun applyChosenClarification(
         pending: PendingClarification,
         chosenId: String,
+        choiceUtterance: String,
         screenJson: String?,
         history: MutableList<ChatMessage>,
     ): TurnResult {
@@ -1266,8 +1335,10 @@ class AgentOrchestrator(
             )
         val rewritten = rewritePlanTarget(pending.toolArguments.orEmpty(), chosenId)
         clarificationSourceText = pending.originalUserText
+        failureLedger.clear()
         sanitizeHistoryMetaTags(history)
         ensureSystemPrompt(history)
+        history.add(ChatMessage(role = "user", content = choiceUtterance))
         val call = ToolCall(
             id = pending.toolCallId ?: "choice",
             function = ToolFunctionCall(name = toolName, arguments = rewritten),
@@ -1286,21 +1357,68 @@ class AgentOrchestrator(
                 outcome = AgentTurnOutcome.NeedsInput,
             )
         }
-        if (step.error != null || step.outcome == AgentTurnOutcome.Failed) {
-            return step
+        val unresolved = failureLedger.hasUnresolved()
+        val failureMessage = step.error
+            ?: unresolvedFailureDetail()
+        if (
+            failureMessage != null ||
+            step.outcome == AgentTurnOutcome.Failed ||
+            step.stalled ||
+            unresolved
+        ) {
+            val message = failureMessage ?: AgentUserCopy.unknownTool(agentLocale)
+            return TurnResult(
+                assistantText = AgentUserCopy.errorWith(agentLocale, message),
+                toolOutputs = step.toolOutputs,
+                toolsUsed = step.toolsUsed,
+                error = message,
+                recordActionMemory = false,
+                outcome = when {
+                    step.stalled -> AgentTurnOutcome.Stalled
+                    else -> AgentTurnOutcome.Failed
+                },
+            )
         }
-        val text = step.toolOutputs.lastOrNull()?.let { logged ->
-            if (logged.startsWith("error:")) logged.removePrefix("error: ").trim() else logged
-        } ?: step.assistantText
-        return step.copy(
-            assistantText = text,
-            outcome = if (step.outcome == AgentTurnOutcome.NeedsInput && step.toolOutputs.isNotEmpty()) {
-                AgentTurnOutcome.Completed
-            } else {
-                step.outcome
-            },
-            recordActionMemory = step.outcome.allowsRecipePersist,
+        if (toolName == BuiltinTools.RESUME_PLAN_TASK) {
+            // Resume only arms the chosen task — continue ReAct so work can run.
+            return runReactLoop(
+                userText = pending.originalUserText,
+                screenJson = screenJson,
+                history = history,
+                clearProgress = false,
+            )
+        }
+        val okOutput = step.toolOutputs.lastOrNull()
+            ?.takeIf { !it.startsWith("error:") && !it.startsWith("needs_") }
+            ?: return TurnResult(
+                assistantText = AgentUserCopy.errorWith(
+                    agentLocale,
+                    unresolvedFailureDetail() ?: "ошибка",
+                ),
+                toolOutputs = step.toolOutputs,
+                toolsUsed = step.toolsUsed,
+                error = unresolvedFailureDetail() ?: "ошибка",
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.Failed,
+            )
+        return TurnResult(
+            assistantText = AgentUserCopy.doneWith(agentLocale, okOutput),
+            toolOutputs = step.toolOutputs,
+            toolSummary = planSafeSummary(
+                toolName,
+                ToolResult.Ok(okOutput),
+                okOutput,
+            ),
+            toolsUsed = step.toolsUsed,
+            recordActionMemory = true,
+            outcome = AgentTurnOutcome.Completed,
         )
+    }
+
+    private fun unresolvedFailureDetail(): String? {
+        val detail = failureLedger.snapshot().values.lastOrNull() ?: return null
+        return detail.substringAfter(':', missingDelimiterValue = detail).trim()
+            .takeIf { it.isNotEmpty() }
     }
 
     private fun rewritePlanTarget(arguments: String, chosenId: String): String {
@@ -1363,10 +1481,13 @@ class AgentOrchestrator(
         )
 
         private val PLAN_LOOKUP_TOOLS = setOf(
+            BuiltinTools.LIST_PLAN_TASKS,
             BuiltinTools.EDIT_PLAN_TASK,
             BuiltinTools.DELETE_PLAN_TASK,
             BuiltinTools.RESUME_PLAN_TASK,
         )
+
+        private const val CLARIFICATION_CONTEXT_PREFIX = "[vox_pending_clarification] "
 
         const val DEFAULT_SYSTEM_PROMPT =
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +

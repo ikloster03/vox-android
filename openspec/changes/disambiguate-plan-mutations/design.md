@@ -69,10 +69,33 @@ the cached `AgentOrchestrator`:
 - ordered candidate ids (never spoken, never written to chat history or UI)
 
 A clear ordinal or number («2», «вторую») is resolved **in code** against that
-ordered list. Otherwise the next reply is given that full context for one
-model turn only. Choosing a delete target still asks for the yes. Pending
-state is cleared on use, cancel, session close, or an unrelated new request.
-An unrelated reply MUST NOT select a candidate.
+ordered list. A free-text reply is matched against offered titles, details, and
+spoken status labels **before** treating it as a new request: one unique match
+selects that task; several matches ask again. Only then may Plan-choice
+replies that look like new commands («позвони…», «открой…») start a different
+action. Telegram clarifications have no Plan choices, so free-text answers
+(including those words) stay answers.
+
+Cancel for clarifications is **whole-phrase refusal only** («нет», «отмена»,
+«стоп»). Substring cancel from the #83 yes/no matcher MUST NOT apply here, so
+«у меня нет времени» as message text does not abort.
+
+The main system prompt is installed **first**. Clarification context is a
+**separate** system message (prefixed) that `ensureSystemPrompt` /
+`refreshSystemPrompt` must not overwrite, so ids and original tool arguments
+survive every ReAct step.
+
+Choosing a delete target still asks for the yes. A chosen **edit** derives
+success/failure from the typed tool result and the failure ledger (not from
+stripping `error:` strings): not-found, unsaved write, and unreadable store
+after a choice are Failed — nothing marked COMPLETED, no recipe, honest
+speech. A chosen **resume** only arms the task and **continues** the ReAct
+loop with that task’s instructions (same as an unambiguous resume); COMPLETED
+applies only after the loop finishes successfully, and a failed loop leaves
+the task PAUSED.
+
+Pending state is cleared on use, cancel, session close, or an unrelated new
+request. An unrelated reply MUST NOT select a candidate.
 
 ### Distinguishable options (ambiguous)
 
@@ -138,9 +161,9 @@ COMPLETED, must not record ActionMemory success, and must not learn a recipe.
 
 ### Logging
 
-Plan lookup and Plan clarification logs, `toolSummary`, diagnostics, and the
-self-check report record only result kind and candidate count — never task
-titles, details, the user query, or candidate ids.
+Plan lookup, Plan clarification, `list_plan_tasks`, `toolSummary`, diagnostics,
+and the self-check report record only result kind and candidate count — never
+task titles, details, the user query, or candidate ids.
 
 ### Locale
 
@@ -163,10 +186,12 @@ messages follow `AgentLocale` (RU/EN).
 
 Unit tests drive `AgentSessionController` with real `beginUserTask` and
 `seedHistory`. The fake LLM may use only ids present in the request it
-receives. Cover choose-by-number and word then yes; edit with a new title;
-resume; cancel; unrelated reply; command-row self-match; finished command
-rows; more than five matches; same title/time on different days; no user text
-in logs.
+receives. Cover choose-by-number/word/title/description; edit success and
+typed failures after a choice; resume that continues ReAct (COMPLETED only
+after work, PAUSED on failure); clarification cancel vs embedded «нет»;
+title match before unrelated; Telegram free-text answers; main prompt first
+with surviving clarification context; command-row exclusion; >5 matches;
+same title/time on different days; `list_plan_tasks` kind/count-only logs.
 
 Gates: `openspec validate disambiguate-plan-mutations --strict`, `lintDebug`,
 `testDebugUnitTest`, `assembleDebug`, `releaseE2eSmokeTest` ×2. Device checks on

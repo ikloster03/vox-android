@@ -24,6 +24,9 @@ sealed class SensitiveCallPrep {
         val question: String,
         val agentHint: String? = null,
         val choiceIds: List<String> = emptyList(),
+        val choiceTitles: List<String> = emptyList(),
+        val choiceDetails: List<String> = emptyList(),
+        val choiceStatuses: List<String> = emptyList(),
     ) : SensitiveCallPrep()
 
     /** Hard failure before confirmation (not found / store unreadable). */

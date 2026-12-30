@@ -40,6 +40,12 @@ sealed class ToolResult {
         val agentHint: String? = null,
         /** Ordered ids for in-session choice. Never spoken or stored in chat. */
         val choiceIds: List<String> = emptyList(),
+        /** Parallel titles for matching free-text replies (never spoken as ids). */
+        val choiceTitles: List<String> = emptyList(),
+        /** Parallel details snippets for free-text matching. */
+        val choiceDetails: List<String> = emptyList(),
+        /** Parallel spoken status labels for free-text matching. */
+        val choiceStatuses: List<String> = emptyList(),
     ) : ToolResult()
 
     /**

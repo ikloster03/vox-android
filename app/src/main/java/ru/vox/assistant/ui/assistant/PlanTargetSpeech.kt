@@ -136,6 +136,9 @@ object PlanTargetSpeech {
             ToolClarify(
                 question = ambiguousQuestion("", result.candidates, locale),
                 choiceIds = shown.map { it.id },
+                choiceTitles = shown.map { it.title },
+                choiceDetails = shown.map { it.details },
+                choiceStatuses = shown.map { statusLabel(it.status, locale) },
                 shownCount = shown.size,
             )
         }
@@ -145,6 +148,9 @@ object PlanTargetSpeech {
     data class ToolClarify(
         val question: String,
         val choiceIds: List<String>,
+        val choiceTitles: List<String>,
+        val choiceDetails: List<String>,
+        val choiceStatuses: List<String>,
         val shownCount: Int,
     )
 }

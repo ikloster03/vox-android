@@ -57,6 +57,57 @@ or shown in the UI. An unrelated reply SHALL NOT select a task.
 - **WHEN** Vox is waiting for a Plan choice and the user asks for the weather
 - **THEN** neither matching task is edited or deleted
 
+### Requirement: Free-text Plan choice matching
+
+A free-text clarification reply SHALL be matched against offered titles,
+details, and spoken status labels before treating it as a new request. One
+unique match SHALL select that task; several matches SHALL ask again.
+
+#### Scenario: Title reply selects the matching Plan task
+- **WHEN** Vox listed «Позвони маме» and «Позвони папе» and the user says «позвони маме»
+- **THEN** Vox selects that task and does not start a phone call
+
+### Requirement: Clarification cancel is whole-phrase only
+
+Clarification cancel SHALL accept only a whole-phrase refusal. The #83 yes/no
+confirmation matcher SHALL NOT cancel clarifications on embedded «нет» / «стоп».
+
+#### Scenario: Clarification cancel ignores embedded «нет»
+- **WHEN** Vox asked «Что написать?» and the user says «у меня нет времени»
+- **THEN** the clarification is not cancelled and the text is treated as the answer
+
+### Requirement: Clarification context survives prompt refresh
+
+The main system prompt SHALL stay first. Clarification context SHALL be a
+separate system message that `ensureSystemPrompt` and `refreshSystemPrompt`
+do not overwrite, so ids and original tool arguments survive each ReAct step.
+
+#### Scenario: Free-text edit keeps new title in the LLM request
+- **WHEN** the user answers an edit clarification with free text that needs the model
+- **THEN** the request has the main prompt first and a separate clarification
+  message that still carries the new title and candidate ids
+
+### Requirement: Chosen resume continues ReAct
+
+A chosen `resume_plan_task` SHALL only arm the selected task and SHALL continue
+the ReAct loop with that task’s instructions. COMPLETED SHALL apply only after
+a successful loop finish; a failed loop SHALL leave the task PAUSED.
+
+#### Scenario: Chosen resume continues work
+- **WHEN** the user chooses a paused task to resume
+- **THEN** that task becomes IN_PROGRESS, the ReAct loop continues with its
+  instructions, and COMPLETED is applied only after a successful loop finish
+
+### Requirement: Chosen edit failures are typed
+
+A chosen edit SHALL derive Failed from the typed tool result and failure ledger
+on not-found, unsaved write, or unreadable store — not from stripping `error:`
+strings. Nothing SHALL be marked COMPLETED and no recipe SHALL be learned.
+
+#### Scenario: Failed chosen edit is not success
+- **WHEN** a chosen edit cannot find the task, cannot save, or cannot read the store
+- **THEN** the turn is Failed, nothing is marked COMPLETED, and speech stays honest
+
 ### Requirement: Spoken Plan options stay short and dated when needed
 
 Vox SHALL read at most five options, say how many more remain, and ask the
