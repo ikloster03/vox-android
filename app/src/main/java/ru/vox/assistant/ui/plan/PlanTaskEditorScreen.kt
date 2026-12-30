@@ -68,7 +68,7 @@ fun PlanTaskEditorScreen(
     var fieldNote by remember(existing?.id) {
         mutableStateOf(existing?.scheduledNote.orEmpty())
     }
-    var pendingDelete by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var errorSeq by remember { mutableIntStateOf(0) }
     var mutationInFlight by remember { mutableStateOf(false) }
@@ -173,7 +173,7 @@ fun PlanTaskEditorScreen(
                                 plan.add(title = title, details = details, scheduledNote = note)
                             } else if (existing != null) {
                                 plan.edit(
-                                    idOrTitle = existing.id,
+                                    id = existing.id,
                                     title = title,
                                     details = details,
                                     scheduledNote = note,
@@ -239,7 +239,7 @@ fun PlanTaskEditorScreen(
                 }
 
                 OutlinedButton(
-                    onClick = { pendingDelete = true },
+                    onClick = { pendingDelete = existing },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
@@ -254,21 +254,25 @@ fun PlanTaskEditorScreen(
         }
     }
 
-    if (pendingDelete && existing != null) {
+    pendingDelete?.let { captured ->
+        val consent = ru.vox.assistant.data.PlanConsentSnapshot.of(captured)
         PlanDeleteConfirmDialog(
-            task = existing,
-            onDismiss = { pendingDelete = false },
+            task = captured,
+            onDismiss = { pendingDelete = null },
             onConfirm = {
                 if (mutationInFlight) return@PlanDeleteConfirmDialog
                 mutationInFlight = true
                 scope.launch {
                     val deleted = withContext(Dispatchers.IO) {
-                        transparency.deletePlanTaskFromUi(existing.id)
+                        transparency.deletePlanTaskFromUi(consent.id, consent)
                     }
                     mutationInFlight = false
-                    pendingDelete = false
+                    pendingDelete = null
                     when (deleted) {
                         is PlanMutationResult.Ok -> onBack()
+                        PlanMutationResult.Stale,
+                        PlanMutationResult.NotFound,
+                        -> announce(context.getString(R.string.plan_delete_stale))
                         else -> announce(context.getString(R.string.plan_delete_persist_failed))
                     }
                 }

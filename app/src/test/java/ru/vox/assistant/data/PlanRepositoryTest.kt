@@ -41,7 +41,7 @@ class PlanRepositoryTest {
             .requireOk()
         assertEquals(PlanTaskStatus.PLANNED, added.status)
 
-        first.edit(idOrTitle = added.id, details = "Написать маме привет").requireOk()
+        first.edit(id = added.id, details = "Написать маме привет").requireOk()
         assertTrue(first.delete("несуществующая") is PlanMutationResult.NotFound)
 
         val reloaded = repo()
@@ -50,7 +50,7 @@ class PlanRepositoryTest {
         assertEquals("Написать маме привет", found!!.details)
         assertEquals("вечером", found.scheduledNote)
 
-        assertTrue(reloaded.delete(added.title).isOk)
+        assertTrue(reloaded.delete(added.id).isOk)
         assertNull(repo().find(added.id))
     }
 

@@ -42,6 +42,7 @@ import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.assistant.PlanTargetSpeech
 import ru.vox.assistant.ui.components.CompactNavLinkRow
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
@@ -290,6 +291,7 @@ fun PlanScreen(
     )
 
     pendingDelete?.let { task ->
+        val consent = ru.vox.assistant.data.PlanConsentSnapshot.of(task)
         PlanDeleteConfirmDialog(
             task = task,
             onDismiss = { pendingDelete = null },
@@ -298,12 +300,15 @@ fun PlanScreen(
                 mutationInFlight = true
                 scope.launch {
                     val deleted = withContext(Dispatchers.IO) {
-                        transparency.deletePlanTaskFromUi(task.id)
+                        transparency.deletePlanTaskFromUi(consent.id, consent)
                     }
                     mutationInFlight = false
                     pendingDelete = null
                     when (deleted) {
                         is PlanMutationResult.Ok -> actionError = null
+                        PlanMutationResult.Stale,
+                        PlanMutationResult.NotFound,
+                        -> announce(context.getString(R.string.plan_delete_stale))
                         else -> announce(context.getString(R.string.plan_delete_persist_failed))
                     }
                 }
@@ -318,14 +323,15 @@ internal fun PlanDeleteConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val label = PlanTargetSpeech.deletionLabel(task)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.plan_delete_confirm_title)) },
         text = {
-            Text(stringResource(R.string.plan_delete_confirm_body, task.title))
+            Text(stringResource(R.string.plan_delete_confirm_body, label))
         },
         confirmButton = {
-            val confirmA11y = "${stringResource(R.string.plan_delete_confirm)} ${task.title}"
+            val confirmA11y = "${stringResource(R.string.plan_delete_confirm)} $label"
             TextButton(
                 onClick = onConfirm,
                 modifier = Modifier.semantics {
