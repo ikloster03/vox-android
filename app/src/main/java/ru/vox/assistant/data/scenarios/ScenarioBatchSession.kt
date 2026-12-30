@@ -267,13 +267,28 @@ class ScenarioBatchSession(
             interrupt("batch_error")
         } finally {
             withContext(NonCancellable) {
+                // Each stage is isolated so a close/sweep failure still runs the final clock check
+                // after Stop (overlay_stop) and after scenario failures.
                 try {
                     for (pending in run.pending.toList()) cleanup(run, pending)
+                } catch (t: Throwable) {
+                    VoxDebugLog.e(TAG, "pending cleanup failed: ${t.stackTraceToString()}")
+                }
+                try {
                     closeOpenApps(run, final = true)
+                } catch (t: Throwable) {
+                    VoxDebugLog.e(TAG, "closeOpenApps failed: ${t.stackTraceToString()}")
+                }
+                try {
                     run.appsLeftOpen = finalSweep(run)
+                } catch (t: Throwable) {
+                    VoxDebugLog.e(TAG, "finalSweep failed: ${t.stackTraceToString()}")
+                }
+                try {
                     run.clockLeftovers = finalClockCheck(run)
                 } catch (t: Throwable) {
-                    VoxDebugLog.e(TAG, "final cleanup failed: ${t.stackTraceToString()}")
+                    VoxDebugLog.e(TAG, "finalClockCheck failed: ${t.stackTraceToString()}")
+                    run.clockLeftovers = run.results.mapNotNull { it.leftover }.distinct()
                 } finally {
                     finish(run)
                 }
@@ -744,6 +759,18 @@ class ScenarioBatchSession(
                         run.artifacts.remove(artifact.packageName, kind)
                         found.remove(kind.wire)
                         found.removeAll(ALARM_LEFTOVER_WIRES)
+                        // Clear stale leftover markers so a successful final retry is honest.
+                        for (i in run.results.indices) {
+                            val r = run.results[i]
+                            val clears = r.leftover == kind.wire ||
+                                (kind == ScenarioArtifactKind.ALARM && r.leftover in ALARM_LEFTOVER_WIRES)
+                            if (clears && r.packageName.equals(artifact.packageName, ignoreCase = true)) {
+                                run.results[i] = r.copy(
+                                    leftover = null,
+                                    cleanupStatus = ScenarioCleanupStatus.PASSED,
+                                )
+                            }
+                        }
                     } else {
                         result.leftover?.let { found += it }
                         result.error?.takeIf { it in ALARM_LEFTOVER_WIRES }?.let { found += it }

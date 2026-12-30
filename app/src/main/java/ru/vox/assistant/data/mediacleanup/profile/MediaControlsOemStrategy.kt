@@ -39,18 +39,25 @@ class HyperOsMediaControlsStrategy(override val tier: ScenarioStrategyTier) : Me
         if (wanted.isEmpty()) return MediaControls()
         val host = nodes.filter { isHost(it.packageName) }
         val toggles = host.filter { isPause(it) || isPlay(it) }
-        val toggle = toggles.singleOrNull() ?: return MediaControls()
-        val near = host.filter { abs((it.top ?: 0) - (toggle.top ?: 0)) <= SPAN_PX }
-        val anchor = near.firstOrNull { n ->
-            n !== toggle && !C.isNext(n) && !C.isPrevious(n) &&
-                own(n).any { l -> wanted.any { w -> matches(l, w) } }
-        } ?: return MediaControls()
+        if (toggles.isEmpty()) return MediaControls()
+        // Prefer the toggle whose nearby cluster shows package evidence. Never pick a
+        // lone unattributed player when several media widgets are present.
+        data class Hit(val toggle: DistilledNode, val anchor: DistilledNode, val near: List<DistilledNode>)
+        val hits = toggles.mapNotNull { toggle ->
+            val near = host.filter { abs((it.top ?: 0) - (toggle.top ?: 0)) <= SPAN_PX }
+            val anchor = near.firstOrNull { n ->
+                n !== toggle && !C.isNext(n) && !C.isPrevious(n) &&
+                    own(n).any { l -> wanted.any { w -> matches(l, w) } }
+            } ?: return@mapNotNull null
+            Hit(toggle, anchor, near)
+        }
+        val hit = hits.singleOrNull() ?: return MediaControls()
         return MediaControls(
-            pause = toggle.takeIf(::isPause),
-            play = toggle.takeIf { !isPause(it) && isPlay(it) },
-            next = near.firstOrNull(C::isNext),
-            previous = near.firstOrNull(C::isPrevious),
-            anchor = anchor,
+            pause = hit.toggle.takeIf(::isPause),
+            play = hit.toggle.takeIf { !isPause(it) && isPlay(it) },
+            next = hit.near.firstOrNull(C::isNext),
+            previous = hit.near.firstOrNull(C::isPrevious),
+            anchor = hit.anchor,
         )
     }
 
@@ -58,9 +65,9 @@ class HyperOsMediaControlsStrategy(override val tier: ScenarioStrategyTier) : Me
         if (label == wanted) return true
         val head = label.substringBefore(',').substringBefore(" · ").trim()
         if (head == wanted) return true
-        // Truncated titles in the compact Control Center player.
-        val cut = label.trimEnd('…', '.').trim()
-        return cut.length >= 8 && wanted.startsWith(cut)
+        // Truncated titles in the compact Control Center player (exact heads already matched).
+        val cut = label.trimEnd('\u2026', '.').trim()
+        return cut.length >= 4 && (wanted.startsWith(cut) || cut.startsWith(wanted))
     }
 
     private fun isHost(pkg: String?): Boolean {

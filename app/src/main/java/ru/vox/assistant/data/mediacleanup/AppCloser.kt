@@ -35,7 +35,7 @@ class AppCloser(
             device.killBackgroundProcess(packageName)
             return fail(P.REASON_UNAVAILABLE, codes)
         }
-        val found = locate(overview, packageName, label, settleMs)
+        var found = locate(overview, packageName, label, settleMs)
         if (found == null) {
             device.home()
             device.settle(settleMs / 2)
@@ -43,7 +43,23 @@ class AppCloser(
             return fail(P.REASON_CARD_NOT_FOUND, codes)
         }
 
-        val dismissed = dismiss(found.second, found.first, packageName, label, settleMs, codes)
+        // HyperOS grid dismiss can flap; retry with a fresh locate before giving up.
+        var dismissed = false
+        for (attempt in 0 until DISMISS_ATTEMPTS) {
+            val card = found ?: break
+            if (dismiss(card.second, card.first, packageName, label, settleMs, codes)) {
+                dismissed = true
+                break
+            }
+            if (attempt + 1 >= DISMISS_ATTEMPTS) break
+            device.settle(settleMs)
+            val again = openOverview(settleMs) ?: break
+            found = locate(again, packageName, label, settleMs)
+            if (found == null) {
+                dismissed = true
+                break
+            }
+        }
         device.home()
         device.settle(settleMs / 2)
         val killed = device.killBackgroundProcess(packageName)
@@ -196,7 +212,9 @@ class AppCloser(
         var snap = overview
 
         fun gone(): Boolean {
+            // Extra settle: HyperOS cards sometimes reappear briefly after a swipe.
             device.settle(settleMs)
+            device.settle(settleMs / 2)
             val now = device.recentsSnapshot()
             if (!P.isOverview(now)) {
                 // Dismissing the last card may leave Recents; the final check confirms it.
@@ -234,5 +252,6 @@ class AppCloser(
     private companion object {
         const val OVERVIEW_POLLS = 3
         const val MAX_SCROLLS = 5
+        const val DISMISS_ATTEMPTS = 2
     }
 }

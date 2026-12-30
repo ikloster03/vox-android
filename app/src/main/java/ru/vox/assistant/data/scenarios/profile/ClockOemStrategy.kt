@@ -165,8 +165,13 @@ abstract class BaseClockStrategy(override val tier: ScenarioStrategyTier) : Cloc
 
         /** Debug dump of stopwatch control candidates; never logs node text. */
         fun logCandidates(nodes: List<DistilledNode>) {
+            logControlDiagnostics(nodes, "stopwatch")
+        }
+
+        /** Privacy-safe dump of timer/stopwatch buttons (ids/classes/sizes only). */
+        fun logControlDiagnostics(nodes: List<DistilledNode>, surface: String) {
             val lines = candidateLines(nodes)
-            VoxDebugLog.d("ClockStrategy", "stopwatch candidates: ${lines.joinToString("; ")}")
+            VoxDebugLog.w("ClockStrategy", "$surface controls: ${lines.joinToString("; ")}")
         }
     }
 }

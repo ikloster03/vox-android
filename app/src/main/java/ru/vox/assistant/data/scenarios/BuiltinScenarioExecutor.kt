@@ -580,10 +580,12 @@ class BuiltinScenarioExecutor(
             openAlarmList()
             val (screen, hits) = findAlarm(a)
             if (hits.isEmpty()) {
+                logAlarmListDiagnostics(screen)
                 verifier = "alarm_not_found"
                 fail("alarm_not_found")
             }
             val check = V.verifyAlarm(screen, time, label, desired = true)
+            if (!check.passed) logAlarmListDiagnostics(screen)
             if (hits.size == 1) markVerified(a)
             verify(check)
         }
@@ -597,6 +599,17 @@ class BuiltinScenarioExecutor(
                         "chk=${n.checked} size=${V.width(n)}x${V.height(n)}"
                 }
             VoxDebugLog.w(TAG, "alarm editor diagnostics: ${lines.joinToString("; ")}")
+        }
+
+        /** Privacy-safe alarm list dump after create/verify — never label text. */
+        fun logAlarmListDiagnostics(screen: List<DistilledNode>) {
+            val lines = screen.filter {
+                it.clickable || it.checked != null || V.viewId(it).contains("alarm")
+            }.take(24).map { n ->
+                "id=${n.viewId ?: "-"} cls=${n.cls ?: "-"} chk=${n.checked} " +
+                    "size=${V.width(n)}x${V.height(n)} top=${n.top}"
+            }
+            VoxDebugLog.w(TAG, "alarm list diagnostics: ${lines.joinToString("; ")}")
         }
 
         /**
@@ -1301,6 +1314,11 @@ class BuiltinScenarioExecutor(
             }
             if (!idle) {
                 leftoverCode = kind.wire
+                // Privacy-safe: ids/classes/sizes of timer/stopwatch buttons — never labels.
+                BaseClockStrategy.logControlDiagnostics(
+                    end,
+                    if (kind == ScenarioArtifactKind.TIMER) "timer" else "stopwatch",
+                )
             }
             val detail = when {
                 idle -> "clock_idle"
@@ -1580,9 +1598,17 @@ class BuiltinScenarioExecutor(
             openApp()
             step("play")
             if (isPlaying(nodes())) skip("already_in_use")
+            // Align with notification_controls: Ya.Music often exposes pause/session late,
+            // but AudioManager musicActive flips as soon as streaming starts.
+            val musicBefore = media?.isMusicActive() == true
             val a = startMediaPlayback()
-            val playing = waitFor(8) { isPlaying(it) }
-            if (!isPlaying(playing)) fail("media_not_playing")
+            val playing = waitFor(10) { isPlaying(it) || (!musicBefore && media?.isMusicActive() == true) }
+            val uiPlaying = isPlaying(playing)
+            val musicFlipped = !musicBefore && media?.isMusicActive() == true
+            if (!uiPlaying && !musicFlipped) {
+                logMediaStartDiagnostics(playing)
+                fail("media_not_playing")
+            }
             markVerified(a)
             step("pause")
             val now = nodes()
@@ -1592,11 +1618,34 @@ class BuiltinScenarioExecutor(
                 pressSafe(pause)
             } else {
                 val session = media?.sessionsFor(pkg)?.firstOrNull { it.playing }
-                    ?: unsupported("no_pause_control")
-                if (media?.pauseSession(session) != true) fail("media_not_paused")
-                settle()
+                if (session != null) {
+                    if (media?.pauseSession(session) != true) fail("media_not_paused")
+                    settle()
+                } else if (musicFlipped && !uiPlaying) {
+                    // Music is active but no in-app pause yet — try session pause after a short wait.
+                    val late = waitFor(4) { isPlaying(it) || media?.sessionsFor(pkg)?.any { s -> s.playing } == true }
+                    val lateSession = media?.sessionsFor(pkg)?.firstOrNull { it.playing }
+                    val latePause = strategy.pauseControl(late)
+                    when {
+                        latePause != null -> pressSafe(latePause)
+                        lateSession != null -> {
+                            if (media?.pauseSession(lateSession) != true) fail("media_not_paused")
+                            settle()
+                        }
+                        else -> unsupported("no_pause_control")
+                    }
+                } else {
+                    unsupported("no_pause_control")
+                }
             }
-            val paused = waitFor(4) { !isPlaying(it) }
+            var paused = waitFor(4) { !isPlaying(it) }
+            if (isPlaying(paused)) {
+                media?.sessionsFor(pkg)?.firstOrNull { it.playing }?.let {
+                    media.pauseSession(it)
+                    settle()
+                    paused = nodes()
+                }
+            }
             if (isPlaying(paused)) fail("media_not_paused")
             toggleBefore = null
             step("next")
@@ -1608,6 +1657,23 @@ class BuiltinScenarioExecutor(
             }
             pressSafe(next)
             verify(Check(true, "media_ok"))
+        }
+
+        /** Privacy-safe media start dump: control ids/classes only — never titles. */
+        fun logMediaStartDiagnostics(screen: List<DistilledNode>) {
+            val lines = screen.filter {
+                it.clickable || V.viewId(it).contains("play") || V.viewId(it).contains("pause") ||
+                    V.viewId(it).contains("vibe") || V.viewId(it).contains("wave")
+            }.take(20).map { n ->
+                "id=${n.viewId ?: "-"} cls=${n.cls ?: "-"} size=${V.width(n)}x${V.height(n)} top=${n.top}"
+            }
+            val sessions = media?.sessionsFor(pkg)?.size ?: 0
+            val music = media?.isMusicActive() == true
+            VoxDebugLog.w(
+                TAG,
+                "media start diagnostics strategy=${strategy.name} music=$music " +
+                    "sessions=$sessions controls=${lines.joinToString("; ")}",
+            )
         }
 
         /** Starts playback with the app's strategy; tracks the artifact before pressing. */
@@ -1714,18 +1780,18 @@ class BuiltinScenarioExecutor(
             val main = strategy.findTab(screen, listOf("главная", "home"))
             if (main != null && !V.isTabSelected(main)) {
                 pressSafe(main)
-                screen = waitFor(3) { home(it) != null || strategy.playableItem(it) != null }
+                screen = waitFor(4) { home(it) != null || strategy.playableItem(it) != null }
                 if (isPlaying(screen)) return track(ScenarioArtifactKind.MEDIA, "media")
                 home(screen)?.let { return playTarget(it) }
             }
             val collection = strategy.findTab(screen, listOf("коллекция", "collection"))
             if (collection != null) {
                 pressSafe(collection)
-                screen = waitFor(3) { strategy.playableItem(it) != null || strategy.playControl(it) != null }
+                screen = waitFor(4) { strategy.playableItem(it) != null || strategy.playControl(it) != null }
                 val liked = strategy.findTab(screen, listOf("мне нравится", "favorites", "liked tracks"))
                 if (liked != null) {
                     pressSafe(liked)
-                    screen = waitFor(3) { strategy.playableItem(it) != null }
+                    screen = waitFor(4) { strategy.playableItem(it) != null }
                 }
             }
             // Last resort: any large play-labelled control that is not a tab.
@@ -1757,8 +1823,11 @@ class BuiltinScenarioExecutor(
             if (isPlaying(nodes())) skip("already_in_use")
             val musicBefore = bridge.isMusicActive()
             val a = startMediaPlayback()
-            val playingUi = waitFor(8) { isPlaying(it) }
+            val playingUi = waitFor(10) {
+                isPlaying(it) || (!musicBefore && bridge.isMusicActive())
+            }
             if (!isPlaying(playingUi) && (musicBefore || !bridge.isMusicActive())) {
+                logMediaStartDiagnostics(playingUi)
                 fail("media_not_playing")
             }
             markVerified(a)
