@@ -9,6 +9,7 @@
 
 - [x] 2.1 Stage each mutation under the repository lock, atomically replace the JSON file with backup recovery and publish only after commit.
 - [x] 2.2 Keep existing IDs and serialized fields.
+- [x] 2.3 Prevent stale backup restoration across restart, roll back partial quarantine and cover failed implicit resume and voice read retries.
 
 ## 3. Acceptance
 

@@ -208,6 +208,9 @@ class ActionTransparencyCoordinator(
                     }
                     else -> {
                         VoxDebugLog.e("Plan", "beginUserTask match resume not saved id=${matchInProgress.id}")
+                        return BeginUserTaskResult.ResumeBlocked(
+                            "Не удалось сохранить продолжение задачи. Задача не запущена.",
+                        )
                     }
                 }
                 resolvedId = matchInProgress.id
@@ -426,7 +429,17 @@ class ActionTransparencyCoordinator(
 
     fun getLastAction(): ToolResult = ToolResult.Ok(tracker.lastActionSummary())
 
-    fun listPlanTasks(): ToolResult = ToolResult.Ok(planRepository.formatListForTool())
+    private fun planReadError(): ToolResult.Err? {
+        planRepository.retryLoadIfIoError()
+        return when (planRepository.loadHealth.value) {
+            is PlanLoadHealth.IoError, PlanLoadHealth.Unrecoverable ->
+                ToolResult.Err("Не удалось прочитать план задач.")
+            else -> null
+        }
+    }
+
+    fun listPlanTasks(): ToolResult =
+        planReadError() ?: ToolResult.Ok(planRepository.formatListForTool())
 
     fun addPlanTask(title: String, details: String, note: String?): ToolResult {
         return when (
@@ -570,6 +583,7 @@ class ActionTransparencyCoordinator(
      * so the current ReAct loop can continue the work.
      */
     fun resumePlanTask(idOrTitle: String?): ToolResult {
+        planReadError()?.let { return it }
         val task = resolveResumable(idOrTitle)
             ?: return ToolResult.Err(
                 if (idOrTitle.isNullOrBlank()) {
@@ -660,7 +674,7 @@ class ActionTransparencyCoordinator(
             }
             val bound = boundPlanId(id)
             if (!bound.isNullOrBlank() && bound != id) {
-                val task = planRepository.find(bound) ?: return BeginUserTaskResult.Skipped
+                val task = planRepository.find(bound) ?: return BeginUserTaskResult.ResumeBlocked("Задача недоступна.")
                 return beginUserTask(task.details, planTaskId = bound)
             }
             val instruction = tracker.snapshot.value.instruction
@@ -675,7 +689,7 @@ class ActionTransparencyCoordinator(
             pausedPersistAttempted = false
             return BeginUserTaskResult.Started(id, savedToPlan = false)
         }
-        val task = planRepository.find(id) ?: return BeginUserTaskResult.Skipped
+        val task = planRepository.find(id) ?: return BeginUserTaskResult.ResumeBlocked("Задача недоступна.")
         if (task.status == PlanTaskStatus.COMPLETED ||
             task.status == PlanTaskStatus.CANCELLED
         ) {

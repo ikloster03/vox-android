@@ -25,13 +25,15 @@ Under the repository lock:
    `ignoreUnknownKeys`, pretty print) so a current-release file loads unchanged
    and newer unknown fields are tolerated.
 3. Write the full payload to a staging file and `fsync`.
-4. Atomically replace the primary (`plan_tasks.json`) with the staging file.
+4. When replacing a snapshot with an existing backup, sync a pending marker
+   before atomically replacing the primary (`plan_tasks.json`). Restoration
+   from the only valid backup keeps that backup eligible during repair.
 5. Refresh the backup (`plan_tasks.json.bak`) to the **same** committed bytes
    (stage + fsync + replace), so a one-generation-behind backup cannot resurrect
    deleted tasks or unconfirmed Telegram message text.
 6. Only then publish to `StateFlow`.
 
-Any failure leaves the previous primary, backup, and visible list intact.
+Failures before primary replacement leave the committed snapshot visible.
 Leftover staging files are deleted on the next load/commit and are never treated
 as a source of truth (they may be truncated).
 
@@ -82,19 +84,22 @@ announced as saved.
 | Quarantine move fails | Fail the mutation, keep the quarantine flag, leave damaged files in place |
 | Backup refresh fails after a commit | Delete the stale backup; if delete fails, retry on the next mutation and log only the kind |
 | Both primary and backup missing/unreadable as corrupt | Leave both untouched; surface unrecoverable load error; visible list stays empty |
-| New write while unrecoverable | Quarantine damaged primary/backup under unique `*.corrupt.<epochMs>` names, then commit the new snapshot; quarantine is for manual recovery only (not auto-restored — may contain deleted rows / message text) |
+| New write while unrecoverable | Quarantine damaged primary/backup under unique `*.corrupt.<uuid>` names, then commit the new snapshot; quarantine is for manual recovery only (not auto-restored — may contain deleted rows / message text) |
 | Leftover staging | Deleted; ignored as data source |
 | Orphan recovery persist fails | Publish the loaded snapshot as-is (`IN_PROGRESS` remains); do not pretend PAUSED was saved |
 
-### Backup resurrection window (honest)
+### Recovery after an interrupted backup refresh
 
-After primary replace and before backup refresh completes, a crash leaves
-primary=new and backup=old. Normal load prefers valid primary, so deletions
-stick. The residual risk: primary is later corrupted **before** any successful
-commit refreshes the backup — then restore would bring back the older snapshot
-(including removed tasks / unconfirmed text). Same-content backup refresh
-minimizes that window to “primary bit-rot between commit and backup sync”.
-Quarantined files are never auto-applied for the same reason.
+The presence of `plan_tasks.json.backup-pending` means the backup may contain
+deleted data. A valid primary repairs the backup and clears the marker. If
+the primary cannot be decoded, report unrecoverable storage and refuse to
+restore the suspect backup. Clear stale bytes before accepting a new snapshot.
+If the primary replacement fails, roll back the new marker. A failed second
+quarantine move also triggers rollback of the first move.
+
+Voice listing and resume retry transient reads and report unavailable storage
+when the retry fails. Resuming by matching an interrupted instruction follows
+the same commit rule as resuming by id.
 
 ### Logging / privacy
 
@@ -119,8 +124,8 @@ exporters. Listed only — not changed here.
 
 ## Risks / Trade-offs
 
-- Same-content backup does not protect against primary corruption in the narrow
-  window before backup refresh (documented above).
+- A crash before marker cleanup can exclude a valid backup if the primary also fails.
+  This conservative choice prevents deleted data from returning.
 - Quarantine files retain sensitive Plan text until the user clears app storage.
 - Tool-callback writes can still `fsync` on the caller thread; Compose mutations
   no longer do.

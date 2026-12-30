@@ -70,6 +70,8 @@ class PlanRepository(
     }
 
     private val backupFile = File(file.parentFile, BACKUP_NAME)
+    // Exists across process death between primary replacement and backup refresh.
+    private val backupFence = File(file.parentFile, "$FILE_NAME.backup-pending")
     private val stagingFile = File(file.parentFile, STAGING_NAME)
 
     private val _tasks = MutableStateFlow<List<PlanTask>>(emptyList())
@@ -105,7 +107,7 @@ class PlanRepository(
                 val recovered = recoverOrphanedInProgress(loaded.tasks)
                 val needsCommit = loaded.fromBackup || recovered !== loaded.tasks
                 if (needsCommit) {
-                    when (val commit = commitLocked(recovered)) {
+                    when (val commit = commitLocked(recovered, restoring = loaded.fromBackup)) {
                         is CommitOutcome.Success -> {
                             _loadHealth.value = if (loaded.fromBackup) {
                                 PlanLoadHealth.RestoredFromBackup
@@ -343,37 +345,30 @@ class PlanRepository(
                 PlanMutationResult.NotFound -> return PlanMutationResult.NotFound
             }
         }
-        val existing = lock.withLock {
-            if (blockedByUnreadableStoreLocked() != null) {
-                return@withLock null
-            }
-            _tasks.value.firstOrNull {
+        return lock.withLock {
+            blockedByUnreadableStoreLocked()?.let { return@withLock it }
+            val existing = _tasks.value.firstOrNull {
                 it.status == PlanTaskStatus.IN_PROGRESS &&
                     it.details.equals(instruction.trim(), ignoreCase = true)
             }
-        }
-        if (_loadHealth.value is PlanLoadHealth.IoError) {
-            return PlanMutationResult.PersistFailed(
-                (_loadHealth.value as PlanLoadHealth.IoError).kind,
-            )
-        }
-        if (existing != null) {
-            return edit(
-                idOrTitle = existing.id,
+            if (existing != null) {
+                return@withLock edit(
+                    idOrTitle = existing.id,
+                    status = PlanTaskStatus.PAUSED,
+                    lastCompletedStep = lastCompletedStep,
+                    unconfirmedTelegramSends = unconfirmedTelegramSends,
+                    nowMs = nowMs,
+                )
+            }
+            add(
+                title = title ?: deriveTitle(instruction),
+                details = instruction,
                 status = PlanTaskStatus.PAUSED,
                 lastCompletedStep = lastCompletedStep,
-                unconfirmedTelegramSends = unconfirmedTelegramSends,
+                unconfirmedTelegramSends = unconfirmedTelegramSends.orEmpty(),
                 nowMs = nowMs,
             )
         }
-        return add(
-            title = title ?: deriveTitle(instruction),
-            details = instruction,
-            status = PlanTaskStatus.PAUSED,
-            lastCompletedStep = lastCompletedStep,
-            unconfirmedTelegramSends = unconfirmedTelegramSends.orEmpty(),
-            nowMs = nowMs,
-        )
     }
 
     fun markInProgress(
@@ -473,8 +468,8 @@ class PlanRepository(
     }
 
     private fun readPlanFile(target: File): FileRead {
-        if (!fs.exists(target)) return FileRead.Missing
         val raw = try {
+            if (!fs.exists(target)) return FileRead.Missing
             fs.readUtf8(target)
         } catch (t: Throwable) {
             return FileRead.IoError(t.javaClass.simpleName)
@@ -482,7 +477,7 @@ class PlanRepository(
         return try {
             json.decodeFromString<List<PlanTask>>(raw)
             FileRead.Text(raw)
-        } catch (t: Throwable) {
+        } catch (t: IllegalArgumentException) {
             // Decode errors must not log t.message — kotlinx.serialization may quote JSON.
             FileRead.Corrupt(t.javaClass.simpleName)
         }
@@ -503,6 +498,11 @@ class PlanRepository(
             FileRead.Missing, is FileRead.Corrupt -> Unit
         }
 
+        if (fs.exists(backupFence)) {
+            // The previous process may have committed a delete. Never restore that generation.
+            staleBackupNeedsCleanup = true
+            return LoadOutcome.Unrecoverable
+        }
         val backup = readPlanFile(backupFile)
         when (backup) {
             is FileRead.Text -> {
@@ -525,33 +525,40 @@ class PlanRepository(
         return LoadOutcome.Unrecoverable
     }
 
-    private fun clearLeftoverStagingLocked() {
-        if (fs.exists(stagingFile)) {
-            fs.deleteIfExists(stagingFile)
-            VoxDebugLog.i(TAG, "cleared leftover staging file")
-        }
+    private fun removeIfPossible(target: File): Boolean = try {
+        fs.deleteIfExists(target)
+    } catch (e: Exception) {
+        VoxDebugLog.e(TAG, "cleanup failed name=${target.name} kind=${e.javaClass.simpleName}")
+        false
     }
 
-    /** @return false when a damaged file could not be moved aside. */
-    private fun quarantineDamagedLocked(nowMs: Long = System.currentTimeMillis()): Boolean {
-        fun moveAside(target: File): Boolean {
-            if (!fs.exists(target)) return true
-            val dest = File(target.parentFile, "${target.name}.corrupt.$nowMs")
-            return try {
+    private fun clearLeftoverStagingLocked() {
+        removeIfPossible(stagingFile)
+    }
+
+    private fun quarantineDamagedLocked(): Boolean {
+        val suffix = ".corrupt.${UUID.randomUUID()}"
+        val moved = mutableListOf<Pair<File, File>>()
+        try {
+            for (target in listOf(file, backupFile)) {
+                if (!fs.exists(target)) continue
+                val dest = File(target.parentFile, target.name + suffix)
                 fs.atomicMove(target, dest)
-                VoxDebugLog.w(TAG, "quarantined ${target.name}")
-                true
-            } catch (t: Throwable) {
-                VoxDebugLog.e(
-                    TAG,
-                    "quarantine failed name=${target.name} kind=${t.javaClass.simpleName}",
-                )
-                false
+                moved += target to dest
             }
+            return true
+        } catch (e: Exception) {
+            VoxDebugLog.e(TAG, "quarantine failed kind=${e.javaClass.simpleName}")
+            for ((original, saved) in moved.asReversed()) {
+                try {
+                    fs.atomicMove(saved, original)
+                } catch (rollback: Exception) {
+                    // The damaged bytes remain available under the quarantine name.
+                    VoxDebugLog.e(TAG, "quarantine rollback failed kind=${rollback.javaClass.simpleName}")
+                }
+            }
+            return false
         }
-        if (!moveAside(file)) return false
-        if (!moveAside(backupFile)) return false
-        return true
     }
 
     /**
@@ -573,7 +580,7 @@ class PlanRepository(
      * Stage → fsync → replace primary → refresh backup to the same bytes → done.
      * Does not publish [StateFlow].
      */
-    private fun commitLocked(tasks: List<PlanTask>): CommitOutcome {
+    private fun commitLocked(tasks: List<PlanTask>, restoring: Boolean = false): CommitOutcome {
         val payload = try {
             json.encodeToString(tasks)
         } catch (t: Throwable) {
@@ -585,28 +592,35 @@ class PlanRepository(
                 return CommitOutcome.Failed("StaleBackup")
             }
         }
-        if (quarantineBeforeNextWrite) {
-            if (!quarantineDamagedLocked()) {
-                return CommitOutcome.Failed("QuarantineFailed")
-            }
-            quarantineBeforeNextWrite = false
-        }
         clearLeftoverStagingLocked()
-        return try {
+        var createdFence = false
+        try {
             fs.writeUtf8Sync(stagingFile, payload)
-            fs.atomicMove(stagingFile, file)
-            refreshBackupLocked(payload)
-            if (_loadHealth.value !is PlanLoadHealth.Ok &&
-                _loadHealth.value !is PlanLoadHealth.RestoredFromBackup
-            ) {
-                _loadHealth.value = PlanLoadHealth.Ok
+            if (quarantineBeforeNextWrite) {
+                if (!quarantineDamagedLocked()) {
+                    removeIfPossible(stagingFile)
+                    return CommitOutcome.Failed("QuarantineFailed")
+                }
+                quarantineBeforeNextWrite = false
             }
-            CommitOutcome.Success
-        } catch (t: Throwable) {
-            fs.deleteIfExists(stagingFile)
-            // Never log t.message — may quote path or payload fragments.
-            CommitOutcome.Failed(t.javaClass.simpleName)
+            // Restoration copies the only good snapshot. Keep it eligible if repair fails.
+            if (!restoring && fs.exists(backupFile) && !fs.exists(backupFence)) {
+                createdFence = true
+                fs.writeUtf8Sync(backupFence, "pending")
+            }
+            fs.atomicMove(stagingFile, file)
+        } catch (e: Exception) {
+            if (createdFence) removeIfPossible(backupFence)
+            removeIfPossible(stagingFile)
+            return CommitOutcome.Failed(e.javaClass.simpleName)
         }
+
+        // Nothing after the primary commit may turn it into a failed mutation.
+        refreshBackupLocked(payload)
+        if (_loadHealth.value !is PlanLoadHealth.RestoredFromBackup) {
+            _loadHealth.value = PlanLoadHealth.Ok
+        }
+        return CommitOutcome.Success
     }
 
     /**
@@ -627,19 +641,30 @@ class PlanRepository(
             VoxDebugLog.e(TAG, "backup sync read failed kind=${t.javaClass.simpleName}")
             false
         }
-        if (backupMatches) return
+        if (backupMatches) {
+            removeIfPossible(backupFence)
+            return
+        }
+        // An older version may have left an unmarked stale backup on disk.
+        if (fs.exists(backupFile) && !fs.exists(backupFence)) {
+            try {
+                fs.writeUtf8Sync(backupFence, "pending")
+            } catch (e: Exception) {
+                VoxDebugLog.e(TAG, "backup marker failed kind=${e.javaClass.simpleName}")
+            }
+        }
         refreshBackupLocked(primary)
     }
 
     private fun refreshBackupLocked(payload: String) {
         val backupStaging = File(file.parentFile, "$BACKUP_NAME.staging")
         try {
-            fs.deleteIfExists(backupStaging)
+            removeIfPossible(backupStaging)
             fs.writeUtf8Sync(backupStaging, payload)
             fs.atomicMove(backupStaging, backupFile)
             staleBackupNeedsCleanup = false
         } catch (t: Throwable) {
-            fs.deleteIfExists(backupStaging)
+            removeIfPossible(backupStaging)
             VoxDebugLog.e(TAG, "backup refresh failed kind=${t.javaClass.simpleName}")
             val removed = try {
                 fs.deleteIfExists(backupFile) && !fs.exists(backupFile)
@@ -652,6 +677,7 @@ class PlanRepository(
             }
             staleBackupNeedsCleanup = !removed
         }
+        if (!staleBackupNeedsCleanup) removeIfPossible(backupFence)
     }
 
     private fun cleanupStaleBackupLocked() {

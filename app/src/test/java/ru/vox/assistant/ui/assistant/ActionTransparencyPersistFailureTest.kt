@@ -267,6 +267,34 @@ class ActionTransparencyPersistFailureTest {
     }
 
     @Test
+    fun matchInProgressResume_failedWriteBlocksAgent() {
+        val task = repo.add("P", "do", status = PlanTaskStatus.IN_PROGRESS).requireOk()
+        TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = task.id)
+        fs.failNextWrite = true
+        assertTrue(coord.beginUserTask("do") is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked)
+        assertFalse(coord.tracker.isRunning())
+        assertNotNull(TelegramResumeSendGuard.blockReason("chat", "text", task.id))
+    }
+
+    @Test
+    fun voicePlanTools_retryReadWithoutReportingEmptyPlan() {
+        val task = repo.add("P", "do", status = PlanTaskStatus.PAUSED).requireOk()
+        fs.failReads = true
+        fs.failReadNameContains = PlanRepository.FILE_NAME
+        fun reopen() = ActionTransparencyCoordinator(
+            PlanRepository(File(tmp.root, PlanRepository.FILE_NAME), fs), {}, {},
+        )
+        val list = reopen()
+        val resume = reopen()
+        assertTrue(list.listPlanTasks() is ToolResult.Err)
+        assertTrue(resume.resumePlanTask(null) is ToolResult.Err)
+        fs.failReads = false
+        assertTrue((list.listPlanTasks() as ToolResult.Ok).output.contains(task.id))
+        assertTrue(resume.resumePlanTask(null) is ToolResult.Ok)
+        assertEquals(task.id, resume.activePlanTaskId())
+    }
+
+    @Test
     fun matchInProgressResume_keepsUnsavedGuard() {
         assertGuardSurvivesResume {
             coord.beginUserTask("do")

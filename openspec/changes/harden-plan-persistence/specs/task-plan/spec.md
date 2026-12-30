@@ -107,3 +107,15 @@ successful primary commit.
 #### Scenario: Deleted Plan id is not reported as a save error
 - **WHEN** resume is requested for a Plan id that no longer exists
 - **THEN** the user is told the task was not found
+
+#### Scenario: Restart after both backup refresh and cleanup fail
+- **WHEN** a delete commits, both backup refresh and stale backup removal fail, and the primary is corrupt at restart
+- **THEN** the store MUST reject the stale backup and MUST NOT restore the deleted task or its unconfirmed sends
+
+#### Scenario: Voice tools after a transient load error
+- **WHEN** voice listing or resume is requested after an I/O error
+- **THEN** the store MUST retry loading and report a read failure if the plan remains unavailable
+
+#### Scenario: Resume by matching an interrupted instruction
+- **WHEN** a new instruction matches an interrupted row and the resume write fails
+- **THEN** the agent MUST remain stopped and the in-memory resend guard MUST remain intact

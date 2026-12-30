@@ -410,6 +410,68 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun restartAfterBackupRefreshAndCleanupFail_neverRestoresDeletedSend() {
+        val fs = ControllablePlanFileSystem()
+        val first = repo(fs)
+        val task = first.add(
+            title = "Temp", details = "remove me",
+            unconfirmedTelegramSends = listOf(UnconfirmedTelegramSend("chat", "secret-text")),
+        ).requireOk()
+        fs.failWriteNameContains = PlanRepository.BACKUP_NAME
+        fs.failDeleteNameContains = PlanRepository.BACKUP_NAME
+        first.delete(task.id).requireOk()
+        assertTrue(backupFile().exists())
+        planFile().writeText("{broken")
+        val restarted = repo()
+        assertTrue(restarted.list().isEmpty())
+        assertTrue(restarted.loadHealth.value is PlanLoadHealth.Unrecoverable)
+        val fresh = restarted.add("New", "after recovery").requireOk()
+        assertEquals(fresh.id, repo().list().single().id)
+        assertFalse(backupFile().readText().contains("secret-text"))
+    }
+
+    @Test
+    fun failedPrimaryReplacement_keepsBackupEligible() {
+        val fs = ControllablePlanFileSystem()
+        val first = repo(fs)
+        val kept = first.add("Keep", "details").requireOk()
+        fs.failNextMove = true
+        assertTrue(first.delete(kept.id) is PlanMutationResult.PersistFailed)
+        planFile().writeText("{broken")
+        assertEquals(kept.id, repo().list().single().id)
+    }
+
+    @Test
+    fun backupCleanupException_cannotUndoPublishedCommit() {
+        val fs = object : PlanFileSystem by RealPlanFileSystem {
+            override fun deleteIfExists(file: File): Boolean {
+                if (file.name == "${PlanRepository.BACKUP_NAME}.staging") {
+                    throw SecurityException("cleanup denied")
+                }
+                return RealPlanFileSystem.deleteIfExists(file)
+            }
+        }
+        val store = repo(fs)
+        val saved = store.add("New", "details").requireOk()
+        assertEquals(saved.id, store.list().single().id)
+        assertEquals(saved.id, repo().list().single().id)
+    }
+
+    @Test
+    fun failedSecondQuarantineMove_keepsBothOriginalFiles() {
+        val fs = ControllablePlanFileSystem()
+        planFile().writeText("broken primary")
+        backupFile().writeText("broken backup")
+        val store = repo(fs)
+        fs.failMoveTargetContains = "${PlanRepository.BACKUP_NAME}.corrupt."
+        assertTrue(store.add("New", "details") is PlanMutationResult.PersistFailed)
+        assertEquals("broken primary", planFile().readText())
+        assertEquals("broken backup", backupFile().readText())
+        store.add("New", "details").requireOk()
+        assertEquals("New", repo().list().single().title)
+    }
+
+    @Test
     fun staleBackupDeleteFailure_retriesOnNextMutation() {
         val fs = ControllablePlanFileSystem()
         val first = repo(fs)
