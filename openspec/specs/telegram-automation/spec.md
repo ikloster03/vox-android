@@ -32,15 +32,19 @@ For `send_telegram_message`, `chat` SHALL be the contact/chat search target and 
 - **THEN** the spoken/visible confirmation identifies the chat target and message body without dumping raw JSON arguments
 
 ### Requirement: Reliable Send After Set Text
-After `ACTION_SET_TEXT` fills the Telegram composer, the system SHALL poll for Send for about 1.2–1.5s (≈150–200 ms steps). Discovery SHALL prefer label/`viewId` (`отправить`/`send`), then a geometric fallback to the clickable node right of the message `EditText` on the same row. Click SHALL use the semantic chain (`ACTION_CLICK` → parent → `dispatchGesture`). Diagnostics SHALL log match method or a short row dump on miss.
+After `ACTION_SET_TEXT` fills the Telegram composer, the system SHALL poll for Send for about 1.5–2.0s (≈150–200 ms steps). Discovery SHALL prefer «Отправить» / «Send» label/`viewId` and MUST ignore Attach / media / mic / voice / emoji controls. Geometric fallback SHALL use the rightmost eligible composer-row node after exclusions. Misses MUST log row diagnostics and MUST NOT claim the message was sent.
 
 #### Scenario: Send appears after mic→plane animation
 - **WHEN** `ACTION_SET_TEXT` fills the composer and the Send button (`contentDescription` «Отправить» / «Send») appears within the poll window
 - **THEN** the adapter finds that node and performs a semantic click (not giving up after a single early snapshot)
 
+#### Scenario: Attach / voice / emoji are never chosen as Send
+- **WHEN** the composer row shows Attach / mic / emoji (and optionally Send)
+- **THEN** discovery does not click Attach / mic / emoji; only a real Send match (or rightmost non-excluded fallback) is used
+
 #### Scenario: Geometric fallback beside EditText
-- **WHEN** no node matches Send labels/`viewId` but a non-empty message `EditText` exists and a clickable/icon node sits to its right on the same row
-- **THEN** that node is selected as Send (`method=bounds`) and clicked via the semantic click chain
+- **WHEN** no node matches Send labels/`viewId` but a non-empty message `EditText` exists and a clickable/icon node sits to its right on the same row after exclusions
+- **THEN** the rightmost eligible node is selected as Send (`method=bounds`) and clicked via the semantic click chain
 
 #### Scenario: Miss logs composer-row candidates
 - **WHEN** polling expires without a Send match
@@ -101,8 +105,78 @@ UI clicks SHALL rematch via spoken-label semantics (and bounds when needed). Aft
 - **THEN** a gesture tap at the distilled bounds center is attempted before reporting click failure
 
 ### Requirement: Send Click Verifies Composer Cleared
-After a semantic/gesture click on Telegram Send, the adapter SHALL wait about 350–500 ms and check whether the message `EditText` still contains the outgoing text. If the text remains, the adapter SHALL perform exactly one additional direct `dispatchGesture` tap at the Send button center and re-check; only then may it report success or an honest failure (without claiming «Сообщение отправлено»).
+After clicking Telegram Send, the adapter SHALL wait ~350–500 ms and verify the chat goal state before any Back press or Send retry. On confirmed success it SHALL return success immediately with no Back and no Send retry. On a genuine accidental attach sheet it MAY dismiss via Back and retry Send once only while still in the chat with a stuck composer. It MUST NEVER claim fake «Отправил» / «Сообщение отправлено».
 
 #### Scenario: Stuck composer gets one gesture retry
-- **WHEN** the first Send click leaves the message text in the composer
-- **THEN** one gesture retry at the Send center is performed and the result reflects whether the field cleared
+- **WHEN** the first Send click leaves the message text in the composer and no real attach sheet is open
+- **THEN** one Send retry at a freshly resolved Send control is performed and the result reflects whether the field cleared / message appeared in chat
+
+#### Scenario: Accidental attach sheet is not reported as sent
+- **WHEN** a click opens a real Attach / media menu (multiple sheet-only items) instead of sending
+- **THEN** the tool does not report success; it dismisses via Back and retries Send once only if still in the chat with composer stuck; otherwise returns an honest not-sent error
+
+### Requirement: Positive Chat Transcript Goal Verification
+Post-send verification SHALL count outgoing-text occurrences before/after Send and correlate the latest match with `sendStartedAt` via `GoalTimestampVerifier`. Success REQUIRES a cleared composer plus a non-stale count increase or a task-window timestamp match.
+
+#### Scenario: Post-send success with message visible (Vox 0.23.0 regression)
+- **WHEN** Send succeeds, the composer clears, and the outgoing text is visible in the chat transcript on a normal empty-composer chat screen
+- **THEN** the tool returns success immediately with zero Back presses and zero Send retries
+
+#### Scenario: Message count increments even if text already existed
+- **WHEN** the outgoing text already appeared earlier in the same chat and the latest match is not timestamp-stale
+- **THEN** success still requires `afterCount > beforeCount` together with a cleared composer
+
+#### Scenario: Virtualized list with fresh HH:mm
+- **WHEN** `afterCount == beforeCount` because an older duplicate scrolled off, the on-screen match shows `HH:mm` inside the task window, and the composer is empty
+- **THEN** send is verified successful
+
+#### Scenario: Stale yesterday or earlier-hour match rejected
+- **WHEN** the only matching bubble carries «Вчера» / an `HH:mm` two hours before `taskStartedAt`
+- **THEN** that match is not treated as fresh proof of sending
+
+### Requirement: Strict Attach Sheet Detection
+A lone composer paperclip control SHALL NOT count as an open attach sheet. A real attach bottom sheet REQUIRES at least two distinct sheet-only action items, excluding the composer's own paperclip.
+
+#### Scenario: Post-send paperclip is not an attach sheet
+- **WHEN** the normal empty-composer paperclip («Прикрепить медиа») is restored after a successful send and fewer than two sheet-only items are present
+- **THEN** `attachOpen` is false
+
+#### Scenario: Genuine multi-item attach sheet
+- **WHEN** the tree shows multiple sheet-only items such as «Галерея», «Файл», and «Геопозиция»
+- **THEN** `attachOpen` is true
+
+### Requirement: No Stale Send Retry Outside Chat
+The adapter MUST NOT click stale distilled Send bounds when Send rematch fails or the screen is the Telegram chat list. Back SHALL dismiss only a genuine attach sheet when send is not already confirmed. Unproven empty-composer post-click states MUST NOT instruct a blind `send_telegram_message` repeat.
+
+#### Scenario: Never tap stale Send bounds on chat list
+- **WHEN** after a Back or failed verify the distilled tree is the Telegram chat list and `findSendButton` returns null
+- **THEN** the adapter does not gesture-tap stale Send coordinates and does not claim the message was sent
+
+#### Scenario: Uncertain empty-composer state avoids blind resend
+- **WHEN** Send was clicked and the composer no longer holds the outgoing text but transcript evidence is incomplete
+- **THEN** the tool does not tell the model to blindly call `send_telegram_message` again
+
+### Requirement: Telegram recipient verification
+
+Vox SHALL require unique recipient evidence in the active Telegram window before entering text and before every send attempt.
+
+#### Scenario: Two chats match «Мама» or that name appears only in a bubble
+- **WHEN** two chats match «Мама» or that name appears only in a bubble
+- **THEN** Vox requests clarification without writing a draft or pressing Send
+
+#### Scenario: A different chat becomes active after text entry but before Send
+- **WHEN** a different chat becomes active after text entry but before Send
+- **THEN** Vox aborts without sending or retrying there and reports the unverified result
+
+#### Scenario: An unrelated chat is visible without an intended recipient
+- **WHEN** a Telegram composer or Send control is targeted with no nonblank recipient from the current request
+- **THEN** Vox refuses the action and asks for the intended chat even if a single header is visible
+- **AND** neither a saved recipe nor a prior turn supplies authorization
+
+#### Scenario: Send appears after the active chat changes
+- **WHEN** a different chat becomes visible while polling on the first attempt or retry
+- **THEN** Vox rejects the new control without tapping cached bounds or initiating another recovery
+
+#### Scenario: Non-message input
+- **WHEN** a user searches in an identified Telegram search field or types in another application
+- **THEN** the Telegram recipient rule does not require an open recipient for that input
