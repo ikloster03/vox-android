@@ -20,5 +20,5 @@
 
 ## 5. Tests and gates
 - [x] 5.1 Regression tests per review blocker (unverified close restored; blank/wrong-tab/unlabelled pause; cross-tab; Ya Plus banner; late video batch sequence; musicBefore; hint wording)
-- [ ] 5.2 lintDebug, testDebugUnitTest, assembleDebug, releaseE2eSmokeTest ×2 on final head
-- [ ] 5.3 Draft PR updated vs main with Device Verification Checklist (no merge, no archive)
+- [x] 5.2 lintDebug, testDebugUnitTest, assembleDebug, releaseE2eSmokeTest ×2 on final head
+- [x] 5.3 Draft PR updated vs main with Device Verification Checklist (no merge, no archive)
