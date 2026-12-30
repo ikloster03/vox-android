@@ -32,7 +32,19 @@ Vox SHALL use a single explicit outcome to drive Plan completion, overlay feedba
 
 #### Scenario: Screen handoff needs goal evidence
 - **WHEN** a tool returns a deliberate screen handoff such as «продолжи через ui_action» and later UI steps run
-- **THEN** the turn Completes only when there is verified goal evidence for the same identity (for Telegram: confirmed send after recipient verification); an arbitrary `ui_action` success alone is not enough, and resume after an unconfirmed send must not blind-resend
+- **THEN** the turn Completes only when structured `GoalAchieved` evidence arrives for the same identity (for Telegram: recipient verified by the gate, Send through the guarded path, send confirmed) without a second `send_telegram_message` adapter call; an arbitrary `ui_action` success alone is not enough
+
+#### Scenario: UI node ids resolve to stable element identity
+- **WHEN** a `ui_action` miss uses a distilled `node` id and a later successful tap targets the same element under a new id
+- **THEN** both calls share the same action identity derived from the screen snapshot (label / resource id / role), and an intermediate miss may settle when the turn's goal is verified without an unrelated tap clearing it
+
+#### Scenario: State-changing tools keep per-target identity
+- **WHEN** a state-changing tool such as `send_sms` fails for one recipient and later succeeds for another, or a new state-changing tool is registered
+- **THEN** failures stay keyed by normalized schema parameters (or an args fingerprint), never the bare tool name, and a regression test fails if a new state-changing tool has no identity rule
+
+#### Scenario: Resume after unconfirmed send does not blind-resend
+- **WHEN** an unconfirmed Telegram send leaves the Plan entry PAUSED and the user resumes (Plan UI or «продолжи») with a scripted second `send_telegram_message` for the same chat and text
+- **THEN** the Telegram adapter is not called again until the chat has been checked via `read_screen` or the user explicitly asks to send again
 
 #### Scenario: Step-budget continuation keeps unresolved failures
 - **WHEN** a turn exhausts its step budget with an unresolved tool failure and the user continues

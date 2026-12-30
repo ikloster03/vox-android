@@ -31,6 +31,18 @@ sealed class ToolResult {
     data class NeedsConfirmation(val summary: String) : ToolResult()
     /** Missing user input — not a yes/no confirmation and not a failure. */
     data class NeedsClarification(val question: String) : ToolResult()
+
+    /**
+     * Structured app-layer proof that a prior goal identity succeeded
+     * (e.g. Telegram Send after the #84 recipient gate + post-click verify).
+     * Clears the matching [TurnFailureLedger] handoff/unconfirmed entry —
+     * never inferred from user-visible phrase matching alone.
+     */
+    data class GoalAchieved(
+        val identityTool: String,
+        val identityArgsJson: String,
+        val summary: String,
+    ) : ToolResult()
 }
 
 object BuiltinTools {

@@ -14,7 +14,10 @@
 - [x] 2.5 Treat clarifying questions and ambiguous Telegram recipients as NeedsInput without the yes/no confirmation prompt.
 - [x] 2.6 Key failures by action identity (tool + normalized target); a success for another target must not clear them.
 - [x] 2.7 Passive tools clear their own later success; soft observations may clear when a primary goal is verified; weather without success stays Failed.
-- [x] 2.8 Screen handoffs clear only on verified goal evidence; resume after unconfirmed send must not blind-resend; alarm gate must not fail a confirmed deletion.
+- [x] 2.8 Screen handoffs clear only on structured `GoalAchieved` (Telegram gate + guarded Send + confirm); no second adapter send required.
+- [x] 2.9 Resolve `ui_action` node ids to stable snapshot identity; settle intermediate misses on goal verify, not on unrelated taps.
+- [x] 2.10 Explicit identity rules for state-changing tools (incl. System API / Vox Tasks/Notes / AppFunctions) + schema regression test; args fingerprint fallback.
+- [x] 2.11 Enforce `TelegramResumeSendGuard` on resume (Plan + «продолжи»); cover confirmed alarm-off through `AlarmGoalTurnGate` end to end in unit tests.
 
 ## 3. Acceptance
 

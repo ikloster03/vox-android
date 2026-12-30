@@ -1,9 +1,11 @@
 package ru.vox.core.agent
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -14,8 +16,10 @@ import kotlinx.serialization.json.jsonPrimitive
  * Keys are action identities (tool + normalized target), not bare tool names.
  * A later success clears only the same identity. Passive tools clear their own
  * failure on a later Ok, but never clear another tool's failure. Screen
- * handoffs («продолжи через ui_action») clear only when the same goal has
- * verified evidence — not on an arbitrary `ui_action` success.
+ * handoffs («продолжи через ui_action») clear only on [ToolResult.GoalAchieved]
+ * for the same identity (or a same-tool Ok with verified evidence) — not on an
+ * arbitrary `ui_action` success. Intermediate `ui_action` misses settle when
+ * that goal evidence arrives, without letting an unrelated tap clear them.
  */
 class TurnFailureLedger {
     private val unresolved = linkedMapOf<String, Entry>()
@@ -29,29 +33,47 @@ class TurnFailureLedger {
         putHard(actionKey(toolName, argsJson), "denied:$toolName")
     }
 
-    fun record(toolName: String, result: ToolResult, argsJson: String? = null) {
-        val key = actionKey(toolName, argsJson)
+    fun record(
+        toolName: String,
+        result: ToolResult,
+        argsJson: String? = null,
+        screenJson: String? = null,
+    ) {
         when (result) {
+            is ToolResult.GoalAchieved -> {
+                val key = actionKey(result.identityTool, result.identityArgsJson)
+                unresolved.remove(key)
+                softKeys.remove(key)
+                clearSoftObservations()
+                clearUiActionMisses()
+            }
             is ToolResult.Err -> {
-                put(key, "err:${result.message}", soft = isSoftObservation(toolName))
+                val key = actionKey(toolName, argsJson, screenJson)
+                when {
+                    isScreenHandoff(result.message) ->
+                        putHard(key, "handoff:${result.message}")
+                    isUnconfirmedGoal(result.message) ->
+                        putHard(key, "unconfirmed:${result.message}")
+                    else ->
+                        put(key, "err:${result.message}", soft = isSoftObservation(toolName))
+                }
             }
             is ToolResult.Ok -> {
+                val key = actionKey(toolName, argsJson, screenJson)
                 when {
                     isUnconfirmedGoal(result.output) -> {
                         putHard(key, "unconfirmed:${result.output}")
                     }
                     isScreenHandoff(result.output) -> {
-                        // Pending screen handoff for this identity — not a hard
-                        // send failure, but still blocks Completed until evidence.
                         putHard(key, "handoff:${result.output}")
                     }
                     looksLikeGoalEvidence(toolName, result.output) -> {
                         unresolved.remove(key)
                         softKeys.remove(key)
                         clearSoftObservations()
+                        clearUiActionMisses()
                     }
                     isPassive(toolName) -> {
-                        // Own later success clears this passive failure only.
                         unresolved.remove(key)
                         softKeys.remove(key)
                     }
@@ -106,6 +128,17 @@ class TurnFailureLedger {
         softKeys.clear()
     }
 
+    /** Intermediate UI misses toward a verified goal — not cleared by unrelated taps. */
+    private fun clearUiActionMisses() {
+        unresolved.keys
+            .filter { it.startsWith("action:${BuiltinTools.UI_ACTION}") }
+            .toList()
+            .forEach {
+                unresolved.remove(it)
+                softKeys.remove(it)
+            }
+    }
+
     private data class Entry(val detail: String, val soft: Boolean)
 
     companion object {
@@ -120,6 +153,19 @@ class TurnFailureLedger {
             BuiltinTools.LIST_PLAN_TASKS,
             BuiltinTools.GET_CURRENT_TIME,
             BuiltinTools.GET_WEATHER,
+            SystemApiTools.SEARCH_CONTACTS,
+            SystemApiTools.GET_CALL_LOG,
+            SystemApiTools.READ_SMS,
+            SystemApiTools.LIST_CALENDAR_EVENTS,
+            AppFunctionsTools.LIST_APP_FUNCTIONS,
+            VoxTasksTools.LIST,
+            VoxNotesTools.LIST,
+            VoxNotesTools.READ,
+            VoxNotesTools.OPEN,
+            VoxNotesTools.SEARCH,
+            VoxNotesTools.NAVIGATE,
+            BuiltinTools.PAUSE_CURRENT_TASK,
+            BuiltinTools.RESUME_PLAN_TASK,
         )
 
         private val SOFT_OBSERVATION = setOf(
@@ -142,6 +188,52 @@ class TurnFailureLedger {
             BuiltinTools.OPEN_APP,
             BuiltinTools.FORGET_FACT,
             BuiltinTools.UI_ACTION,
+            SystemApiTools.SEND_SMS,
+            SystemApiTools.CALL_PHONE,
+        )
+
+        /**
+         * Tools that mutate device/user state and MUST have an explicit identity
+         * rule in [normalizeTarget]. Read-only / session tools live in [PASSIVE].
+         * The schema regression test fails when a new state-changing tool is
+         * registered without being listed here.
+         */
+        val EXPLICIT_IDENTITY_TOOLS: Set<String> = setOf(
+            BuiltinTools.OPEN_APP,
+            BuiltinTools.SEND_TELEGRAM_MESSAGE,
+            BuiltinTools.UI_ACTION,
+            BuiltinTools.CALL_CONTACT,
+            BuiltinTools.CALL_TELEGRAM,
+            BuiltinTools.SET_ALARM,
+            BuiltinTools.SET_TIMER,
+            BuiltinTools.GET_WEATHER,
+            BuiltinTools.REMEMBER_FACT,
+            BuiltinTools.FORGET_FACT,
+            BuiltinTools.CREATE_NOTE,
+            BuiltinTools.COMPOSE_EMAIL,
+            BuiltinTools.OPEN_URL,
+            BuiltinTools.WAIT_FOR,
+            BuiltinTools.ADD_PLAN_TASK,
+            BuiltinTools.EDIT_PLAN_TASK,
+            BuiltinTools.DELETE_PLAN_TASK,
+            SystemApiTools.CREATE_CONTACT,
+            SystemApiTools.CALL_PHONE,
+            SystemApiTools.SEND_SMS,
+            SystemApiTools.CREATE_CALENDAR_EVENT,
+            SystemApiTools.DELETE_CALENDAR_EVENT,
+            SystemApiTools.MEDIA_CONTROL,
+            SystemApiTools.SET_VOLUME,
+            AppFunctionsTools.EXECUTE_APP_FUNCTION,
+            VoxTasksTools.CREATE,
+            VoxTasksTools.UPDATE,
+            VoxTasksTools.DELETE,
+            VoxTasksTools.PROJECTS,
+            VoxTasksTools.SHARE,
+            VoxNotesTools.CREATE,
+            VoxNotesTools.EDIT,
+            VoxNotesTools.DELETE,
+            VoxNotesTools.NOTEBOOKS,
+            VoxNotesTools.SHARE,
         )
 
         fun isPassive(toolName: String): Boolean = toolName in PASSIVE
@@ -167,7 +259,8 @@ class TurnFailureLedger {
         fun isUnconfirmedGoal(output: String): Boolean {
             val lower = output.lowercase()
             return lower.contains("отправка не подтверждена") ||
-                lower.contains("пока заметка реально не сохранена")
+                lower.contains("пока заметка реально не сохранена") ||
+                lower.contains(TelegramSendClickPolicyHint.DO_NOT_RESEND_NEEDLE)
         }
 
         fun looksLikeGoalEvidence(toolName: String, output: String): Boolean {
@@ -188,12 +281,19 @@ class TurnFailureLedger {
                     lower.contains("звоню") ||
                         lower.contains("набираю") ||
                         lower.contains("звонок начат")
+                // UI clicks are never goal evidence by themselves — only
+                // ToolResult.GoalAchieved (or a same-identity retry) settles.
+                BuiltinTools.UI_ACTION -> false
                 else -> !isIncomplete(output)
             }
         }
 
-        fun actionKey(toolName: String, argsJson: String?): String {
-            val target = normalizeTarget(toolName, argsJson)
+        fun actionKey(
+            toolName: String,
+            argsJson: String?,
+            screenJson: String? = null,
+        ): String {
+            val target = normalizeTarget(toolName, argsJson, screenJson)
             return if (target.isNullOrBlank()) {
                 "action:$toolName"
             } else {
@@ -203,9 +303,25 @@ class TurnFailureLedger {
 
         private fun unknownKey(name: String): String = "unknown:$name"
 
-        fun normalizeTarget(toolName: String, argsJson: String?): String? {
-            if (argsJson.isNullOrBlank()) return null
-            return when (toolName) {
+        fun normalizeTarget(
+            toolName: String,
+            argsJson: String?,
+            screenJson: String? = null,
+        ): String? {
+            if (argsJson.isNullOrBlank()) {
+                return when (toolName) {
+                    BuiltinTools.READ_SCREEN,
+                    BuiltinTools.GET_CURRENT_TIME,
+                    BuiltinTools.GET_LAST_ACTION,
+                    BuiltinTools.LIST_PLAN_TASKS,
+                    BuiltinTools.UPDATE_PROGRESS,
+                    BuiltinTools.ANALYZE_SCREEN_VISION,
+                    BuiltinTools.PAUSE_CURRENT_TASK,
+                    -> "_"
+                    else -> null
+                }
+            }
+            val explicit = when (toolName) {
                 BuiltinTools.SEND_TELEGRAM_MESSAGE ->
                     norm(Args.string(argsJson, "chat"))
                 BuiltinTools.OPEN_APP ->
@@ -216,6 +332,8 @@ class TurnFailureLedger {
                             ?: Args.string(argsJson, "place")
                             ?: Args.string(argsJson, "location"),
                     ) ?: "_"
+                BuiltinTools.REMEMBER_FACT ->
+                    norm(Args.string(argsJson, "text"))?.take(48)
                 BuiltinTools.FORGET_FACT ->
                     norm(Args.string(argsJson, "query") ?: Args.string(argsJson, "text"))
                 BuiltinTools.CALL_CONTACT,
@@ -232,6 +350,12 @@ class TurnFailureLedger {
                     val m = Args.int(argsJson, "minute") ?: Args.int(argsJson, "minutes") ?: 0
                     if (h != null) "t=%02d:%02d".format(h, m) else null
                 }
+                BuiltinTools.SET_TIMER -> {
+                    val sec = Args.int(argsJson, "length_seconds")
+                        ?: Args.int(argsJson, "seconds")
+                        ?: Args.int(argsJson, "length")
+                    sec?.let { "sec=$it" }
+                }
                 BuiltinTools.COMPOSE_EMAIL ->
                     norm(
                         Args.string(argsJson, "to")
@@ -244,21 +368,156 @@ class TurnFailureLedger {
                             ?: Args.string(argsJson, "text")
                             ?: Args.string(argsJson, "title"),
                     )?.take(48)
+                BuiltinTools.OPEN_URL ->
+                    norm(
+                        Args.string(argsJson, "url")
+                            ?: Args.string(argsJson, "link")
+                            ?: Args.string(argsJson, "uri"),
+                    )
                 BuiltinTools.UI_ACTION,
                 BuiltinTools.WAIT_FOR,
-                -> uiTarget(argsJson)
+                -> uiTarget(argsJson, screenJson)
+                BuiltinTools.ADD_PLAN_TASK ->
+                    norm(Args.string(argsJson, "title"))
+                BuiltinTools.EDIT_PLAN_TASK,
+                BuiltinTools.DELETE_PLAN_TASK,
+                BuiltinTools.RESUME_PLAN_TASK,
+                ->
+                    norm(
+                        Args.string(argsJson, "id_or_title")
+                            ?: Args.string(argsJson, "id")
+                            ?: Args.string(argsJson, "title")
+                            ?: Args.string(argsJson, "query"),
+                    )
+                SystemApiTools.SEND_SMS ->
+                    norm(
+                        Args.string(argsJson, "phone_number")
+                            ?: Args.string(argsJson, "phone")
+                            ?: Args.string(argsJson, "number"),
+                    )
+                SystemApiTools.CALL_PHONE ->
+                    norm(
+                        Args.string(argsJson, "phone_number")
+                            ?: Args.string(argsJson, "number")
+                            ?: Args.string(argsJson, "phone"),
+                    )
+                SystemApiTools.CREATE_CONTACT ->
+                    norm(Args.string(argsJson, "name"))
+                SystemApiTools.CREATE_CALENDAR_EVENT ->
+                    norm(
+                        listOfNotNull(
+                            Args.string(argsJson, "title"),
+                            Args.string(argsJson, "start_iso") ?: Args.string(argsJson, "start"),
+                        ).joinToString("|").takeIf { it.isNotBlank() },
+                    )
+                SystemApiTools.DELETE_CALENDAR_EVENT ->
+                    norm(
+                        Args.string(argsJson, "event_id") ?: Args.string(argsJson, "id"),
+                    )
+                SystemApiTools.MEDIA_CONTROL ->
+                    norm(Args.string(argsJson, "action"))
+                SystemApiTools.SET_VOLUME -> {
+                    val stream = norm(Args.string(argsJson, "stream"))
+                    val level = Args.int(argsJson, "level_percent") ?: Args.int(argsJson, "level")
+                    if (stream != null && level != null) "$stream@$level" else stream
+                }
+                AppFunctionsTools.EXECUTE_APP_FUNCTION ->
+                    norm(
+                        listOfNotNull(
+                            Args.string(argsJson, "package_name") ?: Args.string(argsJson, "package"),
+                            Args.string(argsJson, "function_id") ?: Args.string(argsJson, "functionId"),
+                        ).joinToString("/").takeIf { it.isNotBlank() },
+                    )
+                VoxTasksTools.CREATE ->
+                    norm(Args.string(argsJson, "title"))
+                VoxTasksTools.UPDATE,
+                VoxTasksTools.DELETE,
+                VoxTasksTools.SHARE,
+                ->
+                    norm(
+                        Args.string(argsJson, "task_id_or_title")
+                            ?: Args.string(argsJson, "id_or_title")
+                            ?: Args.string(argsJson, "id")
+                            ?: Args.string(argsJson, "title")
+                            ?: Args.string(argsJson, "task_ids_or_project"),
+                    )
+                VoxTasksTools.PROJECTS ->
+                    norm(
+                        listOfNotNull(
+                            Args.string(argsJson, "action"),
+                            Args.string(argsJson, "name"),
+                        ).joinToString("|").takeIf { it.isNotBlank() },
+                    )
+                VoxNotesTools.CREATE ->
+                    norm(
+                        Args.string(argsJson, "title")
+                            ?: Args.string(argsJson, "content")?.take(48),
+                    )
+                VoxNotesTools.EDIT,
+                VoxNotesTools.DELETE,
+                VoxNotesTools.SHARE,
+                ->
+                    norm(
+                        Args.string(argsJson, "note_id_or_title")
+                            ?: Args.string(argsJson, "id_or_title")
+                            ?: Args.string(argsJson, "id")
+                            ?: Args.string(argsJson, "title"),
+                    )
+                VoxNotesTools.NOTEBOOKS ->
+                    norm(
+                        listOfNotNull(
+                            Args.string(argsJson, "action"),
+                            Args.string(argsJson, "name"),
+                        ).joinToString("|").takeIf { it.isNotBlank() },
+                    )
                 BuiltinTools.READ_SCREEN,
                 BuiltinTools.GET_CURRENT_TIME,
                 BuiltinTools.GET_LAST_ACTION,
                 BuiltinTools.LIST_PLAN_TASKS,
                 BuiltinTools.UPDATE_PROGRESS,
                 BuiltinTools.ANALYZE_SCREEN_VISION,
+                BuiltinTools.PAUSE_CURRENT_TASK,
                 -> "_"
                 else -> null
             }
+            if (explicit != null) return explicit
+            // Unknown state-changing tool: fingerprint normalized args, never bare name.
+            return canonicalArgsFingerprint(argsJson)
         }
 
-        private fun uiTarget(argsJson: String): String? {
+        /**
+         * Resolve a distilled node id to a stable element identity (label /
+         * resource id / role) from the screen snapshot in use for the call.
+         */
+        fun resolveNodeIdentity(nodeId: Int, screenJson: String?): String? {
+            if (screenJson.isNullOrBlank()) return null
+            val nodes = runCatching {
+                json.parseToJsonElement(screenJson).jsonArray
+            }.getOrNull() ?: return null
+            for (el in nodes) {
+                val obj = el as? JsonObject ?: continue
+                val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                    ?: (obj["id"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt()
+                    ?: continue
+                if (id != nodeId) continue
+                val label = norm(
+                    string(obj, "text")
+                        ?: string(obj, "desc")
+                        ?: string(obj, "content_desc")
+                        ?: string(obj, "contentDescription")
+                        ?: string(obj, "viewId")
+                        ?: string(obj, "resource_id")
+                        ?: string(obj, "resourceId")
+                        ?: string(obj, "row")
+                        ?: string(obj, "cls")
+                        ?: string(obj, "class_name"),
+                )
+                return label
+            }
+            return null
+        }
+
+        fun uiTarget(argsJson: String, screenJson: String? = null): String? {
             val root = runCatching {
                 json.parseToJsonElement(argsJson).jsonObject
             }.getOrNull()
@@ -283,17 +542,47 @@ class TurnFailureLedger {
             )
             if (label != null) return "a=$action|sel=$label"
             val node = Args.int(argsJson, "node") ?: Args.int(argsJson, "node_id")
-            if (node != null) return "a=$action|n=$node"
+            if (node != null) {
+                val resolved = resolveNodeIdentity(node, screenJson)
+                if (resolved != null) return "a=$action|sel=$resolved"
+                return "a=$action|n=$node"
+            }
             val x = Args.int(argsJson, "x")
             val y = Args.int(argsJson, "y")
             if (x != null && y != null) return "a=$action|xy=$x,$y"
-            // set_text: identity by typed payload prefix so retries can match.
             if (action == "set_text" || action == "type") {
                 val typed = norm(Args.string(argsJson, "text"))?.take(32)
                 if (typed != null) return "a=$action|text=$typed"
             }
             return "a=$action"
         }
+
+        fun canonicalArgsFingerprint(argsJson: String): String {
+            val root = runCatching {
+                json.parseToJsonElement(argsJson)
+            }.getOrNull() as? JsonObject ?: return "args=${argsJson.trim().take(64)}"
+            val parts = root.entries
+                .sortedBy { it.key }
+                .mapNotNull { (k, v) ->
+                    val value = when (v) {
+                        is JsonPrimitive -> v.contentOrNull?.trim().orEmpty()
+                        is JsonArray, is JsonObject -> v.toString()
+                        else -> v.toString()
+                    }.lowercase().replace(Regex("\\s+"), " ")
+                    if (value.isEmpty()) null else "$k=$value"
+                }
+            if (parts.isEmpty()) return "_"
+            return parts.joinToString("&").take(96)
+        }
+
+        /**
+         * State-changing tools present in [allToolNames] that lack an explicit
+         * identity rule. Used by the schema regression test.
+         */
+        fun stateChangingToolsMissingIdentityRule(allToolNames: Collection<String>): List<String> =
+            allToolNames
+                .filter { it !in PASSIVE && it !in EXPLICIT_IDENTITY_TOOLS }
+                .sorted()
 
         private fun string(obj: JsonObject?, key: String): String? {
             if (obj == null) return null
@@ -307,4 +596,9 @@ class TurnFailureLedger {
         private fun norm(raw: String?): String? =
             raw?.trim()?.lowercase()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
     }
+}
+
+/** Avoid a hard dependency on feature-a11y from core-agent for the needle check. */
+internal object TelegramSendClickPolicyHint {
+    const val DO_NOT_RESEND_NEEDLE = "не вызывай send_telegram_message повторно"
 }

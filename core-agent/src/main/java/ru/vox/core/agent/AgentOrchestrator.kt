@@ -228,6 +228,7 @@ class AgentOrchestrator(
         val text = when (result) {
             is ToolResult.Ok -> result.output
             is ToolResult.Err -> result.message
+            is ToolResult.GoalAchieved -> result.summary
             else -> CurrentTimeFormatter.formatForTool(clock())
         }
         history.add(ChatMessage(role = "assistant", content = text))
@@ -629,7 +630,14 @@ class AgentOrchestrator(
                     VoxDebugLog.i(TAG, "tool ${tool.name} → ${logged.take(200)}")
                     outputs += logged
                     used += tool.name
-                    failureLedger.record(tool.name, result, call.function.arguments)
+                    val screenForIdentity =
+                        latestReadScreenFromHistory(history) ?: screenJson
+                    failureLedger.record(
+                        tool.name,
+                        result,
+                        call.function.arguments,
+                        screenJson = screenForIdentity,
+                    )
                     if (result is ToolResult.NeedsClarification) {
                         history.add(
                             ChatMessage(
@@ -727,6 +735,21 @@ class AgentOrchestrator(
                     toolSummary = "$toolName: $logged",
                     toolsUsed = listOf(toolName),
                     voiceCallHandoff = handoff && !unresolved,
+                    recordActionMemory = !unresolved,
+                    outcome = if (unresolved) {
+                        AgentTurnOutcome.Failed
+                    } else {
+                        AgentTurnOutcome.Completed
+                    },
+                )
+            }
+            is ToolResult.GoalAchieved -> {
+                val unresolved = failureLedger.hasUnresolved()
+                TurnResult(
+                    assistantText = text,
+                    toolOutputs = listOf(logged),
+                    toolSummary = "$toolName: $logged",
+                    toolsUsed = listOf(toolName),
                     recordActionMemory = !unresolved,
                     outcome = if (unresolved) {
                         AgentTurnOutcome.Failed
@@ -978,6 +1001,7 @@ class AgentOrchestrator(
         is ToolResult.Err -> "error: $message"
         is ToolResult.NeedsConfirmation -> "needs_confirmation: $summary"
         is ToolResult.NeedsClarification -> "needs_clarification: $question"
+        is ToolResult.GoalAchieved -> summary
     }
 
     private fun formatConfirmedToolResult(result: ToolResult): String = when (result) {
@@ -992,6 +1016,7 @@ class AgentOrchestrator(
         is ToolResult.Err -> AgentUserCopy.errorWith(agentLocale, result.message)
         is ToolResult.NeedsConfirmation -> result.summary
         is ToolResult.NeedsClarification -> result.question
+        is ToolResult.GoalAchieved -> AgentUserCopy.doneWith(agentLocale, result.summary)
     }
 
     companion object {

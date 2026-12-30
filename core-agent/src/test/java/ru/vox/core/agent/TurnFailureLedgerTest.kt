@@ -119,26 +119,47 @@ class TurnFailureLedgerTest {
     @Test
     fun uiActionMissThenSameTargetRecovery_isCompleted() = runBlocking {
         var clicks = 0
+        val screenA = """[{"id":3,"text":"Отправить","clickable":true}]"""
+        val screenB = """[{"id":7,"text":"Отправить","clickable":true}]"""
+        var reads = 0
         val result = run(
             registry = BuiltinTools.defaultRegistry(
+                readScreen = {
+                    reads++
+                    if (reads == 1) ToolResult.Ok(screenA) else ToolResult.Ok(screenB)
+                },
                 uiAction = {
                     clicks++
                     if (clicks == 1) ToolResult.Err("node 3 not found")
                     else ToolResult.Ok("clicked Отправить")
                 },
             ),
-            toolCalls(
-                BuiltinTools.UI_ACTION,
-                """{"action":"click","node":3,"text_contains":"Отправить"}""",
-            ),
-            toolCalls(
-                BuiltinTools.UI_ACTION,
-                """{"action":"click","node":7,"text_contains":"Отправить"}""",
-            ),
+            toolCalls(BuiltinTools.READ_SCREEN, "{}"),
+            toolCalls(BuiltinTools.UI_ACTION, """{"action":"click","node":3}"""),
+            toolCalls(BuiltinTools.READ_SCREEN, "{}"),
+            toolCalls(BuiltinTools.UI_ACTION, """{"action":"click","node":7}"""),
             text("Нажал Отправить."),
         )
         assertEquals(2, clicks)
         assertEquals(AgentTurnOutcome.Completed, result.outcome)
+    }
+
+    @Test
+    fun uiActionNodeIdsResolveToStableLabel() {
+        val screen = """[{"id":3,"text":"Отправить","viewId":"send_btn"}]"""
+        val a = TurnFailureLedger.actionKey(
+            BuiltinTools.UI_ACTION,
+            """{"action":"click","node":3}""",
+            screenJson = screen,
+        )
+        val b = TurnFailureLedger.actionKey(
+            BuiltinTools.UI_ACTION,
+            """{"action":"click","node":7}""",
+            screenJson = """[{"id":7,"text":"Отправить","viewId":"send_btn"}]""",
+        )
+        assertEquals(a, b)
+        assertTrue(a.contains("отправить"))
+        assertFalse(a.contains("|n=3"))
     }
 
     @Test
@@ -278,31 +299,106 @@ class TurnFailureLedgerTest {
     }
 
     @Test
-    fun telegramHandoffThenVerifiedSend_isCompleted() = runBlocking {
+    fun telegramHandoffThenGoalAchievedViaUi_isCompleted_withoutSecondSend() = runBlocking {
         var attempts = 0
         val result = run(
             registry = BuiltinTools.defaultRegistry(
                 sendTelegram = { _, _ ->
                     attempts++
-                    if (attempts == 1) {
-                        ToolResult.Ok(
-                            "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
-                        )
-                    } else {
-                        ToolResult.Ok(
-                            "Текст убран из поля ввода после Отправить — похоже, сообщение ушло.",
+                    ToolResult.Ok(
+                        "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                    )
+                },
+                uiAction = { args ->
+                    when {
+                        args.contains("set_text") -> ToolResult.Ok("typed")
+                        else -> ToolResult.GoalAchieved(
+                            identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                            identityArgsJson = """{"chat":"мама"}""",
+                            summary = "Сообщение отправлено маме: подтверждено на экране.",
                         )
                     }
                 },
-                uiAction = { ToolResult.Ok("typed") },
             ),
             toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
             toolCalls(BuiltinTools.UI_ACTION, """{"action":"set_text","text":"привет"}"""),
-            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"Мама","text":"привет"}"""),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Отправить"}""",
+            ),
             text("Отправил маме."),
         )
-        assertEquals(2, attempts)
+        assertEquals(1, attempts)
         assertEquals(AgentTurnOutcome.Completed, result.outcome)
+        assertTrue(result.outcome.marksPlanCompleted)
+    }
+
+    @Test
+    fun uiMissThenGoalAchieved_settlesMissWithoutUnrelatedTap() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                sendTelegram = { _, _ ->
+                    ToolResult.Ok(
+                        "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                    )
+                },
+                uiAction = { args ->
+                    when {
+                        args.contains("Отправить") && args.contains("\"node\":3") ->
+                            ToolResult.Err("node 3 not found")
+                        args.contains("Отправить") -> ToolResult.GoalAchieved(
+                            identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                            identityArgsJson = """{"chat":"мама"}""",
+                            summary = "Сообщение отправлено маме: подтверждено на экране.",
+                        )
+                        else -> ToolResult.Ok("clicked Назад")
+                    }
+                },
+            ),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","node":3,"text_contains":"Отправить"}""",
+            ),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Отправить"}""",
+            ),
+            text("Отправил."),
+        )
+        assertEquals(AgentTurnOutcome.Completed, result.outcome)
+    }
+
+    @Test
+    fun twoSmsRecipients_firstFailsSecondSucceeds_isFailed() = runBlocking {
+        val registry = SystemApiTools.mergeRegistry(
+            BuiltinTools.defaultRegistry(),
+            SystemApiTools.tools(
+                sendSms = { phone, _ ->
+                    if (phone.contains("мама", ignoreCase = true)) ToolResult.Err("sms failed")
+                    else ToolResult.Ok("sms sent")
+                },
+            ),
+        )
+        val result = AgentOrchestrator(
+            ScriptedLlm(
+                toolCalls(SystemApiTools.SEND_SMS, """{"phone_number":"мама","text":"привет"}"""),
+                toolCalls(SystemApiTools.SEND_SMS, """{"phone_number":"папа","text":"привет"}"""),
+                text("Отправил папе."),
+            ),
+            registry,
+        ).handleUserText("отправь смс")
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+        val momKey = TurnFailureLedger.actionKey(
+            SystemApiTools.SEND_SMS,
+            """{"phone_number":"мама","text":"привет"}""",
+        )
+        val dadKey = TurnFailureLedger.actionKey(
+            SystemApiTools.SEND_SMS,
+            """{"phone_number":"папа","text":"привет"}""",
+        )
+        assertTrue(momKey != dadKey)
+        assertTrue(momKey.contains("мама"))
     }
 
     @Test

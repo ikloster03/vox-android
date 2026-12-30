@@ -35,6 +35,7 @@ import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
+import ru.vox.core.agent.TurnFailureLedger
 import ru.vox.core.agent.VisionFallbackGate
 import ru.vox.core.agent.VoxNotesTools
 import ru.vox.core.agent.VoxTasksTools
@@ -66,6 +67,7 @@ import ru.vox.feature.a11y.ScrollTargetPolicy
 import ru.vox.feature.a11y.ScrollUntilTextPolicy
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.TelegramRecipientGate
+import ru.vox.feature.a11y.TelegramSendClickPolicy
 import ru.vox.feature.a11y.TelegramSendPlanner
 import ru.vox.feature.a11y.ToggleFlapGuard
 import ru.vox.feature.a11y.ToggleSetPolicy
@@ -106,6 +108,19 @@ object AssistRuntime {
         companion object Key : CoroutineContext.Key<TelegramTurn>
 
         var queries: List<String> = emptyList()
+        /** Handoff identity for structured [ToolResult.GoalAchieved] after UI Send. */
+        var pendingChat: String? = null
+        var pendingText: String? = null
+        var beforeMessageCount: Int = 0
+        var sendStartedAt: java.time.Instant? = null
+
+        fun clearPendingHandoff() {
+            queries = emptyList()
+            pendingChat = null
+            pendingText = null
+            beforeMessageCount = 0
+            sendStartedAt = null
+        }
     }
 
     interface Host {
@@ -282,6 +297,9 @@ class DefaultAssistRuntimeHost(
                     BuiltinTools.SEND_TELEGRAM_MESSAGE,
                     """{"chat":"$chat","text":"$text"}""",
                 )
+                TelegramResumeSendGuard.blockReason(chat, text)?.let { blocked ->
+                    return@defaultRegistry ToolResult.Err(blocked)
+                }
                 val turn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
                 turn?.queries = emptyList()
                 val result = telegram.sendMessage(chat, text)
@@ -290,9 +308,27 @@ class DefaultAssistRuntimeHost(
                 if (!result.ok && TelegramSendRecoveryPolicy.shouldArmUiRecovery(result.message)) {
                     val recipient = TelegramSendPlanner.normalizeChatAndText(chat, text).chat
                     turn?.queries = TelegramSendPlanner.chatSearchQueries(recipient)
+                    turn?.pendingChat = recipient
+                    turn?.pendingText = TelegramSendPlanner.normalizeChatAndText(chat, text).text
+                    turn?.beforeMessageCount = telegram.countVisibleMessages(
+                        turn?.pendingText.orEmpty(),
+                    )
+                    turn?.sendStartedAt = java.time.Instant.now()
+                }
+                if (!result.ok &&
+                    (
+                        result.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY) ||
+                            TurnFailureLedger.isUnconfirmedGoal(result.message)
+                        )
+                ) {
+                    TelegramResumeSendGuard.noteUnconfirmed(chat, text)
                 }
                 when {
-                    result.ok -> ToolResult.Ok(result.message)
+                    result.ok -> {
+                        TelegramResumeSendGuard.noteVerified(chat, text)
+                        turn?.clearPendingHandoff()
+                        ToolResult.Ok(result.message)
+                    }
                     result.message.contains(TelegramAdapter.MSG_RECIPIENT_AMBIGUOUS) ||
                         result.message.contains(TelegramAdapter.MSG_RECIPIENT_REQUIRED) ->
                         ToolResult.NeedsClarification(result.message)
@@ -316,6 +352,7 @@ class DefaultAssistRuntimeHost(
                 val before = NavigationToolSupport.capture(service)
                 val distilled = before.nodes
                 val telegramTurn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
+                var telegramSendClickAllowed = false
                 val scrollBackward = isScrollBackward(action, direction)
                 val isScrollUntil = action in setOf("scroll_until_text", "scroll_until")
                 val isScrollAction = !isScrollUntil && isScrollAction(action, direction)
@@ -682,6 +719,10 @@ class DefaultAssistRuntimeHost(
                                             targetFound = true,
                                         )
                                     } else {
+                                        // Gate evaluated a Send target (evidence present).
+                                        if (sendGate.evidence != null) {
+                                            telegramSendClickAllowed = true
+                                        }
                                         val ok = service.performSemanticClick(
                                             resolvedNodeId,
                                             highlightLabel = spoken,
@@ -869,7 +910,12 @@ class DefaultAssistRuntimeHost(
                         success = raw.ok,
                     )
                 }
-                toolResult
+                val achieved = maybeTelegramUiGoalAchieved(
+                    telegram = telegram,
+                    turn = telegramTurn,
+                    sendClickSucceeded = raw.ok && telegramSendClickAllowed,
+                )
+                achieved ?: toolResult
             },
             analyzeScreenVision = { question, ctx ->
                 val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
@@ -960,12 +1006,16 @@ class DefaultAssistRuntimeHost(
                     },
                 )
                 val nodeCount = ScreenSnapshotWaiter.nodeCount(json)
+                val pkg = service.lastSnapshotPackage()
                 VoxDebugLog.d(
                     "A11y",
-                    "read_screen pkg=${service.lastSnapshotPackage() ?: "?"} " +
+                    "read_screen pkg=${pkg ?: "?"} " +
                         "windows=${service.interactiveWindowCount()} " +
                         "nodes≈$nodeCount bytes=${json.length}",
                 )
+                if (TelegramRecipientGate.isTelegramPackage(pkg)) {
+                    TelegramResumeSendGuard.noteChatChecked()
+                }
                 ToolResult.Ok(json)
             },
             callContact = { nameOrNumber ->
@@ -1603,6 +1653,34 @@ private val ALARM_GATE_TOOLS = setOf(
     BuiltinTools.READ_SCREEN,
     "action_memory_replay",
 )
+
+/**
+ * After a gated Telegram Send click, emit structured goal evidence so a prior
+ * `send_telegram_message` handoff can Complete without a second adapter send.
+ */
+internal fun maybeTelegramUiGoalAchieved(
+    telegram: TelegramAdapter,
+    turn: AssistRuntime.TelegramTurn?,
+    sendClickSucceeded: Boolean,
+): ToolResult.GoalAchieved? {
+    if (!sendClickSucceeded) return null
+    val chat = turn?.pendingChat?.takeIf { it.isNotBlank() } ?: return null
+    val text = turn.pendingText?.takeIf { it.isNotBlank() } ?: return null
+    val started = turn.sendStartedAt ?: java.time.Instant.now()
+    val confirmed = telegram.verifyUiPathSend(
+        messageText = text,
+        beforeCount = turn.beforeMessageCount,
+        sendStartedAt = started,
+    )
+    if (!confirmed) return null
+    TelegramResumeSendGuard.noteVerified(chat, text)
+    turn.clearPendingHandoff()
+    return ToolResult.GoalAchieved(
+        identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
+        identityArgsJson = """{"chat":"$chat"}""",
+        summary = "Сообщение отправлено ($chat): подтверждено на экране после Отправить.",
+    )
+}
 
 internal fun isScrollAction(action: String?, direction: String?): Boolean {
     val a = action?.lowercase().orEmpty()

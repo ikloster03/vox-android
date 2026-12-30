@@ -621,6 +621,25 @@ class TelegramAdapter(
         val breakdown: String,
     )
 
+    /**
+     * Post-UI-path Send verification for [AssistRuntime] after a gated
+     * `ui_action` click. Returns true only when composer/feed evidence confirms
+     * the send — used to emit structured [ru.vox.core.agent.ToolResult.GoalAchieved].
+     */
+    fun verifyUiPathSend(
+        messageText: String,
+        beforeCount: Int,
+        sendStartedAt: Instant,
+    ): Boolean {
+        val service = serviceProvider() ?: return false
+        return verifySendGoalState(service, messageText, beforeCount, sendStartedAt).confirmed
+    }
+
+    fun countVisibleMessages(messageText: String): Int {
+        val service = serviceProvider() ?: return 0
+        return countMessageInChat(service, messageText)
+    }
+
     private fun verifySendGoalState(
         service: VoxAccessibilityService,
         messageText: String,

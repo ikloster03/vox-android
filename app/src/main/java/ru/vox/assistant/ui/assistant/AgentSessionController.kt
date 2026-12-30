@@ -226,6 +226,7 @@ class AgentSessionController(
     fun submit(userText: String, planTaskId: String? = null, scenarioTurn: Boolean = false) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
+        TelegramResumeSendGuard.noteUserText(trimmed)
         ensureTts()
         if (!_state.value.busy) {
             _state.value = _state.value.copy(
