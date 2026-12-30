@@ -1335,7 +1335,8 @@ class AgentOrchestrator(
             )
         val rewritten = rewritePlanTarget(pending.toolArguments.orEmpty(), chosenId)
         clarificationSourceText = pending.originalUserText
-        failureLedger.clear()
+        // Keep earlier unresolved failures from the same user request; judge this
+        // call by its own typed result below.
         sanitizeHistoryMetaTags(history)
         ensureSystemPrompt(history)
         history.add(ChatMessage(role = "user", content = choiceUtterance))
@@ -1357,62 +1358,84 @@ class AgentOrchestrator(
                 outcome = AgentTurnOutcome.NeedsInput,
             )
         }
-        val unresolved = failureLedger.hasUnresolved()
-        val failureMessage = step.error
-            ?: unresolvedFailureDetail()
-        if (
-            failureMessage != null ||
-            step.outcome == AgentTurnOutcome.Failed ||
-            step.stalled ||
-            unresolved
-        ) {
-            val message = failureMessage ?: AgentUserCopy.unknownTool(agentLocale)
-            return TurnResult(
-                assistantText = AgentUserCopy.errorWith(agentLocale, message),
-                toolOutputs = step.toolOutputs,
-                toolsUsed = step.toolsUsed,
-                error = message,
+        if (step.stalled) {
+            return step.copy(
                 recordActionMemory = false,
-                outcome = when {
-                    step.stalled -> AgentTurnOutcome.Stalled
-                    else -> AgentTurnOutcome.Failed
-                },
+                outcome = AgentTurnOutcome.Stalled,
             )
         }
-        if (toolName == BuiltinTools.RESUME_PLAN_TASK) {
-            // Resume only arms the chosen task — continue ReAct so work can run.
-            return runReactLoop(
-                userText = pending.originalUserText,
-                screenJson = screenJson,
-                history = history,
-                clearProgress = false,
-            )
+        val thisCallResult = typedResultFromChoiceStep(toolName, step)
+        when (thisCallResult) {
+            is ToolResult.Err -> {
+                return TurnResult(
+                    assistantText = AgentUserCopy.errorWith(agentLocale, thisCallResult.message),
+                    toolOutputs = step.toolOutputs,
+                    toolsUsed = step.toolsUsed,
+                    error = thisCallResult.message,
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.Failed,
+                )
+            }
+            is ToolResult.NeedsConfirmation, is ToolResult.NeedsClarification -> {
+                return step.copy(
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.NeedsInput,
+                )
+            }
+            is ToolResult.Ok, is ToolResult.GoalAchieved -> {
+                history.add(
+                    ChatMessage(
+                        role = "system",
+                        content = "The clarifying tool finished for the chosen id. " +
+                            "Any later tools skipped due to clarification were not executed — " +
+                            "re-issue them if the original request still needs them.",
+                    ),
+                )
+                // Edit and resume both continue ReAct; earlier ledger failures stay.
+                return runReactLoop(
+                    userText = pending.originalUserText,
+                    screenJson = screenJson,
+                    history = history,
+                    clearProgress = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Prefer the typed outcome of the chosen tool call over string stripping.
+     * [executeToolCalls] records [ToolResult.Err] into the ledger and returns
+     * NeedsInput with [TurnResult.error] null for ordinary Err — recover via ledger.
+     */
+    private fun typedResultFromChoiceStep(toolName: String, step: TurnResult): ToolResult {
+        step.error?.let { return ToolResult.Err(it) }
+        if (step.outcome == AgentTurnOutcome.Failed) {
+            return ToolResult.Err(unresolvedFailureDetailForTool(toolName) ?: "ошибка")
+        }
+        val ownFailure = unresolvedFailureDetailForTool(toolName)
+        if (ownFailure != null) {
+            return ToolResult.Err(ownFailure)
         }
         val okOutput = step.toolOutputs.lastOrNull()
             ?.takeIf { !it.startsWith("error:") && !it.startsWith("needs_") }
-            ?: return TurnResult(
-                assistantText = AgentUserCopy.errorWith(
-                    agentLocale,
-                    unresolvedFailureDetail() ?: "ошибка",
-                ),
-                toolOutputs = step.toolOutputs,
-                toolsUsed = step.toolsUsed,
-                error = unresolvedFailureDetail() ?: "ошибка",
-                recordActionMemory = false,
-                outcome = AgentTurnOutcome.Failed,
-            )
-        return TurnResult(
-            assistantText = AgentUserCopy.doneWith(agentLocale, okOutput),
-            toolOutputs = step.toolOutputs,
-            toolSummary = planSafeSummary(
-                toolName,
-                ToolResult.Ok(okOutput),
-                okOutput,
-            ),
-            toolsUsed = step.toolsUsed,
-            recordActionMemory = true,
-            outcome = AgentTurnOutcome.Completed,
-        )
+        return if (okOutput != null) {
+            ToolResult.Ok(okOutput)
+        } else {
+            ToolResult.Err(unresolvedFailureDetailForTool(toolName) ?: "ошибка")
+        }
+    }
+
+    private fun unresolvedFailureDetailForTool(toolName: String): String? {
+        val detail = failureLedger.snapshot().entries
+            .lastOrNull { (key, value) ->
+                key.contains(toolName) &&
+                    (value.startsWith("err:") || value.startsWith("denied:") ||
+                        value.startsWith("handoff:") || value.startsWith("unconfirmed:"))
+            }
+            ?.value
+            ?: return null
+        return detail.substringAfter(':', missingDelimiterValue = detail).trim()
+            .takeIf { it.isNotEmpty() }
     }
 
     private fun unresolvedFailureDetail(): String? {

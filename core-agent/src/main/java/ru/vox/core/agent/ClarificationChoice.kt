@@ -39,25 +39,83 @@ object ClarificationChoiceMatcher {
         Regex("""^(5|пять|пят(ую|ая|ый|ое)|fifth|five)$""") to 5,
     )
 
+    /** Explicit token split — no JVM `\b` (unreliable for Cyrillic). */
+    fun tokenize(text: String): List<String> {
+        if (text.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        val buf = StringBuilder()
+        fun flush() {
+            if (buf.isNotEmpty()) {
+                out += buf.toString()
+                buf.clear()
+            }
+        }
+        for (ch in text) {
+            if (ch.isLetterOrDigit()) {
+                buf.append(ch)
+            } else {
+                flush()
+            }
+        }
+        flush()
+        return out
+    }
+
+    private val fillerWords: Set<String> = setOf(
+        "пожалуйста", "please", "задачу", "задача", "задачи", "задаче",
+        "вариант", "варианту", "номер", "option", "task", "ту", "та", "туту",
+        "которая", "которое", "который", "которые", "что", "это", "вот",
+        "про", "из", "для", "the", "a", "an",
+    )
+
+    private val functionWords: Set<String> = setOf(
+        "в", "на", "и", "а", "с", "к", "у", "о", "об", "по", "из", "от",
+        "до", "за", "со", "во", "to", "of", "for", "with", "at", "in",
+    )
+
+    private val bareConfirmWords: Set<String> = setOf(
+        "да", "ок", "хорошо", "yes", "ok", "okay", "ага", "угу",
+    )
+
+    private val negationTokens: Set<String> = setOf(
+        "не", "нет", "кроме", "без", "not", "except", "without", "no",
+    )
+
+    private val commandStartTokens: Set<String> = setOf(
+        "открой", "открыть", "open", "позвони", "позвонить", "call",
+        "поставь", "поставить", "set", "запусти", "запустить", "start",
+        "напиши", "написать", "send", "удали", "удалить", "delete",
+        "переименуй", "rename", "включи", "выключи", "включите",
+    )
+
     fun parseIndex(utterance: String, shownCount: Int): Int? {
         if (shownCount <= 0) return null
         val n = VoiceConfirmationMatcher.normalize(utterance)
-            .replace(Regex("""\b(задач[уаеи]|вариант|номер|option|task)\b"""), " ")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
         if (n.isEmpty()) return null
-        n.toIntOrNull()?.let { value ->
+        val tokens = tokenize(n).filterNot { it in fillerWords }
+        val compact = tokens.joinToString(" ").ifBlank { n }
+        compact.toIntOrNull()?.let { value ->
             return value.takeIf { it in 1..shownCount }
         }
+        if (tokens.size == 1) {
+            val only = tokens[0]
+            only.toIntOrNull()?.let { value ->
+                return value.takeIf { it in 1..shownCount }
+            }
+            for ((pattern, index) in ordinals) {
+                if (pattern.matches(only) && index in 1..shownCount) return index
+            }
+        }
         for ((pattern, index) in ordinals) {
-            if (pattern.matches(n) && index in 1..shownCount) return index
+            if (pattern.matches(compact) && index in 1..shownCount) return index
         }
         return null
     }
 
     /**
-     * Match a free-text reply against offered titles/details before treating it
-     * as a new unrelated request. Plan titles are often commands («позвони…»).
+     * Match a free-text reply against offered titles/details/status.
+     * Order: exact full title → whole-word phrase → full status label.
+     * Negation, bare yes, and command-led longer sentences do not select.
      */
     fun matchOffered(
         utterance: String,
@@ -66,17 +124,57 @@ object ClarificationChoiceMatcher {
         if (options.isEmpty()) return ClarificationOfferMatch.None
         val n = VoiceConfirmationMatcher.normalize(utterance)
         if (n.isEmpty()) return ClarificationOfferMatch.None
-        val hits = options.filter { option ->
-            val title = VoiceConfirmationMatcher.normalize(option.title)
-            val details = VoiceConfirmationMatcher.normalize(option.details)
-            val status = VoiceConfirmationMatcher.normalize(option.statusLabel)
-            (title.isNotEmpty() && (n == title || n.contains(title) || title.contains(n))) ||
-                (details.isNotEmpty() && (n == details || n.contains(details) || details.contains(n))) ||
-                (status.isNotEmpty() && (n == status || n.contains(status) || status.contains(n)))
+
+        if (isBareConfirm(n)) return ClarificationOfferMatch.Ambiguous
+        if (hasNegation(n)) return ClarificationOfferMatch.None
+
+        // 1. Exact full title (identical titles → ambiguous).
+        val exactTitle = options.filter {
+            VoiceConfirmationMatcher.normalize(it.title) == n
         }.distinctBy { it.id }
-        return when (hits.size) {
+        when (exactTitle.size) {
+            1 -> return ClarificationOfferMatch.Unique(exactTitle[0].id)
+            in 2..Int.MAX_VALUE -> return ClarificationOfferMatch.Ambiguous
+        }
+
+        val contentTokens = contentTokens(n)
+        if (contentTokens.isEmpty()) return ClarificationOfferMatch.Ambiguous
+
+        // Longer sentence that starts a different command must not select a title it merely contains.
+        if (startsDifferentCommand(contentTokens, options)) {
+            return ClarificationOfferMatch.None
+        }
+
+        // 2. Whole-word phrase matches on title, then details.
+        val titlePhraseHits = options.filter { option ->
+            val titleTokens = contentTokens(VoiceConfirmationMatcher.normalize(option.title))
+            titleTokens.isNotEmpty() && isContiguousPhrase(contentTokens, titleTokens)
+        }.distinctBy { it.id }
+        when (titlePhraseHits.size) {
+            1 -> return ClarificationOfferMatch.Unique(titlePhraseHits[0].id)
+            in 2..Int.MAX_VALUE -> return ClarificationOfferMatch.Ambiguous
+        }
+
+        val detailPhraseHits = options.filter { option ->
+            val detailTokens = contentTokens(VoiceConfirmationMatcher.normalize(option.details))
+            detailTokens.isNotEmpty() && isContiguousPhrase(contentTokens, detailTokens)
+        }.distinctBy { it.id }
+        when (detailPhraseHits.size) {
+            1 -> return ClarificationOfferMatch.Unique(detailPhraseHits[0].id)
+            in 2..Int.MAX_VALUE -> return ClarificationOfferMatch.Ambiguous
+        }
+
+        // 3. Full status label (exact normalized label or full token phrase).
+        val statusHits = options.filter { option ->
+            val status = VoiceConfirmationMatcher.normalize(option.statusLabel)
+            if (status.isEmpty()) return@filter false
+            if (n == status) return@filter true
+            val statusTokens = contentTokens(status)
+            statusTokens.isNotEmpty() && contentTokens == statusTokens
+        }.distinctBy { it.id }
+        return when (statusHits.size) {
             0 -> ClarificationOfferMatch.None
-            1 -> ClarificationOfferMatch.Unique(hits[0].id)
+            1 -> ClarificationOfferMatch.Unique(statusHits[0].id)
             else -> ClarificationOfferMatch.Ambiguous
         }
     }
@@ -101,5 +199,62 @@ object ClarificationChoiceMatcher {
             "будильник", "alarm", "таймер", "timer", "который час",
         )
         return markers.any { n.contains(it) }
+    }
+
+    private fun isBareConfirm(n: String): Boolean {
+        val tokens = tokenize(n)
+        return tokens.size == 1 && tokens[0] in bareConfirmWords
+    }
+
+    private fun hasNegation(n: String): Boolean =
+        tokenize(n).any { it in negationTokens }
+
+    private fun contentTokens(n: String): List<String> =
+        tokenize(n).filterNot { it in fillerWords || it in functionWords || it in bareConfirmWords }
+
+    /**
+     * Contiguous subsequence match (whole tokens only — never raw substring).
+     * Also allows the utterance content tokens to equal the phrase.
+     */
+    private fun isContiguousPhrase(haystack: List<String>, needle: List<String>): Boolean {
+        if (needle.isEmpty() || haystack.isEmpty()) return false
+        if (haystack == needle) return true
+        // Phrase appears as contiguous tokens in the utterance.
+        if (needle.size <= haystack.size) {
+            outer@ for (i in 0..(haystack.size - needle.size)) {
+                for (j in needle.indices) {
+                    if (haystack[i + j] != needle[j]) continue@outer
+                }
+                return true
+            }
+        }
+        // Short utterance is a contiguous subphrase of a longer title/details phrase.
+        if (haystack.size < needle.size) {
+            outer2@ for (i in 0..(needle.size - haystack.size)) {
+                for (j in haystack.indices) {
+                    if (needle[i + j] != haystack[j]) continue@outer2
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun startsDifferentCommand(
+        contentTokens: List<String>,
+        options: List<ClarificationChoiceOption>,
+    ): Boolean {
+        if (contentTokens.isEmpty()) return false
+        val first = contentTokens.first()
+        if (first !in commandStartTokens) return false
+        // Exact title / full phrase that IS the command title is fine — those are handled earlier
+        // only when the whole utterance equals the title. Here: extra tokens beyond any one title.
+        val anyTitleCoversAll = options.any { option ->
+            val titleTokens = contentTokens(VoiceConfirmationMatcher.normalize(option.title))
+            titleTokens.isNotEmpty() && contentTokens == titleTokens
+        }
+        if (anyTitleCoversAll) return false
+        // Command verb plus more content that is not exactly one offered title.
+        return contentTokens.size > 1
     }
 }

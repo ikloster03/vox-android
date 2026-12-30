@@ -59,13 +59,27 @@ or shown in the UI. An unrelated reply SHALL NOT select a task.
 
 ### Requirement: Free-text Plan choice matching
 
-A free-text clarification reply SHALL be matched against offered titles,
-details, and spoken status labels before treating it as a new request. One
-unique match SHALL select that task; several matches SHALL ask again.
+A free-text clarification reply SHALL be matched in order: exact full title,
+then whole-word phrase on title/details, then full status label. Matching
+SHALL use explicit tokenisation (no JVM word-boundary regex). Negation and
+bare yes/ok SHALL NOT select a task. One unique match SHALL select; several
+matches or doubt SHALL ask again.
 
 #### Scenario: Title reply selects the matching Plan task
 - **WHEN** Vox listed «Позвони маме» and «Позвони папе» and the user says «позвони маме»
 - **THEN** Vox selects that task and does not start a phone call
+
+#### Scenario: Bare «да» does not pick a substring title
+- **WHEN** Vox listed «Продать шкаф» and «Купить шкаф» and the user says «да»
+- **THEN** Vox asks again and changes neither task
+
+#### Scenario: Exact short title beats longer title
+- **WHEN** Vox listed «Молоко» and «Купить молоко» and the user says «молоко»
+- **THEN** only «Молоко» is chosen
+
+#### Scenario: Negation does not select
+- **WHEN** Vox is waiting for a Plan choice and the user says «не молоко»
+- **THEN** no offered task is edited or resumed in code
 
 ### Requirement: Clarification cancel is whole-phrase only
 
@@ -98,11 +112,27 @@ a successful loop finish; a failed loop SHALL leave the task PAUSED.
 - **THEN** that task becomes IN_PROGRESS, the ReAct loop continues with its
   instructions, and COMPLETED is applied only after a successful loop finish
 
+### Requirement: Chosen edit continues ReAct
+
+A chosen successful edit SHALL continue the ReAct loop so later tools skipped
+by the clarification can still run. The turn outcome SHALL come from that loop.
+Earlier unresolved failures in the same request SHALL remain in the ledger.
+
+#### Scenario: Compound edit then timer
+- **WHEN** the original request was to rename and set a timer, edit asked which
+  task, and the user chose one
+- **THEN** the edit applies and the timer still runs in the continued loop
+
+#### Scenario: Earlier failure survives a chosen edit
+- **WHEN** a tool failed earlier in the same request and the user then chose an edit target
+- **THEN** the edit may apply but the turn remains Failed
+
 ### Requirement: Chosen edit failures are typed
 
-A chosen edit SHALL derive Failed from the typed tool result and failure ledger
-on not-found, unsaved write, or unreadable store — not from stripping `error:`
-strings. Nothing SHALL be marked COMPLETED and no recipe SHALL be learned.
+A chosen edit SHALL derive this call’s failure from the typed tool result on
+not-found, unsaved write, or unreadable store — not from stripping `error:`
+strings and not by clearing the whole failure ledger. Nothing SHALL be marked
+COMPLETED and no recipe SHALL be learned.
 
 #### Scenario: Failed chosen edit is not success
 - **WHEN** a chosen edit cannot find the task, cannot save, or cannot read the store

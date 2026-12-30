@@ -69,30 +69,35 @@ the cached `AgentOrchestrator`:
 - ordered candidate ids (never spoken, never written to chat history or UI)
 
 A clear ordinal or number («2», «вторую») is resolved **in code** against that
-ordered list. A free-text reply is matched against offered titles, details, and
-spoken status labels **before** treating it as a new request: one unique match
-selects that task; several matches ask again. Only then may Plan-choice
-replies that look like new commands («позвони…», «открой…») start a different
-action. Telegram clarifications have no Plan choices, so free-text answers
-(including those words) stay answers.
+ordered list (explicit tokenisation — no JVM `\b` for Cyrillic). Free-text
+matching is **strict and ordered**:
+
+1. exact full title (so «молоко» picks «Молоко» even when «Купить молоко» is
+   also offered; identical titles stay ambiguous);
+2. whole-word phrase matches on title, then details (filler / function /
+   bare yes-no words ignored);
+3. full spoken status label.
+
+A reply with negation («не», «кроме», not, except) is never resolved in code.
+Bare «да» / «ок» / «хорошо» to a list re-asks and changes nothing. A longer
+sentence that starts a different command but merely contains a title does not
+select. When in doubt, ask again. Only then may Plan-choice replies that look
+like new commands start a different action. Telegram clarifications have no
+Plan choices, so free-text answers stay answers.
 
 Cancel for clarifications is **whole-phrase refusal only** («нет», «отмена»,
-«стоп»). Substring cancel from the #83 yes/no matcher MUST NOT apply here, so
-«у меня нет времени» as message text does not abort.
+«стоп»). Substring cancel from the #83 yes/no matcher MUST NOT apply here.
 
 The main system prompt is installed **first**. Clarification context is a
 **separate** system message (prefixed) that `ensureSystemPrompt` /
-`refreshSystemPrompt` must not overwrite, so ids and original tool arguments
-survive every ReAct step.
+`refreshSystemPrompt` must not overwrite.
 
-Choosing a delete target still asks for the yes. A chosen **edit** derives
-success/failure from the typed tool result and the failure ledger (not from
-stripping `error:` strings): not-found, unsaved write, and unreadable store
-after a choice are Failed — nothing marked COMPLETED, no recipe, honest
-speech. A chosen **resume** only arms the task and **continues** the ReAct
-loop with that task’s instructions (same as an unambiguous resume); COMPLETED
-applies only after the loop finishes successfully, and a failed loop leaves
-the task PAUSED.
+Choosing a delete target still asks for the yes. Chosen **edit** and
+**resume** both continue the ReAct loop after a typed Ok; skipped later tools
+must be re-issuable. This call’s outcome comes from the typed result; earlier
+unresolved failures in the same request stay in the ledger and can still make
+the final turn Failed. Not-found / unsaved / unreadable after a choice are
+Failed — nothing marked COMPLETED, no recipe.
 
 Pending state is cleared on use, cancel, session close, or an unrelated new
 request. An unrelated reply MUST NOT select a candidate.

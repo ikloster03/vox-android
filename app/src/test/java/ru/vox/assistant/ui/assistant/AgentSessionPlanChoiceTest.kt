@@ -60,6 +60,9 @@ class AgentSessionPlanChoiceTest {
     private var weatherResult: ToolResult = ToolResult.Ok("ясно")
     private var callContactInvoked = false
     private var injectEditError: String? = null
+    private var lastTelegramChat: String? = null
+    private var lastTelegramText: String? = null
+    private var timerSetSeconds: Int? = null
 
     @Before
     fun setUp() {
@@ -69,6 +72,9 @@ class AgentSessionPlanChoiceTest {
         weatherResult = ToolResult.Ok("ясно")
         callContactInvoked = false
         injectEditError = null
+        lastTelegramChat = null
+        lastTelegramText = null
+        timerSetSeconds = null
         fs = ControllablePlanFileSystem()
         repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME), fs)
         chat = ChatMemoryStore(
@@ -318,13 +324,9 @@ class AgentSessionPlanChoiceTest {
         session.submit("у меня нет времени")
         awaitIdle()
         assertFalse(session.state.value.awaitingClarification)
-        assertFalse(
-            "embedded «нет» must not cancel or fail: ${session.state.value.responseText}",
-            session.state.value.lastTurnFailed,
-        )
-        assertFalse(
-            session.state.value.responseText.contains("отмен", ignoreCase = true),
-        )
+        assertFalse(session.state.value.lastTurnFailed)
+        assertEquals("маме", lastTelegramChat)
+        assertEquals("у меня нет времени", lastTelegramText)
     }
 
     @Test
@@ -337,17 +339,144 @@ class AgentSessionPlanChoiceTest {
         session.submit("открой дверь")
         awaitIdle()
         assertFalse(callContactInvoked)
-        val blob = llm.requests.last().messages.joinToString("\n") { "${it.role}:${it.content}" }
-        assertTrue(
-            "Telegram text answer must keep clarification / send path, got: $blob",
-            blob.contains("открой дверь") || blob.contains("SEND_TELEGRAM") ||
-                llm.requests.any { r ->
-                    r.messages.any { m ->
-                        m.toolCalls?.any { it.function.name == BuiltinTools.SEND_TELEGRAM_MESSAGE } == true
-                    }
-                },
-        )
+        assertEquals("маме", lastTelegramChat)
+        assertEquals("открой дверь", lastTelegramText)
         assertFalse(session.state.value.lastTurnFailed)
+    }
+
+    @Test
+    fun edit_bareDa_repeatsQuestion_noMutation() = runBlocking {
+        val sell = repo.add(title = "Продать шкаф", details = "чердак").requireOk()
+        val buy = repo.add(title = "Купить шкаф", details = "икея").requireOk()
+        session.submit("переименуй шкаф в Хлеб")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        session.submit("да")
+        awaitIdle()
+        assertTrue(
+            "bare «да» must re-ask, was: ${session.state.value}",
+            session.state.value.awaitingClarification,
+        )
+        assertEquals("Продать шкаф", repo.find(sell.id)!!.title)
+        assertEquals("Купить шкаф", repo.find(buy.id)!!.title)
+        assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(sell.id)!!.status)
+        assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(buy.id)!!.status)
+    }
+
+    @Test
+    fun edit_oneLetter_doesNotSelectInsideWord() = runBlocking {
+        val sell = repo.add(title = "Продать шкаф", details = "a").requireOk()
+        val buy = repo.add(title = "Купить шкаф", details = "b").requireOk()
+        session.submit("переименуй шкаф в Хлеб")
+        awaitIdle()
+        session.submit("а")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        assertEquals("Продать шкаф", repo.find(sell.id)!!.title)
+        assertEquals("Купить шкаф", repo.find(buy.id)!!.title)
+    }
+
+    @Test
+    fun edit_negation_doesNotSelect() = runBlocking {
+        val milk = repo.add(title = "Молоко", details = "магазин").requireOk()
+        val long = repo.add(title = "Купить молоко", details = "полка").requireOk()
+        session.submit("переименуй моло в Хлеб")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        session.submit("не молоко")
+        awaitIdle()
+        assertEquals("Молоко", repo.find(milk.id)!!.title)
+        assertEquals("Купить молоко", repo.find(long.id)!!.title)
+        assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(milk.id)!!.status)
+        assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(long.id)!!.status)
+    }
+
+    @Test
+    fun edit_exactShortTitle_overLongerTitle() = runBlocking {
+        val short = repo.add(title = "Молоко", details = "просто").requireOk()
+        val long = repo.add(title = "Купить молоко", details = "магазин").requireOk()
+        // Partial «моло» makes lookup Ambiguous; reply «молоко» is exact short title.
+        session.submit("переименуй моло в Хлеб")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        session.submit("молоко")
+        awaitIdle()
+        assertEquals("Хлеб", repo.find(short.id)!!.title)
+        assertEquals("Купить молоко", repo.find(long.id)!!.title)
+        assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(long.id)!!.status)
+    }
+
+    @Test
+    fun resume_bareDa_repeats_noResume() = runBlocking {
+        val sell = repo.add(
+            title = "Продать шкаф",
+            details = "a",
+            status = PlanTaskStatus.PAUSED,
+        ).requireOk()
+        val buy = repo.add(
+            title = "Купить шкаф",
+            details = "b",
+            status = PlanTaskStatus.PAUSED,
+        ).requireOk()
+        session.submit("продолжи шкаф")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        session.submit("да")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(sell.id)!!.status)
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(buy.id)!!.status)
+    }
+
+    @Test
+    fun edit_afterPriorFailure_keepsFailedOutcome() = runBlocking {
+        val first = repo.add(title = "Купить молоко", details = "магазин").requireOk()
+        val second = repo.add(title = "Купить билеты", details = "вокзал").requireOk()
+        weatherResult = ToolResult.Err("сеть недоступна")
+        llm.forceWeatherThenEdit = true
+        session.submit("переименуй купить в Хлеб")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        llm.forceWeatherThenEdit = false
+        session.submit("1")
+        awaitIdle()
+        assertTrue(
+            "earlier weather failure must keep the turn Failed after chosen edit",
+            session.state.value.lastTurnFailed,
+        )
+        assertEquals("Хлеб", repo.find(first.id)!!.title)
+        assertEquals("Купить билеты", repo.find(second.id)!!.title)
+        assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(first.id)!!.status)
+    }
+
+    @Test
+    fun edit_compoundContinuesReact_setsTimer() = runBlocking {
+        val first = repo.add(title = "Купить молоко", details = "магазин").requireOk()
+        val second = repo.add(title = "Купить билеты", details = "вокзал").requireOk()
+        llm.forceCompoundEditTimer = true
+        session.submit("переименуй купить в Хлеб и поставь таймер")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        llm.forceCompoundEditTimer = false
+        val before = llm.requests.size
+        session.submit("1")
+        awaitIdle()
+        assertEquals("Хлеб", repo.find(first.id)!!.title)
+        assertEquals("Купить билеты", repo.find(second.id)!!.title)
+        assertTrue(
+            "chosen edit must continue ReAct so the skipped timer can run",
+            llm.requests.size > before,
+        )
+        assertEquals(60, timerSetSeconds)
+        assertTrue(
+            llm.requests.drop(before - 1).any { req ->
+                req.messages.any { it.role == "tool" && it.content.orEmpty().contains("skipped") } ||
+                    req.messages.any {
+                        it.content.orEmpty().contains("skipped due to clarification") ||
+                            it.content.orEmpty().contains("re-issue")
+                    }
+            },
+        )
     }
 
     @Test
@@ -619,10 +748,18 @@ class AgentSessionPlanChoiceTest {
                     when {
                         chatName.isBlank() -> ToolResult.NeedsClarification("Кому написать?")
                         text.isBlank() -> ToolResult.NeedsClarification("Что написать?")
-                        else -> ToolResult.Ok("draft $chatName $text")
+                        else -> {
+                            lastTelegramChat = chatName
+                            lastTelegramText = text
+                            ToolResult.Ok("draft $chatName $text")
+                        }
                     }
                 },
                 getWeather = { weatherResult },
+                setTimer = { seconds, _ ->
+                    timerSetSeconds = seconds
+                    ToolResult.Ok("Таймер на ${seconds}с запрошен")
+                },
                 callContact = { _ ->
                     callContactInvoked = true
                     ToolResult.Ok("calling")
@@ -654,6 +791,8 @@ class AgentSessionPlanChoiceTest {
         var forceListPlan: Boolean = false
         var failResumeContinuation: Boolean = false
         var preferClarificationInjectPath: Boolean = false
+        var forceWeatherThenEdit: Boolean = false
+        var forceCompoundEditTimer: Boolean = false
 
         override suspend fun complete(request: LlmRequest): LlmResult {
             requests += request
@@ -669,8 +808,59 @@ class AgentSessionPlanChoiceTest {
                     text("готово")
                 }
             }
+            if (lastTool.contains("Обновил задачу") || lastTool.contains("Updated task")) {
+                if (blob.contains("таймер") || blob.contains("timer")) {
+                    return tool(
+                        "tm",
+                        BuiltinTools.SET_TIMER,
+                        """{"length_seconds":60}""",
+                    )
+                }
+                return text("готово")
+            }
+            if (lastTool.contains("Таймер на")) {
+                return text("готово")
+            }
             if (lastTool.startsWith("draft ") || lastTool.contains("draft маме")) {
                 return text("готово")
+            }
+            if (forceWeatherThenEdit && lower.contains("переименуй")) {
+                val label = extractLabel(lastUser)
+                return tools(
+                    ToolCall(
+                        id = "w0",
+                        function = ToolFunctionCall(
+                            BuiltinTools.GET_WEATHER,
+                            """{"city":"Москва"}""",
+                        ),
+                    ),
+                    ToolCall(
+                        id = "e0",
+                        function = ToolFunctionCall(
+                            BuiltinTools.EDIT_PLAN_TASK,
+                            """{"id_or_title":"$label","title":"Хлеб"}""",
+                        ),
+                    ),
+                )
+            }
+            if (forceCompoundEditTimer && lower.contains("переименуй") && lower.contains("таймер")) {
+                val label = extractLabel(lastUser)
+                return tools(
+                    ToolCall(
+                        id = "e0",
+                        function = ToolFunctionCall(
+                            BuiltinTools.EDIT_PLAN_TASK,
+                            """{"id_or_title":"$label","title":"Хлеб"}""",
+                        ),
+                    ),
+                    ToolCall(
+                        id = "t0",
+                        function = ToolFunctionCall(
+                            BuiltinTools.SET_TIMER,
+                            """{"length_seconds":60}""",
+                        ),
+                    ),
+                )
             }
 
             if (forceListPlan || lower.contains("покажи план") || lower.contains("список задач")) {
@@ -780,6 +970,8 @@ class AgentSessionPlanChoiceTest {
         private fun extractLabel(user: String): String {
             val t = user.lowercase()
             return when {
+                t.contains("шкаф") -> "шкаф"
+                t.contains("моло ") || t.endsWith(" моло") || t.contains(" моло ") -> "моло"
                 t.contains("купить") -> "купить"
                 t.contains("молоко") -> "молоко"
                 t.contains("одинаковая") -> "Одинаковая"
@@ -788,12 +980,16 @@ class AgentSessionPlanChoiceTest {
             }
         }
 
-        private fun tool(id: String, name: String, args: String) = LlmResult.Success(
+        private fun tool(id: String, name: String, args: String) = tools(
+            ToolCall(id = id, function = ToolFunctionCall(name, args)),
+        )
+
+        private fun tools(vararg calls: ToolCall) = LlmResult.Success(
             LlmResponse(
                 message = ChatMessage(
                     role = "assistant",
                     content = null,
-                    toolCalls = listOf(ToolCall(id = id, function = ToolFunctionCall(name, args))),
+                    toolCalls = calls.toList(),
                 ),
             ),
         )
