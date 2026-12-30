@@ -112,7 +112,9 @@ class TelegramAdapter(
                 "back_unwind recovered after ${decision.back.backsPressed} press(es) — retry send",
             )
             val afterBack = composeAndSend(service, chat, body, normalized.swapped)
-            if (afterBack.ok) return afterBack
+            if (afterBack.ok || isRecipientGateFailure(afterBack.message) ||
+                afterBack.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
+            ) return afterBack
             recoveryLog += "retry_after_back: fail"
         }
 
@@ -145,7 +147,9 @@ class TelegramAdapter(
                 cleanRelaunch = false,
                 skipOpen = false,
             )
-            if (retry.ok) return retry
+            if (retry.ok || isRecipientGateFailure(retry.message) ||
+                retry.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
+            ) return retry
             recoveryLog += "retry_after_relaunch: fail"
             return failureWithContext(
                 service = serviceProvider(),
@@ -300,12 +304,13 @@ class TelegramAdapter(
         chatQueries: List<String> = TelegramSendPlanner.chatSearchQueries(chat),
     ): Result {
         // Gate 1: unique recipient before entering text.
-        val beforeType = requireUniqueRecipient(service, chatQueries, "before_type")
-        if (beforeType != null) {
+        val inputNodes = liveNodes(service)
+        val beforeType = TelegramChatContext.evaluateRecipient(inputNodes, chatQueries)
+        if (!beforeType.allowsTypeOrSend) {
             return Result(false, formatRecipientGateFailure(chat, beforeType))
         }
 
-        val messageField = findMessageFieldId(service)
+        val messageField = TelegramChatContext.findMessageComposer(inputNodes)?.id
             ?: return Result(
                 false,
                 "$MSG_OPENED_CONTINUE Чат не открыт как экран переписки " +
@@ -324,21 +329,14 @@ class TelegramAdapter(
         // same text in an earlier bubble still verifies via afterCount > before.
         val beforeCount = countMessageInChat(service, messageText)
 
-        val sendMatch = findSendButtonWithPolling(service)
-            ?: return Result(
-                false,
-                "$MSG_OPENED_CONTINUE Кнопка Отправить не найдена. $MSG_SEND_NOT_CONFIRMED",
-            )
-
-        // Gate 2: reacquire + unique recipient immediately before Send.
-        val beforeSend = requireUniqueRecipient(service, chatQueries, "before_send")
-        if (beforeSend != null) {
-            VoxDebugLog.w(
-                TAG,
-                "recipient switched or unverified after type — abort send ${beforeSend.diagnostics}",
-            )
-            return Result(false, formatRecipientGateFailure(chat, beforeSend, afterTyping = true))
+        val sendProbe = findSendButtonWithPolling(service, chatQueries)
+        sendProbe.refusal?.let {
+            return Result(false, formatRecipientGateFailure(chat, it, afterTyping = true))
         }
+        val sendMatch = sendProbe.match ?: return Result(
+            false,
+            "$MSG_OPENED_CONTINUE Кнопка Отправить не найдена. $MSG_SEND_NOT_CONFIRMED",
+        )
 
         // Task/action start for timestamp correlation (messengers / notes / tasks).
         val sendStartedAt = Instant.now()
@@ -414,22 +412,12 @@ class TelegramAdapter(
                 return Result(true, MSG_SEND_VERIFIED)
             }
 
-            // Gate before retry Send: never press Send in a switched chat.
-            val beforeRetry = requireUniqueRecipient(service, chatQueries, "before_send_retry")
-            if (beforeRetry != null) {
-                VoxDebugLog.w(
-                    TAG,
-                    "recipient gate blocks send retry ${beforeRetry.diagnostics}",
-                )
-                return Result(
-                    false,
-                    formatRecipientGateFailure(chat, beforeRetry, afterTyping = true),
-                )
+            // The chat may change while waiting for the Send control to appear.
+            val retryProbe = findSendButtonWithPolling(service, chatQueries)
+            retryProbe.refusal?.let {
+                return Result(false, formatRecipientGateFailure(chat, it, afterTyping = true))
             }
-
-            // Fresh rematch only — NEVER fall back to stale distilled Send bounds
-            // (chat list / profile tab false taps caused triple-sends in 0.23.0).
-            val retryMatch = findSendButtonWithPolling(service)
+            val retryMatch = retryProbe.match
             val mayClick = TelegramSendClickPolicy.mayClickStaleSendBounds(
                 freshMatchFound = retryMatch != null,
                 onChatList = verify.onChatList,
@@ -441,13 +429,15 @@ class TelegramAdapter(
                     "sendButton retry after verify fail ${verify.breakdown} " +
                         "id=${retryMatch.nodeId} method=${retryMatch.method.name.lowercase()}",
                 )
-                if (!clickSendButton(service, retryMatch) && retryMatch.hasBounds) {
+                if (retryMatch.hasBounds) {
                     service.performGestureTapAt(
                         retryMatch.left,
                         retryMatch.top,
                         retryMatch.right,
                         retryMatch.bottom,
                     )
+                } else {
+                    clickSendButton(service, retryMatch)
                 }
                 delay(TelegramSendClickPolicy.POST_CLICK_VERIFY_MS)
                 verify = verifySendGoalState(service, messageText, beforeCount, sendStartedAt)
@@ -524,7 +514,7 @@ class TelegramAdapter(
         evidence: TelegramChatContext.RecipientEvidence,
         afterTyping: Boolean = false,
     ): String {
-        val base = when (evidence.status) {
+        val base = if (afterTyping) MSG_RECIPIENT_UNVERIFIED else when (evidence.status) {
             TelegramChatContext.RecipientStatus.AMBIGUOUS,
             TelegramChatContext.RecipientStatus.BUBBLE_ONLY,
             -> MSG_RECIPIENT_AMBIGUOUS
@@ -539,13 +529,6 @@ class TelegramAdapter(
             append(" chat_query_len=").append(chat.trim().length)
             append(' ')
             append(evidence.diagnostics)
-            if (
-                afterTyping &&
-                !contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
-            ) {
-                append(' ')
-                append(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
-            }
         }
     }
 
@@ -719,29 +702,9 @@ class TelegramAdapter(
         service: VoxAccessibilityService,
         sendMatch: TelegramSendButtonFinder.Match,
     ): Boolean {
-        val ok = service.performSemanticClick(
-            nodeId = sendMatch.nodeId,
-            fallbackLeft = sendMatch.left.takeIf { sendMatch.hasBounds },
-            fallbackTop = sendMatch.top.takeIf { sendMatch.hasBounds },
-            fallbackRight = sendMatch.right.takeIf { sendMatch.hasBounds },
-            fallbackBottom = sendMatch.bottom.takeIf { sendMatch.hasBounds },
-        )
-        if (ok) return true
-        // Last resort: direct gesture even when rematch + semantic click both failed.
-        if (sendMatch.hasBounds) {
-            VoxDebugLog.i(
-                TAG,
-                "sendButton semantic click failed — direct gesture " +
-                    "id=${sendMatch.nodeId} method=${sendMatch.method.name.lowercase()}",
-            )
-            return service.performGestureTapAt(
-                sendMatch.left,
-                sendMatch.top,
-                sendMatch.right,
-                sendMatch.bottom,
-            )
-        }
-        return false
+        // The service already tries the live node, eligible parents and a gesture.
+        // Never tap cached coordinates a second time after the rematch fails.
+        return service.performSemanticClick(nodeId = sendMatch.nodeId)
     }
 
     private fun failureWithContext(
@@ -785,15 +748,8 @@ class TelegramAdapter(
     }
 
     private fun findSearchFieldId(service: VoxAccessibilityService): Int? {
-        val editable = liveNodes(service).filter { it.editable }
-        return editable.firstOrNull { node ->
-            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ")
-            TelegramSendPlanner.looksLikeSearchField(hay)
-        }?.id
+        return liveNodes(service).singleOrNull(TelegramChatContext::isSearchField)?.id
     }
-
-    private fun findMessageFieldId(service: VoxAccessibilityService): Int? =
-        TelegramChatContext.findMessageComposer(liveNodes(service))?.id
 
     private fun liveNodes(service: VoxAccessibilityService): List<ScreenDistiller.DistilledNode> {
         // Same preferred non-Vox window as clicks / read_screen — never the overlay tree.
@@ -817,33 +773,32 @@ class TelegramAdapter(
      */
     private suspend fun findSendButtonWithPolling(
         service: VoxAccessibilityService,
-    ): TelegramSendButtonFinder.Match? {
+        chatQueries: List<String>,
+    ): TelegramRecipientGate.SendProbe {
         val deadline = android.os.SystemClock.elapsedRealtime() + TelegramSendButtonFinder.POLL_TIMEOUT_MS
         var attempt = 0
-        var lastViews: List<TelegramSendButtonFinder.NodeView> = emptyList()
         while (true) {
             attempt++
-            val views = TelegramSendButtonFinder.fromDistilled(liveNodes(service))
-            lastViews = views
-            val match = TelegramSendButtonFinder.find(views)
+            val nodes = liveNodes(service)
+            val probe = TelegramRecipientGate.probeSend(nodes, chatQueries)
+            if (probe.refusal != null) return probe
+            val match = probe.match
             if (match != null) {
                 VoxDebugLog.i(
                     TAG,
                     "sendButton matched id=${match.nodeId} method=${match.method.name.lowercase()} " +
                         "attempt=$attempt",
                 )
-                return match
+                return probe
             }
             val now = android.os.SystemClock.elapsedRealtime()
-            if (now >= deadline) break
+            if (now >= deadline) {
+                val views = TelegramSendButtonFinder.fromDistilled(nodes)
+                VoxDebugLog.w(TAG, "Send timeout attempts=$attempt row=${TelegramSendButtonFinder.rowDiagnostics(views)}")
+                return probe
+            }
             delay(TelegramSendButtonFinder.POLL_INTERVAL_MS)
         }
-        VoxDebugLog.w(
-            TAG,
-            "sendButton not found after ${TelegramSendButtonFinder.POLL_TIMEOUT_MS}ms " +
-                "attempts=$attempt row=${TelegramSendButtonFinder.rowDiagnostics(lastViews)}",
-        )
-        return null
     }
 
     companion object {
@@ -870,10 +825,10 @@ class TelegramAdapter(
             "Текст убран из поля ввода после Отправить — похоже, сообщение ушло. " +
                 "Если нужно, проверь чат через read_screen."
 
-        /**
-         * Ambiguous recipient (duplicate chat names or name only in a bubble).
-         * Ask the user which chat; never claim a draft was written or Send pressed.
-         */
+        const val MSG_RECIPIENT_REQUIRED =
+            "Получатель не указан. Уточни у пользователя, какой именно чат нужен. " +
+                MSG_SEND_NOT_CONFIRMED
+
         const val MSG_RECIPIENT_AMBIGUOUS =
             "Несколько чатов подходят под запрос или имя видно только в сообщении. " +
                 "Уточни у пользователя, какой именно чат имеется в виду. " +
@@ -895,7 +850,8 @@ class TelegramAdapter(
         const val FORBIDDEN_FAKE_SUCCESS = "Сообщение отправлено"
 
         fun isRecipientGateFailure(message: String): Boolean =
-            message.contains(MSG_RECIPIENT_AMBIGUOUS) ||
+            message.contains(MSG_RECIPIENT_REQUIRED) ||
+                message.contains(MSG_RECIPIENT_AMBIGUOUS) ||
                 message.contains(MSG_RECIPIENT_UNVERIFIED) ||
                 message.contains("recipient gate", ignoreCase = true) ||
                 message.contains("Получатель не подтверждён") ||

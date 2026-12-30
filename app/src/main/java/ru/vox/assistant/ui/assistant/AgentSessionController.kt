@@ -412,7 +412,6 @@ class AgentSessionController(
                 recordedUserTurn = true
                 actionTransparency?.beginUserTask(text, planTaskId = planTaskId)
                 AssistRuntime.toggleFlapGuard.reset()
-                AssistRuntime.expectedTelegramChatQueries = emptyList()
                 AssistRuntime.alarmContext.beginTask(
                     ActionTransparencyCoordinator.stripResumeAnnotations(text),
                 )
@@ -503,11 +502,13 @@ class AgentSessionController(
 
             val runner = orchestrator()
             currentCoroutineContext().ensureActive()
-            val result = runner.handleUserText(
-                agentText,
-                screenJson = host.currentScreenJson(),
-                history = history,
-            )
+            val result = kotlinx.coroutines.withContext(AssistRuntime.TelegramTurn()) {
+                runner.handleUserText(
+                    agentText,
+                    screenJson = host.currentScreenJson(),
+                    history = history,
+                )
+            }
             currentCoroutineContext().ensureActive()
             if (result.awaitingConfirmation) {
                 // Prefer the orchestrator's human-readable summary / prompt (no JSON / tool names).

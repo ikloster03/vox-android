@@ -29,11 +29,7 @@ object TelegramRecipientGate {
         }
     }
 
-    /**
-     * When [expectedChatQueries] is empty, still require that some unique open
-     * chat header is visible before typing into a message field / clicking Send
-     * (identity must not be hidden). Prefer passing the intended chat queries.
-     */
+    /** An open header verifies an independently supplied recipient. It cannot supply one. */
     fun beforeTypeOrSend(
         nodes: List<ScreenDistiller.DistilledNode>,
         packageName: String?,
@@ -41,28 +37,30 @@ object TelegramRecipientGate {
         targetNode: ScreenDistiller.DistilledNode?,
         action: Action,
     ): Decision {
-        if (!isTelegramPackage(packageName) && !nodes.any { isTelegramPackage(it.packageName) }) {
+        if (!isTelegramPackage(packageName) && !isTelegramPackage(targetNode?.packageName) &&
+            nodes.none { isTelegramPackage(it.packageName) }
+        ) {
             return Decision(allowed = true)
+        }
+        // An unresolved id or a blind coordinate tap cannot be classified safely.
+        if (targetNode == null || nodes.none { it == targetNode } ||
+            (!packageName.isNullOrBlank() && !isTelegramPackage(packageName))
+        ) {
+            return Decision(false, TelegramAdapter.MSG_RECIPIENT_UNVERIFIED)
         }
         if (!actionAppliesToTarget(nodes, targetNode, action)) {
             return Decision(allowed = true)
         }
 
-        val queries = expectedChatQueries.map { it.trim() }.filter { it.isNotEmpty() }
-        val evidence = if (queries.isNotEmpty()) {
-            TelegramChatContext.evaluateRecipient(nodes, queries)
-        } else {
-            // No intended chat: require a visible unique header + composer so we
-            // never type/send into a chat with hidden identity.
-            requireVisibleOpenChatIdentity(nodes)
-        }
+        val evidence = TelegramChatContext.evaluateRecipient(nodes, expectedChatQueries)
         if (evidence.allowsTypeOrSend) {
             return Decision(allowed = true, evidence = evidence)
         }
-        val message = when (evidence.status) {
-            TelegramChatContext.RecipientStatus.AMBIGUOUS,
-            TelegramChatContext.RecipientStatus.BUBBLE_ONLY,
-            -> TelegramAdapter.MSG_RECIPIENT_AMBIGUOUS
+        val message = when {
+            expectedChatQueries.none { it.isNotBlank() } -> TelegramAdapter.MSG_RECIPIENT_REQUIRED
+            evidence.status == TelegramChatContext.RecipientStatus.AMBIGUOUS ||
+                evidence.status == TelegramChatContext.RecipientStatus.BUBBLE_ONLY ->
+                TelegramAdapter.MSG_RECIPIENT_AMBIGUOUS
             else -> TelegramAdapter.MSG_RECIPIENT_UNVERIFIED
         }
         VoxDebugLog.w(
@@ -72,63 +70,34 @@ object TelegramRecipientGate {
         return Decision(allowed = false, abortMessage = message, evidence = evidence)
     }
 
-    private fun requireVisibleOpenChatIdentity(
-        nodes: List<ScreenDistiller.DistilledNode>,
-    ): TelegramChatContext.RecipientEvidence {
-        val composer = TelegramChatContext.findMessageComposer(nodes)
-            ?: return TelegramChatContext.RecipientEvidence(
-                status = TelegramChatContext.RecipientStatus.MISSING,
-                diagnostics = TelegramChatContext.privacySafeDiagnostics(
-                    nodes,
-                    emptyList(),
-                    "no_composer",
-                ),
-            )
-        // Probe with empty-incompatible: use header candidates via a synthetic
-        // check — any short header present counts as identity visible only when
-        // evaluate finds UNIQUE for that header's own label.
-        val headerLabel = nodes.firstOrNull { node ->
-            if (node.editable) return@firstOrNull false
-            val top = node.top
-            val composerTop = composer.top
-            if (top != null && composerTop != null && top >= composerTop) return@firstOrNull false
-            val hay = listOfNotNull(node.text, node.desc).joinToString(" ").trim()
-            hay.isNotEmpty() && hay.length <= 80
-        }?.let { listOfNotNull(it.text, it.desc).firstOrNull { s -> s.isNotBlank() } }
-        if (headerLabel.isNullOrBlank()) {
-            return TelegramChatContext.RecipientEvidence(
-                status = TelegramChatContext.RecipientStatus.MISSING,
-                diagnostics = TelegramChatContext.privacySafeDiagnostics(
-                    nodes,
-                    emptyList(),
-                    "identity_hidden",
-                ),
-            )
-        }
-        return TelegramChatContext.evaluateRecipient(nodes, listOf(headerLabel))
+    /** Re-evaluate on every poll, including the retry. Both decisions use one snapshot. */
+    data class SendProbe(
+        val match: TelegramSendButtonFinder.Match? = null,
+        val refusal: TelegramChatContext.RecipientEvidence? = null,
+    )
+
+    fun probeSend(nodes: List<ScreenDistiller.DistilledNode>, expectedChatQueries: List<String>): SendProbe {
+        val evidence = TelegramChatContext.evaluateRecipient(nodes, expectedChatQueries)
+        if (!evidence.allowsTypeOrSend) return SendProbe(refusal = evidence)
+        val views = TelegramSendButtonFinder.fromDistilled(nodes)
+        return SendProbe(match = TelegramSendButtonFinder.find(views))
     }
 
     private fun actionAppliesToTarget(
         nodes: List<ScreenDistiller.DistilledNode>,
-        targetNode: ScreenDistiller.DistilledNode?,
+        target: ScreenDistiller.DistilledNode,
         action: Action,
-    ): Boolean {
-        when (action) {
-            Action.SET_TEXT -> {
-                val target = targetNode ?: return false
-                if (!target.editable) return false
-                val hay = listOfNotNull(target.text, target.desc, target.viewId).joinToString(" ")
-                if (TelegramSendPlanner.looksLikeSearchField(hay)) return false
-                // Message composer or any non-search editable in an open chat.
-                return TelegramChatContext.findMessageComposer(nodes)?.id == target.id ||
-                    TelegramSendPlanner.looksLikeMessageField(hay)
-            }
-            Action.CLICK_SEND -> {
-                if (targetNode == null) return false
-                val views = TelegramSendButtonFinder.fromDistilled(nodes)
-                val send = TelegramSendButtonFinder.find(views) ?: return false
-                return send.nodeId == targetNode.id
-            }
+    ): Boolean = when (action) {
+        Action.SET_TEXT -> {
+            // A draft may itself contain "search". Only exempt a positively identified search field.
+            !TelegramChatContext.isSearchField(target)
+        }
+        Action.CLICK_SEND -> {
+            val views = TelegramSendButtonFinder.fromDistilled(nodes)
+            // More than one Send control may be visible. Check the requested control,
+            // not just the first label selected by the high-level adapter.
+            listOfNotNull(target.desc, target.viewId, target.text).any(TelegramSendButtonFinder::looksLikeSendLabel) ||
+                TelegramSendButtonFinder.findByBounds(views)?.nodeId == target.id
         }
     }
 

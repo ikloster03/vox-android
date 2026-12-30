@@ -4,6 +4,7 @@ import ru.vox.assistant.data.ActionMemoryStore
 import ru.vox.assistant.data.ActionRecipe
 import ru.vox.assistant.data.ActionRecipeStep
 import ru.vox.core.debug.VoxDebugLog
+import ru.vox.feature.a11y.TelegramRecipientGate
 
 /**
  * Locally replays an [ActionRecipe] without sending screen trees to the LLM.
@@ -37,6 +38,8 @@ class ActionRecipeReplayer(
         slotValues: Map<String, String>,
         nowMs: Long = System.currentTimeMillis(),
         userQueryHint: String? = null,
+        // A stored selector or the currently visible chat cannot authorize a recipient.
+        expectedTelegramChatQueries: List<String> = emptyList(),
     ): Outcome {
         VoxDebugLog.i(LOG_TAG, "replay id=${recipe.id} steps=${recipe.steps.size}")
         val completed = mutableListOf<ActionRecipeStep>()
@@ -199,13 +202,12 @@ class ActionRecipeReplayer(
                                 )
                             }
                             val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
-                            val gate = ru.vox.feature.a11y.TelegramRecipientGate.beforeTypeOrSend(
+                            val gate = TelegramRecipientGate.beforeTypeOrSend(
                                 nodes = liveNodes,
                                 packageName = pkg,
-                                expectedChatQueries =
-                                    ru.vox.assistant.ui.assistant.AssistRuntime.expectedTelegramChatQueries,
+                                expectedChatQueries = expectedTelegramChatQueries,
                                 targetNode = matched,
-                                action = ru.vox.feature.a11y.TelegramRecipientGate.Action.SET_TEXT,
+                                action = TelegramRecipientGate.Action.SET_TEXT,
                             )
                             if (!gate.allowed) {
                                 return fallback(
@@ -220,13 +222,12 @@ class ActionRecipeReplayer(
                         }
                         "click" -> {
                             val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
-                            val sendGate = ru.vox.feature.a11y.TelegramRecipientGate.beforeTypeOrSend(
+                            val sendGate = TelegramRecipientGate.beforeTypeOrSend(
                                 nodes = liveNodes,
                                 packageName = pkg,
-                                expectedChatQueries =
-                                    ru.vox.assistant.ui.assistant.AssistRuntime.expectedTelegramChatQueries,
+                                expectedChatQueries = expectedTelegramChatQueries,
                                 targetNode = matched,
-                                action = ru.vox.feature.a11y.TelegramRecipientGate.Action.CLICK_SEND,
+                                action = TelegramRecipientGate.Action.CLICK_SEND,
                             )
                             if (!sendGate.allowed) {
                                 return fallback(

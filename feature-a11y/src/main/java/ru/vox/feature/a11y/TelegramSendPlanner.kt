@@ -50,17 +50,7 @@ object TelegramSendPlanner {
         if (base.isEmpty()) return emptyList()
         val out = linkedSetOf(base)
         val lower = base.lowercase().replace('ё', 'е')
-        when {
-            lower in SAVED_ALIASES -> out += SAVED_CANONICAL
-            else -> {
-                for (alias in SAVED_ALIASES) {
-                    if (lower.contains(alias) || alias.contains(lower)) {
-                        out += SAVED_CANONICAL
-                        break
-                    }
-                }
-            }
-        }
+        if (lower in SAVED_ALIASES) out += SAVED_CANONICAL
         return out.toList()
     }
 

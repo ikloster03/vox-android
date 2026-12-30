@@ -2,7 +2,10 @@ package ru.vox.assistant.ui.assistant
 
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.appfunctions.AppFunctionsAgentSupport
 import ru.vox.assistant.data.ChatMemoryStore
@@ -63,6 +66,7 @@ import ru.vox.feature.a11y.ScrollTargetPolicy
 import ru.vox.feature.a11y.ScrollUntilTextPolicy
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.TelegramRecipientGate
+import ru.vox.feature.a11y.TelegramSendClickPolicy
 import ru.vox.feature.a11y.TelegramSendPlanner
 import ru.vox.feature.a11y.ToggleFlapGuard
 import ru.vox.feature.a11y.ToggleSetPolicy
@@ -98,13 +102,12 @@ object AssistRuntime {
     @Volatile
     var actionRecipeRecorder: ru.vox.assistant.data.actionmemory.ActionRecipeRecorder? = null
 
-    /**
-     * Intended Telegram chat queries from the latest [send_telegram_message] in this
-     * turn — used so ReAct `ui_action` fallbacks cannot type/Send without the same
-     * unique-recipient gate.
-     */
-    @Volatile
-    var expectedTelegramChatQueries: List<String> = emptyList()
+    /** Per-turn only. Replay, a new turn and a cancelled runner cannot share a recipient. */
+    internal class TelegramTurn : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<TelegramTurn>
+
+        var queries: List<String> = emptyList()
+    }
 
     interface Host {
         fun createStt(context: Context): SttEngine
@@ -280,10 +283,17 @@ class DefaultAssistRuntimeHost(
                     BuiltinTools.SEND_TELEGRAM_MESSAGE,
                     """{"chat":"$chat","text":"$text"}""",
                 )
-                // Kept for ui_action recovery in the same turn; cleared on next task.
-                AssistRuntime.expectedTelegramChatQueries =
-                    TelegramSendPlanner.chatSearchQueries(chat)
+                val turn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
+                turn?.queries = emptyList()
                 val result = telegram.sendMessage(chat, text)
+                // Only recover a pre-send navigation failure. Never authorize a second
+                // generic Send after success, an ambiguous selection or an uncertain click.
+                if (!result.ok && !TelegramAdapter.isRecipientGateFailure(result.message) &&
+                    !result.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
+                ) {
+                    val recipient = TelegramSendPlanner.normalizeChatAndText(chat, text).chat
+                    turn?.queries = TelegramSendPlanner.chatSearchQueries(recipient)
+                }
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             uiAction = { args ->
@@ -302,6 +312,7 @@ class DefaultAssistRuntimeHost(
                 val settleMode = parsed.settle
                 val before = NavigationToolSupport.capture(service)
                 val distilled = before.nodes
+                val telegramTurn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
                 val scrollBackward = isScrollBackward(action, direction)
                 val isScrollUntil = action in setOf("scroll_until_text", "scroll_until")
                 val isScrollAction = !isScrollUntil && isScrollAction(action, direction)
@@ -350,6 +361,11 @@ class DefaultAssistRuntimeHost(
                     includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
                     ok = false,
                 )
+                if (isPointTap && (TelegramRecipientGate.isTelegramPackage(before.packageName) ||
+                        distilled.any { TelegramRecipientGate.isTelegramPackage(it.packageName) })
+                ) {
+                    return@defaultRegistry refuse("В Telegram выберите элемент через read_screen вместо координат.")
+                }
                 if (isClick && !isPointTap && baseNode == null && (node != null || clickSelector != null)) {
                     return@defaultRegistry refuse(
                         if (node != null) "node $node not found — call read_screen again"
@@ -648,10 +664,13 @@ class DefaultAssistRuntimeHost(
                                         nodes = distilled,
                                         packageName = before.packageName,
                                         expectedChatQueries =
-                                            AssistRuntime.expectedTelegramChatQueries,
+                                            telegramTurn?.queries.orEmpty(),
                                         targetNode = matchedNode,
                                         action = TelegramRecipientGate.Action.CLICK_SEND,
                                     )
+                                    if (!sendGate.allowed || sendGate.evidence != null) {
+                                        telegramTurn?.queries = emptyList()
+                                    }
                                     if (!sendGate.allowed) {
                                         RawUi(
                                             ok = false,
@@ -703,11 +722,12 @@ class DefaultAssistRuntimeHost(
                             val gate = TelegramRecipientGate.beforeTypeOrSend(
                                 nodes = distilled,
                                 packageName = before.packageName,
-                                expectedChatQueries = AssistRuntime.expectedTelegramChatQueries,
+                                expectedChatQueries = telegramTurn?.queries.orEmpty(),
                                 targetNode = target,
                                 action = TelegramRecipientGate.Action.SET_TEXT,
                             )
                             if (!gate.allowed) {
+                                telegramTurn?.queries = emptyList()
                                 RawUi(
                                     ok = false,
                                     message = gate.abortMessage

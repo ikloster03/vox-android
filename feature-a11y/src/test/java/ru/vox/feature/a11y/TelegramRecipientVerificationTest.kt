@@ -285,6 +285,102 @@ class TelegramRecipientVerificationTest {
         assertTrue(decision.allowed)
     }
 
+    private fun openChat() = listOf(
+        node(1, text = "Папа", top = 40, packageName = TelegramAdapter.TELEGRAM_PACKAGE),
+        node(2, desc = "Message", editable = true, top = 1800),
+        node(3, desc = "Отправить", clickable = true, top = 1800),
+    )
+
+    @Test
+    fun visibleChatCannotSupplyItsOwnRecipient() {
+        val nodes = openChat()
+        for (queries in listOf(emptyList(), listOf(" ", "\t"))) {
+            for (action in TelegramRecipientGate.Action.entries) {
+                val target = if (action == TelegramRecipientGate.Action.SET_TEXT) nodes[1] else nodes[2]
+                val result = TelegramRecipientGate.beforeTypeOrSend(
+                    nodes, TelegramAdapter.TELEGRAM_PACKAGE, queries, target, action,
+                )
+                assertFalse("unexpected permission for $action", result.allowed)
+                assertEquals(TelegramChatContext.RecipientStatus.MISSING, result.evidence?.status)
+                assertFalse(result.abortMessage.orEmpty().contains("Папа"))
+            }
+        }
+    }
+
+    @Test
+    fun unknownRecipientCannotUseAlternateSendOrMissingTarget() {
+        val nodes = openChat() + node(4, desc = "Send", clickable = true)
+        for (target in listOf(nodes.last(), null)) {
+            assertFalse(
+                TelegramRecipientGate.beforeTypeOrSend(
+                    nodes, TelegramAdapter.TELEGRAM_PACKAGE, emptyList(), target,
+                    TelegramRecipientGate.Action.CLICK_SEND,
+                ).allowed,
+            )
+        }
+    }
+
+    @Test
+    fun namesWithCommaAndPartialSavedAliasesAreNotIdentities() {
+        val nodes = openChat()
+        assertFalse(TelegramChatContext.shouldAttemptSend(
+            listOf(nodes.first().copy(text = "Папа, коллега")) + nodes.drop(1), listOf("Папа"),
+        ))
+        assertEquals(listOf("И"), TelegramSendPlanner.chatSearchQueries("И"))
+    }
+
+    @Test
+    fun pollBindsLateSendToTheSameSnapshotAsTheHeader() {
+        val chat = openChat()
+        val queries = listOf("Папа")
+        val waiting = TelegramRecipientGate.probeSend(chat.dropLast(1), queries)
+        assertNull(waiting.match)
+        assertNull(waiting.refusal)
+        assertEquals(3, TelegramRecipientGate.probeSend(chat, queries).match?.nodeId)
+        val switched = chat.toMutableList().apply { set(0, first().copy(text = "Другой")) }
+        val refused = TelegramRecipientGate.probeSend(switched, queries)
+        assertNull(refused.match)
+        assertNotNull(refused.refusal)
+        assertNull(TelegramRecipientGate.probeSend(chat, emptyList()).match)
+    }
+
+    @Test
+    fun sparseBubbleAndConflictingHeadersDoNotProveIdentity() {
+        val chat = openChat()
+        val bubble = chat.first().copy(top = 500)
+        val sparse = chat.take(2).map { it.copy(top = null) }
+        assertFalse(TelegramChatContext.shouldAttemptSend(sparse, listOf("Папа")))
+        val peer = chat.first().copy(id = 7, text = "Другой")
+        for (nodes in listOf(listOf(bubble) + chat.drop(1), chat + peer)) {
+            assertFalse(TelegramChatContext.shouldAttemptSend(nodes, listOf("Папа")))
+        }
+    }
+
+    @Test
+    fun searchAndOtherAppsStayUsableButDraftTextCannotMasqueradeAsSearch() {
+        val search = node(7, desc = "Поиск", editable = true)
+        val draft = node(8, text = "search", viewId = "message", editable = true)
+        fun allowed(target: ScreenDistiller.DistilledNode, pkg: String) =
+            TelegramRecipientGate.beforeTypeOrSend(
+                listOf(target), pkg, emptyList(), target, TelegramRecipientGate.Action.SET_TEXT,
+            ).allowed
+        assertTrue(allowed(search, TelegramAdapter.TELEGRAM_PACKAGE))
+        assertFalse(allowed(draft.copy(viewId = null, top = 1800), TelegramAdapter.TELEGRAM_PACKAGE))
+        assertTrue(allowed(draft, "com.example.notes"))
+        assertFalse(allowed(draft, TelegramAdapter.TELEGRAM_WEB_PACKAGE))
+    }
+
+    @Test
+    fun knownChatAllowsSendButSwitchOrForeignSnapshotBlocksIt() {
+        val nodes = openChat()
+        fun allowed(query: String, pkg: String) = TelegramRecipientGate.beforeTypeOrSend(
+            nodes, pkg, listOf(query), nodes.last(), TelegramRecipientGate.Action.CLICK_SEND,
+        ).allowed
+        assertTrue(allowed("Папа", TelegramAdapter.TELEGRAM_PACKAGE))
+        assertFalse(allowed("Мама", TelegramAdapter.TELEGRAM_PACKAGE))
+        assertFalse(allowed("Папа", "com.example.notes"))
+    }
+
     private fun node(
         id: Int,
         text: String? = null,

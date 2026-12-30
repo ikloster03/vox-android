@@ -186,19 +186,29 @@ object TelegramChatContext {
         )
     }
 
+    fun isSearchField(node: ScreenDistiller.DistilledNode): Boolean {
+        if (!node.editable) return false
+        val metadata = listOfNotNull(node.desc, node.viewId).joinToString(" ")
+        if (TelegramSendPlanner.looksLikeMessageField(metadata)) return false
+        return TelegramSendPlanner.looksLikeSearchField(metadata) ||
+            (metadata.isBlank() && node.top != null && node.top <= HEADER_BAND_PX &&
+                normalize(node.text.orEmpty()) in SEARCH_LABELS)
+    }
+
     fun findMessageComposer(
         nodes: List<ScreenDistiller.DistilledNode>,
     ): ScreenDistiller.DistilledNode? {
-        val editable = nodes.filter { it.editable }
-        val preferred = editable.firstOrNull { node ->
-            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ")
-            TelegramSendPlanner.looksLikeMessageField(hay)
+        // An unpositioned search hint is insufficient to authorize typing, but it
+        // must not turn a results list into an apparent conversation either.
+        val editable = nodes.filter { node ->
+            node.editable && !isSearchField(node) &&
+                !(node.top == null && node.desc.isNullOrBlank() && node.viewId.isNullOrBlank() &&
+                    normalize(node.text.orEmpty()) in SEARCH_LABELS)
         }
-        if (preferred != null) return preferred
-        return editable.lastOrNull { node ->
-            val hay = listOfNotNull(node.text, node.desc, node.viewId).joinToString(" ")
-            !TelegramSendPlanner.looksLikeSearchField(hay)
+        val preferred = editable.filter { node ->
+            TelegramSendPlanner.looksLikeMessageField(listOfNotNull(node.desc, node.viewId).joinToString(" "))
         }
+        return preferred.ifEmpty { editable }.singleOrNull()
     }
 
     /**
@@ -277,7 +287,15 @@ object TelegramChatContext {
             val hay = labelOf(node) ?: return@filter false
             lowered.any { q -> exactTitleMatch(hay, q) }
         }
-        val distinctHeaders = exactHeaders.distinctBy { normalize(labelOf(it).orEmpty()) }
+        val distinctHeaders = exactHeaders.distinctBy { rowKey(it) }
+        if (distinctHeaders.isNotEmpty() && headers.any { it !in exactHeaders }) {
+            return RecipientEvidence(
+                status = RecipientStatus.AMBIGUOUS,
+                matchCount = headers.size,
+                role = EvidenceRole.HEADER,
+                diagnostics = privacySafeDiagnostics(nodes, headers, "conflicting_headers"),
+            )
+        }
         when {
             distinctHeaders.size == 1 -> {
                 val node = distinctHeaders.first()
@@ -376,8 +394,8 @@ object TelegramChatContext {
     }
 
     /**
-     * Header-like nodes: top band when bounds exist; otherwise early tree nodes
-     * before the composer, excluding chrome.
+     * A title id or a label in the top band can identify a header.
+     * Tree order alone cannot distinguish a header from a message.
      */
     private fun headerCandidates(
         nodes: List<ScreenDistiller.DistilledNode>,
@@ -387,42 +405,20 @@ object TelegramChatContext {
         // missing in sparse fixtures / OEM trees).
         val withTops = nodes.filter { it.top != null && !it.editable }
         if (withTops.isNotEmpty()) {
-            val minTop = withTops.minOf { it.top!! }
-            // Prefer a tight absolute band under the topmost node so mid-list
-            // bubbles are not treated as titles (layout unknown → fail closed).
-            val bandBottom = minTop + HEADER_BAND_PX
-            val composerTop = composer.top
-            val inBand = withTops.filter { node ->
-                val top = node.top!!
-                if (composerTop != null && top >= composerTop) return@filter false
-                if (top > bandBottom && !looksLikeTitleViewId(node.viewId)) return@filter false
+            val candidates = withTops.filter { node ->
+                if (composer.top != null && node.top!! >= composer.top) return@filter false
                 val hay = labelOf(node) ?: return@filter false
-                if (isChromeLabel(hay)) return@filter false
-                if (hay.length > HEADER_MAX_LEN) return@filter false
-                true
+                !isChromeLabel(hay) && hay.length <= HEADER_MAX_LEN
             }
-            if (inBand.isNotEmpty()) return inBand
-            // Fallback: only the topmost title-like label — never later bubbles.
-            return withTops
-                .filter { node ->
-                    val top = node.top!!
-                    if (composerTop != null && top >= composerTop) return@filter false
-                    val hay = labelOf(node) ?: return@filter false
-                    !isChromeLabel(hay) && hay.length <= HEADER_MAX_LEN
-                }
-                .sortedBy { it.top!! }
-                .take(1)
+            // In a sparse tree the first visible bubble may be halfway down the
+            // screen. Never move the header band down to match that bubble.
+            val titles = candidates.filter { looksLikeTitleViewId(it.viewId) }
+            if (titles.isNotEmpty()) return titles
+            val top = candidates.minOfOrNull { it.top!! } ?: return emptyList()
+            return candidates.filter { it.top == top && top <= HEADER_BAND_PX }
         }
 
-        // No coordinates: first short non-chrome label before the composer only.
-        val composerIndex = nodes.indexOfFirst { it.id == composer.id }.takeIf { it >= 0 } ?: nodes.size
-        return nodes.take(composerIndex).filter { node ->
-            if (node.editable) return@filter false
-            val hay = labelOf(node) ?: return@filter false
-            if (isChromeLabel(hay)) return@filter false
-            if (hay.length > HEADER_MAX_LEN) return@filter false
-            true
-        }.take(1)
+        return nodes.filter { !it.editable && looksLikeTitleViewId(it.viewId) }
     }
 
     private fun transcriptMatches(
@@ -447,27 +443,16 @@ object TelegramChatContext {
         val pkgs = nodes.mapNotNull { it.packageName?.trim()?.takeIf { p -> p.isNotEmpty() } }
             .distinct()
         if (pkgs.isEmpty()) return false
-        return pkgs.none { pkg ->
-            TelegramAdapter.TELEGRAM_PACKAGES.any { known ->
-                pkg.equals(known, ignoreCase = true) || pkg.startsWith("$known.")
-            }
-        }
+        return pkgs.size != 1 || !TelegramRecipientGate.isTelegramPackage(pkgs.single())
     }
 
     private fun exactTitleMatch(hay: String, query: String): Boolean {
         if (hay == query) return true
-        // «Мама, в сети» / «Мама, was recently»
-        if (hay.startsWith("$query,")) return true
-        // Status suffix after the exact display name (not «Мама Нади»).
-        val rest = hay.removePrefix(query).trim()
-        if (rest.isEmpty()) return true
         if (!hay.startsWith(query)) return false
-        // Require a separator boundary so «мама» does not match «маман».
-        val boundary = hay.getOrNull(query.length)
-        if (boundary != null && boundary.isLetterOrDigit()) return false
-        return STATUS_SUFFIXES.any { suffix ->
-            rest == suffix || rest.startsWith("$suffix ") || rest.startsWith(suffix)
-        }
+        val tail = hay.substring(query.length)
+        if (!tail.startsWith(",") && !tail.startsWith(" ")) return false
+        val status = tail.removePrefix(",").trim()
+        return STATUS_SUFFIXES.any { status == it || status.startsWith("$it ") }
     }
 
     private fun labelOf(node: ScreenDistiller.DistilledNode): String? {
@@ -484,7 +469,7 @@ object TelegramChatContext {
 
     private fun looksLikeTitleViewId(viewId: String?): Boolean {
         val v = viewId?.lowercase() ?: return false
-        return v.contains("title") || v.contains("action_bar") || v.contains("subtitle")
+        return v.substringAfterLast('/') in setOf("title", "chat_title", "action_bar_title", "toolbar_title")
     }
 
     /** Stable-ish identity for list rows: bounds or id, not display name alone. */
@@ -522,8 +507,10 @@ object TelegramChatContext {
 
     const val MIN_LABELED_NODES_FOR_LIST = 6
     private const val HEADER_MAX_LEN = 80
-    /** Pixels below the topmost node treated as action-bar / title band. */
+    /** Upper bound on a title top in screen pixels when no explicit title id is present. */
     private const val HEADER_BAND_PX = 160
+
+    private val SEARCH_LABELS = setOf("поиск", "search", "найти")
 
     private val STATUS_SUFFIXES = listOf(
         "в сети",
