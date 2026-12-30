@@ -373,8 +373,11 @@ class AgentSessionController(
     }
 
     private suspend fun runTurn(text: String, planTaskId: String? = null) {
+        // Any reply while a sensitive action is pending (assent, veto, or unclear)
+        // stays on the confirmation path — never a new task / recipe match.
         val isConfirmToken =
-            VoiceConfirmationMatcher.match(text) != VoiceConfirmationMatcher.Result.UNKNOWN
+            _state.value.awaitingConfirmation ||
+                VoiceConfirmationMatcher.match(text) != VoiceConfirmationMatcher.Result.UNKNOWN
         _state.value = _state.value.copy(
             busy = true,
             userPhrase = text,

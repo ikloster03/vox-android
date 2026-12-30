@@ -4,11 +4,11 @@ package ru.vox.core.agent
  * Divides tools into safe vs sensitive and requires an explicit spoken
  * confirmation before executing sensitive tools (messages, payments, destructive actions).
  * Phone calls are SAFE and must NOT go through this gate.
+ *
+ * Pending-utterance decisions go solely through [VoiceConfirmationMatcher] —
+ * no permissive prefix fallback.
  */
-class ConfirmationGuard(
-    private val confirmPhrases: Set<String> = VoiceConfirmationMatcher.CONFIRM_PHRASES,
-    private val cancelPhrases: Set<String> = VoiceConfirmationMatcher.CANCEL_PHRASES,
-) {
+class ConfirmationGuard {
     enum class Decision {
         ALLOW,
         DENY,
@@ -51,19 +51,7 @@ class ConfirmationGuard(
                 pending = null
                 Decision.DENY
             }
-            VoiceConfirmationMatcher.Result.UNKNOWN -> {
-                // Fallback to exact phrase sets for custom injections in tests.
-                val normalized = VoiceConfirmationMatcher.normalize(utterance)
-                when {
-                    confirmPhrases.any { normalized == it || normalized.startsWith("$it ") } ->
-                        Decision.ALLOW
-                    cancelPhrases.any { normalized == it || normalized.startsWith("$it ") } -> {
-                        pending = null
-                        Decision.DENY
-                    }
-                    else -> Decision.AWAIT_CONFIRMATION
-                }
-            }
+            VoiceConfirmationMatcher.Result.UNKNOWN -> Decision.AWAIT_CONFIRMATION
         }
     }
 

@@ -71,7 +71,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.core.agent.VoiceConfirmationMatcher
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttListener
 import ru.vox.core.debug.VoxDebugLog
@@ -179,7 +178,28 @@ fun AssistantOverlayScreen(
         if (text.isEmpty() || agentState.busy) return
         typedCommand = ""
         keyboardController?.hide()
-        submitToAgent(text)
+        val confirming =
+            phase == AssistUiPhase.Confirmation ||
+                awaitingVoiceConfirmation ||
+                agentState.awaitingConfirmation
+        if (confirming) {
+            when (OverlaySessionController.resolveConfirmationReply(text)) {
+                OverlaySessionController.ConfirmationReply.CONFIRM -> {
+                    awaitingVoiceConfirmation = false
+                    submitToAgent(context.getString(R.string.assist_confirm_token))
+                }
+                OverlaySessionController.ConfirmationReply.CANCEL -> {
+                    awaitingVoiceConfirmation = false
+                    submitToAgent(context.getString(R.string.assist_cancel_token))
+                }
+                OverlaySessionController.ConfirmationReply.REPROMPT -> {
+                    // Keep pending; orchestrator repeats the action summary.
+                    submitToAgent(text)
+                }
+            }
+        } else {
+            submitToAgent(text)
+        }
     }
 
     // Mirror application-scoped agent state into overlay UI (mic starts after TTS — see below).
@@ -337,21 +357,21 @@ fun AssistantOverlayScreen(
                     partial = text
                     val trimmed = text.trim()
                     if (forConfirmation || awaitingVoiceConfirmation) {
-                        when (VoiceConfirmationMatcher.match(trimmed)) {
-                            VoiceConfirmationMatcher.Result.CONFIRM -> {
+                        when (OverlaySessionController.resolveConfirmationReply(trimmed)) {
+                            OverlaySessionController.ConfirmationReply.CONFIRM -> {
                                 awaitingVoiceConfirmation = false
                                 autoListenAfterTts = false
                                 submitToAgent(context.getString(R.string.assist_confirm_token))
                             }
-                            VoiceConfirmationMatcher.Result.CANCEL -> {
+                            OverlaySessionController.ConfirmationReply.CANCEL -> {
                                 awaitingVoiceConfirmation = false
                                 autoListenAfterTts = false
                                 submitToAgent(context.getString(R.string.assist_cancel_token))
                             }
-                            VoiceConfirmationMatcher.Result.UNKNOWN -> {
-                                statusLine = context.getString(R.string.assist_confirm_again)
-                                // Re-prompt via app TTS by re-submitting is wrong; just re-listen.
-                                startListeningRef[0](true, true)
+                            OverlaySessionController.ConfirmationReply.REPROMPT -> {
+                                // Same matcher as typed: keep pending and re-speak summary.
+                                autoListenAfterTts = false
+                                submitToAgent(trimmed)
                             }
                         }
                     } else if (autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)) {

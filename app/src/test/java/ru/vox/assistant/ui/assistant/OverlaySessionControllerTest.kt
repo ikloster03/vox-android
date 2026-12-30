@@ -55,4 +55,39 @@ class OverlaySessionControllerTest {
         assertEquals(42L, OverlaySessionController.resolveInvocationId(42L, 7L))
         assertEquals(7L, OverlaySessionController.resolveInvocationId(0L, 7L))
     }
+
+    @Test
+    fun resolveConfirmationReply_voiceAndTypedShareMatcher() {
+        // Voice path and typed path must agree for assent, veto, and ambiguity.
+        val cases = listOf(
+            "да, конечно" to OverlaySessionController.ConfirmationReply.CONFIRM,
+            "подтверждаю" to OverlaySessionController.ConfirmationReply.CONFIRM,
+            "нет, не делай" to OverlaySessionController.ConfirmationReply.CANCEL,
+            "не подтверждаю" to OverlaySessionController.ConfirmationReply.CANCEL,
+            "do not confirm" to OverlaySessionController.ConfirmationReply.CANCEL,
+            "да нет" to OverlaySessionController.ConfirmationReply.REPROMPT,
+            "отправь сообщение маме да" to OverlaySessionController.ConfirmationReply.REPROMPT,
+        )
+        for ((utterance, expected) in cases) {
+            assertEquals(
+                "voice/typed mismatch for '$utterance'",
+                expected,
+                OverlaySessionController.resolveConfirmationReply(utterance),
+            )
+        }
+    }
+
+    @Test
+    fun lateSttCallback_afterInvalidate_neverResolvesConfirmation() {
+        val gate = SttListenGate()
+        val token = gate.begin(reason = "confirm-listen")
+        gate.invalidate(reason = "phrase-accepted")
+        // Late STT must be dropped before matcher / agent submit.
+        assertFalse(gate.shouldAccept(token))
+        // Matcher itself still classifies the text, but the gate blocks submission.
+        assertEquals(
+            OverlaySessionController.ConfirmationReply.CONFIRM,
+            OverlaySessionController.resolveConfirmationReply("да, конечно"),
+        )
+    }
 }

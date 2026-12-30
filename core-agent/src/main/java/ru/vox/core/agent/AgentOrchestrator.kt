@@ -107,7 +107,16 @@ class AgentOrchestrator(
                     assistantText = AgentUserCopy.cancelled(agentLocale),
                 )
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> TurnResult(
-                    assistantText = AgentUserCopy.sayConfirmOrCancel(agentLocale),
+                    // Keep pending and repeat the action summary on unclear replies.
+                    assistantText = buildString {
+                        append(
+                            when (agentLocale) {
+                                AgentLocale.RU -> "Подтвердите действие: ${pending.summary}"
+                                AgentLocale.EN -> "Confirm action: ${pending.summary}"
+                            },
+                        )
+                        append(AgentUserCopy.confirmHintSuffix(agentLocale))
+                    },
                     awaitingConfirmation = true,
                     confirmationSummary = pending.summary,
                 )

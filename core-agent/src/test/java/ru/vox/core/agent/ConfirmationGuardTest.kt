@@ -124,4 +124,66 @@ class ConfirmationGuardTest {
         )
         assertTrue(guard.pending != null)
     }
+
+    @Test
+    fun deletionPending_clearRefusalDropsPendingWithoutAllow() {
+        val refusals = listOf("нет, не делай", "не подтверждаю", "do not confirm")
+        for (phrase in refusals) {
+            val guard = ConfirmationGuard()
+            assertEquals(
+                ConfirmationGuard.Decision.AWAIT_CONFIRMATION,
+                guard.beforeExecute(sensitiveTool, """{"id":"1"}""", "Удалить заметку"),
+            )
+            assertEquals(
+                "expected DENY for '$phrase'",
+                ConfirmationGuard.Decision.DENY,
+                guard.onUserUtterance(phrase),
+            )
+            assertNull(guard.pending)
+            assertNull(guard.consumePending())
+        }
+    }
+
+    @Test
+    fun daKonechno_authorizesOnlyOnce() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, """{"id":"1"}""", "Удалить задачу")
+        assertEquals(
+            ConfirmationGuard.Decision.ALLOW,
+            guard.onUserUtterance("да, конечно"),
+        )
+        assertTrue(guard.consumePending() != null)
+        assertNull(guard.pending)
+        // Second assent with nothing pending must not resurrect the action.
+        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.onUserUtterance("да, конечно"))
+        assertNull(guard.consumePending())
+    }
+
+    @Test
+    fun ambiguousReply_keepsPending() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, """{"id":"1"}""", "Удалить заметку")
+        assertEquals(
+            ConfirmationGuard.Decision.AWAIT_CONFIRMATION,
+            guard.onUserUtterance("да нет"),
+        )
+        assertEquals("Удалить заметку", guard.pending?.summary)
+        assertEquals(
+            ConfirmationGuard.Decision.AWAIT_CONFIRMATION,
+            guard.onUserUtterance("отправь сообщение маме да"),
+        )
+        assertTrue(guard.pending != null)
+    }
+
+    @Test
+    fun matcherIsSoleAuthority_noPrefixFallbackAllow() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, "{}", "Удалить")
+        // Would formerly match CONFIRM via endsWith(" подтверждаю"); must deny as veto.
+        assertEquals(
+            ConfirmationGuard.Decision.DENY,
+            guard.onUserUtterance("я не подтверждаю"),
+        )
+        assertNull(guard.pending)
+    }
 }
