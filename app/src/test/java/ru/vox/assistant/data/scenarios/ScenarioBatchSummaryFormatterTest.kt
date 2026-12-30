@@ -54,6 +54,7 @@ class ScenarioBatchSummaryFormatterTest {
             finishedAtMs = 1L,
             deviceProfile = DeviceRomProfile.VERIFIED_HYPER_OS,
             appsLeftOpen = listOf("ru.yandex.music"),
+            clockLeftovers = listOf("alarm_enabled", "timer"),
         )
         val text = ScenarioBatchSummaryFormatter.format(summary, localeIsRu = false)
         assertTrue(text.contains("device_profile=${DeviceRomProfile.VERIFIED_HYPER_OS}"))
@@ -62,5 +63,6 @@ class ScenarioBatchSummaryFormatterTest {
         assertTrue(text.contains(" strategy=oem_verified"))
         assertTrue(text.contains("needs_calibration=false"))
         assertTrue(text.contains("apps_left_open=[ru.yandex.music]"))
+        assertTrue(text.contains("clock_leftovers=[alarm_enabled,timer]"))
     }
 }

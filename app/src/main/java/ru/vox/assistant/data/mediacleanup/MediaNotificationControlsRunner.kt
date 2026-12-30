@@ -1,7 +1,9 @@
 package ru.vox.assistant.data.mediacleanup
 
 import ru.vox.assistant.data.mediacleanup.profile.GenericMediaControlsStrategy
+import ru.vox.assistant.data.mediacleanup.profile.HyperOsAppAliases
 import ru.vox.assistant.data.mediacleanup.profile.MediaControlsOemStrategy
+import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
 
 /**
@@ -32,12 +34,35 @@ class MediaNotificationControlsRunner(
     )
 
     private fun evidence(packageName: String): List<String> =
-        device.sessionsFor(packageName).mapNotNull { it.title } +
-            listOfNotNull(device.appLabel(packageName)) + extraEvidence
+        (
+            device.sessionsFor(packageName).mapNotNull { it.title } +
+                listOfNotNull(device.appLabel(packageName)) +
+                HyperOsAppAliases.forPackage(packageName) +
+                extraEvidence
+            )
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinct()
 
     private fun controlsFor(packageName: String): MediaNotificationControls.MediaControls {
         val nodes = if (inControlCenter) device.controlCenterNodes() else device.shadeNodes()
         return strategy.match(nodes, packageName, evidence(packageName))
+    }
+
+    /** Counts only — never logs titles, session names, or node text. */
+    private fun logUnmatched(packageName: String) {
+        val nodes = if (inControlCenter) device.controlCenterNodes() else device.shadeNodes()
+        val hosts = nodes.mapNotNull { it.packageName }.distinct().size
+        val toggles = nodes.count {
+            MediaNotificationControls.isPause(it) || MediaNotificationControls.isPlay(it)
+        }
+        val evidenceCount = evidence(packageName).size
+        val surface = if (inControlCenter) "control_center" else "shade"
+        VoxDebugLog.w(
+            TAG,
+            "media unmatched pkg_len=${packageName.length} surface=$surface " +
+                "hosts=$hosts toggles=$toggles evidence=$evidenceCount",
+        )
     }
 
     private fun click(node: DistilledNode, packageName: String): Boolean =
@@ -95,6 +120,7 @@ class MediaNotificationControlsRunner(
                 dismiss()
                 device.settle(settleMs / 2)
                 if (!openControlCenter(packageName, settleMs)) {
+                    logUnmatched(packageName)
                     return Result(
                         Outcome.UNSUPPORTED,
                         "package_notification_unmatched",
@@ -133,6 +159,7 @@ class MediaNotificationControlsRunner(
         }
         var controls = controlsFor(packageName)
         if (!controls.present) {
+            logUnmatched(packageName)
             return Result(Outcome.UNSUPPORTED, "package_notification_unmatched")
         }
         pass("shade", "pause")
@@ -194,5 +221,9 @@ class MediaNotificationControlsRunner(
         device.dismissNotificationShade()
         device.settle(settleMs / 2)
         return present
+    }
+
+    private companion object {
+        const val TAG = "MediaNotifControls"
     }
 }

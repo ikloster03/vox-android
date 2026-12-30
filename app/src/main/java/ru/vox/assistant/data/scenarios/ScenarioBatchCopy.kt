@@ -19,9 +19,11 @@ object ScenarioBatchCopy {
         } else {
             "passed $passed, failed $failed, unsupported $unsupported, skipped $skipped"
         }
-        val leftovers = summary.results.mapNotNull { r ->
-            r.leftover?.let { "${leftoverName(it, localeIsRu)} (${r.appLabel ?: r.packageName.orEmpty()})" }
-        }.distinct()
+        val leftovers = (
+            summary.results.mapNotNull { r ->
+                r.leftover?.let { "${leftoverName(it, localeIsRu)} (${r.appLabel ?: r.packageName.orEmpty()})" }
+            } + summary.clockLeftovers.map { leftoverName(it, localeIsRu) }
+            ).distinct()
         val tail = if (leftovers.isEmpty()) {
             ""
         } else if (localeIsRu) {
@@ -33,7 +35,11 @@ object ScenarioBatchCopy {
     }
 
     fun leftoverName(wire: String, ru: Boolean): String = when (wire) {
-        "alarm" -> if (ru) "будильник «${BuiltinScenarioPacks.VOX_TEST_LABEL}»" else "«${BuiltinScenarioPacks.VOX_TEST_LABEL}» alarm"
+        "alarm", "alarm_enabled" ->
+            if (ru) "будильник «${BuiltinScenarioPacks.VOX_TEST_LABEL}»" else "«${BuiltinScenarioPacks.VOX_TEST_LABEL}» alarm"
+        "alarm_disabled" ->
+            if (ru) "отключённый будильник «${BuiltinScenarioPacks.VOX_TEST_LABEL}»"
+            else "disabled «${BuiltinScenarioPacks.VOX_TEST_LABEL}» alarm"
         "world_city" -> if (ru) "город в мировых часах" else "world clock city"
         "task" -> if (ru) "тестовая задача" else "test task"
         "note" -> if (ru) "тестовая заметка" else "test note"
@@ -41,5 +47,15 @@ object ScenarioBatchCopy {
         "stopwatch" -> if (ru) "секундомер" else "stopwatch"
         "media" -> if (ru) "воспроизведение" else "playback"
         else -> wire
+    }
+
+    /** One short Russian warning naming remaining clock leftovers. */
+    fun clockLeftoverWarning(leftovers: List<String>): String {
+        val names = leftovers.map { leftoverName(it, ru = true) }.distinct()
+        return when {
+            names.isEmpty() -> "В Часах остались тестовые объекты."
+            names.size == 1 -> "В Часах остался ${names.single()}."
+            else -> "В Часах остались: ${names.joinToString(", ")}."
+        }
     }
 }

@@ -78,6 +78,9 @@ class RecentsDismissPolicyTest {
         val base = F.snapshot(listOf(F.VOX, F.CLOCK))
         val cases = listOf(
             Triple("com.android.contacts", "Контакты", "Телефон"),
+            Triple("com.android.contacts", "Контакты", "People"),
+            Triple("com.google.android.gm", "Gmail", "Почта"),
+            Triple("com.google.android.gm", "Gmail", "Inbox"),
             Triple("ru.yandex.music", "Яндекс Музыка", "музыка"),
             Triple("ru.yandex.yandexmaps", "Яндекс Карты", "Карты"),
             Triple("com.example.reader", "Читалка", "Читалка Pro"),

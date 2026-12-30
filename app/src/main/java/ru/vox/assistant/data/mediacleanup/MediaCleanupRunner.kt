@@ -42,11 +42,34 @@ class MediaCleanupRunner(
         runNotificationControls: Boolean = true,
         closeApp: Boolean = true,
         appLabel: String? = null,
+        /** Clock packs: never treat timer/alarm notifications as media or pause them. */
+        skipMediaPause: Boolean = false,
     ): MediaCleanupReport {
         if (packageName.isBlank()) return MediaCleanupReport.skipped("no_package")
         val codes = mutableListOf<String>()
         val retries = if (quick) 1 else 3
         val settleMs = if (quick) 250L else 700L
+        if (skipMediaPause) {
+            codes += "clock_skip_media"
+            val close = if (closeApp) {
+                appCloser.close(packageName, appLabel, if (quick) 350L else settleMs).also {
+                    codes.addAll(0, it.codes)
+                }
+            } else {
+                device.home()
+                device.settle(settleMs / 2)
+                AppCloser.Outcome(null, RecentsDismissPolicy.CLOSED_VIA_NONE, emptyList())
+            }
+            return MediaCleanupPolicy.buildReport(
+                hadOwnPlayback = false,
+                paused = null,
+                appClosed = close.closed,
+                pipLeft = null,
+                notification = MediaNotificationOutcome.NA,
+                codes = codes,
+                closedVia = close.via,
+            )
+        }
         val ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
             before,
             device.sessionsFor(packageName),

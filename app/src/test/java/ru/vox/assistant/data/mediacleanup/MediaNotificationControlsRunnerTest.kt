@@ -98,6 +98,43 @@ class MediaNotificationControlsRunnerTest {
     }
 
     @Test
+    fun hyperOsControlCenter_matchesAppAliasWithoutSessionTitle() {
+        val pkg = MediaShadeFixtures.YOUTUBE
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            // No MediaSession title — attribute via launcher/app alias shown in Control Center.
+            controlCenter = ControlCenterFixtures.hyperOsMedia(playing = true, title = "YouTube")
+        }
+        val strategy = HyperOsMediaControlsStrategy(ScenarioStrategyTier.OEM_VERIFIED)
+        val result = MediaNotificationControlsRunner(device, strategy).run(pkg)
+        assertEquals(result.reason, MediaNotificationControlsRunner.Outcome.PASSED, result.outcome)
+        assertTrue(device.clicks.isNotEmpty())
+    }
+
+    @Test
+    fun hyperOsControlCenter_twoPlayers_onlyAttributedIsPressed() {
+        val pkg = MediaShadeFixtures.YOUTUBE
+        val foreign = MediaShadeFixtures.YA_MUSIC
+        val host = "miui.systemui.plugin"
+        fun n(id: Int, text: String? = null, desc: String? = null, viewId: String? = null, top: Int) =
+            MediaShadeFixtures.node(id, host, text = text, desc = desc, viewId = viewId)
+                .copy(top = top, bottom = top + 60)
+        val device = FakeMediaCleanupDevice(pkg).apply {
+            controlCenter = listOf(
+                n(1, text = "Чужой трек", viewId = "media_title", top = 100),
+                n(2, desc = "Пауза", viewId = "action2", top = 120),
+                n(3, text = "YouTube", viewId = "media_title2", top = 900),
+                n(4, desc = "Пауза", viewId = "action2b", top = 920),
+            )
+            addPlayingSession(foreign, title = "Чужой трек")
+            addPlayingSession(pkg, title = "Моё видео")
+        }
+        val strategy = HyperOsMediaControlsStrategy(ScenarioStrategyTier.OEM_VERIFIED)
+        val result = MediaNotificationControlsRunner(device, strategy).run(pkg)
+        assertEquals(result.reason, MediaNotificationControlsRunner.Outcome.PASSED, result.outcome)
+        assertTrue(device.clicks.isNotEmpty())
+    }
+
+    @Test
     fun looseForPackage_mustNotBeUsedByRunner() {
         val target = MediaShadeFixtures.VLC
         val device = FakeMediaCleanupDevice(target).apply {

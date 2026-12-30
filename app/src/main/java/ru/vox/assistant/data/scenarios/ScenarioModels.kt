@@ -38,6 +38,11 @@ data class ScenarioArtifact(
     val alternateTimeHhMm: String? = null,
     val localId: Long? = null,
     val verified: Boolean = false,
+    /**
+     * Alarm fingerprints (`HH:mm|label`) present before create.
+     * Cleanup may identify an unlabeled run card as the single new key at [timeHhMm].
+     */
+    val preCreateKeys: Set<String> = emptySet(),
 )
 
 data class ScenarioStep(

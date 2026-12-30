@@ -103,12 +103,21 @@ class HyperOsRecentsStrategy(override val tier: ScenarioStrategyTier) : RecentsO
 /** Launcher labels seen for packages whose Recents card was not found. */
 object HyperOsAppAliases {
     fun forPackage(packageName: String): List<String> = when (packageName.lowercase(Locale.ROOT)) {
-        "com.android.contacts" -> listOf("Контакты", "Телефон", "Contacts", "Phone")
+        "com.android.contacts", "com.google.android.contacts" -> listOf(
+            "Контакты", "Телефон", "Contacts", "Phone", "People",
+            "Телефонная книга", "Address Book", "Журнал", "Call history",
+        )
         "com.android.dialer", "com.google.android.dialer" -> listOf("Телефон", "Phone", "Вызовы", "Calls")
         "ru.yandex.music" -> listOf("Яндекс Музыка", "Музыка", "Yandex Music", "Music")
         "ru.yandex.yandexmaps" -> listOf("Яндекс Карты", "Карты", "Yandex Maps", "Maps")
         "org.videolan.vlc", "org.videolan.vlc.debug" -> listOf("VLC", "VLC for Android")
-        "com.google.android.youtube" -> listOf("YouTube", "Ютуб")
+        "com.google.android.youtube" -> listOf("YouTube", "Ютуб", "YouTube Music")
+        "com.google.android.gm", "com.google.android.apps.gmail" -> listOf(
+            "Gmail", "Почта", "Google Почта", "Inbox", "Mail", "Google Mail",
+        )
+        "com.audible.application", "com.google.android.apps.books" -> listOf(
+            "Audible", "Аудиокниги", "Audiobooks", "Play Книги", "Play Books", "Книги", "Books",
+        )
         "com.android.deskclock" -> listOf("Часы", "Clock")
         "com.android.mms", "com.google.android.apps.messaging" -> listOf("Сообщения", "Messages", "SMS")
         else -> emptyList()

@@ -139,11 +139,13 @@ abstract class BaseClockStrategy(override val tier: ScenarioStrategyTier) : Cloc
     override fun runState(nodes: List<DistilledNode>): RunState {
         val pause = pauseControl(nodes)
         val start = startControl(nodes)
-        val reset = resetControl(nodes)
+        val cancel = resetControl(nodes)
         return when {
             pause != null -> RunState.RUNNING
-            start != null && reset != null -> RunState.PAUSED
-            start != null -> RunState.IDLE
+            start != null && cancel != null -> RunState.PAUSED
+            cancel != null && !V.hasTimerDurationUi(nodes) -> RunState.UNKNOWN
+            V.hasTimerDurationUi(nodes) && pause == null && cancel == null -> RunState.IDLE
+            start != null && cancel == null -> RunState.IDLE
             else -> RunState.UNKNOWN
         }
     }
@@ -163,8 +165,13 @@ abstract class BaseClockStrategy(override val tier: ScenarioStrategyTier) : Cloc
 
         /** Debug dump of stopwatch control candidates; never logs node text. */
         fun logCandidates(nodes: List<DistilledNode>) {
+            logControlDiagnostics(nodes, "stopwatch")
+        }
+
+        /** Privacy-safe dump of timer/stopwatch buttons (ids/classes/sizes only). */
+        fun logControlDiagnostics(nodes: List<DistilledNode>, surface: String) {
             val lines = candidateLines(nodes)
-            VoxDebugLog.d("ClockStrategy", "stopwatch candidates: ${lines.joinToString("; ")}")
+            VoxDebugLog.w("ClockStrategy", "$surface controls: ${lines.joinToString("; ")}")
         }
     }
 }
@@ -235,8 +242,11 @@ class HyperOsClockStrategy(tier: ScenarioStrategyTier) : BaseClockStrategy(tier)
             "stopwatch_button", "stopwatch_btn", "btn_start", "start_button", "fab",
         )
         val START_HINTS = listOf("старт", "запуск", "запустить", "начать", "start", "play")
-        val PAUSE_HINTS = listOf("пауза", "приостанов", "останов", "стоп", "pause", "stop")
-        val RESET_HINTS = listOf("сброс", "сбросить", "обнулить", "reset", "отмена", "cancel")
+        val PAUSE_HINTS = listOf("пауза", "приостанов", "pause")
+        val RESET_HINTS = listOf(
+            "сброс", "сбросить", "обнулить", "reset", "отмена", "отменить", "cancel",
+            "стоп", "stop", "останов", "удалить", "delete",
+        )
         val LAPS = setOf("круг", "lap", "отсечка")
     }
 }

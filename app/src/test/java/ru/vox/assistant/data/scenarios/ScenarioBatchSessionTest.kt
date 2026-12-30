@@ -121,6 +121,26 @@ class ScenarioBatchSessionTest {
     }
 
     @Test
+    fun unverifiedClose_listedEvenWhenSweepFindsNoCard() = runTest {
+        val gmail = "com.google.android.gm"
+        val device = FakeMediaCleanupDevice(gmail).apply {
+            recentsPackages.clear()
+            recentsPackages += ownPackage
+        }
+        closer = MediaCleanupRunner(device)
+        val s = session(this, listOf(item("calls.open_search_nocall", gmail))) { q, _ ->
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        s.start()
+        advanceUntilIdle()
+        val r = s.state.value.results.single()
+        assertEquals("no", r.appClosed)
+        assertTrue(r.cleanupDetail.orEmpty().contains("recents_card_not_found"))
+        assertEquals(listOf(gmail), s.state.value.summary!!.appsLeftOpen)
+        assertEquals(ScenarioBatchStatus.COMPLETED_WITH_ERRORS, s.state.value.batchStatus)
+    }
+
+    @Test
     fun skippedDependent_stillCleansLeftoverArtifact() = runTest {
         val seen = mutableListOf<Boolean>()
         val s = session(this, listOf(item("clocks.alarm.create"), item("clocks.alarm.delete"))) { q, ctx ->
@@ -212,6 +232,67 @@ class ScenarioBatchSessionTest {
         assertEquals(listOf("clocks.alarm.create", "clocks.alarm.edit", "clocks.alarm.delete"), seen)
         assertEquals(ScenarioRunStatus.SKIPPED, s.state.value.results[1].status)
         assertEquals(ScenarioCleanupStatus.PASSED, s.state.value.results[0].cleanupStatus)
+    }
+
+    @Test
+    fun stop_runsFinalClockCheckWhenPrimaryCleanupFails() = runTest {
+        var deleteAttempts = 0
+        val s = session(this, listOf(item("clocks.alarm.create"))) { q, ctx ->
+            when (q.scenario.id) {
+                "clocks.alarm.create" -> {
+                    createAlarm(q, ctx)
+                    // Stay running until Stop so final cleanup runs under overlay_stop.
+                    if (deleteAttempts == 0) awaitCancellation()
+                    result(q, ScenarioRunStatus.PASSED)
+                }
+                "clocks.alarm.delete" -> {
+                    deleteAttempts++
+                    if (deleteAttempts == 1) {
+                        result(q, ScenarioRunStatus.FAILED).copy(leftover = "alarm", error = "alarm_enabled")
+                    } else {
+                        ctx.artifacts.remove(q.packageName, ScenarioArtifactKind.ALARM)
+                        result(q, ScenarioRunStatus.PASSED)
+                    }
+                }
+                else -> result(q, ScenarioRunStatus.PASSED)
+            }
+        }
+        s.start(userConfirmedDeletes = true)
+        runCurrent()
+        assertTrue(s.isRunning())
+        s.stop("overlay_stop")
+        advanceUntilIdle()
+        assertEquals("final clock check must retry after Stop", 2, deleteAttempts)
+        assertEquals(emptyList<String>(), s.state.value.summary!!.clockLeftovers)
+    }
+
+    @Test
+    fun failure_runsFinalClockCheckRetry() = runTest {
+        var deleteAttempts = 0
+        val s = session(this, listOf(item("clocks.alarm.create"))) { q, ctx ->
+            when (q.scenario.id) {
+                "clocks.alarm.create" -> {
+                    createAlarm(q, ctx)
+                    result(q, ScenarioRunStatus.FAILED).copy(error = "verify_failed")
+                }
+                "clocks.alarm.delete" -> {
+                    deleteAttempts++
+                    if (deleteAttempts == 1) {
+                        // Keep the ledger artifact so finalClockCheck can retry.
+                        result(q, ScenarioRunStatus.FAILED).copy(leftover = "alarm")
+                    } else {
+                        ctx.artifacts.remove(q.packageName, ScenarioArtifactKind.ALARM)
+                        result(q, ScenarioRunStatus.PASSED)
+                    }
+                }
+                else -> result(q, ScenarioRunStatus.PASSED)
+            }
+        }
+        s.start(userConfirmedDeletes = true)
+        advanceUntilIdle()
+        assertEquals("final clock check must retry after failure", 2, deleteAttempts)
+        assertEquals(emptyList<String>(), s.state.value.summary!!.clockLeftovers)
+        assertEquals(null, s.state.value.results.single().leftover)
     }
 
     @Test
