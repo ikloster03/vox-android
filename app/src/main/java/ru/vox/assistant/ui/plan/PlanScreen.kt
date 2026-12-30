@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.PlanLoadHealth
+import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.ui.assistant.AssistRuntime
@@ -56,9 +58,17 @@ fun PlanScreen(
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
     var showQuickAdd by remember { mutableStateOf(false) }
     var quickAdd by remember { mutableStateOf(VoxQuickAddLogic.PlanQuickAddDraft()) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    val health by plan.loadHealth.collectAsState()
 
     val open = remember(tasks) { PlanListFormatting.openTasks(tasks) }
     val doneCount = remember(tasks) { PlanListFormatting.completedTasks(tasks).size }
+    val healthMessage = when (val h = health) {
+        PlanLoadHealth.Ok -> null
+        PlanLoadHealth.RestoredFromBackup -> context.getString(R.string.plan_restored_from_backup)
+        PlanLoadHealth.Unrecoverable -> context.getString(R.string.plan_load_unrecoverable)
+        is PlanLoadHealth.IoError -> context.getString(R.string.plan_load_io_error)
+    }
 
     SettingsSubScreenScaffold(
         title = stringResource(R.string.plan_title),
@@ -80,6 +90,20 @@ fun PlanScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
             ) {
+                val banner = actionError ?: healthMessage
+                if (banner != null) {
+                    item {
+                        Text(
+                            text = banner,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics {
+                                contentDescription = banner
+                            },
+                        )
+                    }
+                }
+
                 if (open.isEmpty()) {
                     item {
                         Text(
@@ -161,13 +185,22 @@ fun PlanScreen(
         primaryFieldContentDescription = stringResource(R.string.plan_field_title),
         onSubmit = {
             val payload = VoxQuickAddLogic.buildPlanPayload(quickAdd) ?: return@VoxQuickAddSheet
-            plan.add(
-                title = payload.title,
-                details = payload.details,
-                scheduledNote = payload.scheduledNote,
-            )
-            showQuickAdd = false
-            quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+            when (
+                plan.add(
+                    title = payload.title,
+                    details = payload.details,
+                    scheduledNote = payload.scheduledNote,
+                )
+            ) {
+                is PlanMutationResult.Ok -> {
+                    actionError = null
+                    showQuickAdd = false
+                    quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+                }
+                else -> {
+                    actionError = context.getString(R.string.plan_persist_failed)
+                }
+            }
         },
         submitContentDescription = stringResource(R.string.plan_quick_add_submit_a11y),
         chips = listOf(
@@ -222,8 +255,16 @@ fun PlanScreen(
             task = task,
             onDismiss = { pendingDelete = null },
             onConfirm = {
-                transparency.deletePlanTaskFromUi(task.id)
-                pendingDelete = null
+                when (transparency.deletePlanTaskFromUi(task.id)) {
+                    is PlanMutationResult.Ok -> {
+                        actionError = null
+                        pendingDelete = null
+                    }
+                    else -> {
+                        actionError = context.getString(R.string.plan_delete_persist_failed)
+                        pendingDelete = null
+                    }
+                }
             },
         )
     }

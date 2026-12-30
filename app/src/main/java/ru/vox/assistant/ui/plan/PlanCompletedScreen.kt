@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.components.VoxCompactListStyle
@@ -38,6 +39,7 @@ fun PlanCompletedScreen(
     val tasks by plan.tasks.collectAsState()
     val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
     val done = remember(tasks) { PlanListFormatting.completedTasks(tasks) }
 
     SettingsSubScreenScaffold(
@@ -54,6 +56,18 @@ fun PlanCompletedScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
         ) {
+            actionError?.let { message ->
+                item {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics {
+                            contentDescription = message
+                        },
+                    )
+                }
+            }
             if (done.isEmpty()) {
                 item {
                     Text(
@@ -82,8 +96,16 @@ fun PlanCompletedScreen(
             task = task,
             onDismiss = { pendingDelete = null },
             onConfirm = {
-                transparency.deletePlanTaskFromUi(task.id)
-                pendingDelete = null
+                when (transparency.deletePlanTaskFromUi(task.id)) {
+                    is PlanMutationResult.Ok -> {
+                        actionError = null
+                        pendingDelete = null
+                    }
+                    else -> {
+                        actionError = context.getString(R.string.plan_delete_persist_failed)
+                        pendingDelete = null
+                    }
+                }
             },
         )
     }

@@ -398,25 +398,41 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             addPlanTask = { title, details, note ->
                 AssistRuntime.actionTransparency?.addPlanTask(title, details, note)
                     ?: run {
-                        val task = app.planRepository.add(title, details, note)
-                        ToolResult.Ok("Добавил задачу в план: ${task.title}")
+                        when (
+                            val task = app.planRepository.add(title, details, note)
+                        ) {
+                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
+                                ToolResult.Ok("Добавил задачу в план: ${task.value.title}")
+                            else ->
+                                ToolResult.Err("Не удалось сохранить задачу в план.")
+                        }
                     }
             },
             editPlanTask = { idOrTitle, title, details, note ->
                 AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
                     ?: run {
-                        val updated = app.planRepository.edit(idOrTitle, title, details, note)
-                            ?: return@defaultRegistry ToolResult.Err("Задача не найдена: $idOrTitle")
-                        ToolResult.Ok("Обновил задачу «${updated.title}»")
+                        when (
+                            val updated = app.planRepository.edit(idOrTitle, title, details, note)
+                        ) {
+                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
+                                ToolResult.Ok("Обновил задачу «${updated.value.title}»")
+                            ru.vox.assistant.data.PlanMutationResult.NotFound ->
+                                ToolResult.Err("Задача не найдена: $idOrTitle")
+                            is ru.vox.assistant.data.PlanMutationResult.PersistFailed ->
+                                ToolResult.Err("Не удалось сохранить изменения задачи.")
+                        }
                     }
             },
             deletePlanTask = { idOrTitle ->
                 AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
                     ?: run {
-                        if (app.planRepository.delete(idOrTitle)) {
-                            ToolResult.Ok("Удалил задачу: $idOrTitle")
-                        } else {
-                            ToolResult.Err("Задача не найдена: $idOrTitle")
+                        when (val deleted = app.planRepository.delete(idOrTitle)) {
+                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
+                                ToolResult.Ok("Удалил задачу: $idOrTitle")
+                            ru.vox.assistant.data.PlanMutationResult.NotFound ->
+                                ToolResult.Err("Задача не найдена: $idOrTitle")
+                            is ru.vox.assistant.data.PlanMutationResult.PersistFailed ->
+                                ToolResult.Err("Не удалось удалить задачу: изменения не сохранены.")
                         }
                     }
             },

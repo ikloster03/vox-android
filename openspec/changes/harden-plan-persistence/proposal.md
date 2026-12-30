@@ -21,4 +21,7 @@ PlanRepository publishes changes before overwriting JSON and maps decoding failu
 
 ## Impact
 
-Roadmap 04/24. Can be reviewed independently. Stage each mutation under the repository lock, atomically replace the JSON file with backup recovery and publish only after commit. Keep existing IDs and serialized fields.
+Roadmap 04/24. Owner approved OpenSpec apply. Stage each mutation under the
+repository lock, atomically replace the JSON file with same-content backup
+refresh and publish only after commit. Keep existing IDs and serialized fields.
+Typed mutation results flow to Plan UI, agent tools, and ActionTransparencyCoordinator.

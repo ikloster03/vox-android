@@ -52,9 +52,13 @@ data class PlanTask(
 
 /**
  * Persistent plan / paused-task store. Thread-safe JSON file under app filesDir.
+ *
+ * Mutations commit under [lock] (stage → fsync → atomic replace → backup refresh)
+ * and publish to [tasks] only after the commit succeeds.
  */
 class PlanRepository(
     private val file: File,
+    private val fs: PlanFileSystem = RealPlanFileSystem,
 ) {
     constructor(context: Context) : this(File(context.filesDir, FILE_NAME))
 
@@ -65,18 +69,86 @@ class PlanRepository(
         encodeDefaults = true
     }
 
+    private val backupFile = File(file.parentFile, BACKUP_NAME)
+    private val stagingFile = File(file.parentFile, STAGING_NAME)
+
     private val _tasks = MutableStateFlow<List<PlanTask>>(emptyList())
     val tasks: StateFlow<List<PlanTask>> = _tasks.asStateFlow()
 
+    private val _loadHealth = MutableStateFlow<PlanLoadHealth>(PlanLoadHealth.Ok)
+    val loadHealth: StateFlow<PlanLoadHealth> = _loadHealth.asStateFlow()
+
+    /** When true, the next successful commit quarantines damaged primary/backup first. */
+    @Volatile
+    private var quarantineBeforeNextWrite: Boolean = false
+
     init {
         lock.withLock {
-            _tasks.value = recoverOrphanedInProgress(load())
+            bootstrapLocked()
+        }
+    }
+
+    private fun bootstrapLocked() {
+        clearLeftoverStagingLocked()
+        when (val loaded = loadSnapshotLocked()) {
+            is LoadOutcome.FirstRun -> {
+                quarantineBeforeNextWrite = false
+                _loadHealth.value = PlanLoadHealth.Ok
+                _tasks.value = emptyList()
+            }
+            is LoadOutcome.Ready -> {
+                quarantineBeforeNextWrite = false
+                val recovered = recoverOrphanedInProgress(loaded.tasks)
+                val needsCommit = loaded.fromBackup || recovered !== loaded.tasks
+                if (needsCommit) {
+                    when (val commit = commitLocked(recovered)) {
+                        is CommitOutcome.Success -> {
+                            _loadHealth.value = if (loaded.fromBackup) {
+                                PlanLoadHealth.RestoredFromBackup
+                            } else {
+                                PlanLoadHealth.Ok
+                            }
+                            _tasks.value = recovered
+                        }
+                        is CommitOutcome.Failed -> {
+                            // Disk unchanged. Publish the loaded snapshot only (already committed
+                            // bytes from primary or backup) — never the unsaved PAUSED rewrite.
+                            _loadHealth.value = if (loaded.fromBackup) {
+                                PlanLoadHealth.RestoredFromBackup
+                            } else {
+                                PlanLoadHealth.Ok
+                            }
+                            _tasks.value = loaded.tasks
+                            VoxDebugLog.e(
+                                TAG,
+                                "startup commit failed kind=${commit.kind} fromBackup=${loaded.fromBackup}",
+                            )
+                        }
+                    }
+                } else {
+                    _loadHealth.value = PlanLoadHealth.Ok
+                    _tasks.value = loaded.tasks
+                }
+            }
+            is LoadOutcome.IoError -> {
+                quarantineBeforeNextWrite = false
+                _loadHealth.value = PlanLoadHealth.IoError(loaded.kind)
+                _tasks.value = emptyList()
+                VoxDebugLog.e(TAG, "plan load io error kind=${loaded.kind}")
+            }
+            is LoadOutcome.Unrecoverable -> {
+                quarantineBeforeNextWrite = true
+                _loadHealth.value = PlanLoadHealth.Unrecoverable
+                _tasks.value = emptyList()
+                VoxDebugLog.e(TAG, "plan load unrecoverable; files left untouched")
+            }
         }
     }
 
     /**
      * After a process death, leftover [PlanTaskStatus.IN_PROGRESS] rows would stay
      * forever «Активна» with no live tracker. Rewrite them to [PlanTaskStatus.PAUSED].
+     * Does not persist by itself — caller commits when the list actually changes.
      */
     internal fun recoverOrphanedInProgress(
         tasks: List<PlanTask>,
@@ -102,14 +174,13 @@ class PlanRepository(
             }
         }
         if (changed) {
-            persist(out)
             val recovered = out.count {
                 it.status == PlanTaskStatus.PAUSED &&
                     it.lastCompletedStep?.contains(note) == true
             }
             VoxDebugLog.i(TAG, "recovered $recovered orphaned IN_PROGRESS → PAUSED")
         }
-        return out
+        return if (changed) out else tasks
     }
 
     fun list(): List<PlanTask> = _tasks.value
@@ -126,7 +197,7 @@ class PlanRepository(
         status: PlanTaskStatus = PlanTaskStatus.PLANNED,
         lastCompletedStep: String? = null,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanTask {
+    ): PlanMutationResult<PlanTask> {
         val task = PlanTask(
             id = UUID.randomUUID().toString(),
             title = title.trim().ifBlank { deriveTitle(details) },
@@ -137,13 +208,20 @@ class PlanRepository(
             createdAt = nowMs,
             updatedAt = nowMs,
         )
-        lock.withLock {
+        return lock.withLock {
             val next = _tasks.value + task
-            _tasks.value = next
-            persist(next)
+            when (val commit = commitLocked(next)) {
+                is CommitOutcome.Success -> {
+                    _tasks.value = next
+                    VoxDebugLog.i(TAG, "add id=${task.id} status=${task.status}")
+                    PlanMutationResult.Ok(task)
+                }
+                is CommitOutcome.Failed -> {
+                    VoxDebugLog.e(TAG, "add persist failed id=${task.id} kind=${commit.kind}")
+                    PlanMutationResult.PersistFailed(commit.kind)
+                }
+            }
         }
-        VoxDebugLog.i(TAG, "add id=${task.id} status=${task.status} title=${task.title}")
-        return task
     }
 
     fun edit(
@@ -157,9 +235,9 @@ class PlanRepository(
         unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
         clearUnconfirmedTelegramSends: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanTask? {
+    ): PlanMutationResult<PlanTask> {
         return lock.withLock {
-            val index = findIndexLocked(idOrTitle) ?: return@withLock null
+            val index = findIndexLocked(idOrTitle) ?: return@withLock PlanMutationResult.NotFound
             val current = _tasks.value[index]
             val updated = current.copy(
                 title = title?.trim()?.takeIf { it.isNotEmpty() } ?: current.title,
@@ -183,22 +261,36 @@ class PlanRepository(
                 updatedAt = nowMs,
             )
             val next = _tasks.value.toMutableList().also { it[index] = updated }
-            _tasks.value = next
-            persist(next)
-            VoxDebugLog.i(TAG, "edit id=${updated.id} status=${updated.status}")
-            updated
+            when (val commit = commitLocked(next)) {
+                is CommitOutcome.Success -> {
+                    _tasks.value = next
+                    VoxDebugLog.i(TAG, "edit id=${updated.id} status=${updated.status}")
+                    PlanMutationResult.Ok(updated)
+                }
+                is CommitOutcome.Failed -> {
+                    VoxDebugLog.e(TAG, "edit persist failed id=${updated.id} kind=${commit.kind}")
+                    PlanMutationResult.PersistFailed(commit.kind)
+                }
+            }
         }
     }
 
-    fun delete(idOrTitle: String): Boolean {
+    fun delete(idOrTitle: String): PlanMutationResult<Unit> {
         return lock.withLock {
-            val index = findIndexLocked(idOrTitle) ?: return@withLock false
+            val index = findIndexLocked(idOrTitle) ?: return@withLock PlanMutationResult.NotFound
             val removed = _tasks.value[index]
             val next = _tasks.value.toMutableList().also { it.removeAt(index) }
-            _tasks.value = next
-            persist(next)
-            VoxDebugLog.i(TAG, "delete id=${removed.id} title=${removed.title}")
-            true
+            when (val commit = commitLocked(next)) {
+                is CommitOutcome.Success -> {
+                    _tasks.value = next
+                    VoxDebugLog.i(TAG, "delete id=${removed.id}")
+                    PlanMutationResult.Ok(Unit)
+                }
+                is CommitOutcome.Failed -> {
+                    VoxDebugLog.e(TAG, "delete persist failed id=${removed.id} kind=${commit.kind}")
+                    PlanMutationResult.PersistFailed(commit.kind)
+                }
+            }
         }
     }
 
@@ -217,14 +309,20 @@ class PlanRepository(
         lastCompletedStep: String?,
         existingTaskId: String? = null,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanTask {
+    ): PlanMutationResult<PlanTask> {
         if (!existingTaskId.isNullOrBlank()) {
-            edit(
-                idOrTitle = existingTaskId,
-                status = PlanTaskStatus.PAUSED,
-                lastCompletedStep = lastCompletedStep,
-                nowMs = nowMs,
-            )?.let { return it }
+            when (
+                val edited = edit(
+                    idOrTitle = existingTaskId,
+                    status = PlanTaskStatus.PAUSED,
+                    lastCompletedStep = lastCompletedStep,
+                    nowMs = nowMs,
+                )
+            ) {
+                is PlanMutationResult.Ok -> return edited
+                is PlanMutationResult.PersistFailed -> return edited
+                PlanMutationResult.NotFound -> Unit
+            }
         }
         val existing = _tasks.value.firstOrNull {
             it.status == PlanTaskStatus.IN_PROGRESS &&
@@ -236,7 +334,7 @@ class PlanRepository(
                 status = PlanTaskStatus.PAUSED,
                 lastCompletedStep = lastCompletedStep,
                 nowMs = nowMs,
-            )!!
+            )
         }
         return add(
             title = title ?: deriveTitle(instruction),
@@ -247,10 +345,10 @@ class PlanRepository(
         )
     }
 
-    fun markInProgress(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanTask? =
+    fun markInProgress(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanMutationResult<PlanTask> =
         edit(idOrTitle = idOrTitle, status = PlanTaskStatus.IN_PROGRESS, nowMs = nowMs)
 
-    fun markCompleted(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanTask? =
+    fun markCompleted(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanMutationResult<PlanTask> =
         edit(
             idOrTitle = idOrTitle,
             status = PlanTaskStatus.COMPLETED,
@@ -262,7 +360,7 @@ class PlanRepository(
         idOrTitle: String,
         lastCompletedStep: String? = null,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanTask? =
+    ): PlanMutationResult<PlanTask> =
         edit(
             idOrTitle = idOrTitle,
             status = PlanTaskStatus.CANCELLED,
@@ -275,7 +373,7 @@ class PlanRepository(
         idOrTitle: String,
         sends: List<UnconfirmedTelegramSend>,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanTask? =
+    ): PlanMutationResult<PlanTask> =
         edit(idOrTitle = idOrTitle, unconfirmedTelegramSends = sends, nowMs = nowMs)
 
     fun formatListForTool(): String {
@@ -306,22 +404,150 @@ class PlanRepository(
         return byContains.takeIf { it >= 0 }
     }
 
-    private fun load(): List<PlanTask> {
-        if (!file.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString<List<PlanTask>>(file.readText())
-        }.getOrElse {
-            VoxDebugLog.w(TAG, "failed to load plan: ${it.message}")
-            emptyList()
+    private sealed class LoadOutcome {
+        data object FirstRun : LoadOutcome()
+        data class Ready(val tasks: List<PlanTask>, val fromBackup: Boolean) : LoadOutcome()
+        data class IoError(val kind: String) : LoadOutcome()
+        data object Unrecoverable : LoadOutcome()
+    }
+
+    private sealed class CommitOutcome {
+        data object Success : CommitOutcome()
+        data class Failed(val kind: String) : CommitOutcome()
+    }
+
+    private sealed class FileRead {
+        data class Text(val content: String) : FileRead()
+        data object Missing : FileRead()
+        data class Corrupt(val kind: String) : FileRead()
+        data class IoError(val kind: String) : FileRead()
+    }
+
+    private fun readPlanFile(target: File): FileRead {
+        if (!fs.exists(target)) return FileRead.Missing
+        val raw = try {
+            fs.readUtf8(target)
+        } catch (t: Throwable) {
+            return FileRead.IoError(t.javaClass.simpleName)
+        }
+        return try {
+            json.decodeFromString<List<PlanTask>>(raw)
+            FileRead.Text(raw)
+        } catch (t: Throwable) {
+            // Decode errors must not log t.message — kotlinx.serialization may quote JSON.
+            FileRead.Corrupt(t.javaClass.simpleName)
         }
     }
 
-    private fun persist(tasks: List<PlanTask>) {
-        runCatching {
-            file.parentFile?.mkdirs()
-            file.writeText(json.encodeToString(tasks))
-        }.onFailure {
-            VoxDebugLog.e(TAG, "failed to persist plan: ${it.message}")
+    private fun decodeTasks(raw: String): List<PlanTask> =
+        json.decodeFromString(raw)
+
+    private fun loadSnapshotLocked(): LoadOutcome {
+        val primary = readPlanFile(file)
+        when (primary) {
+            is FileRead.Text -> {
+                return LoadOutcome.Ready(decodeTasks(primary.content), fromBackup = false)
+            }
+            is FileRead.IoError -> {
+                return LoadOutcome.IoError(primary.kind)
+            }
+            FileRead.Missing, is FileRead.Corrupt -> Unit
+        }
+
+        val backup = readPlanFile(backupFile)
+        when (backup) {
+            is FileRead.Text -> {
+                VoxDebugLog.w(
+                    TAG,
+                    "primary unusable (${primary::class.simpleName}); restoring backup",
+                )
+                return LoadOutcome.Ready(decodeTasks(backup.content), fromBackup = true)
+            }
+            is FileRead.IoError -> {
+                // Backup I/O while primary was missing: surface I/O, do not treat as corrupt.
+                if (primary is FileRead.Missing) {
+                    return LoadOutcome.IoError(backup.kind)
+                }
+            }
+            FileRead.Missing, is FileRead.Corrupt -> Unit
+        }
+
+        if (primary is FileRead.Missing && backup is FileRead.Missing) {
+            return LoadOutcome.FirstRun
+        }
+        return LoadOutcome.Unrecoverable
+    }
+
+    private fun clearLeftoverStagingLocked() {
+        if (fs.exists(stagingFile)) {
+            fs.deleteIfExists(stagingFile)
+            VoxDebugLog.i(TAG, "cleared leftover staging file")
+        }
+    }
+
+    private fun quarantineDamagedLocked(nowMs: Long = System.currentTimeMillis()) {
+        fun moveAside(target: File) {
+            if (!fs.exists(target)) return
+            val dest = File(target.parentFile, "${target.name}.corrupt.$nowMs")
+            try {
+                fs.atomicMove(target, dest)
+                VoxDebugLog.w(TAG, "quarantined ${target.name}")
+            } catch (t: Throwable) {
+                VoxDebugLog.e(
+                    TAG,
+                    "quarantine failed name=${target.name} kind=${t.javaClass.simpleName}",
+                )
+            }
+        }
+        moveAside(file)
+        moveAside(backupFile)
+    }
+
+    /**
+     * Stage → fsync → replace primary → refresh backup to the same bytes → done.
+     * Does not publish [StateFlow].
+     */
+    private fun commitLocked(tasks: List<PlanTask>): CommitOutcome {
+        val payload = try {
+            json.encodeToString(tasks)
+        } catch (t: Throwable) {
+            return CommitOutcome.Failed(t.javaClass.simpleName)
+        }
+        if (quarantineBeforeNextWrite) {
+            quarantineDamagedLocked()
+            quarantineBeforeNextWrite = false
+        }
+        clearLeftoverStagingLocked()
+        return try {
+            fs.writeUtf8Sync(stagingFile, payload)
+            fs.atomicMove(stagingFile, file)
+            // Primary is committed. Refresh backup to the same bytes (best-effort).
+            refreshBackupLocked(payload)
+            if (_loadHealth.value !is PlanLoadHealth.Ok &&
+                _loadHealth.value !is PlanLoadHealth.RestoredFromBackup
+            ) {
+                _loadHealth.value = PlanLoadHealth.Ok
+            }
+            CommitOutcome.Success
+        } catch (t: Throwable) {
+            fs.deleteIfExists(stagingFile)
+            // Never log t.message — may quote path or payload fragments.
+            CommitOutcome.Failed(t.javaClass.simpleName)
+        }
+    }
+
+    private fun refreshBackupLocked(payload: String) {
+        val backupStaging = File(file.parentFile, "$BACKUP_NAME.staging")
+        try {
+            fs.deleteIfExists(backupStaging)
+            fs.writeUtf8Sync(backupStaging, payload)
+            fs.atomicMove(backupStaging, backupFile)
+        } catch (t: Throwable) {
+            fs.deleteIfExists(backupStaging)
+            VoxDebugLog.e(
+                TAG,
+                "backup refresh failed kind=${t.javaClass.simpleName}",
+            )
         }
     }
 
@@ -333,6 +559,8 @@ class PlanRepository(
     companion object {
         private const val TAG = "Plan"
         const val FILE_NAME = "plan_tasks.json"
+        const val BACKUP_NAME = "plan_tasks.json.bak"
+        const val STAGING_NAME = "plan_tasks.json.staging"
         const val ORPHAN_RESTART_NOTE =
             "Прервано: приложение перезапустилось (сбой или закрытие процесса)"
     }

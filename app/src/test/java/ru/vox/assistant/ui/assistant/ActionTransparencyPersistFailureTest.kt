@@ -1,0 +1,143 @@
+package ru.vox.assistant.ui.assistant
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import ru.vox.assistant.data.ControllablePlanFileSystem
+import ru.vox.assistant.data.PlanMutationResult
+import ru.vox.assistant.data.PlanRepository
+import ru.vox.assistant.data.PlanTaskStatus
+import ru.vox.core.agent.AgentTurnOutcome
+import ru.vox.core.agent.ToolResult
+
+class ActionTransparencyPersistFailureTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var fs: ControllablePlanFileSystem
+    private lateinit var repo: PlanRepository
+    private lateinit var coord: ActionTransparencyCoordinator
+
+    @Before
+    fun setUp() {
+        TelegramResumeSendGuard.reset()
+        AssistRuntime.resumeGuardAllowAsk = false
+        fs = ControllablePlanFileSystem()
+        repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME), fs)
+        coord = ActionTransparencyCoordinator(
+            planRepository = repo,
+            speakStep = {},
+            cancelAgent = {},
+        )
+    }
+
+    @Test
+    fun addPlanTask_persistFailed_doesNotClaimAdded() {
+        fs.failNextWrite = true
+        val result = coord.addPlanTask("T", "D", null)
+        assertTrue(result is ToolResult.Err)
+        assertTrue(repo.list().isEmpty())
+    }
+
+    @Test
+    fun editPlanTask_notFound_distinctFromPersistFailed() {
+        assertTrue(coord.editPlanTask("missing", "a", "b", null) is ToolResult.Err)
+        val task = repo.add(title = "T", details = "D").requireOk()
+        fs.failNextWrite = true
+        val failed = coord.editPlanTask(task.id, title = "X", details = null, note = null)
+        assertTrue(failed is ToolResult.Err)
+        assertTrue((failed as ToolResult.Err).message.contains("сохранить"))
+        assertEquals("T", repo.find(task.id)!!.title)
+    }
+
+    @Test
+    fun deletePlanTask_persistFailed_keepsGuard() {
+        val task = repo.add(title = "T", details = "D").requireOk()
+        TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = task.id)
+        fs.failNextWrite = true
+        val result = coord.deletePlanTask(task.id)
+        assertTrue(result is ToolResult.Err)
+        assertNotNull(repo.find(task.id))
+        assertNotNull(TelegramResumeSendGuard.blockReason("chat", "text"))
+    }
+
+    @Test
+    fun beginUserTask_addPersistFailed_doesNotStartTracker() {
+        fs.failNextWrite = true
+        coord.beginUserTask("Новая задача")
+        assertFalse(coord.tracker.isActive())
+        assertTrue(repo.list().isEmpty())
+    }
+
+    @Test
+    fun markCompleted_persistFailed_leavesPlanInProgress() {
+        coord.beginUserTask("Отправь маме")
+        val id = repo.list().single().id
+        fs.failNextWrite = true
+        coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        // Completed was not committed — last disk snapshot stays IN_PROGRESS.
+        assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
+    }
+
+    @Test
+    fun markCancelled_persistFailed_keepsGuard() {
+        coord.beginUserTask("Отправь")
+        val id = repo.list().single().id
+        TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = id)
+        fs.failNextWrite = true
+        assertTrue(coord.cancelFromOverlayStop())
+        assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
+        assertNotNull(TelegramResumeSendGuard.blockReason("chat", "text"))
+    }
+
+    @Test
+    fun persistUnconfirmed_persistFailed_keepsMemoryGuard() {
+        coord.beginUserTask("tg")
+        val id = repo.list().single().id
+        TelegramResumeSendGuard.noteUnconfirmed("c", "t", planTaskId = id)
+        fs.failNextWrite = true
+        coord.persistUnconfirmedTelegramSends()
+        assertNotNull(TelegramResumeSendGuard.blockReason("c", "t"))
+        assertTrue(repo.find(id)!!.unconfirmedTelegramSends.isEmpty())
+    }
+
+    @Test
+    fun resumePlanTask_persistFailed_returnsErr() {
+        val task = repo.add(
+            title = "P",
+            details = "do",
+            status = PlanTaskStatus.PAUSED,
+        ).requireOk()
+        fs.failNextWrite = true
+        val result = coord.resumePlanTask(task.id)
+        assertTrue(result is ToolResult.Err)
+        assertEquals(PlanTaskStatus.PAUSED, repo.find(task.id)!!.status)
+        assertFalse(coord.tracker.isRunning())
+    }
+
+    @Test
+    fun interruptActiveRun_persistFailed_hidesWithoutCrash() {
+        coord.beginUserTask("Работа")
+        assertTrue(coord.tracker.isRunning())
+        fs.failNextWrite = true
+        coord.interruptActiveRun(reason = "user")
+        // Status may remain IN_PROGRESS (pause not saved); must not throw.
+        assertEquals(PlanTaskStatus.IN_PROGRESS, repo.list().single().status)
+    }
+
+    @Test
+    fun deletePlanTaskFromUi_persistFailed_returnsTypedFailure() {
+        val task = repo.add(title = "X", details = "x").requireOk()
+        fs.failNextWrite = true
+        val result = coord.deletePlanTaskFromUi(task.id)
+        assertTrue(result is PlanMutationResult.PersistFailed)
+        assertNotNull(repo.find(task.id))
+    }
+}

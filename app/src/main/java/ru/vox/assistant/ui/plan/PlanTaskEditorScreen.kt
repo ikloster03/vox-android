@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.ui.assistant.AssistRuntime
@@ -59,6 +60,7 @@ fun PlanTaskEditorScreen(
         mutableStateOf(existing?.scheduledNote.orEmpty())
     }
     var pendingDelete by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
     val screenTitle = if (isCreate) {
         stringResource(R.string.plan_dialog_add_title)
@@ -126,13 +128,24 @@ fun PlanTaskEditorScreen(
                 singleLine = true,
             )
 
+            saveError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics {
+                        contentDescription = message
+                    },
+                )
+            }
+
             Button(
                 onClick = {
                     if (fieldTitle.isBlank() && fieldDetails.isBlank()) return@Button
                     val title = fieldTitle.ifBlank { fieldDetails.take(48) }
                     val details = fieldDetails.ifBlank { fieldTitle }
                     val note = fieldNote.trim().ifBlank { null }
-                    if (isCreate) {
+                    val result = if (isCreate) {
                         plan.add(title = title, details = details, scheduledNote = note)
                     } else if (existing != null) {
                         plan.edit(
@@ -141,8 +154,21 @@ fun PlanTaskEditorScreen(
                             details = details,
                             scheduledNote = note,
                         )
+                    } else {
+                        return@Button
                     }
-                    onBack()
+                    when (result) {
+                        is PlanMutationResult.Ok -> {
+                            saveError = null
+                            onBack()
+                        }
+                        is PlanMutationResult.PersistFailed,
+                        PlanMutationResult.NotFound,
+                        -> {
+                            // Keep the user's text; announce a TalkBack-readable error.
+                            saveError = context.getString(R.string.plan_persist_failed)
+                        }
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -212,9 +238,16 @@ fun PlanTaskEditorScreen(
             task = existing,
             onDismiss = { pendingDelete = false },
             onConfirm = {
-                transparency.deletePlanTaskFromUi(existing.id)
-                pendingDelete = false
-                onBack()
+                when (transparency.deletePlanTaskFromUi(existing.id)) {
+                    is PlanMutationResult.Ok -> {
+                        pendingDelete = false
+                        onBack()
+                    }
+                    else -> {
+                        pendingDelete = false
+                        saveError = context.getString(R.string.plan_delete_persist_failed)
+                    }
+                }
             },
         )
     }
