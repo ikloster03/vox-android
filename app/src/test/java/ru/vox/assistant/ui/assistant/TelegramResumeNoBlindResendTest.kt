@@ -2,6 +2,8 @@ package ru.vox.assistant.ui.assistant
 
 import java.io.File
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,7 +31,9 @@ import ru.vox.core.llm.ToolCall
 import ru.vox.core.llm.ToolFunctionCall
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.TelegramAdapter
+import ru.vox.feature.a11y.TelegramChatContext
 import ru.vox.feature.a11y.TelegramSendClickPolicy
+import ru.vox.feature.a11y.TelegramSendPlanner
 
 /**
  * After an unconfirmed send the Plan row may be PAUSED. Resume must not call
@@ -41,9 +45,13 @@ class TelegramResumeNoBlindResendTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
+    private val zone: ZoneId = ZoneId.of("Europe/Moscow")
+    private val tgPkg = TelegramAdapter.TELEGRAM_PACKAGE
+
     @Before
     fun setUp() {
         TelegramResumeSendGuard.reset()
+        AssistRuntime.resumeGuardAllowAsk = false
     }
 
     @Test
@@ -74,12 +82,14 @@ class TelegramResumeNoBlindResendTest {
 
     @Test
     fun guardedSendClickUnconfirmed_recordsPending_viaProductionDecision() {
+        val started = Instant.now()
         val outcome = TelegramUiSendDecision.afterGuardedSendClick(
             sendClickSucceeded = true,
             chat = "мама",
             text = "привет",
-            beforeMessageCount = 0,
-            sendStartedAt = Instant.now(),
+            beforeMessageCount = 1,
+            sendStartedAt = started,
+            planTaskId = "plan-a",
             verifyConfirmed = { _, _, _ -> false },
         )
         assertTrue(outcome is TelegramUiSendDecision.Outcome.Unconfirmed)
@@ -87,6 +97,9 @@ class TelegramResumeNoBlindResendTest {
         assertNotNull(
             TelegramUiSendDecision.blockUiSendIfNeeded("мама", "привет"),
         )
+        val snap = TelegramResumeSendGuard.snapshotForPlan("plan-a")
+        assertEquals(1, snap.single().beforeMessageCount)
+        assertEquals(started.toEpochMilli(), snap.single().sendStartedAtEpochMs)
     }
 
     @Test
@@ -108,18 +121,255 @@ class TelegramResumeNoBlindResendTest {
         assertNull(TelegramResumeSendGuard.blockReason("""мама "дома"""", "привет"))
     }
 
+    // --- Item 1: AlreadySent evidence (count growth / timestamp), not any match ---
+
     @Test
-    fun resumeAfterUnconfirmed_blocksSecondAdapterCallUntilTargetChatChecked() = runBlocking {
+    fun alreadySent_oldIdenticalMessage_asksNotCompletes() {
+        val started = ZonedDateTime.of(2026, 12, 30, 18, 29, 0, 0, zone).toInstant()
+        val now = ZonedDateTime.of(2026, 12, 30, 18, 30, 0, 0, zone).toInstant()
+        TelegramResumeSendGuard.noteUnconfirmed(
+            chat = "мама",
+            text = "привет",
+            planTaskId = "p1",
+            beforeMessageCount = 1,
+            sendStartedAt = started,
+        )
+        val nodes = uniqueMamaChat(
+            bubbleText = "привет",
+            bubbleTime = "Вчера",
+            extraTime = "14:22",
+        )
+        val check = TelegramResumeSendGuard.evaluateScreenCheck(
+            nodes = nodes,
+            packageName = tgPkg,
+            allowAskUser = true,
+            now = now,
+            zone = zone,
+        )
+        assertTrue(
+            "old identical must not be AlreadySent: $check",
+            check is TelegramResumeSendGuard.ScreenCheckResult.AskUser,
+        )
+        assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+    }
+
+    @Test
+    fun alreadySent_incomingIdentical_asksNotCompletes() {
+        val started = ZonedDateTime.of(2026, 12, 30, 18, 29, 0, 0, zone).toInstant()
+        val now = ZonedDateTime.of(2026, 12, 30, 18, 30, 0, 0, zone).toInstant()
+        TelegramResumeSendGuard.noteUnconfirmed(
+            chat = "мама",
+            text = "привет",
+            planTaskId = "p1",
+            beforeMessageCount = 1,
+            sendStartedAt = started,
+        )
+        // Same count, stale clock — incoming/old bubble still visible.
+        val nodes = uniqueMamaChat(bubbleText = "привет", bubbleTime = "16:22")
+        val check = TelegramResumeSendGuard.evaluateScreenCheck(
+            nodes = nodes,
+            packageName = tgPkg,
+            allowAskUser = true,
+            now = now,
+            zone = zone,
+        )
+        assertTrue(check is TelegramResumeSendGuard.ScreenCheckResult.AskUser)
+        assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+    }
+
+    @Test
+    fun alreadySent_longerMessageContainingText_asksNotCompletes() {
+        val started = ZonedDateTime.of(2026, 12, 30, 18, 29, 0, 0, zone).toInstant()
+        val now = ZonedDateTime.of(2026, 12, 30, 18, 30, 0, 0, zone).toInstant()
+        TelegramResumeSendGuard.noteUnconfirmed(
+            chat = "мама",
+            text = "привет",
+            planTaskId = "p1",
+            beforeMessageCount = 1,
+            sendStartedAt = started,
+        )
+        val nodes = uniqueMamaChat(
+            bubbleText = "привет от мамы давно",
+            bubbleTime = "12:00",
+        )
+        val check = TelegramResumeSendGuard.evaluateScreenCheck(
+            nodes = nodes,
+            packageName = tgPkg,
+            allowAskUser = true,
+            now = now,
+            zone = zone,
+        )
+        assertTrue(
+            "substring match must not be AlreadySent: $check",
+            check is TelegramResumeSendGuard.ScreenCheckResult.AskUser,
+        )
+        assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+    }
+
+    @Test
+    fun alreadySent_realNewMessage_countGrowth_resolvesDone() {
+        val started = ZonedDateTime.of(2026, 12, 30, 18, 29, 10, 0, zone).toInstant()
+        val now = ZonedDateTime.of(2026, 12, 30, 18, 29, 45, 0, zone).toInstant()
+        TelegramResumeSendGuard.noteUnconfirmed(
+            chat = "мама",
+            text = "привет",
+            planTaskId = "p1",
+            beforeMessageCount = 0,
+            sendStartedAt = started,
+        )
+        val nodes = uniqueMamaChat(bubbleText = "привет", bubbleTime = "18:29")
+        val check = TelegramResumeSendGuard.evaluateScreenCheck(
+            nodes = nodes,
+            packageName = tgPkg,
+            allowAskUser = true,
+            now = now,
+            zone = zone,
+        )
+        assertTrue(check is TelegramResumeSendGuard.ScreenCheckResult.AlreadySent)
+        assertNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+    }
+
+    @Test
+    fun alreadySent_textAbsent_unlocksTargetChatOpen() {
+        TelegramResumeSendGuard.noteUnconfirmed(
+            chat = "мама",
+            text = "привет",
+            planTaskId = "p1",
+            beforeMessageCount = 0,
+            sendStartedAt = Instant.now(),
+        )
+        val nodes = uniqueMamaChat(bubbleText = null)
+        val evidence = TelegramChatContext.evaluateRecipient(
+            nodes,
+            TelegramSendPlanner.chatSearchQueries("мама"),
+        )
+        assertEquals(TelegramChatContext.RecipientStatus.UNIQUE, evidence.status)
+        assertTrue(evidence.allowsTypeOrSend)
+        val check = TelegramResumeSendGuard.evaluateScreenCheck(
+            nodes = nodes,
+            packageName = tgPkg,
+            allowAskUser = true,
+        )
+        assertTrue(
+            "expected TargetChatOpen, got $check",
+            check is TelegramResumeSendGuard.ScreenCheckResult.TargetChatOpen,
+        )
+        assertNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+    }
+
+    // --- Item 2: pending scoped to Plan entry ---
+
+    @Test
+    fun planScoped_completingOneLeavesOtherProtected_afterRestart() {
+        val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
+        val mama = repo.add(title = "Мама", details = "напиши маме привет")
+        val papa = repo.add(title = "Папа", details = "напиши папе пока")
+        repo.edit(mama.id, status = PlanTaskStatus.PAUSED)
+        repo.edit(papa.id, status = PlanTaskStatus.PAUSED)
+
+        TelegramResumeSendGuard.noteUnconfirmed(
+            "мама", "привет", planTaskId = mama.id, beforeMessageCount = 0, sendStartedAt = Instant.now(),
+        )
+        TelegramResumeSendGuard.noteUnconfirmed(
+            "папа", "пока", planTaskId = papa.id, beforeMessageCount = 1, sendStartedAt = Instant.now(),
+        )
+        repo.setUnconfirmedTelegramSends(mama.id, TelegramResumeSendGuard.snapshotForPlan(mama.id))
+        repo.setUnconfirmedTelegramSends(papa.id, TelegramResumeSendGuard.snapshotForPlan(papa.id))
+        assertEquals(1, repo.find(mama.id)!!.unconfirmedTelegramSends.size)
+        assertEquals(1, repo.find(papa.id)!!.unconfirmedTelegramSends.size)
+
+        val coord = ActionTransparencyCoordinator(
+            planRepository = repo,
+            speakStep = {},
+            cancelAgent = {},
+        )
+        // Complete Мама only — Папа must stay protected.
+        coord.beginUserTask(mama.details, planTaskId = mama.id)
+        coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        assertTrue(repo.find(mama.id)!!.unconfirmedTelegramSends.isEmpty())
+        assertNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+        assertNotNull(TelegramResumeSendGuard.blockReason("папа", "пока"))
+        assertEquals(1, repo.find(papa.id)!!.unconfirmedTelegramSends.size)
+
+        // Process restart: wipe memory, restore Папа only — Мама stays clear.
+        TelegramResumeSendGuard.reset()
+        val papaPaused = repo.find(papa.id)!!
+        TelegramResumeSendGuard.restoreFromPlan(papa.id, papaPaused.unconfirmedTelegramSends)
+        assertNotNull(TelegramResumeSendGuard.blockReason("папа", "пока"))
+        assertNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+
+        // Restoring Мама (empty) must not drop Папа.
+        TelegramResumeSendGuard.restoreFromPlan(mama.id, emptyList())
+        assertNotNull(TelegramResumeSendGuard.blockReason("папа", "пока"))
+    }
+
+    @Test
+    fun planScoped_deletingOneLeavesOtherProtected() {
+        val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
+        val mama = repo.add(title = "Мама", details = "tg мама")
+        val papa = repo.add(title = "Папа", details = "tg папа")
+        val coord = ActionTransparencyCoordinator(
+            planRepository = repo,
+            speakStep = {},
+            cancelAgent = {},
+        )
+        TelegramResumeSendGuard.noteUnconfirmed("мама", "привет", planTaskId = mama.id)
+        TelegramResumeSendGuard.noteUnconfirmed("папа", "пока", planTaskId = papa.id)
+        repo.setUnconfirmedTelegramSends(mama.id, TelegramResumeSendGuard.snapshotForPlan(mama.id))
+        repo.setUnconfirmedTelegramSends(papa.id, TelegramResumeSendGuard.snapshotForPlan(papa.id))
+
+        assertTrue(coord.deletePlanTaskFromUi(mama.id))
+        assertNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+        assertNotNull(TelegramResumeSendGuard.blockReason("папа", "пока"))
+        assertEquals(1, repo.find(papa.id)!!.unconfirmedTelegramSends.size)
+    }
+
+    // --- Item 3: AskUser only when resuming that send ---
+
+    @Test
+    fun askUser_skippedOnUnrelatedTelegramRead_whenNotResuming() {
+        TelegramResumeSendGuard.noteUnconfirmed(
+            "мама", "привет", planTaskId = "p1", beforeMessageCount = 1, sendStartedAt = Instant.now(),
+        )
+        // Ambiguous list-ish screen (two Мама rows) while navigating elsewhere.
+        val ambiguous = listOf(
+            node(1, text = "Мама", clickable = true, editable = false, top = 200, bottom = 280),
+            node(2, text = "Мама", clickable = true, editable = false, top = 300, bottom = 380),
+            node(3, text = "Поиск", editable = true, top = 40),
+        )
+        val noAsk = TelegramResumeSendGuard.evaluateScreenCheck(
+            nodes = ambiguous,
+            packageName = tgPkg,
+            allowAskUser = false,
+        )
+        assertEquals(TelegramResumeSendGuard.ScreenCheckResult.NoMatch, noAsk)
+
+        val ask = TelegramResumeSendGuard.evaluateScreenCheck(
+            nodes = ambiguous,
+            packageName = tgPkg,
+            allowAskUser = true,
+        )
+        assertTrue(ask is TelegramResumeSendGuard.ScreenCheckResult.AskUser)
+    }
+
+    // --- Item 4: TargetChatOpen without explicit-resend fallback ---
+
+    @Test
+    fun resumeAfterUnconfirmed_blocksUntilUniqueTargetChatOpen() = runBlocking {
         var adapterCalls = 0
         val registry = BuiltinTools.defaultRegistry(
             sendTelegram = { chat, text ->
-                // Production AssistRuntime path: consult the real guard.
                 TelegramResumeSendGuard.blockReason(chat, text)?.let {
                     return@defaultRegistry ToolResult.Err(it)
                 }
                 adapterCalls++
                 if (adapterCalls == 1) {
-                    TelegramResumeSendGuard.noteUnconfirmed(chat, text)
+                    TelegramResumeSendGuard.noteUnconfirmed(
+                        chat = chat,
+                        text = text,
+                        beforeMessageCount = 0,
+                        sendStartedAt = Instant.now(),
+                    )
                     ToolResult.Ok(
                         "Отправка не подтверждена в ленте чата. " +
                             TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY,
@@ -151,7 +401,6 @@ class TelegramResumeNoBlindResendTest {
         ).handleUserText("продолжи", history = history)
         assertEquals(1, adapterCalls)
 
-        // Chat list / wrong package must NOT unlock.
         val listOnly = listOf(
             ScreenDistiller.DistilledNode(id = 1, text = "Мама", cls = "TextView", clickable = true),
         )
@@ -162,34 +411,19 @@ class TelegramResumeNoBlindResendTest {
         assertEquals(TelegramResumeSendGuard.ScreenCheckResult.NoMatch, noMatch)
         assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
 
-        // Target chat open (#84 UNIQUE header + composer) unlocks without message visible.
-        val openChat = listOf(
-            ScreenDistiller.DistilledNode(
-                id = 1,
-                text = "Мама",
-                cls = "TextView",
-                clickable = false,
-                top = 40,
-                bottom = 120,
-            ),
-            ScreenDistiller.DistilledNode(
-                id = 2,
-                text = "",
-                cls = "EditText",
-                editable = true,
-                clickable = true,
-                top = 1800,
-                bottom = 1900,
-            ),
+        val openChat = uniqueMamaChat(bubbleText = null)
+        val evidence = TelegramChatContext.evaluateRecipient(
+            openChat,
+            TelegramSendPlanner.chatSearchQueries("мама"),
         )
-        // Without proper header role evidence evaluateRecipient may not allow —
-        // mark chatChecked via TargetChatOpen when evidence allows; else explicit.
-        when (val check = TelegramResumeSendGuard.evaluateScreenCheck(openChat, "org.telegram.messenger")) {
-            is TelegramResumeSendGuard.ScreenCheckResult.TargetChatOpen,
-            is TelegramResumeSendGuard.ScreenCheckResult.AlreadySent,
-            -> Unit
-            else -> TelegramResumeSendGuard.noteUserText("отправь ещё раз")
-        }
+        assertEquals(TelegramChatContext.RecipientStatus.UNIQUE, evidence.status)
+        assertTrue(evidence.allowsTypeOrSend)
+        val check = TelegramResumeSendGuard.evaluateScreenCheck(openChat, tgPkg)
+        assertTrue(
+            "must unlock via TargetChatOpen without explicit resend, got $check",
+            check is TelegramResumeSendGuard.ScreenCheckResult.TargetChatOpen,
+        )
+        assertNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
 
         val after = AgentOrchestrator(
             ScriptedLlm(
@@ -200,6 +434,14 @@ class TelegramResumeNoBlindResendTest {
         ).handleUserText("продолжи", history = history)
         assertEquals(2, adapterCalls)
         assertEquals(AgentTurnOutcome.Completed, after.outcome)
+    }
+
+    @Test
+    fun explicitResendUnlocksAdapter_separately() {
+        TelegramResumeSendGuard.noteUnconfirmed("мама", "привет")
+        assertTrue(TelegramResumeSendGuard.blockReason("мама", "привет") != null)
+        TelegramResumeSendGuard.noteUserText("отправь ещё раз")
+        assertEquals(null, TelegramResumeSendGuard.blockReason("мама", "привет"))
     }
 
     @Test
@@ -224,26 +466,35 @@ class TelegramResumeNoBlindResendTest {
         )
         coord.beginUserTask("напиши маме в телеграм привет")
         val id = repo.list().single().id
-        TelegramResumeSendGuard.noteUnconfirmed("мама", "привет")
+        TelegramResumeSendGuard.noteUnconfirmed(
+            "мама",
+            "привет",
+            planTaskId = id,
+            beforeMessageCount = 2,
+            sendStartedAt = Instant.ofEpochMilli(1_700_000_000_000L),
+        )
         coord.persistUnconfirmedTelegramSends()
-        assertEquals(1, repo.find(id)!!.unconfirmedTelegramSends.size)
+        val stored = repo.find(id)!!.unconfirmedTelegramSends.single()
+        assertEquals(2, stored.beforeMessageCount)
+        assertEquals(1_700_000_000_000L, stored.sendStartedAtEpochMs)
 
-        // Simulate process restart: wipe in-memory guard, restore from Plan.
         TelegramResumeSendGuard.reset()
         assertFalse(TelegramResumeSendGuard.hasPending())
         val paused = repo.edit(id, status = PlanTaskStatus.PAUSED)!!
-        TelegramResumeSendGuard.restoreFromPlan(paused.unconfirmedTelegramSends)
+        TelegramResumeSendGuard.restoreFromPlan(id, paused.unconfirmedTelegramSends)
         assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+        assertEquals(2, TelegramResumeSendGuard.snapshotForPlan(id).single().beforeMessageCount)
 
         coord.beginUserTask(paused.details, planTaskId = id)
         assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
+        assertTrue(AssistRuntime.resumeGuardAllowAsk)
 
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
         assertTrue(repo.find(id)!!.unconfirmedTelegramSends.isEmpty())
     }
 
     @Test
-    fun planDelete_clearsUnconfirmed() {
+    fun planDelete_clearsOnlyThatPlansUnconfirmed() {
         val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
         val coord = ActionTransparencyCoordinator(
             planRepository = repo,
@@ -252,7 +503,7 @@ class TelegramResumeNoBlindResendTest {
         )
         coord.beginUserTask("tg")
         val id = repo.list().single().id
-        TelegramResumeSendGuard.noteUnconfirmed("мама", "hi")
+        TelegramResumeSendGuard.noteUnconfirmed("мама", "hi", planTaskId = id)
         coord.persistUnconfirmedTelegramSends()
         assertTrue(coord.deletePlanTaskFromUi(id))
         assertFalse(TelegramResumeSendGuard.hasPending())
@@ -260,9 +511,7 @@ class TelegramResumeNoBlindResendTest {
 
     @Test
     fun snapshotForPlan_redactsInToString() {
-        TelegramResumeSendGuard.noteUnconfirmed("мама", "секретное сообщение")
-        val pendingToString = TelegramResumeSendGuard.snapshotForPlan().toString()
-        // List data class may include textNorm — Pending.toString must not leak when logged.
+        TelegramResumeSendGuard.noteUnconfirmed("мама", "секретное сообщение", planTaskId = "p")
         assertFalse(
             TelegramResumeSendGuard.toString().contains("секретное"),
         )
@@ -270,13 +519,88 @@ class TelegramResumeNoBlindResendTest {
         assertTrue(p.textNorm.contains("секретное")) // stored, but not for logs
     }
 
-    @Test
-    fun explicitResendUnlocksAdapter() {
-        TelegramResumeSendGuard.noteUnconfirmed("мама", "привет")
-        assertTrue(TelegramResumeSendGuard.blockReason("мама", "привет") != null)
-        TelegramResumeSendGuard.noteUserText("отправь ещё раз")
-        assertEquals(null, TelegramResumeSendGuard.blockReason("мама", "привет"))
+    private fun uniqueMamaChat(
+        bubbleText: String?,
+        bubbleTime: String? = null,
+        extraTime: String? = null,
+    ): List<ScreenDistiller.DistilledNode> {
+        val nodes = mutableListOf(
+            node(
+                id = 1,
+                text = "Мама",
+                editable = false,
+                clickable = false,
+                top = 40,
+                bottom = 100,
+                packageName = tgPkg,
+            ),
+        )
+        var nextId = 2
+        if (bubbleText != null) {
+            if (bubbleTime != null) {
+                nodes += node(
+                    id = nextId++,
+                    text = bubbleTime,
+                    editable = false,
+                    top = 280,
+                    bottom = 320,
+                    packageName = tgPkg,
+                )
+            }
+            if (extraTime != null) {
+                nodes += node(
+                    id = nextId++,
+                    text = extraTime,
+                    editable = false,
+                    top = 320,
+                    bottom = 360,
+                    packageName = tgPkg,
+                )
+            }
+            nodes += node(
+                id = nextId++,
+                text = bubbleText,
+                editable = false,
+                top = 400,
+                bottom = 480,
+                packageName = tgPkg,
+            )
+        }
+        nodes += node(
+            id = nextId,
+            text = "Сообщение",
+            desc = "Message",
+            cls = "EditText",
+            editable = true,
+            clickable = true,
+            top = 1800,
+            bottom = 1900,
+            packageName = tgPkg,
+        )
+        return nodes
     }
+
+    private fun node(
+        id: Int,
+        text: String? = null,
+        desc: String? = null,
+        cls: String = "TextView",
+        editable: Boolean = false,
+        clickable: Boolean = false,
+        top: Int? = null,
+        bottom: Int? = null,
+        packageName: String? = tgPkg,
+    ): ScreenDistiller.DistilledNode = ScreenDistiller.DistilledNode(
+        id = id,
+        text = text,
+        desc = desc,
+        cls = cls,
+        editable = editable,
+        clickable = clickable,
+        top = top,
+        bottom = bottom,
+        packageName = packageName,
+    )
 
     private fun toolCalls(name: String, args: String): LlmResult =
         LlmResult.Success(

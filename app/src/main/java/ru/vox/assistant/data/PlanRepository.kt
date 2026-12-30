@@ -31,6 +31,10 @@ enum class PlanTaskStatus {
 data class UnconfirmedTelegramSend(
     val chatNorm: String,
     val textNorm: String,
+    /** Transcript match count before the unconfirmed Send click. */
+    val beforeMessageCount: Int = 0,
+    /** Epoch ms when that Send was attempted (for timestamp correlation). */
+    val sendStartedAtEpochMs: Long = 0L,
 )
 
 @Serializable

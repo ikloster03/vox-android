@@ -30,6 +30,7 @@ object TelegramUiSendDecision {
         text: String?,
         beforeMessageCount: Int,
         sendStartedAt: Instant?,
+        planTaskId: String? = null,
         verifyConfirmed: (messageText: String, beforeCount: Int, started: Instant) -> Boolean,
     ): Outcome {
         if (!sendClickSucceeded) return Outcome.NotApplicable
@@ -37,7 +38,7 @@ object TelegramUiSendDecision {
         val t = text?.takeIf { it.isNotBlank() } ?: return Outcome.NotApplicable
         val started = sendStartedAt ?: Instant.now()
         return if (verifyConfirmed(t, beforeMessageCount, started)) {
-            TelegramResumeSendGuard.noteVerified(c, t)
+            TelegramResumeSendGuard.noteVerified(c, t, planTaskId)
             Outcome.Achieved(
                 ToolResult.GoalAchieved(
                     identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
@@ -46,7 +47,13 @@ object TelegramUiSendDecision {
                 ),
             )
         } else {
-            TelegramResumeSendGuard.noteUnconfirmed(c, t)
+            TelegramResumeSendGuard.noteUnconfirmed(
+                chat = c,
+                text = t,
+                planTaskId = planTaskId,
+                beforeMessageCount = beforeMessageCount,
+                sendStartedAt = started,
+            )
             Outcome.Unconfirmed(
                 ToolResult.Err(
                     "Отправка не подтверждена в ленте чата после Отправить. " +

@@ -94,6 +94,14 @@ object AssistRuntime {
     @Volatile
     var actionTransparency: ActionTransparencyCoordinator? = null
 
+    /**
+     * When true, [TelegramResumeSendGuard.evaluateScreenCheck] may return AskUser
+     * for ambiguous / untied screens. Set only while resuming a Plan row that
+     * restored unconfirmed sends — never during unrelated navigation.
+     */
+    @Volatile
+    var resumeGuardAllowAsk: Boolean = false
+
     /** Per-task anti-flap guard for alarm/list switches. */
     val toggleFlapGuard: ToggleFlapGuard = ToggleFlapGuard()
 
@@ -321,12 +329,31 @@ class DefaultAssistRuntimeHost(
                             TurnFailureLedger.isUnconfirmedGoal(result.message)
                         )
                 ) {
-                    TelegramResumeSendGuard.noteUnconfirmed(chat, text)
+                    val planId = AssistRuntime.actionTransparency?.activePlanTaskId()
+                    val before = result.beforeMessageCount
+                        ?: turn?.beforeMessageCount
+                        ?: telegram.countVisibleMessages(
+                            TelegramSendPlanner.normalizeChatAndText(chat, text).text,
+                        )
+                    val started = result.sendStartedAtEpochMs?.let { java.time.Instant.ofEpochMilli(it) }
+                        ?: turn?.sendStartedAt
+                        ?: java.time.Instant.now()
+                    TelegramResumeSendGuard.noteUnconfirmed(
+                        chat = chat,
+                        text = text,
+                        planTaskId = planId,
+                        beforeMessageCount = before,
+                        sendStartedAt = started,
+                    )
                     AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
                 }
                 when {
                     result.ok -> {
-                        TelegramResumeSendGuard.noteVerified(chat, text)
+                        TelegramResumeSendGuard.noteVerified(
+                            chat,
+                            text,
+                            AssistRuntime.actionTransparency?.activePlanTaskId(),
+                        )
                         turn?.clearPendingHandoff()
                         AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
                         ToolResult.Ok(result.message)
@@ -1030,7 +1057,11 @@ class DefaultAssistRuntimeHost(
                 if (TelegramRecipientGate.isTelegramPackage(pkg)) {
                     val nodes = service.currentDistilledNodes()
                     when (
-                        val check = TelegramResumeSendGuard.evaluateScreenCheck(nodes, pkg)
+                        val check = TelegramResumeSendGuard.evaluateScreenCheck(
+                            nodes = nodes,
+                            packageName = pkg,
+                            allowAskUser = AssistRuntime.resumeGuardAllowAsk,
+                        )
                     ) {
                         is TelegramResumeSendGuard.ScreenCheckResult.AlreadySent -> {
                             AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
@@ -1704,6 +1735,7 @@ internal fun settleTelegramUiSendClick(
         text = turn?.pendingText,
         beforeMessageCount = turn?.beforeMessageCount ?: 0,
         sendStartedAt = turn?.sendStartedAt,
+        planTaskId = AssistRuntime.actionTransparency?.activePlanTaskId(),
         verifyConfirmed = { messageText, beforeCount, started ->
             telegram.verifyUiPathSend(
                 messageText = messageText,

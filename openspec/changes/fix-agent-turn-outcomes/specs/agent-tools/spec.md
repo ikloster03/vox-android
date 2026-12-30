@@ -44,7 +44,15 @@ Vox SHALL use a single explicit outcome to drive Plan completion, overlay feedba
 
 #### Scenario: Resume after unconfirmed send does not blind-resend
 - **WHEN** an unconfirmed Telegram send (adapter or guarded UI Send without confirm) leaves the Plan entry PAUSED and the user resumes (Plan UI or «продолжи») with a scripted second `send_telegram_message` or guarded Send click for the same chat and text
-- **THEN** the send is blocked until the target chat is open per recipient verification, the outgoing message is already visible (treated as done), the user is asked when ambiguous, or the user explicitly asks to send again; several pending sends are kept and survive process restart on the Plan row
+- **THEN** the send is blocked until the target chat is open per recipient verification with the text absent (unlock), the outgoing message is tied to this send via count growth or timestamp correlation (treated as done), the user is asked when ambiguous or the text is visible but untied (only while resuming that send), or the user explicitly asks to send again; pending sends are keyed by Plan entry id so completing or deleting one does not clear another, and each row's snapshot (including before-count and send start time) survives process restart
+
+#### Scenario: Unconfirmed send evidence rejects stale or unrelated matches
+- **WHEN** the target chat shows an old identical label, an incoming identical label, or a longer label that merely contains the pending text, without count growth or timestamp correlation to this send
+- **THEN** the guard does not treat it as AlreadySent; on resume it asks the user, and otherwise leaves the send blocked without unlocking a resend
+
+#### Scenario: AskUser does not interrupt unrelated Telegram navigation
+- **WHEN** a pending unconfirmed send exists and `read_screen` runs on Telegram while the turn is not resuming that send (chat list, another chat, or a new task)
+- **THEN** the normal screen result is returned; AskUser / NeedsClarification is reserved for the resume of that send
 
 #### Scenario: Ordinary success does not erase failed taps
 - **WHEN** a `ui_action` miss is followed by a successful `read_screen`, `open_app`, `set_volume`, or `get_current_time`, or a second goal succeeds while the first still has a miss

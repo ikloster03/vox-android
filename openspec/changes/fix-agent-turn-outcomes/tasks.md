@@ -22,6 +22,10 @@
 - [x] 2.13 Unconfirmed guarded UI Send records pending; guard covers second UI Send; production `TelegramUiSendDecision` used by tests.
 - [x] 2.14 Chat-checked only with #84 target chat; already-sent resolves done; ambiguous asks; multi-pending + Plan persistence without logging message text.
 - [x] 2.15 `telegramIdentityArgsJson` via JSON API + shared chat normalization (quotes / swap).
+- [x] 2.16 AlreadySent only via beforeCount growth or `correlateSendTimestamp`; visible-but-untied asks on resume; unlock only when target chat open and text absent.
+- [x] 2.17 Pending sends keyed by Plan entry id; complete/delete/restore scoped so Мама/Папа do not clear each other (incl. after restart).
+- [x] 2.18 AskUser only when `resumeGuardAllowAsk` (restored resume of that send); unrelated Telegram reads return the normal screen.
+- [x] 2.19 Resume test asserts UNIQUE `TargetChatOpen` without explicit-resend fallback; explicit request tested separately.
 
 ## 3. Acceptance
 
