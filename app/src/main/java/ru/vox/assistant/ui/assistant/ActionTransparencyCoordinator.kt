@@ -33,6 +33,10 @@ class ActionTransparencyCoordinator(
     @Volatile
     private var userOverlayStopInFlight: Boolean = false
 
+    /** Survives [tracker.fail] going IDLE so continuation / confirm can re-arm. */
+    @Volatile
+    private var lastPlanTaskId: String? = null
+
     /** True while [cancelFromOverlayStop] owns the cancellation (skip PAUSED persist). */
     fun isUserOverlayStopInFlight(): Boolean = userOverlayStopInFlight
     val tracker = ActionExecutionTracker(
@@ -170,6 +174,7 @@ class ActionTransparencyCoordinator(
             }
         }
 
+        lastPlanTaskId = resolvedId
         VoxDebugLog.i(
             "Plan",
             "beginUserTask planTaskId=$resolvedId instruction=${trackerInstruction.take(80)}",
@@ -399,6 +404,29 @@ class ActionTransparencyCoordinator(
         val planTaskId: String,
         val agentText: String,
     )
+
+    /**
+     * Re-arms the same Plan row after exhaustion / pause so a later
+     * [onAgentTurnFinished] can apply [AgentTurnOutcome.Completed].
+     * No duplicate Plan entry.
+     */
+    fun currentRunInstruction(): String? =
+        tracker.snapshot.value.instruction?.takeIf { it.isNotBlank() }
+            ?: lastPlanTaskId?.let { planRepository.find(it)?.details }
+
+    fun rearmCurrentRun() {
+        val id = tracker.snapshot.value.planTaskId ?: lastPlanTaskId ?: return
+        val task = planRepository.find(id) ?: return
+        if (task.status == ru.vox.assistant.data.PlanTaskStatus.COMPLETED ||
+            task.status == ru.vox.assistant.data.PlanTaskStatus.CANCELLED
+        ) {
+            return
+        }
+        if (tracker.isRunning() && tracker.snapshot.value.planTaskId == id) {
+            return
+        }
+        beginUserTask(task.details, planTaskId = id)
+    }
 
     fun onAgentTurnFinished(outcome: AgentTurnOutcome) {
         val id = tracker.snapshot.value.planTaskId

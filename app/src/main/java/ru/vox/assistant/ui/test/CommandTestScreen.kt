@@ -676,7 +676,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         return try {
             val screen = VoxAccessibilityService.instance?.currentScreenJson()
             val result = buildOrchestrator().handleUserText(trimmed, screenJson = screen)
-            if (!result.awaitingConfirmation) {
+            if (!result.awaitingConfirmation && !result.awaitingClarification) {
                 coord.onAgentTurnFinished(result.outcome)
             } else {
                 coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.NeedsInput)

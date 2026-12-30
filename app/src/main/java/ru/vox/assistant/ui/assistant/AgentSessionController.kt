@@ -52,6 +52,8 @@ class AgentSessionController(
         val statusLine: String = "",
         val awaitingConfirmation: Boolean = false,
         val confirmationSummary: String? = null,
+        /** Waiting for missing user information — not a yes/no confirmation. */
+        val awaitingClarification: Boolean = false,
         val speakSeq: Long = 0L,
         /** Incremented when TTS finishes (or fallback timeout) for [speakSeq]. */
         val speakDoneSeq: Long = 0L,
@@ -256,6 +258,7 @@ class AgentSessionController(
         _state.value = _state.value.copy(
             awaitingConfirmation = false,
             confirmationSummary = null,
+            awaitingClarification = false,
             scenarioTurn = false,
         )
     }
@@ -271,6 +274,7 @@ class AgentSessionController(
             busy = false,
             awaitingConfirmation = false,
             confirmationSummary = null,
+            awaitingClarification = false,
         )
     }
 
@@ -300,6 +304,7 @@ class AgentSessionController(
             busy = false,
             awaitingConfirmation = false,
             confirmationSummary = null,
+            awaitingClarification = false,
             responseText = stoppedText,
             statusLine = stoppedText,
             completedSeq = seq.incrementAndGet(),
@@ -392,8 +397,18 @@ class AgentSessionController(
 
     private suspend fun runTurn(text: String, planTaskId: String? = null) {
         // Only a live prompt can turn a reply into a continuation of an existing task.
+        val isContinuationAffirmation = orchestrator?.let { agent ->
+            agent.pendingStepContinuation() != null &&
+                StepBudgetPolicy.isContinueAffirmation(text)
+        } == true
+        val resumePendingRun = orchestrator?.let { agent ->
+            agent.hasPendingConfirmation() ||
+                agent.hasPendingClarification() ||
+                isContinuationAffirmation
+        } == true
         val isPendingReply = orchestrator?.let { agent ->
             agent.hasPendingConfirmation() ||
+                agent.hasPendingClarification() ||
                 (agent.pendingStepContinuation() != null &&
                     (StepBudgetPolicy.isContinueAffirmation(text) || StepBudgetPolicy.isDecline(text)))
         } == true
@@ -404,6 +419,7 @@ class AgentSessionController(
             statusLine = appContext.getString(ru.vox.assistant.R.string.assist_executing),
             awaitingConfirmation = false,
             confirmationSummary = null,
+            awaitingClarification = false,
         )
         var recordedUserTurn = false
         try {
@@ -415,6 +431,18 @@ class AgentSessionController(
                 AssistRuntime.toggleFlapGuard.reset()
                 AssistRuntime.alarmContext.beginTask(
                     ActionTransparencyCoordinator.stripResumeAnnotations(text),
+                )
+            } else if (
+                isContinuationAffirmation ||
+                orchestrator?.hasPendingConfirmation() == true ||
+                orchestrator?.hasPendingClarification() == true
+            ) {
+                actionTransparency?.rearmCurrentRun()
+                AssistRuntime.toggleFlapGuard.reset()
+                val resumeText = actionTransparency?.currentRunInstruction()
+                    ?: text
+                AssistRuntime.alarmContext.beginTask(
+                    ActionTransparencyCoordinator.stripResumeAnnotations(resumeText),
                 )
             }
             val clockPackage = defaultAppsProvider()[
@@ -516,7 +544,25 @@ class AgentSessionController(
                 )
             }
             currentCoroutineContext().ensureActive()
-            if (result.awaitingConfirmation || result.outcome is AgentTurnOutcome.NeedsInput) {
+            if (result.awaitingClarification) {
+                val question = result.assistantText.orEmpty()
+                synchronized(this) {
+                    if (runner !== orchestrator) return
+                    actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
+                    emitSpeak(question, UTTERANCE_ASSIST)
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        awaitingConfirmation = false,
+                        confirmationSummary = null,
+                        awaitingClarification = true,
+                        responseText = question,
+                        statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_clarification),
+                        completedSeq = seq.incrementAndGet(),
+                        lastTurnFailed = false,
+                        lastTurnTools = result.toolsUsed,
+                    )
+                }
+            } else if (result.awaitingConfirmation) {
                 // Prefer the orchestrator's human-readable summary / prompt (no JSON / tool names).
                 val summary = result.confirmationSummary
                     ?.takeIf { it.isNotBlank() }
@@ -542,6 +588,7 @@ class AgentSessionController(
                         busy = false,
                         awaitingConfirmation = true,
                         confirmationSummary = summary,
+                        awaitingClarification = false,
                         responseText = summary,
                         statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_confirmation),
                         completedSeq = seq.incrementAndGet(),
@@ -557,9 +604,10 @@ class AgentSessionController(
                         ?: ru.vox.core.agent.AgentUserCopy.done(locale),
                 )
                 val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)
-                val (rawReply, gatedCompleted) = if (!isPendingReply && handoff.markCompleted &&
-                    !handoff.suppressPostTurnTts
-                ) {
+                val applyGoalGate = handoff.markCompleted &&
+                    !handoff.suppressPostTurnTts &&
+                    (!isPendingReply || resumePendingRun)
+                val (rawReply, gatedCompleted) = if (applyGoalGate) {
                     applyAlarmGoalGate(
                         context = appContext,
                         toolsUsed = result.toolsUsed,
@@ -568,7 +616,9 @@ class AgentSessionController(
                         clockPackage = clockPackage,
                     )
                 } else {
-                    if (!isPendingReply) AssistRuntime.alarmContext.finishTask(null)
+                    if (!isPendingReply || resumePendingRun) {
+                        AssistRuntime.alarmContext.finishTask(null)
+                    }
                     modelReply to handoff.markCompleted
                 }
                 val effectiveOutcome = when (val base = result.outcome) {
@@ -589,7 +639,7 @@ class AgentSessionController(
                     toolSummary = result.toolSummary,
                     toolsUsed = result.toolsUsed,
                 )
-                if (!isPendingReply) {
+                if (!isPendingReply || resumePendingRun) {
                     autoFactExtractor?.scheduleAfterTurn(
                         userText = text,
                         assistantText = rawReply,
@@ -610,6 +660,7 @@ class AgentSessionController(
                     busy = false,
                     awaitingConfirmation = false,
                     confirmationSummary = null,
+                    awaitingClarification = false,
                     responseText = spoken,
                     statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),

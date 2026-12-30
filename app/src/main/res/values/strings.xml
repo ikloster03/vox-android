@@ -50,6 +50,7 @@
     <string name="status_paused">Paused</string>
     <string name="status_no_data">No data</string>
     <string name="status_need_confirmation">Confirmation needed</string>
+    <string name="status_need_clarification">Need more information</string>
     <string name="assist_confirm_prompt_prefix">Confirm action: </string>
     <string name="assist_confirm_prompt_fallback">a sensitive operation</string>
     <string name="settings_permissions">Permissions</string>
@@ -476,7 +477,9 @@
     <string name="chat_status_listening">Listening…</string>
     <string name="chat_status_thinking">Thinking…</string>
     <string name="chat_status_awaiting_confirmation">Awaiting confirmation</string>
+    <string name="chat_status_awaiting_clarification">Waiting for more information</string>
     <string name="chat_status_need_confirmation">Confirmation needed — say “confirm” or “cancel”</string>
+    <string name="chat_status_need_clarification">Need more information — type or say the answer</string>
     <string name="chat_a11y_history">Chat history</string>
     <string name="chat_a11y_clear">Clear chat</string>
     <string name="chat_a11y_confirm_clear">Confirm clear chat</string>

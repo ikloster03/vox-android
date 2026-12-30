@@ -12,7 +12,7 @@ class ScenarioAgentExecutorTest {
     private class FakeAgent(private val confirmFirst: Boolean) : ScenarioAgentExecutor.Agent {
         val submitted = mutableListOf<String>()
         var ended = false
-        private var st = ScenarioAgentExecutor.AgentState(false, 0, false, null, "", false, emptyList())
+        private var st = ScenarioAgentExecutor.AgentState(false, 0, false, false, null, "", false, emptyList())
         override fun state() = st
         override fun submit(text: String) {
             submitted += text

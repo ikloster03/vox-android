@@ -19,6 +19,7 @@ class ScenarioAgentExecutor(
         val busy: Boolean,
         val completedSeq: Long,
         val awaitingConfirmation: Boolean,
+        val awaitingClarification: Boolean = false,
         val confirmationSummary: String?,
         val responseText: String,
         val failed: Boolean,
@@ -110,6 +111,12 @@ class ScenarioAgentExecutor(
                     error = "turn_timeout",
                 )
             tools += st.tools
+            if (st.awaitingClarification) {
+                return ScenarioResultClassifier.TurnOutcome(
+                    assistantText = st.responseText,
+                    toolsUsed = tools.toList(),
+                )
+            }
             if (!st.awaitingConfirmation) {
                 return ScenarioResultClassifier.TurnOutcome(
                     error = if (st.failed) "agent_failed" else null,

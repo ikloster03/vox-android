@@ -29,6 +29,8 @@ sealed class ToolResult {
     data class Ok(val output: String) : ToolResult()
     data class Err(val message: String) : ToolResult()
     data class NeedsConfirmation(val summary: String) : ToolResult()
+    /** Missing user input — not a yes/no confirmation and not a failure. */
+    data class NeedsClarification(val question: String) : ToolResult()
 }
 
 object BuiltinTools {

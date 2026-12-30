@@ -294,7 +294,13 @@ class DefaultAssistRuntimeHost(
                     val recipient = TelegramSendPlanner.normalizeChatAndText(chat, text).chat
                     turn?.queries = TelegramSendPlanner.chatSearchQueries(recipient)
                 }
-                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+                when {
+                    result.ok -> ToolResult.Ok(result.message)
+                    result.message.contains(TelegramAdapter.MSG_RECIPIENT_AMBIGUOUS) ||
+                        result.message.contains(TelegramAdapter.MSG_RECIPIENT_REQUIRED) ->
+                        ToolResult.NeedsClarification(result.message)
+                    else -> ToolResult.Err(result.message)
+                }
             },
             uiAction = { args ->
                 val service = VoxAccessibilityService.instance

@@ -9,6 +9,9 @@
 
 - [x] 2.1 Map confirmed, rejected, stalled and exhausted turns at the orchestration boundary.
 - [x] 2.2 Feed the outcome through AgentSessionController and ActionTransparencyCoordinator after goal verification.
+- [x] 2.3 Keep unresolved tool failures across the whole turn and step-budget continuation; passive or unrelated later tools must not clear them.
+- [x] 2.4 Re-arm the same Plan entry on continuation / confirmation / clarification resume so a later Completed can finish the original task.
+- [x] 2.5 Treat clarifying questions and ambiguous Telegram recipients as NeedsInput without the yes/no confirmation prompt.
 
 ## 3. Acceptance
 
