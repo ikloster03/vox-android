@@ -48,6 +48,8 @@ class AgentOrchestrator(
     /** Exposed for tests / session diagnostics. */
     fun pendingStepContinuation(): StepBudgetContinuation? = pendingContinuation
 
+    fun hasPendingConfirmation(): Boolean = confirmationGuard.pending != null
+
     fun progressState(): TaskProgressTracker.State = progressTracker.current()
 
     /** Drops a pending confirmation or step-budget continuation. */
@@ -84,30 +86,29 @@ class AgentOrchestrator(
     ): TurnResult {
         // If a sensitive tool is pending, treat utterance as confirmation/cancel.
         confirmationGuard.pending?.let { pending ->
-            return when (confirmationGuard.onUserUtterance(userText)) {
+            return when (confirmationGuard.resolveAndConsume(pending, userText)) {
                 ConfirmationGuard.Decision.ALLOW -> {
-                    val action = confirmationGuard.consumePending() ?: pending
-                    val tool = registry.get(action.toolName)
+                    val tool = registry.get(pending.toolName)
                         ?: return TurnResult(
                             assistantText = null,
                             error = AgentUserCopy.unknownTool(agentLocale),
                         )
                     val result = tool.execute(
-                        action.arguments,
+                        pending.arguments,
                         ToolContext(screenJson = screenJson),
                     )
                     TurnResult(
                         assistantText = formatConfirmedToolResult(result),
                         toolOutputs = listOf(result.toLog()),
-                        toolSummary = "${action.toolName}: ${result.toLog()}",
-                        toolsUsed = listOf(action.toolName),
+                        toolSummary = "${pending.toolName}: ${result.toLog()}",
+                        toolsUsed = listOf(pending.toolName),
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> TurnResult(
                     assistantText = AgentUserCopy.cancelled(agentLocale),
                 )
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> TurnResult(
-                    assistantText = AgentUserCopy.sayConfirmOrCancel(agentLocale),
+                    assistantText = AgentUserCopy.confirmationPrompt(agentLocale, pending.summary),
                     awaitingConfirmation = true,
                     confirmationSummary = pending.summary,
                 )
@@ -498,10 +499,7 @@ class AgentOrchestrator(
             when (confirmationGuard.beforeExecute(tool, call.function.arguments, summary)) {
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
                     return TurnResult(
-                        assistantText = ToolCallFormatter.confirmationPrompt(
-                            tool.name,
-                            call.function.arguments,
-                        ),
+                        assistantText = AgentUserCopy.confirmationPrompt(agentLocale, summary),
                         toolOutputs = outputs,
                         awaitingConfirmation = true,
                         confirmationSummary = summary,

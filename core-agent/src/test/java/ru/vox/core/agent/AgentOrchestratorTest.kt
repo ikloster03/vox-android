@@ -271,6 +271,130 @@ class AgentOrchestratorTest {
     }
 
     @Test
+    fun sensitiveDelete_refusalDropsPendingWithoutRunningTool() = runBlocking {
+        var forgotten: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            forgetFact = { query ->
+                forgotten = query
+                ToolResult.Ok("forgot:$query")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.FORGET_FACT,
+                                    arguments = """{"query":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orchestrator = AgentOrchestrator(llm, registry)
+        val pending = orchestrator.handleUserText("забудь факт про жену")
+        assertTrue(pending.awaitingConfirmation)
+
+        for (refusal in listOf("нет, не делай", "не подтверждаю", "do not confirm")) {
+            val orch = AgentOrchestrator(llm, registry)
+            orch.handleUserText("забудь факт про жену")
+            forgotten = null
+            val denied = orch.handleUserText(refusal)
+            assertEquals(AgentUserCopy.cancelled(AgentLocale.RU), denied.assistantText)
+            assertFalse(denied.awaitingConfirmation)
+            assertTrue(denied.toolsUsed.isEmpty())
+            assertNull(forgotten)
+        }
+    }
+
+    @Test
+    fun sensitiveDelete_daKonechno_authorizesOnlyOnce() = runBlocking {
+        var forgetCount = 0
+        val registry = BuiltinTools.defaultRegistry(
+            forgetFact = { query ->
+                forgetCount++
+                ToolResult.Ok("forgot:$query")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.FORGET_FACT,
+                                    arguments = """{"query":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            // Second «да, конечно» is a normal turn — model replies without tools.
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Чем помочь?")),
+            ),
+        )
+        val orchestrator = AgentOrchestrator(llm, registry)
+        assertTrue(orchestrator.handleUserText("забудь факт про жену").awaitingConfirmation)
+        val first = orchestrator.handleUserText("да, конечно")
+        assertEquals(1, forgetCount)
+        assertFalse(first.awaitingConfirmation)
+        val second = orchestrator.handleUserText("да, конечно")
+        assertEquals(1, forgetCount)
+        assertTrue(second.toolsUsed.isEmpty())
+    }
+
+    @Test
+    fun sensitiveDelete_ambiguousKeepsPendingAndRepeatsSummary() = runBlocking {
+        var forgotten: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            forgetFact = { query ->
+                forgotten = query
+                ToolResult.Ok("forgot:$query")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.FORGET_FACT,
+                                    arguments = """{"query":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orchestrator = AgentOrchestrator(llm, registry)
+        val pending = orchestrator.handleUserText("забудь факт про жену")
+        val summary = pending.confirmationSummary
+        assertNotNull(summary)
+
+        val ambiguous = orchestrator.handleUserText("отправь сообщение маме да")
+        assertTrue(ambiguous.awaitingConfirmation)
+        assertEquals(summary, ambiguous.confirmationSummary)
+        assertTrue(ambiguous.assistantText!!.contains(summary!!))
+        assertNull(forgotten)
+        assertTrue(ambiguous.toolsUsed.isEmpty())
+    }
+
+    @Test
     fun returnsPlainAssistantText() = runBlocking {
         val llm = ScriptedLlm(
             LlmResult.Success(

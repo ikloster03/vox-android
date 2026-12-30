@@ -4,11 +4,11 @@ package ru.vox.core.agent
  * Divides tools into safe vs sensitive and requires an explicit spoken
  * confirmation before executing sensitive tools (messages, payments, destructive actions).
  * Phone calls are SAFE and must NOT go through this gate.
+ *
+ * Pending-utterance decisions go solely through [VoiceConfirmationMatcher] —
+ * no permissive prefix fallback.
  */
-class ConfirmationGuard(
-    private val confirmPhrases: Set<String> = VoiceConfirmationMatcher.CONFIRM_PHRASES,
-    private val cancelPhrases: Set<String> = VoiceConfirmationMatcher.CANCEL_PHRASES,
-) {
+class ConfirmationGuard {
     enum class Decision {
         ALLOW,
         DENY,
@@ -27,6 +27,7 @@ class ConfirmationGuard(
 
     fun classify(tool: AgentTool): ToolSensitivity = tool.sensitivity
 
+    @Synchronized
     fun beforeExecute(tool: AgentTool, arguments: String, summary: String): Decision {
         val destructiveProjectsDelete =
             tool.name == VoxTasksTools.PROJECTS && VoxTasksTools.isProjectsDelete(arguments)
@@ -43,36 +44,23 @@ class ConfirmationGuard(
         return Decision.AWAIT_CONFIRMATION
     }
 
-    fun onUserUtterance(utterance: String): Decision {
-        if (pending == null) return Decision.ALLOW
-        return when (VoiceConfirmationMatcher.match(utterance)) {
+    /**
+     * ALLOW transfers ownership of this exact request to one caller. A reply
+     * racing clear or replacement cannot approve a new, even identical, request.
+     */
+    @Synchronized
+    fun resolveAndConsume(expected: PendingAction, utterance: String): Decision {
+        if (pending !== expected) return Decision.DENY
+        val decision = when (VoiceConfirmationMatcher.match(utterance)) {
             VoiceConfirmationMatcher.Result.CONFIRM -> Decision.ALLOW
-            VoiceConfirmationMatcher.Result.CANCEL -> {
-                pending = null
-                Decision.DENY
-            }
-            VoiceConfirmationMatcher.Result.UNKNOWN -> {
-                // Fallback to exact phrase sets for custom injections in tests.
-                val normalized = VoiceConfirmationMatcher.normalize(utterance)
-                when {
-                    confirmPhrases.any { normalized == it || normalized.startsWith("$it ") } ->
-                        Decision.ALLOW
-                    cancelPhrases.any { normalized == it || normalized.startsWith("$it ") } -> {
-                        pending = null
-                        Decision.DENY
-                    }
-                    else -> Decision.AWAIT_CONFIRMATION
-                }
-            }
+            VoiceConfirmationMatcher.Result.CANCEL -> Decision.DENY
+            VoiceConfirmationMatcher.Result.UNKNOWN -> return Decision.AWAIT_CONFIRMATION
         }
-    }
-
-    fun consumePending(): PendingAction? {
-        val value = pending
         pending = null
-        return value
+        return decision
     }
 
+    @Synchronized
     fun clear() {
         pending = null
     }

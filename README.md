@@ -1,5 +1,9 @@
 # Vox — голосовой ассистент доступности для Android
 
+<p align="center">
+  <img src="docs/vox-voice.png" width="160" height="160" alt="Логотип Vox — мятное речевое облако с тремя полосами звуковой волны на тёмно-зелёном фоне" />
+</p>
+
 Vox — Kotlin + Jetpack Compose стартер голосового ассистента, который работает **рядом с TalkBack** (не вместо него). Целевая платформа: Android 12+ (`minSdk 31`, `targetSdk 35`), ABI `arm64-v8a` (Snapdragon 8 Gen 2 и аналоги).
 
 ## Архитектура
