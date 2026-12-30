@@ -162,11 +162,11 @@ fun AssistantOverlayScreen(
     }
     stopMediaRef[0] = { bargeIn -> stopOverlayMedia(bargeIn) }
 
-    fun submitToAgent(text: String) {
+    fun submitToAgent(text: String, voiceToken: Int? = null) {
+        val trimmed = listenGate.acceptInput(text, voiceToken) ?: return
+        awaitingVoiceConfirmation = false
         // Mic off as soon as the phrase is accepted — never listen during/after the turn.
         stopListeningIfNeeded(reason = "phrase-accepted")
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
         userPhrase = trimmed
         phase = AssistUiPhase.Executing
         statusLine = context.getString(R.string.assist_executing)
@@ -178,28 +178,7 @@ fun AssistantOverlayScreen(
         if (text.isEmpty() || agentState.busy) return
         typedCommand = ""
         keyboardController?.hide()
-        val confirming =
-            phase == AssistUiPhase.Confirmation ||
-                awaitingVoiceConfirmation ||
-                agentState.awaitingConfirmation
-        if (confirming) {
-            when (OverlaySessionController.resolveConfirmationReply(text)) {
-                OverlaySessionController.ConfirmationReply.CONFIRM -> {
-                    awaitingVoiceConfirmation = false
-                    submitToAgent(context.getString(R.string.assist_confirm_token))
-                }
-                OverlaySessionController.ConfirmationReply.CANCEL -> {
-                    awaitingVoiceConfirmation = false
-                    submitToAgent(context.getString(R.string.assist_cancel_token))
-                }
-                OverlaySessionController.ConfirmationReply.REPROMPT -> {
-                    // Keep pending; orchestrator repeats the action summary.
-                    submitToAgent(text)
-                }
-            }
-        } else {
-            submitToAgent(text)
-        }
+        submitToAgent(text)
     }
 
     // Mirror application-scoped agent state into overlay UI (mic starts after TTS — see below).
@@ -356,30 +335,14 @@ fun AssistantOverlayScreen(
                     }
                     partial = text
                     val trimmed = text.trim()
-                    if (forConfirmation || awaitingVoiceConfirmation) {
-                        when (OverlaySessionController.resolveConfirmationReply(trimmed)) {
-                            OverlaySessionController.ConfirmationReply.CONFIRM -> {
-                                awaitingVoiceConfirmation = false
-                                autoListenAfterTts = false
-                                submitToAgent(context.getString(R.string.assist_confirm_token))
-                            }
-                            OverlaySessionController.ConfirmationReply.CANCEL -> {
-                                awaitingVoiceConfirmation = false
-                                autoListenAfterTts = false
-                                submitToAgent(context.getString(R.string.assist_cancel_token))
-                            }
-                            OverlaySessionController.ConfirmationReply.REPROMPT -> {
-                                // Same matcher as typed: keep pending and re-speak summary.
-                                autoListenAfterTts = false
-                                submitToAgent(trimmed)
-                            }
-                        }
-                    } else if (autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)) {
+                    if (!forConfirmation && !awaitingVoiceConfirmation &&
+                        autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)
+                    ) {
                         autoListenAfterTts = false
                         onDismiss()
                     } else {
                         autoListenAfterTts = false
-                        submitToAgent(trimmed)
+                        submitToAgent(trimmed, listenToken)
                     }
                 }
 

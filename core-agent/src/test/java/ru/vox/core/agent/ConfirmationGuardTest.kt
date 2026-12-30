@@ -1,5 +1,8 @@
 package ru.vox.core.agent
 
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -7,6 +10,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConfirmationGuardTest {
+
+    private fun ConfirmationGuard.reply(text: String) =
+        resolveAndConsume(requireNotNull(pending), text)
 
     private val safeTool = AgentTool(
         name = "read_screen",
@@ -60,23 +66,23 @@ class ConfirmationGuardTest {
     fun confirmsWithDa() {
         val guard = ConfirmationGuard()
         guard.beforeExecute(sensitiveTool, "{}", "send")
-        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.onUserUtterance("да"))
-        assertTrue(guard.consumePending() != null)
+        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.reply("да"))
+        assertNull(guard.pending)
     }
 
     @Test
     fun confirmsWithPodtverzhdayu() {
         val guard = ConfirmationGuard()
         guard.beforeExecute(sensitiveTool, "{}", "send")
-        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.onUserUtterance("подтверждаю"))
-        assertTrue(guard.consumePending() != null)
+        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.reply("подтверждаю"))
+        assertNull(guard.pending)
     }
 
     @Test
     fun cancelsWithOtmena() {
         val guard = ConfirmationGuard()
         guard.beforeExecute(sensitiveTool, "{}", "send")
-        assertEquals(ConfirmationGuard.Decision.DENY, guard.onUserUtterance("отмена"))
+        assertEquals(ConfirmationGuard.Decision.DENY, guard.reply("отмена"))
         assertNull(guard.pending)
     }
 
@@ -120,7 +126,7 @@ class ConfirmationGuardTest {
         guard.beforeExecute(sensitiveTool, "{}", "send")
         assertEquals(
             ConfirmationGuard.Decision.AWAIT_CONFIRMATION,
-            guard.onUserUtterance("что ты сказал?"),
+            guard.reply("что ты сказал?"),
         )
         assertTrue(guard.pending != null)
     }
@@ -137,10 +143,9 @@ class ConfirmationGuardTest {
             assertEquals(
                 "expected DENY for '$phrase'",
                 ConfirmationGuard.Decision.DENY,
-                guard.onUserUtterance(phrase),
+                guard.reply(phrase),
             )
             assertNull(guard.pending)
-            assertNull(guard.consumePending())
         }
     }
 
@@ -148,15 +153,45 @@ class ConfirmationGuardTest {
     fun daKonechno_authorizesOnlyOnce() {
         val guard = ConfirmationGuard()
         guard.beforeExecute(sensitiveTool, """{"id":"1"}""", "Удалить задачу")
-        assertEquals(
-            ConfirmationGuard.Decision.ALLOW,
-            guard.onUserUtterance("да, конечно"),
-        )
-        assertTrue(guard.consumePending() != null)
+        val request = requireNotNull(guard.pending)
+        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.resolveAndConsume(request, "да, конечно"))
         assertNull(guard.pending)
-        // Second assent with nothing pending must not resurrect the action.
-        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.onUserUtterance("да, конечно"))
-        assertNull(guard.consumePending())
+        assertEquals(ConfirmationGuard.Decision.DENY, guard.resolveAndConsume(request, "да, конечно"))
+    }
+
+    @Test
+    fun concurrentReplies_onlyOneCanClaimTheSameRequest() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, "{}", "delete")
+        val request = requireNotNull(guard.pending)
+        val start = CyclicBarrier(2)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val replies = listOf("да", "confirm").map { phrase ->
+                pool.submit<ConfirmationGuard.Decision> {
+                    start.await(5, TimeUnit.SECONDS)
+                    guard.resolveAndConsume(request, phrase)
+                }
+            }
+            val decisions = replies.map { it.get(10, TimeUnit.SECONDS) }
+            assertEquals(1, decisions.count { it == ConfirmationGuard.Decision.ALLOW })
+            assertEquals(1, decisions.count { it == ConfirmationGuard.Decision.DENY })
+            assertNull(guard.pending)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun clearedReplyCannotClaimAnIdenticalReplacement() {
+        val guard = ConfirmationGuard()
+        guard.beforeExecute(sensitiveTool, "{}", "delete")
+        val old = requireNotNull(guard.pending)
+        guard.clear()
+        assertEquals(ConfirmationGuard.Decision.DENY, guard.resolveAndConsume(old, "да"))
+        guard.beforeExecute(sensitiveTool, "{}", "delete")
+        assertEquals(ConfirmationGuard.Decision.DENY, guard.resolveAndConsume(old, "да"))
+        assertTrue(guard.pending !== old && guard.pending != null)
     }
 
     @Test
@@ -165,12 +200,12 @@ class ConfirmationGuardTest {
         guard.beforeExecute(sensitiveTool, """{"id":"1"}""", "Удалить заметку")
         assertEquals(
             ConfirmationGuard.Decision.AWAIT_CONFIRMATION,
-            guard.onUserUtterance("да нет"),
+            guard.reply("да нет"),
         )
         assertEquals("Удалить заметку", guard.pending?.summary)
         assertEquals(
             ConfirmationGuard.Decision.AWAIT_CONFIRMATION,
-            guard.onUserUtterance("отправь сообщение маме да"),
+            guard.reply("отправь сообщение маме да"),
         )
         assertTrue(guard.pending != null)
     }
@@ -182,7 +217,7 @@ class ConfirmationGuardTest {
         // Would formerly match CONFIRM via endsWith(" подтверждаю"); must deny as veto.
         assertEquals(
             ConfirmationGuard.Decision.DENY,
-            guard.onUserUtterance("я не подтверждаю"),
+            guard.reply("я не подтверждаю"),
         )
         assertNull(guard.pending)
     }

@@ -74,6 +74,12 @@ class VoiceConfirmationMatcherTest {
             "dont confirm",
             "не делай",
             "не согласен",
+            "no",
+            "No, thanks!",
+            "don’t confirm",
+            "please cancel",
+            "пожалуйста, отмена",
+            "я передумала",
         )
         for (phrase in refusals) {
             assertEquals(
@@ -89,6 +95,14 @@ class VoiceConfirmationMatcherTest {
         val ambiguous = listOf(
             "да нет",
             "да, но нет",
+            "да, не надо",
+            "да, только не удаляй",
+            "да, но сначала прочитай текст",
+            "хорошо, я передумал",
+            "выполни поиск в Telegram",
+            "yes, do not confirm",
+            "okay, no",
+            "confirm another action",
             "ну не знаю",
             "отправь сообщение маме да",
             "скажи да маме",

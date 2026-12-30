@@ -8,7 +8,9 @@
 ## 2. Implementation
 
 - [x] 2.1 Route overlay and typed replies through one matcher.
-- [x] 2.2 Handle vetoes before anchored RU/EN assent and remove the permissive prefix fallback in ConfirmationGuard.
+- [x] 2.2 Handle vetoes before whole-phrase RU/EN assent and remove the permissive prefix fallback in ConfirmationGuard.
+- [x] 2.3 Atomically claim the exact pending action and reject cleared or replaced requests.
+- [x] 2.4 Drop pending consent on explicit dismissal and Stop. Keep ordinary commands on the normal task path.
 
 ## 3. Acceptance
 

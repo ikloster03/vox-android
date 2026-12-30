@@ -9,7 +9,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +23,7 @@ import ru.vox.assistant.data.actionmemory.ActionRecipeMatcher
 import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
 import ru.vox.assistant.data.actionmemory.ActionRecipeReplayer
 import ru.vox.core.agent.AgentOrchestrator
-import ru.vox.core.agent.VoiceConfirmationMatcher
+import ru.vox.core.agent.StepBudgetPolicy
 import ru.vox.core.agent.VoiceControlPhrases
 import ru.vox.core.debug.VoxDebugLog
 
@@ -77,6 +79,7 @@ class AgentSessionController(
 
     private val seq = AtomicLong(0L)
     private var agentJob: Job? = null
+    @Volatile
     private var orchestrator: AgentOrchestrator? = null
     private var tts: TextToSpeech? = null
     private var ttsFallbackJob: Job? = null
@@ -88,6 +91,7 @@ class AgentSessionController(
     @Volatile
     var actionTransparency: ActionTransparencyCoordinator? = null
 
+    @Synchronized
     private fun orchestrator(): AgentOrchestrator {
         return orchestrator ?: host.createOrchestrator(appContext).also { orchestrator = it }
     }
@@ -215,6 +219,7 @@ class AgentSessionController(
     /** True after live session TTS finished init successfully (locale applied). */
     fun isTtsReady(): Boolean = ttsReady && tts != null
 
+    @Synchronized
     fun submit(userText: String, planTaskId: String? = null, scenarioTurn: Boolean = false) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
@@ -232,7 +237,8 @@ class AgentSessionController(
             return
         }
 
-        if (_state.value.busy) {
+        // The IO coroutine may not have published busy yet.
+        if (_state.value.busy || agentJob?.isActive == true) {
             VoxDebugLog.w(TAG, "submit ignored — agent busy")
             return
         }
@@ -253,15 +259,27 @@ class AgentSessionController(
         )
     }
 
+    @Synchronized
+    private fun cancelTurnAndDropConsent() {
+        agentJob?.cancel()
+        agentJob = null
+        // Detach the old runner too. A late provider result must not arm the next session.
+        orchestrator?.clearPending()
+        orchestrator = null
+        _state.value = _state.value.copy(
+            busy = false,
+            awaitingConfirmation = false,
+            confirmationSummary = null,
+        )
+    }
+
     /** Cancel only on explicit user dismiss / new conflicting session — not on overlay onStop. */
     fun cancelActive() {
         // Persist any in-flight automation into Plan before dropping the coroutine.
         actionRecipeRecorder?.markInterrupted()
         actionTransparency?.interruptActiveRun(reason = "session_cancel")
+        cancelTurnAndDropConsent()
         stopSpeaking()
-        agentJob?.cancel()
-        agentJob = null
-        _state.value = _state.value.copy(busy = false)
     }
 
     /**
@@ -274,9 +292,8 @@ class AgentSessionController(
         actionRecipeRecorder?.markInterrupted()
         actionRecipeRecorder?.clear()
         val hadRun = coord?.cancelFromOverlayStop() == true
+        cancelTurnAndDropConsent()
         stopSpeaking()
-        agentJob?.cancel()
-        agentJob = null
         val stoppedText = appContext.getString(ru.vox.assistant.R.string.assist_stopped)
         _state.value = _state.value.copy(
             busy = false,
@@ -373,11 +390,12 @@ class AgentSessionController(
     }
 
     private suspend fun runTurn(text: String, planTaskId: String? = null) {
-        // Any reply while a sensitive action is pending (assent, veto, or unclear)
-        // stays on the confirmation path — never a new task / recipe match.
-        val isConfirmToken =
-            _state.value.awaitingConfirmation ||
-                VoiceConfirmationMatcher.match(text) != VoiceConfirmationMatcher.Result.UNKNOWN
+        // Only a live prompt can turn a reply into a continuation of an existing task.
+        val isPendingReply = orchestrator?.let { agent ->
+            agent.hasPendingConfirmation() ||
+                (agent.pendingStepContinuation() != null &&
+                    (StepBudgetPolicy.isContinueAffirmation(text) || StepBudgetPolicy.isDecline(text)))
+        } == true
         _state.value = _state.value.copy(
             busy = true,
             userPhrase = text,
@@ -389,7 +407,7 @@ class AgentSessionController(
         var recordedUserTurn = false
         try {
             val history = host.seedHistory()
-            if (!isConfirmToken) {
+            if (!isPendingReply) {
                 host.recordTurn(role = ChatMemoryStore.ROLE_USER, text = text)
                 recordedUserTurn = true
                 actionTransparency?.beginUserTask(text, planTaskId = planTaskId)
@@ -404,7 +422,7 @@ class AgentSessionController(
 
             var agentText = text
 
-            if (!isConfirmToken) {
+            if (!isPendingReply) {
                 val match = actionRecipeMatcher?.findMatch(
                     userQuery = text,
                     defaultApps = defaultAppsProvider(),
@@ -482,11 +500,14 @@ class AgentSessionController(
                 }
             }
 
-            val result = orchestrator().handleUserText(
+            val runner = orchestrator()
+            currentCoroutineContext().ensureActive()
+            val result = runner.handleUserText(
                 agentText,
                 screenJson = host.currentScreenJson(),
                 history = history,
             )
+            currentCoroutineContext().ensureActive()
             if (result.awaitingConfirmation) {
                 // Prefer the orchestrator's human-readable summary / prompt (no JSON / tool names).
                 val summary = result.confirmationSummary
@@ -504,15 +525,18 @@ class AgentSessionController(
                         )
                         append(ru.vox.core.agent.AgentUserCopy.confirmHintSuffix(locale))
                     }
-                emitSpeak(prompt, UTTERANCE_CONFIRM)
-                _state.value = _state.value.copy(
-                    busy = false,
-                    awaitingConfirmation = true,
-                    confirmationSummary = summary,
-                    responseText = summary,
-                    statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_confirmation),
-                    completedSeq = seq.incrementAndGet(),
-                )
+                synchronized(this) {
+                    if (runner !== orchestrator) return
+                    emitSpeak(prompt, UTTERANCE_CONFIRM)
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        awaitingConfirmation = true,
+                        confirmationSummary = summary,
+                        responseText = summary,
+                        statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_confirmation),
+                        completedSeq = seq.incrementAndGet(),
+                    )
+                }
             } else {
                 val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
                 val modelReply = ru.vox.core.agent.AssistantMetaTags.strip(
@@ -521,7 +545,7 @@ class AgentSessionController(
                         ?: ru.vox.core.agent.AgentUserCopy.done(locale),
                 )
                 val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)
-                val (rawReply, gatedCompleted) = if (!isConfirmToken && handoff.markCompleted &&
+                val (rawReply, gatedCompleted) = if (!isPendingReply && handoff.markCompleted &&
                     !handoff.suppressPostTurnTts
                 ) {
                     applyAlarmGoalGate(
@@ -532,7 +556,7 @@ class AgentSessionController(
                         clockPackage = clockPackage,
                     )
                 } else {
-                    if (!isConfirmToken) AssistRuntime.alarmContext.finishTask(null)
+                    if (!isPendingReply) AssistRuntime.alarmContext.finishTask(null)
                     modelReply to handoff.markCompleted
                 }
                 // Keep full technical context in history for the next ReAct turn / debugging;
@@ -544,7 +568,7 @@ class AgentSessionController(
                     toolSummary = result.toolSummary,
                     toolsUsed = result.toolsUsed,
                 )
-                if (!isConfirmToken) {
+                if (!isPendingReply) {
                     autoFactExtractor?.scheduleAfterTurn(
                         userText = text,
                         assistantText = rawReply,

@@ -27,6 +27,7 @@ class ConfirmationGuard {
 
     fun classify(tool: AgentTool): ToolSensitivity = tool.sensitivity
 
+    @Synchronized
     fun beforeExecute(tool: AgentTool, arguments: String, summary: String): Decision {
         val destructiveProjectsDelete =
             tool.name == VoxTasksTools.PROJECTS && VoxTasksTools.isProjectsDelete(arguments)
@@ -43,24 +44,23 @@ class ConfirmationGuard {
         return Decision.AWAIT_CONFIRMATION
     }
 
-    fun onUserUtterance(utterance: String): Decision {
-        if (pending == null) return Decision.ALLOW
-        return when (VoiceConfirmationMatcher.match(utterance)) {
+    /**
+     * ALLOW transfers ownership of this exact request to one caller. A reply
+     * racing clear or replacement cannot approve a new, even identical, request.
+     */
+    @Synchronized
+    fun resolveAndConsume(expected: PendingAction, utterance: String): Decision {
+        if (pending !== expected) return Decision.DENY
+        val decision = when (VoiceConfirmationMatcher.match(utterance)) {
             VoiceConfirmationMatcher.Result.CONFIRM -> Decision.ALLOW
-            VoiceConfirmationMatcher.Result.CANCEL -> {
-                pending = null
-                Decision.DENY
-            }
-            VoiceConfirmationMatcher.Result.UNKNOWN -> Decision.AWAIT_CONFIRMATION
+            VoiceConfirmationMatcher.Result.CANCEL -> Decision.DENY
+            VoiceConfirmationMatcher.Result.UNKNOWN -> return Decision.AWAIT_CONFIRMATION
         }
-    }
-
-    fun consumePending(): PendingAction? {
-        val value = pending
         pending = null
-        return value
+        return decision
     }
 
+    @Synchronized
     fun clear() {
         pending = null
     }

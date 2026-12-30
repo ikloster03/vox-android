@@ -21,4 +21,4 @@ VoiceConfirmationMatcher accepts «не подтверждаю» because positiv
 
 ## Impact
 
-Roadmap 01/24. Can be reviewed independently. Route overlay and typed replies through one matcher. Handle vetoes before anchored RU/EN assent and remove the permissive prefix fallback in ConfirmationGuard.
+Roadmap 01/24. Can be reviewed independently. Route overlay and typed replies through one matcher. Handle vetoes before whole-phrase RU/EN assent and remove the permissive prefix fallback in ConfirmationGuard.
