@@ -38,6 +38,8 @@ sealed class ToolResult {
     data class NeedsClarification(
         val question: String,
         val agentHint: String? = null,
+        /** Ordered ids for in-session choice. Never spoken or stored in chat. */
+        val choiceIds: List<String> = emptyList(),
     ) : ToolResult()
 
     /**

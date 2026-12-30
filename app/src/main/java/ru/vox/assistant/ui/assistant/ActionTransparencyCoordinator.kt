@@ -40,7 +40,11 @@ class ActionTransparencyCoordinator(
     private val planRepository: PlanRepository,
     private val speakStep: (String) -> Unit,
     private val cancelAgent: () -> Unit,
+    private val localeProvider: () -> ru.vox.core.agent.AgentLocale = {
+        ru.vox.core.agent.AgentLocale.RU
+    },
 ) {
+    private val locale: ru.vox.core.agent.AgentLocale get() = localeProvider()
     @Volatile
     private var userOverlayStopInFlight: Boolean = false
 
@@ -475,16 +479,19 @@ class ActionTransparencyCoordinator(
         note: String?,
     ): ToolResult {
         planReadError()?.let { return it }
-        val task = when (val looked = planRepository.lookup(idOrTitle)) {
+        val task = when (val looked = lookupForMutation(idOrTitle)) {
             is PlanLookupResult.Unique -> looked.task
             is PlanLookupResult.Ambiguous -> {
-                val clarify = PlanTargetSpeech.fromLookup(idOrTitle, looked)!!
-                return ToolResult.NeedsClarification(clarify.question, clarify.agentHint)
+                val clarify = PlanTargetSpeech.fromLookup(looked, locale)!!
+                return ToolResult.NeedsClarification(
+                    clarify.question,
+                    choiceIds = clarify.choiceIds,
+                )
             }
             PlanLookupResult.NotFound ->
-                return ToolResult.Err(PlanTargetSpeech.notFoundMessage(idOrTitle))
+                return ToolResult.Err(PlanTargetSpeech.notFoundMessage(locale))
             is PlanLookupResult.StoreUnreadable ->
-                return ToolResult.Err(PlanTargetSpeech.storeUnreadable())
+                return ToolResult.Err(PlanTargetSpeech.storeUnreadable(locale))
         }
         return when (
             val updated = planRepository.edit(
@@ -495,13 +502,25 @@ class ActionTransparencyCoordinator(
             )
         ) {
             is PlanMutationResult.Ok ->
-                ToolResult.Ok("Обновил задачу «${updated.value.title}»")
+                ToolResult.Ok(
+                    if (locale == ru.vox.core.agent.AgentLocale.RU) {
+                        "Обновил задачу «${updated.value.title}»"
+                    } else {
+                        "Updated task “${updated.value.title}”"
+                    },
+                )
             PlanMutationResult.NotFound ->
-                ToolResult.Err(PlanTargetSpeech.notFoundMessage(idOrTitle))
+                ToolResult.Err(PlanTargetSpeech.notFoundMessage(locale))
             PlanMutationResult.Stale ->
-                ToolResult.Err(PlanTargetSpeech.staleMessage())
+                ToolResult.Err(PlanTargetSpeech.staleMessage(locale))
             is PlanMutationResult.PersistFailed ->
-                ToolResult.Err("Не удалось сохранить изменения задачи.")
+                ToolResult.Err(
+                    if (locale == ru.vox.core.agent.AgentLocale.RU) {
+                        "Не удалось сохранить изменения задачи."
+                    } else {
+                        "Could not save the task changes."
+                    },
+                )
         }
     }
 
@@ -514,8 +533,10 @@ class ActionTransparencyCoordinator(
     ): SensitiveCallPrep {
         planReadError()?.let { return SensitiveCallPrep.Fail(it.message) }
         val idOrTitle = parseDeleteLabel(arguments)
-            ?: return SensitiveCallPrep.Fail("Нужен id_or_title")
-        return when (val looked = planRepository.lookup(idOrTitle)) {
+            ?: return SensitiveCallPrep.Fail(
+                if (locale == ru.vox.core.agent.AgentLocale.RU) "Нужен id_or_title" else "Need id_or_title",
+            )
+        return when (val looked = lookupForMutation(idOrTitle)) {
             is PlanLookupResult.Unique -> {
                 val task = looked.task
                 val consent = PlanConsentSnapshot.of(task)
@@ -526,18 +547,36 @@ class ActionTransparencyCoordinator(
                 }.toString()
                 SensitiveCallPrep.Ready(
                     arguments = args,
-                    summary = PlanTargetSpeech.deleteSummary(task),
+                    summary = PlanTargetSpeech.deleteSummary(task, locale),
                 )
             }
             is PlanLookupResult.Ambiguous -> {
-                val clarify = PlanTargetSpeech.fromLookup(idOrTitle, looked)!!
-                SensitiveCallPrep.Clarify(clarify.question, clarify.agentHint)
+                val clarify = PlanTargetSpeech.fromLookup(looked, locale)!!
+                SensitiveCallPrep.Clarify(
+                    clarify.question,
+                    choiceIds = clarify.choiceIds,
+                )
             }
             PlanLookupResult.NotFound ->
-                SensitiveCallPrep.Fail(PlanTargetSpeech.notFoundMessage(idOrTitle))
+                SensitiveCallPrep.Fail(PlanTargetSpeech.notFoundMessage(locale))
             is PlanLookupResult.StoreUnreadable ->
-                SensitiveCallPrep.Fail(PlanTargetSpeech.storeUnreadable())
+                SensitiveCallPrep.Fail(PlanTargetSpeech.storeUnreadable(locale))
         }
+    }
+
+    fun prepareDeleteForChosenId(id: String): SensitiveCallPrep {
+        val task = planRepository.find(id)
+            ?: return SensitiveCallPrep.Fail(PlanTargetSpeech.selectAgainNotFound(locale))
+        val consent = PlanConsentSnapshot.of(task)
+        val args = buildJsonObject {
+            put("id", consent.id)
+            put("confirmed_title", consent.title)
+            put("confirmed_details", consent.details)
+        }.toString()
+        return SensitiveCallPrep.Ready(
+            arguments = args,
+            summary = PlanTargetSpeech.deleteSummary(task, locale),
+        )
     }
 
     fun deletePlanTask(
@@ -554,16 +593,19 @@ class ActionTransparencyCoordinator(
             )
             return commitDelete(consent)
         }
-        val task = when (val looked = planRepository.lookup(idOrTitle)) {
+        val task = when (val looked = lookupForMutation(idOrTitle)) {
             is PlanLookupResult.Unique -> looked.task
             is PlanLookupResult.Ambiguous -> {
-                val clarify = PlanTargetSpeech.fromLookup(idOrTitle, looked)!!
-                return ToolResult.NeedsClarification(clarify.question, clarify.agentHint)
+                val clarify = PlanTargetSpeech.fromLookup(looked, locale)!!
+                return ToolResult.NeedsClarification(
+                    clarify.question,
+                    choiceIds = clarify.choiceIds,
+                )
             }
             PlanLookupResult.NotFound ->
-                return ToolResult.Err(PlanTargetSpeech.notFoundMessage(idOrTitle))
+                return ToolResult.Err(PlanTargetSpeech.notFoundMessage(locale))
             is PlanLookupResult.StoreUnreadable ->
-                return ToolResult.Err(PlanTargetSpeech.storeUnreadable())
+                return ToolResult.Err(PlanTargetSpeech.storeUnreadable(locale))
         }
         return commitDelete(PlanConsentSnapshot.of(task))
     }
@@ -573,15 +615,32 @@ class ActionTransparencyCoordinator(
             is PlanMutationResult.Ok -> {
                 cancelRunIfMatches(consent.id)
                 TelegramResumeSendGuard.clearForPlan(consent.id)
-                ToolResult.Ok("Удалил задачу: ${consent.title}")
+                ToolResult.Ok(
+                    if (locale == ru.vox.core.agent.AgentLocale.RU) {
+                        "Удалил задачу: ${consent.title}"
+                    } else {
+                        "Deleted task: ${consent.title}"
+                    },
+                )
             }
             PlanMutationResult.NotFound ->
-                ToolResult.Err(PlanTargetSpeech.selectAgainNotFound())
+                ToolResult.Err(PlanTargetSpeech.selectAgainNotFound(locale))
             PlanMutationResult.Stale ->
-                ToolResult.Err(PlanTargetSpeech.staleMessage())
+                ToolResult.Err(PlanTargetSpeech.staleMessage(locale))
             is PlanMutationResult.PersistFailed ->
-                ToolResult.Err("Не удалось удалить задачу: изменения не сохранены.")
+                ToolResult.Err(
+                    if (locale == ru.vox.core.agent.AgentLocale.RU) {
+                        "Не удалось удалить задачу: изменения не сохранены."
+                    } else {
+                        "Could not delete the task: changes were not saved."
+                    },
+                )
         }
+    }
+
+    private fun lookupForMutation(query: String): PlanLookupResult {
+        val exclude = activePlanTaskId()?.let { setOf(it) }.orEmpty()
+        return planRepository.lookup(query, excludeFuzzyIds = exclude)
     }
 
     /**
@@ -679,10 +738,10 @@ class ActionTransparencyCoordinator(
         val task = when {
             idOrTitle.isNullOrBlank() -> resolveLatestResumable()
                 ?: return ToolResult.Err("Нет запаузенных задач для продолжения.")
-            else -> when (val looked = planRepository.lookup(idOrTitle)) {
+            else -> when (val looked = lookupForMutation(idOrTitle)) {
                 is PlanLookupResult.Unique -> {
                     if (!canResumeTask(looked.task)) {
-                        return ToolResult.Err(PlanTargetSpeech.notFoundMessage(idOrTitle))
+                        return ToolResult.Err(PlanTargetSpeech.notFoundMessage(locale))
                     }
                     looked.task
                 }
@@ -690,24 +749,24 @@ class ActionTransparencyCoordinator(
                     val resumable = looked.candidates.filter { canResumeTask(it) }
                     when {
                         resumable.isEmpty() ->
-                            return ToolResult.Err(PlanTargetSpeech.notFoundMessage(idOrTitle))
+                            return ToolResult.Err(PlanTargetSpeech.notFoundMessage(locale))
                         resumable.size == 1 -> resumable[0]
                         else -> {
                             val clarify = PlanTargetSpeech.fromLookup(
-                                idOrTitle,
                                 PlanLookupResult.Ambiguous(resumable),
+                                locale,
                             )!!
                             return ToolResult.NeedsClarification(
                                 clarify.question,
-                                clarify.agentHint,
+                                choiceIds = clarify.choiceIds,
                             )
                         }
                     }
                 }
                 PlanLookupResult.NotFound ->
-                    return ToolResult.Err(PlanTargetSpeech.notFoundMessage(idOrTitle))
+                    return ToolResult.Err(PlanTargetSpeech.notFoundMessage(locale))
                 is PlanLookupResult.StoreUnreadable ->
-                    return ToolResult.Err(PlanTargetSpeech.storeUnreadable())
+                    return ToolResult.Err(PlanTargetSpeech.storeUnreadable(locale))
             }
         }
         val clean = ensureCleanDetails(task)
@@ -719,7 +778,7 @@ class ActionTransparencyCoordinator(
             PlanMutationResult.NotFound,
             PlanMutationResult.Stale,
             ->
-                return ToolResult.Err(PlanTargetSpeech.notFoundMessage(clean.id))
+                return ToolResult.Err(PlanTargetSpeech.notFoundMessage(locale))
             is PlanMutationResult.PersistFailed ->
                 return ToolResult.Err("Не удалось сохранить продолжение задачи.")
         }

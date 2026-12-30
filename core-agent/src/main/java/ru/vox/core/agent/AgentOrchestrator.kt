@@ -2,12 +2,17 @@ package ru.vox.core.agent
 
 import java.time.ZonedDateTime
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
 import ru.vox.core.llm.LlmRequest
 import ru.vox.core.llm.LlmResult
 import ru.vox.core.llm.ToolCall
+import ru.vox.core.llm.ToolFunctionCall
 
 /**
  * ReAct agent loop: LLM → tool calls → tool results → LLM … → natural language answer.
@@ -50,7 +55,8 @@ class AgentOrchestrator(
     private val failureLedger = TurnFailureLedger()
     private var pendingContinuation: StepBudgetContinuation? = null
     @Volatile
-    private var pendingClarification: Boolean = false
+    private var pendingClarification: PendingClarification? = null
+    private var clarificationSourceText: String? = null
     private var activeStepBudget: Int = maxReactSteps
     private var stepsConsumedInRun: Int = 0
     private var visionCallsThisTurn: Int = 0
@@ -60,7 +66,7 @@ class AgentOrchestrator(
 
     fun hasPendingConfirmation(): Boolean = confirmationGuard.pending != null
 
-    fun hasPendingClarification(): Boolean = pendingClarification
+    fun hasPendingClarification(): Boolean = pendingClarification != null
 
     fun progressState(): TaskProgressTracker.State = progressTracker.current()
 
@@ -68,7 +74,8 @@ class AgentOrchestrator(
     fun clearPending() {
         confirmationGuard.clear()
         pendingContinuation = null
-        pendingClarification = false
+        pendingClarification = null
+        clarificationSourceText = null
         failureLedger.clear()
     }
 
@@ -122,7 +129,16 @@ class AgentOrchestrator(
                     )
                     failureLedger.record(pending.toolName, result, pending.arguments)
                     val confirmed = confirmedToolTurnResult(pending.toolName, result)
-                    if (confirmed.awaitingClarification) pendingClarification = true
+                    if (confirmed.awaitingClarification && result is ToolResult.NeedsClarification) {
+                        rememberClarification(
+                            userText = pending.arguments,
+                            question = result.question,
+                            toolName = pending.toolName,
+                            toolArguments = pending.arguments,
+                            toolCallId = null,
+                            choiceIds = result.choiceIds,
+                        )
+                    }
                     confirmed
                 }
                 ConfirmationGuard.Decision.DENY -> TurnResult(
@@ -140,9 +156,40 @@ class AgentOrchestrator(
             }
         }
 
-        val answeringClarification = pendingClarification
-        if (pendingClarification) {
-            pendingClarification = false
+        val heldClarification = pendingClarification
+        var answeringClarification = heldClarification != null
+        pendingClarification = null
+        clarificationSourceText = heldClarification?.originalUserText ?: userText
+
+        if (heldClarification != null) {
+            when (VoiceConfirmationMatcher.match(userText)) {
+                VoiceConfirmationMatcher.Result.CANCEL -> {
+                    clarificationSourceText = null
+                    return TurnResult(
+                        assistantText = AgentUserCopy.cancelled(agentLocale),
+                        recordActionMemory = false,
+                        outcome = AgentTurnOutcome.Rejected,
+                    )
+                }
+                else -> Unit
+            }
+            val shown = heldClarification.shownCount.coerceAtMost(heldClarification.choiceIds.size)
+            val chosen = ClarificationChoiceMatcher.parseIndex(userText, shown)
+            if (chosen != null && heldClarification.toolName != null) {
+                val chosenId = heldClarification.choiceIds[chosen - 1]
+                return applyChosenClarification(
+                    pending = heldClarification,
+                    chosenId = chosenId,
+                    screenJson = screenJson,
+                    history = history,
+                )
+            }
+            if (ClarificationChoiceMatcher.looksUnrelatedNewRequest(userText)) {
+                answeringClarification = false
+                clarificationSourceText = userText
+            } else {
+                injectClarificationContext(history, heldClarification)
+            }
         }
 
         pendingContinuation?.let { cont ->
@@ -308,7 +355,7 @@ class AgentOrchestrator(
                         assistantText = null,
                         toolOutputs = allOutputs,
                         error = llmResult.message,
-                        toolSummary = summarizeTools(allOutputs),
+                        toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                         toolsUsed = toolsUsed.toList(),
                         recordActionMemory = false,
                         outcome = AgentTurnOutcome.Failed,
@@ -397,7 +444,7 @@ class AgentOrchestrator(
                                 assistantText = null,
                                 toolOutputs = allOutputs,
                                 error = AgentUserCopy.noToolCalled(agentLocale),
-                                toolSummary = summarizeTools(allOutputs),
+                                toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                                 toolsUsed = toolsUsed.toList(),
                                 recordActionMemory = false,
                                 outcome = AgentTurnOutcome.Failed,
@@ -455,11 +502,18 @@ class AgentOrchestrator(
                             allOutputs.isEmpty() &&
                             CallActionHeuristics.looksLikeMissingSlotClarification(userText, stripped)
                         ) {
-                            pendingClarification = true
+                            rememberClarification(
+                                userText = clarificationSourceText ?: userText,
+                                question = stripped,
+                                toolName = null,
+                                toolArguments = null,
+                                toolCallId = null,
+                                choiceIds = emptyList(),
+                            )
                             return TurnResult(
                                 assistantText = stripped,
                                 toolOutputs = allOutputs,
-                                toolSummary = summarizeTools(allOutputs),
+                                toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                                 toolsUsed = toolsUsed.toList(),
                                 awaitingClarification = true,
                                 recordActionMemory = false,
@@ -474,7 +528,7 @@ class AgentOrchestrator(
                         return TurnResult(
                             assistantText = stripped,
                             toolOutputs = allOutputs,
-                            toolSummary = summarizeTools(allOutputs),
+                            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                             toolsUsed = toolsUsed.toList(),
                             recordActionMemory = finalOutcome.allowsRecipePersist,
                             outcome = finalOutcome,
@@ -489,7 +543,7 @@ class AgentOrchestrator(
                     if (step.stalled) {
                         return step.copy(
                             toolOutputs = allOutputs,
-                            toolSummary = summarizeTools(allOutputs),
+                            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                             toolsUsed = toolsUsed.toList(),
                             recordActionMemory = false,
                             stalled = true,
@@ -497,10 +551,9 @@ class AgentOrchestrator(
                         )
                     }
                     if (step.awaitingConfirmation || step.awaitingClarification) {
-                        if (step.awaitingClarification) pendingClarification = true
                         return step.copy(
                             toolOutputs = allOutputs,
-                            toolSummary = summarizeTools(allOutputs),
+                            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                             toolsUsed = toolsUsed.toList(),
                             recordActionMemory = false,
                             awaitingClarification = step.awaitingClarification,
@@ -514,7 +567,7 @@ class AgentOrchestrator(
                             assistantText = step.assistantText
                                 ?: fallbackFromTools(allOutputs),
                             toolOutputs = allOutputs,
-                            toolSummary = summarizeTools(allOutputs),
+                            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                             toolsUsed = toolsUsed.toList(),
                             voiceCallHandoff = true,
                             outcome = AgentTurnOutcome.Completed,
@@ -539,7 +592,7 @@ class AgentOrchestrator(
         return TurnResult(
             assistantText = ask,
             toolOutputs = allOutputs,
-            toolSummary = summarizeTools(allOutputs),
+            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
             toolsUsed = toolsUsed.toList(),
             recordActionMemory = false,
             stepBudgetExhausted = true,
@@ -557,7 +610,7 @@ class AgentOrchestrator(
         val outputs = mutableListOf<String>()
         val used = mutableListOf<String>()
 
-        for (call in toolCalls) {
+        for ((index, call) in toolCalls.withIndex()) {
             val tool = registry.get(call.function.name)
             if (tool == null) {
                 val msg = "Unknown tool: ${call.function.name}"
@@ -595,10 +648,14 @@ class AgentOrchestrator(
                         summary = prep.summary
                     }
                     is SensitiveCallPrep.Clarify -> {
-                        val logged = ToolResult.NeedsClarification(
-                            prep.question,
-                            prep.agentHint,
-                        ).let { clarificationLog(it) }
+                        val logged = clarificationLog(
+                            ToolResult.NeedsClarification(
+                                prep.question,
+                                prep.agentHint,
+                                prep.choiceIds,
+                            ),
+                            tool.name,
+                        )
                         outputs += logged
                         used += tool.name
                         history.add(
@@ -609,7 +666,15 @@ class AgentOrchestrator(
                                 content = logged,
                             ),
                         )
-                        pendingClarification = true
+                        skipRemainingToolCalls(toolCalls, index, history, "clarification")
+                        rememberClarification(
+                            userText = clarificationSourceText ?: userText.orEmpty(),
+                            question = prep.question,
+                            toolName = tool.name,
+                            toolArguments = call.function.arguments,
+                            toolCallId = call.id,
+                            choiceIds = prep.choiceIds,
+                        )
                         return TurnResult(
                             assistantText = prep.question,
                             toolOutputs = outputs,
@@ -636,6 +701,7 @@ class AgentOrchestrator(
                                 content = logged,
                             ),
                         )
+                        skipRemainingToolCalls(toolCalls, index, history, "failed")
                         return TurnResult(
                             assistantText = AgentUserCopy.errorWith(agentLocale, prep.message),
                             toolOutputs = outputs,
@@ -649,6 +715,7 @@ class AgentOrchestrator(
             }
             when (confirmationGuard.beforeExecute(tool, effectiveArgs, summary)) {
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
+                    skipRemainingToolCalls(toolCalls, index, history, "confirmation")
                     return TurnResult(
                         assistantText = AgentUserCopy.confirmationPrompt(agentLocale, summary),
                         toolOutputs = outputs,
@@ -705,8 +772,15 @@ class AgentOrchestrator(
                     if (tool.name == BuiltinTools.ANALYZE_SCREEN_VISION) {
                         visionCallsThisTurn += 1
                     }
-                    val logged = sanitizeVisionToolLog(tool.name, result.toLog())
-                    VoxDebugLog.i(TAG, "tool ${tool.name} → ${logged.take(200)}")
+                    val logged = sanitizeVisionToolLog(
+                        tool.name,
+                        if (result is ToolResult.NeedsClarification) {
+                            clarificationLog(result, tool.name)
+                        } else {
+                            result.toLog()
+                        },
+                    )
+                    VoxDebugLog.i(TAG, toolLogLine(tool.name, result, logged))
                     outputs += logged
                     used += tool.name
                     val screenForIdentity =
@@ -726,7 +800,15 @@ class AgentOrchestrator(
                                 content = logged,
                             ),
                         )
-                        pendingClarification = true
+                        skipRemainingToolCalls(toolCalls, index, history, "clarification")
+                        rememberClarification(
+                            userText = clarificationSourceText ?: userText.orEmpty(),
+                            question = result.question,
+                            toolName = tool.name,
+                            toolArguments = call.function.arguments,
+                            toolCallId = call.id,
+                            choiceIds = result.choiceIds,
+                        )
                         return TurnResult(
                             assistantText = result.question,
                             toolOutputs = outputs,
@@ -811,7 +893,7 @@ class AgentOrchestrator(
                 TurnResult(
                     assistantText = text,
                     toolOutputs = listOf(logged),
-                    toolSummary = "$toolName: $logged",
+                    toolSummary = planSafeSummary(toolName, result, logged),
                     toolsUsed = listOf(toolName),
                     voiceCallHandoff = handoff && !unresolved,
                     recordActionMemory = !unresolved,
@@ -827,7 +909,7 @@ class AgentOrchestrator(
                 TurnResult(
                     assistantText = text,
                     toolOutputs = listOf(logged),
-                    toolSummary = "$toolName: $logged",
+                    toolSummary = planSafeSummary(toolName, result, logged),
                     toolsUsed = listOf(toolName),
                     recordActionMemory = !unresolved,
                     outcome = if (unresolved) {
@@ -840,7 +922,7 @@ class AgentOrchestrator(
             is ToolResult.Err -> TurnResult(
                 assistantText = text,
                 toolOutputs = listOf(logged),
-                toolSummary = "$toolName: $logged",
+                toolSummary = planSafeSummary(toolName, result, logged),
                 toolsUsed = listOf(toolName),
                 error = result.message,
                 recordActionMemory = false,
@@ -849,7 +931,7 @@ class AgentOrchestrator(
             is ToolResult.NeedsConfirmation -> TurnResult(
                 assistantText = text,
                 toolOutputs = listOf(logged),
-                toolSummary = "$toolName: $logged",
+                toolSummary = planSafeSummary(toolName, result, logged),
                 toolsUsed = listOf(toolName),
                 awaitingConfirmation = true,
                 confirmationSummary = result.summary,
@@ -859,7 +941,7 @@ class AgentOrchestrator(
             is ToolResult.NeedsClarification -> TurnResult(
                 assistantText = result.question,
                 toolOutputs = listOf(logged),
-                toolSummary = "$toolName: $logged",
+                toolSummary = planSafeSummary(toolName, result, logged),
                 toolsUsed = listOf(toolName),
                 awaitingClarification = true,
                 recordActionMemory = false,
@@ -1070,8 +1152,16 @@ class AgentOrchestrator(
     private fun looksLikeRawJsonDump(text: String): Boolean =
         PseudoToolNarration.looksLikeRawJsonDump(text)
 
-    private fun summarizeTools(outputs: List<String>): String? {
+    private fun summarizeTools(
+        outputs: List<String>,
+        toolsUsed: List<String> = emptyList(),
+    ): String? {
         if (outputs.isEmpty()) return null
+        if (toolsUsed.any { it in PLAN_LOOKUP_TOOLS }) {
+            return toolsUsed.filter { it in PLAN_LOOKUP_TOOLS }
+                .joinToString("; ") { "$it kind=plan" }
+                .take(240)
+        }
         return outputs.joinToString("; ") { it.take(80) }.take(240)
     }
 
@@ -1083,12 +1173,165 @@ class AgentOrchestrator(
         is ToolResult.GoalAchieved -> summary
     }
 
-    private fun clarificationLog(result: ToolResult.NeedsClarification): String {
-        val hint = result.agentHint?.takeIf { it.isNotBlank() }
-        return if (hint == null) {
-            "needs_clarification: ${result.question}"
-        } else {
-            "needs_clarification: ${result.question}\n$hint"
+    private fun clarificationLog(
+        result: ToolResult.NeedsClarification,
+        toolName: String? = null,
+    ): String {
+        if (toolName in PLAN_LOOKUP_TOOLS || result.choiceIds.isNotEmpty()) {
+            return "needs_clarification kind=plan count=${result.choiceIds.size}"
+        }
+        return "needs_clarification"
+    }
+
+    private fun planSafeSummary(toolName: String, result: ToolResult, logged: String): String {
+        if (toolName !in PLAN_LOOKUP_TOOLS) return "$toolName: $logged"
+        val kind = when (result) {
+            is ToolResult.NeedsClarification -> "clarify"
+            is ToolResult.Err -> "err"
+            is ToolResult.Ok -> "ok"
+            else -> "result"
+        }
+        val count = (result as? ToolResult.NeedsClarification)?.choiceIds?.size ?: 0
+        return "$toolName kind=$kind count=$count"
+    }
+
+    private fun toolLogLine(toolName: String, result: ToolResult, logged: String): String {
+        if (toolName in PLAN_LOOKUP_TOOLS) {
+            val kind = when (result) {
+                is ToolResult.NeedsClarification -> "clarify"
+                is ToolResult.Err -> "err"
+                is ToolResult.Ok -> "ok"
+                else -> result::class.simpleName ?: "result"
+            }
+            val count = (result as? ToolResult.NeedsClarification)?.choiceIds?.size ?: 0
+            return "tool $toolName → kind=$kind count=$count"
+        }
+        return "tool $toolName → ${logged.take(200)}"
+    }
+
+    private fun rememberClarification(
+        userText: String,
+        question: String,
+        toolName: String?,
+        toolArguments: String?,
+        toolCallId: String?,
+        choiceIds: List<String>,
+    ) {
+        pendingClarification = PendingClarification(
+            originalUserText = userText,
+            question = question,
+            toolName = toolName,
+            toolArguments = toolArguments,
+            toolCallId = toolCallId,
+            choiceIds = choiceIds,
+            shownCount = choiceIds.size,
+        )
+    }
+
+    private fun injectClarificationContext(
+        history: MutableList<ChatMessage>,
+        pending: PendingClarification,
+    ) {
+        history.add(ChatMessage(role = "user", content = pending.originalUserText))
+        history.add(ChatMessage(role = "assistant", content = pending.question))
+        val args = pending.toolArguments
+        val tool = pending.toolName
+        val ids = pending.choiceIds.mapIndexed { i, id -> "${i + 1}=$id" }.joinToString(",")
+        val body = buildString {
+            append("The user is answering a pending clarification. ")
+            append("Original request: ${pending.originalUserText}. ")
+            if (!tool.isNullOrBlank()) append("Pending tool: $tool. ")
+            if (!args.isNullOrBlank()) {
+                append("Keep the original tool arguments, including any new title or details: $args. ")
+            }
+            if (ids.isNotBlank()) {
+                append("Ordered choice ids for this reply only (never speak them): $ids. ")
+            }
+            append("A delete choice must still ask for explicit confirmation.")
+        }
+        history.add(ChatMessage(role = "system", content = body))
+    }
+
+    private suspend fun applyChosenClarification(
+        pending: PendingClarification,
+        chosenId: String,
+        screenJson: String?,
+        history: MutableList<ChatMessage>,
+    ): TurnResult {
+        val toolName = pending.toolName
+            ?: return TurnResult(
+                assistantText = AgentUserCopy.unknownTool(agentLocale),
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.Failed,
+            )
+        val rewritten = rewritePlanTarget(pending.toolArguments.orEmpty(), chosenId)
+        clarificationSourceText = pending.originalUserText
+        sanitizeHistoryMetaTags(history)
+        ensureSystemPrompt(history)
+        val call = ToolCall(
+            id = pending.toolCallId ?: "choice",
+            function = ToolFunctionCall(name = toolName, arguments = rewritten),
+        )
+        history.add(
+            ChatMessage(
+                role = "assistant",
+                content = null,
+                toolCalls = listOf(call),
+            ),
+        )
+        val step = executeToolCalls(listOf(call), screenJson, history, pending.originalUserText)
+        if (step.awaitingConfirmation || step.awaitingClarification) {
+            return step.copy(
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.NeedsInput,
+            )
+        }
+        if (step.error != null || step.outcome == AgentTurnOutcome.Failed) {
+            return step
+        }
+        val text = step.toolOutputs.lastOrNull()?.let { logged ->
+            if (logged.startsWith("error:")) logged.removePrefix("error: ").trim() else logged
+        } ?: step.assistantText
+        return step.copy(
+            assistantText = text,
+            outcome = if (step.outcome == AgentTurnOutcome.NeedsInput && step.toolOutputs.isNotEmpty()) {
+                AgentTurnOutcome.Completed
+            } else {
+                step.outcome
+            },
+            recordActionMemory = step.outcome.allowsRecipePersist,
+        )
+    }
+
+    private fun rewritePlanTarget(arguments: String, chosenId: String): String {
+        val parsed = runCatching {
+            Json.parseToJsonElement(arguments.ifBlank { "{}" }).jsonObject
+        }.getOrNull()
+        return buildJsonObject {
+            parsed?.forEach { (key, value) ->
+                if (key != "id_or_title" && key != "id") put(key, value)
+            }
+            put("id_or_title", chosenId)
+            put("id", chosenId)
+        }.toString()
+    }
+
+    private fun skipRemainingToolCalls(
+        toolCalls: List<ToolCall>,
+        currentIndex: Int,
+        history: MutableList<ChatMessage>,
+        reason: String,
+    ) {
+        for (i in (currentIndex + 1) until toolCalls.size) {
+            val call = toolCalls[i]
+            history.add(
+                ChatMessage(
+                    role = "tool",
+                    toolCallId = call.id,
+                    name = call.function.name,
+                    content = "skipped: $reason",
+                ),
+            )
         }
     }
 
@@ -1117,6 +1360,12 @@ class AgentOrchestrator(
             BuiltinTools.WAIT_FOR,
             BuiltinTools.OPEN_APP,
             BuiltinTools.OPEN_URL,
+        )
+
+        private val PLAN_LOOKUP_TOOLS = setOf(
+            BuiltinTools.EDIT_PLAN_TASK,
+            BuiltinTools.DELETE_PLAN_TASK,
+            BuiltinTools.RESUME_PLAN_TASK,
         )
 
         const val DEFAULT_SYSTEM_PROMPT =

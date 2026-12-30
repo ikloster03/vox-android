@@ -115,4 +115,35 @@ class PlanLookupDisambiguationTest {
         assertEquals(null, repository.find("Заголовок"))
         assertEquals(null, repository.find("детал"))
     }
+
+    @Test
+    fun lookup_excludesCurrentRunFromFuzzyMatch_keepsExactId() {
+        val repository = repo()
+        val real = repository.add(title = "Купить молоко", details = "магазин").requireOk()
+        val command = repository.add(
+            title = "удали молоко",
+            details = "удали молоко",
+            status = PlanTaskStatus.IN_PROGRESS,
+        ).requireOk()
+        val looked = repository.lookup("молоко", excludeFuzzyIds = setOf(command.id))
+        assertTrue(looked is PlanLookupResult.Unique)
+        assertEquals(real.id, (looked as PlanLookupResult.Unique).task.id)
+        val byId = repository.lookup(command.id, excludeFuzzyIds = setOf(command.id))
+        assertTrue(byId is PlanLookupResult.Unique)
+        assertEquals(command.id, (byId as PlanLookupResult.Unique).task.id)
+    }
+
+    @Test
+    fun lookup_prefersUnfinishedOverFinishedCommandRow() {
+        val repository = repo()
+        repository.add(
+            title = "удали молоко",
+            details = "удали молоко",
+            status = PlanTaskStatus.COMPLETED,
+        ).requireOk()
+        val open = repository.add(title = "Купить молоко", details = "магазин").requireOk()
+        val looked = repository.lookup("молоко")
+        assertTrue(looked is PlanLookupResult.Unique)
+        assertEquals(open.id, (looked as PlanLookupResult.Unique).task.id)
+    }
 }

@@ -331,7 +331,10 @@ class PlanRepository(
     /**
      * Read-only fuzzy resolution. Never mutates. Logs only kind + counts.
      */
-    fun lookup(query: String): PlanLookupResult = lock.withLock {
+    fun lookup(
+        query: String,
+        excludeFuzzyIds: Set<String> = emptySet(),
+    ): PlanLookupResult = lock.withLock {
         val blocked = blockedByUnreadableStoreLocked()
         if (blocked is PlanMutationResult.PersistFailed) {
             return@withLock PlanLookupResult.StoreUnreadable(blocked.kind)
@@ -345,37 +348,44 @@ class PlanRepository(
             return@withLock PlanLookupResult.Unique(byId)
         }
 
-        val exactTitle = _tasks.value.filter { it.title.equals(needle, ignoreCase = true) }
-        when {
-            exactTitle.size == 1 -> {
-                VoxDebugLog.i(TAG, "lookup kind=unique_title")
-                return@withLock PlanLookupResult.Unique(exactTitle[0])
-            }
-            exactTitle.size > 1 -> {
-                VoxDebugLog.i(TAG, "lookup kind=ambiguous_title count=${exactTitle.size}")
-                return@withLock PlanLookupResult.Ambiguous(exactTitle)
-            }
-        }
+        val searchable = _tasks.value.filter { it.id !in excludeFuzzyIds }
+        resolveLevel(searchable.filter { it.title.equals(needle, ignoreCase = true) }, "title")
+            ?.let { return@withLock it }
 
-        val partial = _tasks.value.filter {
+        val partial = searchable.filter {
             it.title.contains(needle, ignoreCase = true) ||
                 it.details.contains(needle, ignoreCase = true)
         }
-        return@withLock when {
-            partial.isEmpty() -> {
-                VoxDebugLog.i(TAG, "lookup kind=not_found")
-                PlanLookupResult.NotFound
-            }
-            partial.size == 1 -> {
-                VoxDebugLog.i(TAG, "lookup kind=unique_partial")
-                PlanLookupResult.Unique(partial[0])
+        return@withLock resolveLevel(partial, "partial") ?: run {
+            VoxDebugLog.i(TAG, "lookup kind=not_found")
+            PlanLookupResult.NotFound
+        }
+    }
+
+    /**
+     * At each matching level, unfinished tasks win. Finished rows are used only
+     * when no unfinished task matches that level.
+     */
+    private fun resolveLevel(matches: List<PlanTask>, level: String): PlanLookupResult? {
+        if (matches.isEmpty()) return null
+        val unfinished = matches.filter { isUnfinished(it.status) }
+        val pool = unfinished.ifEmpty { matches }
+        return when (pool.size) {
+            1 -> {
+                VoxDebugLog.i(TAG, "lookup kind=unique_$level")
+                PlanLookupResult.Unique(pool[0])
             }
             else -> {
-                VoxDebugLog.i(TAG, "lookup kind=ambiguous_partial count=${partial.size}")
-                PlanLookupResult.Ambiguous(partial)
+                VoxDebugLog.i(TAG, "lookup kind=ambiguous_$level count=${pool.size}")
+                PlanLookupResult.Ambiguous(pool)
             }
         }
     }
+
+    private fun isUnfinished(status: PlanTaskStatus): Boolean =
+        status == PlanTaskStatus.PLANNED ||
+            status == PlanTaskStatus.IN_PROGRESS ||
+            status == PlanTaskStatus.PAUSED
 
     fun latestPaused(): PlanTask? =
         _tasks.value

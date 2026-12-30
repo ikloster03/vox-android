@@ -62,7 +62,8 @@ class PlanMutationDisambiguationTest {
         val q = (result as ToolResult.NeedsClarification).question
         assertTrue(q.contains("несколько"))
         assertFalse(q.contains("id="))
-        assertTrue(result.agentHint!!.contains("id="))
+        assertEquals(2, result.choiceIds.size)
+        assertTrue(result.agentHint == null)
         assertEquals(2, repo.list().size)
         assertTrue(repo.list().none { it.title == "X" })
     }

@@ -1502,6 +1502,64 @@ class AgentOrchestratorTest {
         )
     }
 
+    @Test
+    fun clarifyInBatch_skipsLaterTools_andKeepsHistoryValid() = runBlocking {
+        var opened = 0
+        val registry = BuiltinTools.defaultRegistry(
+            openApp = {
+                opened += 1
+                ToolResult.Ok("opened")
+            },
+            sendTelegram = { _, _ ->
+                ToolResult.NeedsClarification("Кому написать?")
+            },
+        )
+        val history = mutableListOf<ChatMessage>()
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = null,
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "tg",
+                                function = ToolFunctionCall(
+                                    BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                                    """{"chat":"","text":"hi"}""",
+                                ),
+                            ),
+                            ToolCall(
+                                id = "app",
+                                function = ToolFunctionCall(
+                                    BuiltinTools.OPEN_APP,
+                                    """{"package":"org.telegram.messenger"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orch = AgentOrchestrator(llm, registry)
+        val result = orch.handleUserText(
+            "напиши привет",
+            history = history,
+        )
+        assertTrue(result.awaitingClarification)
+        assertTrue(orch.hasPendingClarification())
+        assertEquals(0, opened)
+        val toolMsgs = history.filter { it.role == "tool" }
+        assertEquals(2, toolMsgs.size)
+        assertEquals("tg", toolMsgs[0].toolCallId)
+        assertEquals("app", toolMsgs[1].toolCallId)
+        assertTrue(toolMsgs[1].content.orEmpty().startsWith("skipped:"))
+        val cancelled = orch.handleUserText("отмена", history = mutableListOf())
+        assertEquals(AgentTurnOutcome.Rejected, cancelled.outcome)
+        assertFalse(orch.hasPendingClarification())
+        assertEquals(0, opened)
+    }
+
     private class ScriptedLlm(
         private vararg val results: LlmResult,
     ) : LlmProvider {

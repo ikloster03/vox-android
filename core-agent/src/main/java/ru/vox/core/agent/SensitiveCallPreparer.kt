@@ -23,6 +23,7 @@ sealed class SensitiveCallPrep {
     data class Clarify(
         val question: String,
         val agentHint: String? = null,
+        val choiceIds: List<String> = emptyList(),
     ) : SensitiveCallPrep()
 
     /** Hard failure before confirmation (not found / store unreadable). */

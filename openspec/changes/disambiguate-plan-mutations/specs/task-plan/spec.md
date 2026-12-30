@@ -25,14 +25,56 @@ found, or store unreadable — never a silent first match.
 - **WHEN** a spoken label matches more than one Plan task
 - **THEN** lookup returns ambiguous candidates and no edit or delete commits
 
+### Requirement: Current command row is not a fuzzy target
+
+Title and details matching for edit, delete, and labeled resume SHALL exclude
+the current run’s Plan row. An exact id MAY still address that row. At each
+matching level Vox SHALL prefer unfinished tasks and SHALL use finished tasks
+only when no unfinished task matches that level.
+
+#### Scenario: Voice delete with one real match ignores the command row
+- **WHEN** the user says «удали молоко» and the only real match is «Купить молоко»
+- **THEN** Vox asks to confirm deleting «Купить молоко», not the in-progress command row
+
+#### Scenario: Finished command rows do not shadow an open task
+- **WHEN** a completed «удали молоко» row and an open «Купить молоко» both match «молоко»
+- **THEN** lookup resolves to the unfinished open task
+
+### Requirement: Live pending Plan choice
+
+After an ambiguous Plan lookup, the live session SHALL keep the original
+request, tool, original arguments, and ordered candidate ids until the choice
+is used, cancelled, the session closes, or an unrelated new request arrives.
+A clear ordinal or number SHALL be resolved in code. A delete choice SHALL
+still ask for confirmation. Candidate ids SHALL NOT be stored in chat history
+or shown in the UI. An unrelated reply SHALL NOT select a task.
+
+#### Scenario: Choose by number then confirm delete
+- **WHEN** Vox listed two «купить» tasks and the user says «2» then «подтверждаю»
+- **THEN** only the second listed task is deleted
+
+#### Scenario: Unrelated reply does not select
+- **WHEN** Vox is waiting for a Plan choice and the user asks for the weather
+- **THEN** neither matching task is edited or deleted
+
+### Requirement: Spoken Plan options stay short and dated when needed
+
+Vox SHALL read at most five options, say how many more remain, and ask the
+user to narrow the request. Options SHALL include the date when the same
+clock time would otherwise make tasks from different days indistinguishable.
+Details snippets SHALL stay short. Spoken copy SHALL follow the app locale.
+
+#### Scenario: More than five matches
+- **WHEN** a label matches six Plan tasks
+- **THEN** Vox speaks five options and asks the user to narrow the request
+
 ### Requirement: Consent-bound Plan deletion
 
-Deletion confirmation (voice and UI) SHALL name the resolved task and SHALL
-carry the selected id plus the displayed title/details through execution. Under
-the repository lock Vox SHALL recheck that the id still exists and that
-title/details have not materially changed, otherwise change nothing and ask the
-user to select again. Status-only or timestamp updates SHALL NOT count as a
-material change.
+Deletion confirmation (voice and UI) SHALL name the resolved task and carry
+the selected id plus displayed title/details. The UI dialog SHALL capture that
+snapshot when it opens. Under the lock Vox SHALL recheck id, title, and
+details, otherwise change nothing and ask to select again. Status-only or
+timestamp updates SHALL NOT count as a material change.
 
 #### Scenario: Rename between prompt and yes is stale
 - **WHEN** the user confirms delete after the target title was renamed
