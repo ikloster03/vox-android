@@ -72,18 +72,26 @@ A clear ordinal or number («2», «вторую») is resolved **in code** agai
 ordered list (explicit tokenisation — no JVM `\b` for Cyrillic). Free-text
 matching is **strict and ordered**:
 
-1. exact full title (so «молоко» picks «Молоко» even when «Купить молоко» is
-   also offered; identical titles stay ambiguous);
-2. whole-word phrase matches on title, then details (filler / function /
+1. exact full title **first** (before negation / bare yes), so
+   «Не забыть позвонить врачу» selects that title and «молоко» picks «Молоко»
+   even when «Купить молоко» is also offered; identical titles stay ambiguous;
+2. verb-form command title: an explicit imperative↔infinitive map
+   (позвони/позвонить, открой/открыть, … — not loose stems). If the reply’s
+   first content word is the same verb family as an offered title’s first word,
+   unique exact rest → select; otherwise ask again. Never fall through to a new
+   request (SAFE `call_contact` must not run). No verb-form overlap
+   («открой калькулятор» while call titles are offered) may still be a new
+   request;
+3. whole-word phrase matches on title, then details (filler / function /
    bare yes-no words ignored);
-3. full spoken status label.
+4. full spoken status label.
 
-A reply with negation («не», «кроме», not, except) is never resolved in code.
-Bare «да» / «ок» / «хорошо» to a list re-asks and changes nothing. A longer
-sentence that starts a different command but merely contains a title does not
-select. When in doubt, ask again. Only then may Plan-choice replies that look
-like new commands start a different action. Telegram clarifications have no
-Plan choices, so free-text answers stay answers.
+A non-exact reply with negation («не», «кроме», not, except) asks again while
+choices are pending and is not treated as a new request. Bare «да» / «ок» /
+«хорошо» to a list re-asks and changes nothing. When in doubt, ask again.
+Only replies with **no** verb-form overlap that look like new commands may
+start a different action. Telegram clarifications have no Plan choices, so
+free-text answers stay answers.
 
 Cancel for clarifications is **whole-phrase refusal only** («нет», «отмена»,
 «стоп»). Substring cancel from the #83 yes/no matcher MUST NOT apply here.
@@ -94,10 +102,13 @@ The main system prompt is installed **first**. Clarification context is a
 
 Choosing a delete target still asks for the yes. Chosen **edit** and
 **resume** both continue the ReAct loop after a typed Ok; skipped later tools
-must be re-issuable. This call’s outcome comes from the typed result; earlier
-unresolved failures in the same request stay in the ledger and can still make
-the final turn Failed. Not-found / unsaved / unreadable after a choice are
-Failed — nothing marked COMPLETED, no recipe.
+must be re-issuable. This call’s outcome comes from the typed result of **this
+exact call** (exact ledger action key for the rewritten arguments) — not a
+substring match on the tool name that would smear an earlier same-tool failure
+onto a successful choice. Earlier unresolved failures in the same request stay
+in the ledger and can still make the final turn Failed while the chosen edit
+remains saved and is not described as failed. Not-found / unsaved / unreadable
+after a choice are Failed — nothing marked COMPLETED, no recipe.
 
 Pending state is cleared on use, cancel, session close, or an unrelated new
 request. An unrelated reply MUST NOT select a candidate.
@@ -191,12 +202,13 @@ messages follow `AgentLocale` (RU/EN).
 
 Unit tests drive `AgentSessionController` with real `beginUserTask` and
 `seedHistory`. The fake LLM may use only ids present in the request it
-receives. Cover choose-by-number/word/title/description; edit success and
-typed failures after a choice; resume that continues ReAct (COMPLETED only
-after work, PAUSED on failure); clarification cancel vs embedded «нет»;
-title match before unrelated; Telegram free-text answers; main prompt first
-with surviving clarification context; command-row exclusion; >5 matches;
-same title/time on different days; `list_plan_tasks` kind/count-only logs.
+receives. Cover choose-by-number/word/title/description; verb-form
+«позвони»↔«позвонить» without `call_contact`; exact negated titles;
+non-exact negation re-ask; same-tool prior edit failure with honest chosen
+Ok; edit success and typed failures after a choice; resume that continues
+ReAct; clarification cancel vs embedded «нет»; Telegram free-text answers;
+main prompt first; command-row exclusion; >5 matches; dated same-clock
+options; `list_plan_tasks` kind/count-only logs.
 
 Gates: `openspec validate disambiguate-plan-mutations --strict`, `lintDebug`,
 `testDebugUnitTest`, `assembleDebug`, `releaseE2eSmokeTest` ×2. Device checks on

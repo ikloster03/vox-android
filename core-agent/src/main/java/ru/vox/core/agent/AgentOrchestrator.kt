@@ -1364,7 +1364,7 @@ class AgentOrchestrator(
                 outcome = AgentTurnOutcome.Stalled,
             )
         }
-        val thisCallResult = typedResultFromChoiceStep(toolName, step)
+        val thisCallResult = typedResultFromChoiceStep(toolName, rewritten, step)
         when (thisCallResult) {
             is ToolResult.Err -> {
                 return TurnResult(
@@ -1403,39 +1403,35 @@ class AgentOrchestrator(
     }
 
     /**
-     * Prefer the typed outcome of the chosen tool call over string stripping.
-     * [executeToolCalls] records [ToolResult.Err] into the ledger and returns
-     * NeedsInput with [TurnResult.error] null for ordinary Err — recover via ledger.
+     * Prefer the typed outcome of **this** chosen tool call over string stripping.
+     * Judge only [TurnFailureLedger.actionKey] for [rewrittenArgs] — an earlier
+     * unresolved failure of the same tool on another target must not mark this
+     * call as failed (that earlier key stays in the ledger for the turn outcome).
      */
-    private fun typedResultFromChoiceStep(toolName: String, step: TurnResult): ToolResult {
+    private fun typedResultFromChoiceStep(
+        toolName: String,
+        rewrittenArgs: String,
+        step: TurnResult,
+    ): ToolResult {
         step.error?.let { return ToolResult.Err(it) }
-        if (step.outcome == AgentTurnOutcome.Failed) {
-            return ToolResult.Err(unresolvedFailureDetailForTool(toolName) ?: "ошибка")
-        }
-        val ownFailure = unresolvedFailureDetailForTool(toolName)
-        if (ownFailure != null) {
-            return ToolResult.Err(ownFailure)
+        val key = TurnFailureLedger.actionKey(toolName, rewrittenArgs)
+        val detail = failureLedger.snapshot()[key]
+        if (detail != null &&
+            (detail.startsWith("err:") ||
+                detail.startsWith("denied:") ||
+                detail.startsWith("handoff:") ||
+                detail.startsWith("unconfirmed:"))
+        ) {
+            val message = detail.substringAfter(':', missingDelimiterValue = detail).trim()
+            return ToolResult.Err(message.ifEmpty { "ошибка" })
         }
         val okOutput = step.toolOutputs.lastOrNull()
             ?.takeIf { !it.startsWith("error:") && !it.startsWith("needs_") }
         return if (okOutput != null) {
             ToolResult.Ok(okOutput)
         } else {
-            ToolResult.Err(unresolvedFailureDetailForTool(toolName) ?: "ошибка")
+            ToolResult.Err(unresolvedFailureDetail() ?: "ошибка")
         }
-    }
-
-    private fun unresolvedFailureDetailForTool(toolName: String): String? {
-        val detail = failureLedger.snapshot().entries
-            .lastOrNull { (key, value) ->
-                key.contains(toolName) &&
-                    (value.startsWith("err:") || value.startsWith("denied:") ||
-                        value.startsWith("handoff:") || value.startsWith("unconfirmed:"))
-            }
-            ?.value
-            ?: return null
-        return detail.substringAfter(':', missingDelimiterValue = detail).trim()
-            .takeIf { it.isNotEmpty() }
     }
 
     private fun unresolvedFailureDetail(): String? {

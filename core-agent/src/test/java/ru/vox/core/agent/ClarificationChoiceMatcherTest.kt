@@ -82,23 +82,87 @@ class ClarificationChoiceMatcherTest {
     }
 
     @Test
-    fun matchOffered_negation_neverResolves() {
+    fun matchOffered_negation_asksAgain_notNone() {
         val options = listOf(
             ClarificationChoiceOption("a", "Молоко"),
             ClarificationChoiceOption("b", "Билеты"),
         )
         assertEquals(
-            ClarificationOfferMatch.None,
+            ClarificationOfferMatch.Ambiguous,
             ClarificationChoiceMatcher.matchOffered("не молоко", options),
         )
         assertEquals(
-            ClarificationOfferMatch.None,
+            ClarificationOfferMatch.Ambiguous,
             ClarificationChoiceMatcher.matchOffered("кроме билеты", options),
         )
     }
 
     @Test
-    fun matchOffered_uniqueTitle_commandTitleOk() {
+    fun matchOffered_exactNegatedTitle_beforeHasNegation() {
+        val options = listOf(
+            ClarificationChoiceOption("a", "Не забыть позвонить врачу"),
+            ClarificationChoiceOption("b", "Не забыть купить молоко"),
+        )
+        assertEquals(
+            ClarificationOfferMatch.Unique("a"),
+            ClarificationChoiceMatcher.matchOffered("Не забыть позвонить врачу", options),
+        )
+    }
+
+    @Test
+    fun matchOffered_nonExactNegation_asksAgain() {
+        val options = listOf(
+            ClarificationChoiceOption("a", "Позвонить маме"),
+            ClarificationChoiceOption("b", "Позвонить папе"),
+        )
+        assertEquals(
+            ClarificationOfferMatch.Ambiguous,
+            ClarificationChoiceMatcher.matchOffered("не позвонить маме", options),
+        )
+    }
+
+    @Test
+    fun matchOffered_verbForm_uniqueRestMatch() {
+        val options = listOf(
+            ClarificationChoiceOption("a", "Позвонить маме", "телефон"),
+            ClarificationChoiceOption("b", "Позвонить папе", "работа"),
+        )
+        assertEquals(
+            ClarificationOfferMatch.Unique("a"),
+            ClarificationChoiceMatcher.matchOffered("позвони маме", options),
+        )
+    }
+
+    @Test
+    fun matchOffered_verbForm_ambiguousRest_asksAgain() {
+        val options = listOf(
+            ClarificationChoiceOption("a", "Позвонить маме"),
+            ClarificationChoiceOption("b", "Позвонить папе"),
+        )
+        assertEquals(
+            ClarificationOfferMatch.Ambiguous,
+            ClarificationChoiceMatcher.matchOffered("позвони", options),
+        )
+        assertEquals(
+            ClarificationOfferMatch.Ambiguous,
+            ClarificationChoiceMatcher.matchOffered("позвони маме и открой браузер", options),
+        )
+    }
+
+    @Test
+    fun matchOffered_unrelatedCommand_noVerbOverlap_isNone() {
+        val options = listOf(
+            ClarificationChoiceOption("a", "Позвонить маме"),
+            ClarificationChoiceOption("b", "Позвонить папе"),
+        )
+        assertEquals(
+            ClarificationOfferMatch.None,
+            ClarificationChoiceMatcher.matchOffered("открой калькулятор", options),
+        )
+    }
+
+    @Test
+    fun matchOffered_uniqueTitle_sameFormCommandTitleOk() {
         val options = listOf(
             ClarificationChoiceOption("a", "Позвони маме", "телефон"),
             ClarificationChoiceOption("b", "Позвони папе", "работа"),
@@ -110,15 +174,10 @@ class ClarificationChoiceMatcherTest {
     }
 
     @Test
-    fun matchOffered_longerCommandSentence_doesNotSelect() {
-        val options = listOf(
-            ClarificationChoiceOption("a", "Позвони маме"),
-            ClarificationChoiceOption("b", "Позвони папе"),
-        )
-        assertEquals(
-            ClarificationOfferMatch.None,
-            ClarificationChoiceMatcher.matchOffered("позвони маме и открой браузер", options),
-        )
+    fun sameVerbForm_explicitMap() {
+        assertTrue(ClarificationChoiceMatcher.sameVerbForm("позвони", "позвонить"))
+        assertTrue(ClarificationChoiceMatcher.sameVerbForm("открой", "открыть"))
+        assertFalse(ClarificationChoiceMatcher.sameVerbForm("позвони", "открой"))
     }
 
     @Test

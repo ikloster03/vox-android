@@ -157,6 +157,77 @@ class AgentSessionPlanChoiceTest {
     }
 
     @Test
+    fun delete_verbFormReply_selectsInfinitiveTitle_noCall() = runBlocking {
+        val mom = repo.add(title = "Позвонить маме", details = "дом").requireOk()
+        repo.add(title = "Позвонить папе", details = "работа").requireOk()
+        session.submit("удали позвонить")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        session.submit("позвони маме")
+        awaitIdle()
+        assertTrue(
+            "verb-form reply must select, was: ${session.state.value}",
+            session.state.value.awaitingConfirmation,
+        )
+        assertTrue(session.state.value.confirmationSummary!!.contains("маме"))
+        assertFalse(session.state.value.confirmationSummary!!.contains("папе"))
+        assertFalse("verb-form Plan reply must not invoke call_contact", callContactInvoked)
+        assertEquals(mom.id, repo.find(mom.id)?.id)
+    }
+
+    @Test
+    fun delete_unrelatedOpenCommand_isNewRequest_noCall() = runBlocking {
+        val mom = repo.add(title = "Позвонить маме", details = "дом").requireOk()
+        val dad = repo.add(title = "Позвонить папе", details = "работа").requireOk()
+        session.submit("удали позвонить")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        session.submit("открой калькулятор")
+        awaitIdle()
+        assertFalse(callContactInvoked)
+        assertFalse(session.state.value.awaitingConfirmation)
+        assertEquals(mom.id, repo.find(mom.id)?.id)
+        assertEquals(dad.id, repo.find(dad.id)?.id)
+    }
+
+    @Test
+    fun delete_exactNegatedTitle_selects_noCall() = runBlocking {
+        val doctor = repo.add(title = "Не забыть позвонить врачу", details = "поликлиника").requireOk()
+        repo.add(title = "Не забыть купить молоко", details = "магазин").requireOk()
+        session.submit("удали не забыть")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        session.submit("Не забыть позвонить врачу")
+        awaitIdle()
+        assertTrue(
+            "exact full title must select before negation, was: ${session.state.value}",
+            session.state.value.awaitingConfirmation,
+        )
+        assertTrue(session.state.value.confirmationSummary!!.contains("врачу"))
+        assertFalse("exact title must not invoke call_contact", callContactInvoked)
+        assertEquals(doctor.id, repo.find(doctor.id)?.id)
+    }
+
+    @Test
+    fun delete_nonExactNegation_reasks_noCall() = runBlocking {
+        val mom = repo.add(title = "Позвонить маме", details = "дом").requireOk()
+        val dad = repo.add(title = "Позвонить папе", details = "работа").requireOk()
+        session.submit("удали позвонить")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        session.submit("не позвонить маме")
+        awaitIdle()
+        assertTrue(
+            "non-exact negation must re-ask, was: ${session.state.value}",
+            session.state.value.awaitingClarification,
+        )
+        assertFalse(callContactInvoked)
+        assertFalse(session.state.value.awaitingConfirmation)
+        assertEquals(mom.id, repo.find(mom.id)?.id)
+        assertEquals(dad.id, repo.find(dad.id)?.id)
+    }
+
+    @Test
     fun edit_chooseByNumber_keepsNewTitle() = runBlocking {
         val first = repo.add(title = "Купить молоко", details = "магазин").requireOk()
         val second = repo.add(title = "Купить билеты", details = "вокзал").requireOk()
@@ -385,6 +456,10 @@ class AgentSessionPlanChoiceTest {
         assertTrue(session.state.value.awaitingClarification)
         session.submit("не молоко")
         awaitIdle()
+        assertTrue(
+            "non-exact negation must re-ask while choices pending",
+            session.state.value.awaitingClarification,
+        )
         assertEquals("Молоко", repo.find(milk.id)!!.title)
         assertEquals("Купить молоко", repo.find(long.id)!!.title)
         assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(milk.id)!!.status)
@@ -446,6 +521,31 @@ class AgentSessionPlanChoiceTest {
         )
         assertEquals("Хлеб", repo.find(first.id)!!.title)
         assertEquals("Купить билеты", repo.find(second.id)!!.title)
+        assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(first.id)!!.status)
+    }
+
+    @Test
+    fun edit_afterSameToolPriorFailure_savesChosen_notDescribedFailed() = runBlocking {
+        val first = repo.add(title = "Купить молоко", details = "магазин").requireOk()
+        val second = repo.add(title = "Купить билеты", details = "вокзал").requireOk()
+        llm.forceSameToolPriorEditFail = true
+        session.submit("переименуй купить в Хлеб")
+        awaitIdle()
+        assertTrue(session.state.value.awaitingClarification)
+        llm.forceSameToolPriorEditFail = false
+        session.submit("1")
+        awaitIdle()
+        assertEquals("Хлеб", repo.find(first.id)!!.title)
+        assertEquals("Купить билеты", repo.find(second.id)!!.title)
+        assertTrue(
+            "earlier same-tool failure must keep the request not Completed",
+            session.state.value.lastTurnFailed,
+        )
+        val spoken = session.state.value.responseText.lowercase()
+        assertFalse(
+            "successful chosen edit must not be described as failed: $spoken",
+            spoken.contains("не найден") || spoken.contains("ошиб"),
+        )
         assertNotEquals(PlanTaskStatus.COMPLETED, repo.find(first.id)!!.status)
     }
 
@@ -793,6 +893,7 @@ class AgentSessionPlanChoiceTest {
         var preferClarificationInjectPath: Boolean = false
         var forceWeatherThenEdit: Boolean = false
         var forceCompoundEditTimer: Boolean = false
+        var forceSameToolPriorEditFail: Boolean = false
 
         override suspend fun complete(request: LlmRequest): LlmResult {
             requests += request
@@ -823,6 +924,25 @@ class AgentSessionPlanChoiceTest {
             }
             if (lastTool.startsWith("draft ") || lastTool.contains("draft маме")) {
                 return text("готово")
+            }
+            if (forceSameToolPriorEditFail && lower.contains("переименуй")) {
+                val label = extractLabel(lastUser)
+                return tools(
+                    ToolCall(
+                        id = "e_bad",
+                        function = ToolFunctionCall(
+                            BuiltinTools.EDIT_PLAN_TASK,
+                            """{"id_or_title":"00000000-0000-4000-8000-000000000099","title":"Промах"}""",
+                        ),
+                    ),
+                    ToolCall(
+                        id = "e_amb",
+                        function = ToolFunctionCall(
+                            BuiltinTools.EDIT_PLAN_TASK,
+                            """{"id_or_title":"$label","title":"Хлеб"}""",
+                        ),
+                    ),
+                )
             }
             if (forceWeatherThenEdit && lower.contains("переименуй")) {
                 val label = extractLabel(lastUser)
@@ -972,6 +1092,8 @@ class AgentSessionPlanChoiceTest {
             return when {
                 t.contains("шкаф") -> "шкаф"
                 t.contains("моло ") || t.endsWith(" моло") || t.contains(" моло ") -> "моло"
+                t.contains("не забыть") -> "не забыть"
+                t.contains("позвонить") -> "позвонить"
                 t.contains("купить") -> "купить"
                 t.contains("молоко") -> "молоко"
                 t.contains("одинаковая") -> "Одинаковая"

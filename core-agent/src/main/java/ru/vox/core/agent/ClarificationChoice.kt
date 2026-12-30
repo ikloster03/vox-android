@@ -81,12 +81,26 @@ object ClarificationChoiceMatcher {
         "не", "нет", "кроме", "без", "not", "except", "without", "no",
     )
 
-    private val commandStartTokens: Set<String> = setOf(
-        "открой", "открыть", "open", "позвони", "позвонить", "call",
-        "поставь", "поставить", "set", "запусти", "запустить", "start",
-        "напиши", "написать", "send", "удали", "удалить", "delete",
-        "переименуй", "rename", "включи", "выключи", "включите",
+    /**
+     * Explicit imperative ↔ infinitive (and close forms) map — not loose stems.
+     * Used so «позвони маме» can resolve «Позвонить маме» while choices are pending.
+     */
+    private val verbFormGroups: List<Set<String>> = listOf(
+        setOf("позвони", "позвонить", "позвоните", "call"),
+        setOf("открой", "открыть", "откройте", "open"),
+        setOf("напиши", "написать", "напишите", "write"),
+        setOf("купи", "купить", "купите", "buy"),
+        setOf("продай", "продать", "продайте", "sell"),
+        setOf("поставь", "поставить", "поставьте"),
+        setOf("удали", "удалить", "удалите", "delete"),
+        setOf("переименуй", "переименовать", "переименуйте", "rename"),
+        setOf("запусти", "запустить", "запустите", "start"),
+        setOf("включи", "включить", "включите"),
+        setOf("выключи", "выключить", "выключите"),
     )
+
+    private val commandStartTokens: Set<String> =
+        verbFormGroups.flatten().toSet() + setOf("set", "send")
 
     fun parseIndex(utterance: String, shownCount: Int): Int? {
         if (shownCount <= 0) return null
@@ -114,8 +128,9 @@ object ClarificationChoiceMatcher {
 
     /**
      * Match a free-text reply against offered titles/details/status.
-     * Order: exact full title → whole-word phrase → full status label.
-     * Negation, bare yes, and command-led longer sentences do not select.
+     *
+     * Order: exact full title → (bare yes / non-exact negation ask again) →
+     * verb-form command title → whole-word phrase → full status label.
      */
     fun matchOffered(
         utterance: String,
@@ -125,10 +140,8 @@ object ClarificationChoiceMatcher {
         val n = VoiceConfirmationMatcher.normalize(utterance)
         if (n.isEmpty()) return ClarificationOfferMatch.None
 
-        if (isBareConfirm(n)) return ClarificationOfferMatch.Ambiguous
-        if (hasNegation(n)) return ClarificationOfferMatch.None
-
-        // 1. Exact full title (identical titles → ambiguous).
+        // 1. Exact full title BEFORE negation / bare confirm
+        //    («Не забыть позвонить врачу» must match that title).
         val exactTitle = options.filter {
             VoiceConfirmationMatcher.normalize(it.title) == n
         }.distinctBy { it.id }
@@ -137,11 +150,24 @@ object ClarificationChoiceMatcher {
             in 2..Int.MAX_VALUE -> return ClarificationOfferMatch.Ambiguous
         }
 
+        if (isBareConfirm(n)) return ClarificationOfferMatch.Ambiguous
+        // Negated reply that is not an exact title: re-ask while choices pending.
+        if (hasNegation(n)) return ClarificationOfferMatch.Ambiguous
+
         val contentTokens = contentTokens(n)
         if (contentTokens.isEmpty()) return ClarificationOfferMatch.Ambiguous
 
-        // Longer sentence that starts a different command must not select a title it merely contains.
-        if (startsDifferentCommand(contentTokens, options)) {
+        // 1b. Command-led reply with the same verb family as an offered title.
+        // «позвони маме» vs «Позвонить маме» / «Позвонить папе».
+        when (val verbLed = matchVerbFormTitle(contentTokens, options)) {
+            is ClarificationOfferMatch.Unique,
+            ClarificationOfferMatch.Ambiguous,
+            -> return verbLed
+            ClarificationOfferMatch.None -> Unit
+        }
+
+        // Longer sentence that starts a different command with no verb-form overlap.
+        if (startsUnrelatedCommand(contentTokens, options)) {
             return ClarificationOfferMatch.None
         }
 
@@ -201,6 +227,12 @@ object ClarificationChoiceMatcher {
         return markers.any { n.contains(it) }
     }
 
+    /** True when [a] and [b] are the same verb in different listed forms. */
+    fun sameVerbForm(a: String, b: String): Boolean {
+        if (a == b) return true
+        return verbFormGroups.any { a in it && b in it }
+    }
+
     private fun isBareConfirm(n: String): Boolean {
         val tokens = tokenize(n)
         return tokens.size == 1 && tokens[0] in bareConfirmWords
@@ -213,13 +245,40 @@ object ClarificationChoiceMatcher {
         tokenize(n).filterNot { it in fillerWords || it in functionWords || it in bareConfirmWords }
 
     /**
+     * Command-led reply whose first token is a verb-form of an offered title's first word.
+     * If the remaining content equals that title's rest → Unique; otherwise Ambiguous
+     * (never fall through to a new request). No verb-form overlap → None.
+     */
+    private fun matchVerbFormTitle(
+        contentTokens: List<String>,
+        options: List<ClarificationChoiceOption>,
+    ): ClarificationOfferMatch {
+        if (contentTokens.isEmpty()) return ClarificationOfferMatch.None
+        val verb = contentTokens.first()
+        if (verb !in commandStartTokens) return ClarificationOfferMatch.None
+        val rest = contentTokens.drop(1)
+        val overlapping = options.filter { option ->
+            val titleTokens = contentTokens(VoiceConfirmationMatcher.normalize(option.title))
+            titleTokens.isNotEmpty() && sameVerbForm(verb, titleTokens.first())
+        }
+        if (overlapping.isEmpty()) return ClarificationOfferMatch.None
+        val exactRest = overlapping.filter { option ->
+            val titleTokens = contentTokens(VoiceConfirmationMatcher.normalize(option.title))
+            titleTokens.drop(1) == rest
+        }.distinctBy { it.id }
+        return when (exactRest.size) {
+            1 -> ClarificationOfferMatch.Unique(exactRest[0].id)
+            else -> ClarificationOfferMatch.Ambiguous
+        }
+    }
+
+    /**
      * Contiguous subsequence match (whole tokens only — never raw substring).
      * Also allows the utterance content tokens to equal the phrase.
      */
     private fun isContiguousPhrase(haystack: List<String>, needle: List<String>): Boolean {
         if (needle.isEmpty() || haystack.isEmpty()) return false
         if (haystack == needle) return true
-        // Phrase appears as contiguous tokens in the utterance.
         if (needle.size <= haystack.size) {
             outer@ for (i in 0..(haystack.size - needle.size)) {
                 for (j in needle.indices) {
@@ -228,7 +287,6 @@ object ClarificationChoiceMatcher {
                 return true
             }
         }
-        // Short utterance is a contiguous subphrase of a longer title/details phrase.
         if (haystack.size < needle.size) {
             outer2@ for (i in 0..(needle.size - haystack.size)) {
                 for (j in haystack.indices) {
@@ -240,21 +298,18 @@ object ClarificationChoiceMatcher {
         return false
     }
 
-    private fun startsDifferentCommand(
+    /** Command-led with no verb-form overlap against offered titles → may become a new request. */
+    private fun startsUnrelatedCommand(
         contentTokens: List<String>,
         options: List<ClarificationChoiceOption>,
     ): Boolean {
         if (contentTokens.isEmpty()) return false
         val first = contentTokens.first()
         if (first !in commandStartTokens) return false
-        // Exact title / full phrase that IS the command title is fine — those are handled earlier
-        // only when the whole utterance equals the title. Here: extra tokens beyond any one title.
-        val anyTitleCoversAll = options.any { option ->
+        val overlapsVerb = options.any { option ->
             val titleTokens = contentTokens(VoiceConfirmationMatcher.normalize(option.title))
-            titleTokens.isNotEmpty() && contentTokens == titleTokens
+            titleTokens.isNotEmpty() && sameVerbForm(first, titleTokens.first())
         }
-        if (anyTitleCoversAll) return false
-        // Command verb plus more content that is not exactly one offered title.
-        return contentTokens.size > 1
+        return !overlapsVerb
     }
 }

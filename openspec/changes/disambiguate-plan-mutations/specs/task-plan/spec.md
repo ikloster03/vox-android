@@ -59,14 +59,19 @@ or shown in the UI. An unrelated reply SHALL NOT select a task.
 
 ### Requirement: Free-text Plan choice matching
 
-A free-text clarification reply SHALL be matched in order: exact full title,
-then whole-word phrase on title/details, then full status label. Matching
-SHALL use explicit tokenisation (no JVM word-boundary regex). Negation and
-bare yes/ok SHALL NOT select a task. One unique match SHALL select; several
+A free-text clarification reply SHALL be matched in order with explicit
+tokenisation (no JVM word-boundary regex): exact full title first (before
+negation or bare yes), then verb-form command title, then whole-word phrase on
+title/details, then full status label. One unique match SHALL select; several
 matches or doubt SHALL ask again.
 
 #### Scenario: Title reply selects the matching Plan task
 - **WHEN** Vox listed «Позвони маме» and «Позвони папе» and the user says «позвони маме»
+- **THEN** Vox selects that task and does not start a phone call
+
+#### Scenario: Exact negated title selects
+- **WHEN** Vox listed «Не забыть позвонить врачу» and the user repeats that
+  exact title
 - **THEN** Vox selects that task and does not start a phone call
 
 #### Scenario: Bare «да» does not pick a substring title
@@ -77,9 +82,29 @@ matches or doubt SHALL ask again.
 - **WHEN** Vox listed «Молоко» and «Купить молоко» and the user says «молоко»
 - **THEN** only «Молоко» is chosen
 
+### Requirement: Pending Plan choice verb forms and negation
+
+While Plan choices are pending, a command-led reply whose first content word is
+the same verb family as an offered title (explicit imperative/infinitive map,
+not loose stems) SHALL select on unique exact rest or ask again — it SHALL NOT
+fall through to a new request (including SAFE `call_contact`). A command with
+no verb-form overlap MAY start a new request. Non-exact negation and bare
+yes/ok SHALL ask again and SHALL NOT become a new request.
+
+#### Scenario: Verb-form reply selects infinitive title
+- **WHEN** Vox listed «Позвонить маме» and «Позвонить папе» and the user says «позвони маме»
+- **THEN** Vox selects that task, does not drop the pending choice, and does
+  not start a phone call
+
+#### Scenario: Unrelated open command stays a new request
+- **WHEN** Vox listed call-Plan titles and the user says «открой калькулятор»
+- **THEN** neither Plan task is mutated and the reply is treated as a new request
+
 #### Scenario: Negation does not select
-- **WHEN** Vox is waiting for a Plan choice and the user says «не молоко»
-- **THEN** no offered task is edited or resumed in code
+- **WHEN** Vox is waiting for a Plan choice and the user says «не молоко» or
+  «не позвонить маме» (not an exact offered title)
+- **THEN** Vox asks again, no offered task is mutated, and the reply is not
+  treated as a new request
 
 ### Requirement: Clarification cancel is whole-phrase only
 
@@ -129,14 +154,21 @@ Earlier unresolved failures in the same request SHALL remain in the ledger.
 
 ### Requirement: Chosen edit failures are typed
 
-A chosen edit SHALL derive this call’s failure from the typed tool result on
-not-found, unsaved write, or unreadable store — not from stripping `error:`
-strings and not by clearing the whole failure ledger. Nothing SHALL be marked
-COMPLETED and no recipe SHALL be learned.
+A chosen edit SHALL derive this call’s failure from the typed tool result of
+this exact call (exact ledger action key for rewritten arguments) — not from
+substring tool-name matching, stripping `error:` strings, or clearing the
+whole ledger. Nothing SHALL be marked COMPLETED and no recipe SHALL be learned.
 
 #### Scenario: Failed chosen edit is not success
 - **WHEN** a chosen edit cannot find the task, cannot save, or cannot read the store
 - **THEN** the turn is Failed, nothing is marked COMPLETED, and speech stays honest
+
+#### Scenario: Same-tool earlier failure does not smear a chosen Ok
+- **WHEN** an earlier `edit_plan_task` failed on a different target in the same
+  request and the user then chose an edit that succeeds
+- **THEN** the chosen edit is saved, speech does not describe that edit as
+  failed, earlier failure stays in the ledger, and the overall request remains
+  not Completed
 
 ### Requirement: Spoken Plan options stay short and dated when needed
 
