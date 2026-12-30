@@ -126,6 +126,28 @@ removal after cleanup PASSED. Foreign apps' playback MUST never be paused.
 - **WHEN** a prior scenario in the batch started media for the package
 - **THEN** the next media scenario does not skip with `already_in_use`
 
+### Requirement: Foreign Playback Is Never Paused
+Playback the batch never started MUST skip as `already_in_use` and MUST NOT
+be paused by scenario cleanup.
+
+#### Scenario: Pre-existing playback is foreign
+- **WHEN** the package is already playing and this batch never started it
+- **THEN** the scenario skips with `already_in_use` and playback is not paused
+
+### Requirement: Release Media Ownership After Confirmed Close
+Sticky ownership SHALL be released only after cleanup confirms playback paused
+(`yes` or `n/a`) and `app_closed=yes`. If pause or close is unknown, ownership
+MUST stay. Close is deferred while a later same-package media cleanup is
+pending, so ownership stays until close actually runs.
+
+#### Scenario: Ownership released after confirmed pause and close
+- **WHEN** batch media is paused and the package is confirmed closed
+- **THEN** later playback of that package is not treated as batch-owned
+
+#### Scenario: Unknown close keeps ownership
+- **WHEN** pause is confirmed but close is unverified
+- **THEN** the batch still owns that package for a late start
+
 ### Requirement: Notification Access Off Reason
 When package media controls cannot be matched and notification listener access for
 Vox is off, the scenario SHALL report `notification_access_off` together with the
@@ -136,6 +158,21 @@ worded as a possible cause. Unattributed controls MUST still never be pressed.
 - **WHEN** notification access is off and no package-matched shade/CC controls exist
 - **THEN** outcome reason includes `notification_access_off` and
   `package_notification_unmatched`
+
+### Requirement: Compound Report Codes Stay Visible
+Exported `error`, `verifier`, `leftover`, step ids and `clock_leftovers` SHALL
+split compound values on `;` and keep each part that matches the machine-code
+regex. A failing part MUST be `redacted`. `cleanup_detail` MUST keep complete
+codes and MUST NOT cut a code in half.
+
+#### Scenario: Exported report keeps compound unmatched reason
+- **WHEN** a scenario result carries the real runner reason
+  `notification_access_off;package_notification_unmatched`
+- **THEN** `format()` and `formatRedacted()` still contain both codes
+
+#### Scenario: Personal compound part is redacted
+- **WHEN** one semicolon-separated part is a personal name or free text
+- **THEN** that part is `redacted` and the machine-code part remains
 
 ### Requirement: Privacy-Safe Scenario Diagnostics In Report
 For non-passed scenarios the shared report SHALL include a compact `diag=` field with

@@ -62,7 +62,7 @@ object ScenarioBatchSummaryFormatter {
                     append(" strategy=").append(sanitize(item.strategy ?: "generic", 32))
                     append(" needs_calibration=").append(item.needsCalibration)
                     if (!item.cleanupDetail.isNullOrBlank()) {
-                        append(" cleanup_detail=").append(sanitize(item.cleanupDetail, 120))
+                        append(" cleanup_detail=").append(clipDetail(item.cleanupDetail))
                     }
                     if (!item.verifierDetail.isNullOrBlank()) {
                         append(" verifier=").append(code(item.verifierDetail))
@@ -115,9 +115,52 @@ object ScenarioBatchSummaryFormatter {
 
     fun redact(raw: String): String = SelfCheckRedactor.redact(raw)
 
-    /** Only machine codes leave the device; free text is replaced. */
-    private fun code(value: String): String =
-        if (CODE.matches(value)) value else "redacted"
+    /**
+     * Only machine codes leave the device; free text is replaced.
+     * Compound reasons (`a;b`) are split and each part is checked against [CODE].
+     */
+    internal fun code(value: String): String {
+        val parts = value.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return "redacted"
+        return parts.joinToString(";") { part -> if (CODE.matches(part)) part else "redacted" }
+    }
+
+    /**
+     * Keep complete comma-separated cleanup tokens. Never cut a code in half.
+     * Machine-code details are kept in full so compound reasons such as
+     * `notification_access_off;package_notification_unmatched` are not dropped
+     * by the old 120-char cut. Mixed/personal text still clips on token bounds.
+     */
+    internal fun clipDetail(raw: String, max: Int = 120): String {
+        val cleaned = raw.replace('\n', ' ').replace('\r', ' ')
+        val parts = cleaned.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return ""
+        if (parts.all { isMachineDetailToken(it) }) {
+            return parts.joinToString(",")
+        }
+        val out = mutableListOf<String>()
+        var len = 0
+        for (part in parts) {
+            val add = if (out.isEmpty()) part.length else part.length + 1
+            if (out.isNotEmpty() && len + add > max) break
+            out += part
+            len += add
+        }
+        return out.joinToString(",")
+    }
+
+    /** Comma-token that is a machine code, `key=value`, or `;`-joined codes. */
+    private fun isMachineDetailToken(part: String): Boolean {
+        if (part.any { it in '\u0400'..'\u04FF' } || part.contains(' ')) return false
+        if ('=' in part) {
+            val key = part.substringBefore('=')
+            val value = part.substringAfter('=')
+            return CODE.matches(key) && DETAIL_VALUE.matches(value)
+        }
+        return code(part) == part
+    }
+
+    private val DETAIL_VALUE = Regex("[a-z0-9_.;/]{1,64}")
 
     private val CODE = Regex("[a-z0-9_.]{1,48}")
 

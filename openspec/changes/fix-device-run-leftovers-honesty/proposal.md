@@ -28,10 +28,12 @@ and leftovers matter most for a blind TalkBack user.
    package-bound session (never unbound keys); blockers only after failed start
    on actionable whole-word walls; `listener=no` in diag when access is off.
 6. **VLC / batch media** — late-start cleanup poll; sticky batch ownership so
-   cleanup PASSED does not cause `already_in_use`; `musicBefore` for fail reasons;
-   foreign playback never paused.
+   cleanup PASSED does not cause `already_in_use`; release ownership after
+   confirmed pause+close; `musicBefore` for fail reasons; foreign playback never
+   paused.
 7. **Notification access** — `notification_access_off` as a possible cause with
-   unmatched code kept visible; soft RU hint; never press unattributed controls.
+   unmatched code kept visible in the exported report (compound `;` codes);
+   soft RU hint; never press unattributed controls.
 8. **Report evidence** — privacy-safe `diag=` for non-passed scenarios (view ids,
    classes, control states, clock state, tab count, reason codes — no personal
    text); header includes Vox `version` and `versionCode`.

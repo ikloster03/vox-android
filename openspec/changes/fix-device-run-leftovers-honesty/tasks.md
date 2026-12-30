@@ -22,3 +22,10 @@
 - [x] 5.1 Regression tests per review blocker (unverified close restored; blank/wrong-tab/unlabelled pause; cross-tab; Ya Plus banner; late video batch sequence; musicBefore; hint wording)
 - [x] 5.2 lintDebug, testDebugUnitTest, assembleDebug, releaseE2eSmokeTest ×2 on final head
 - [x] 5.3 Draft PR updated vs main with Device Verification Checklist (no merge, no archive)
+
+## 6. Round 3 review
+- [x] 6.1 Compound report codes: split `;`, validate each part, keep `notification_access_off;package_notification_unmatched`; clip `cleanup_detail` on token bounds
+- [x] 6.2 Real `BuiltinScenarioExecutor` + batch session late-video test and never-started `already_in_use` (must not pause)
+- [x] 6.3 Release sticky media ownership after confirmed pause+close; keep when close/pause unknown
+- [x] 6.4 Gates on final head: openspec validate --strict, commitlint, lintDebug, testDebugUnitTest, assembleDebug, releaseE2eSmokeTest ×2
+- [x] 6.5 Draft PR body updated; no merge, no archive

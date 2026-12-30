@@ -98,6 +98,10 @@ class ScenarioBatchSession(
 
         fun batchOwnsMediaPackage(packageName: String): Boolean =
             packageName.lowercase() in ownedMediaPackages
+
+        fun releaseMediaPackage(packageName: String) {
+            ownedMediaPackages.remove(packageName.lowercase())
+        }
     }
 
     private class PendingCleanup(
@@ -329,8 +333,9 @@ class ScenarioBatchSession(
             ownedMediaPackages = run.ownedMediaPackages,
         )
         prerequisiteSkip(run, item)?.let { return it }
+        var scenarioError: String? = null
         val result = try {
-            guardedRun(run, item, ctx, scenarioTimeoutMs)
+            guardedRun(run, item, ctx, scenarioTimeoutMs).also { scenarioError = it.error }
         } finally {
             // Media cleanup always runs for the tested package (any category),
             // except Clock — its ongoing notification must not be treated as media.
@@ -340,14 +345,15 @@ class ScenarioBatchSession(
                 val quick = run.stopStatus != null
                 val alreadyControls = item.scenario.id.endsWith(".notification_controls")
                 val clockPkg = isClockPackage(pkg) || item.categoryId == "clocks"
+                val foreignSkip = scenarioError == "already_in_use"
                 val report = runCatching {
                     runner.cleanup(
                         pkg,
                         before,
                         quick = quick,
-                        runNotificationControls = !alreadyControls && !clockPkg,
+                        runNotificationControls = !alreadyControls && !clockPkg && !foreignSkip,
                         closeApp = false,
-                        skipMediaPause = clockPkg,
+                        skipMediaPause = clockPkg || foreignSkip,
                     )
                 }.getOrElse {
                     VoxDebugLog.e(TAG, "media cleanup threw: ${it.stackTraceToString()}")
@@ -526,12 +532,32 @@ class ScenarioBatchSession(
                 run.results[i] = r.copy(
                     appClosed = report.appClosed.wire,
                     closedVia = report.closedVia,
-                    cleanupDetail = (closeDetail + earlier).distinct().joinToString(",").take(120),
+                    cleanupDetail = ScenarioBatchSummaryFormatter.clipDetail(
+                        (closeDetail + earlier).distinct().joinToString(","),
+                    ),
                     mediaCleanupFailed = r.mediaCleanupFailed || report.failed,
                 )
             }
+            maybeReleaseMediaOwnership(run, pkg)
         }
         update { it.copy(results = run.results.toList()) }
+    }
+
+    /**
+     * Drop sticky media ownership only after pause and close are both positively
+     * confirmed. Unknown pause/close keeps ownership for the late-start case.
+     */
+    private fun maybeReleaseMediaOwnership(run: Run, pkg: String) {
+        if (pkg.isBlank()) return
+        val rows = run.results.filter { it.packageName.equals(pkg, ignoreCase = true) }
+        if (rows.isEmpty()) return
+        val closed = rows.all { it.appClosed == MediaTriState.YES.wire }
+        val paused = rows.all {
+            it.mediaPaused == MediaTriState.YES.wire || it.mediaPaused == MediaTriState.NA.wire
+        }
+        if (closed && paused) {
+            run.ownedMediaPackages.remove(pkg.lowercase())
+        }
     }
 
     private suspend fun cleanupFinishedGroups(run: Run, index: Int) {
@@ -607,7 +633,8 @@ class ScenarioBatchSession(
         val detail = listOfNotNull(
             owner.cleanupDetail,
             reason?.takeIf { it.isNotBlank() }?.let { "cleanup_reason=$it" },
-        ).filter { it.isNotBlank() }.distinct().joinToString(",").ifBlank { null }?.take(120)
+        ).filter { it.isNotBlank() }.distinct().joinToString(",").ifBlank { null }
+            ?.let { ScenarioBatchSummaryFormatter.clipDetail(it) }
         run.results[pending.resultIndex] = owner.copy(
             cleanupStatus = status,
             leftover = leftover,
