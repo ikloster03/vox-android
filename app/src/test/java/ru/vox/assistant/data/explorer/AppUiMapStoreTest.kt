@@ -1,0 +1,76 @@
+package ru.vox.assistant.data.explorer
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class AppUiMapStoreTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun store(): AppUiMapStore =
+        AppUiMapStore(File(tmp.root, AppUiMapStore.FILE_NAME))
+
+    private fun sample(
+        pkg: String = "com.demo",
+        versionCode: Long = 10L,
+        versionName: String = "1.0",
+        summary: String = "APP UI MAP: Demo",
+    ): AppUiMap = AppUiMap(
+        packageName = pkg,
+        appLabel = "Demo",
+        appVersionCode = versionCode,
+        appVersionName = versionName,
+        exploredAtMs = 100L,
+        status = "COMPLETED",
+        screens = listOf(
+            PersistedExploredScreen(
+                id = "s1",
+                signature = "sig",
+                title = "Home",
+                elements = listOf(PersistedExplorerElement(label = "Chats")),
+            ),
+        ),
+        promptSummary = summary,
+    )
+
+    @Test
+    fun saveListOverwriteDelete() {
+        val file = File(tmp.root, AppUiMapStore.FILE_NAME)
+        val first = AppUiMapStore(file)
+        first.upsert(sample())
+        assertEquals(1, first.list().size)
+
+        first.upsert(sample(versionCode = 11L, versionName = "1.1", summary = "updated"))
+        assertEquals(1, first.list().size)
+        assertEquals(11L, first.findByPackage("com.demo")!!.appVersionCode)
+        assertEquals("updated", first.findByPackage("com.demo")!!.promptSummary)
+
+        val reloaded = AppUiMapStore(file)
+        assertNotNull(reloaded.findByPackage("com.demo"))
+        assertEquals("1.1", reloaded.findByPackage("com.demo")!!.appVersionName)
+
+        assertTrue(reloaded.delete("com.demo"))
+        assertNull(reloaded.findByPackage("com.demo"))
+        assertFalse(reloaded.delete("com.demo"))
+    }
+
+    @Test
+    fun versionInvalidation_blocksPromptInjection() {
+        val store = store()
+        store.upsert(sample(versionCode = 10L))
+        assertEquals("APP UI MAP: Demo", store.promptSummaryFor("com.demo", 10L))
+        assertNull(store.promptSummaryFor("com.demo", 11L))
+        assertNotNull(store.outdatedHintFor("com.demo", 11L, localeIsRu = true))
+        assertTrue(store.findByPackage("com.demo")!!.isOutdated(11L))
+        assertFalse(store.findByPackage("com.demo")!!.isOutdated(10L))
+        assertEquals(1, store.outdatedCount { if (it == "com.demo") 11L else null })
+    }
+}

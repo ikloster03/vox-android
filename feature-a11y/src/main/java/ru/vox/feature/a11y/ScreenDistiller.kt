@@ -38,6 +38,8 @@ class ScreenDistiller(
         val editable: Boolean = false,
         val scrollable: Boolean = false,
         val checked: Boolean? = null,
+        /** True when the live node is selected (tab strip / pager page). */
+        val selected: Boolean? = null,
         val packageName: String? = null,
         val left: Int? = null,
         val top: Int? = null,
@@ -45,6 +47,15 @@ class ScreenDistiller(
         val bottom: Int? = null,
         /** Neighboring texts on the same list row (list disambiguation). */
         val row: String? = null,
+        val collectionRows: Int? = null,
+        val collectionCols: Int? = null,
+        val collectionHierarchical: Boolean? = null,
+        val canScrollDown: Boolean? = null,
+        val canScrollUp: Boolean? = null,
+        val canScrollLeft: Boolean? = null,
+        val canScrollRight: Boolean? = null,
+        val canScrollForward: Boolean? = null,
+        val canScrollBackward: Boolean? = null,
     )
 
     private data class WorkingNode(
@@ -81,6 +92,19 @@ class ScreenDistiller(
         return enrichWithRowContext(base)
     }
 
+    private fun resolveChecked(snap: NodeSnapshot): Boolean? {
+        val toggleClass = isToggleClass(snap.className?.substringAfterLast('.'))
+        if (toggleClass) {
+            ToggleSetPolicy.inferCheckedFromLabels(listOf(snap.stateDescription))?.let { return it }
+        }
+        if (snap.isCheckable) return snap.isChecked
+        if (!toggleClass) return null
+        // MIUI SlidingButton may omit isCheckable; use On/Off labels / isChecked.
+        ToggleSetPolicy.inferCheckedFromLabels(listOf(snap.text, snap.contentDescription))
+            ?.let { return it }
+        return if (snap.isChecked) true else null
+    }
+
     private fun toDistilled(id: Int, snap: NodeSnapshot): DistilledNode {
         val spoken = snap.spokenText()
         val hasBounds = snap.right > snap.left && snap.bottom > snap.top
@@ -93,12 +117,22 @@ class ScreenDistiller(
             clickable = snap.isClickable,
             editable = snap.isEditable,
             scrollable = snap.isScrollable,
-            checked = snap.isCheckable.takeIf { it }?.let { snap.isChecked },
+            checked = resolveChecked(snap),
+            selected = snap.isSelected.takeIf { it },
             packageName = snap.packageName,
             left = snap.left.takeIf { hasBounds },
             top = snap.top.takeIf { hasBounds },
             right = snap.right.takeIf { hasBounds },
             bottom = snap.bottom.takeIf { hasBounds },
+            collectionRows = snap.collectionRows,
+            collectionCols = snap.collectionCols,
+            collectionHierarchical = snap.collectionHierarchical.takeIf { it },
+            canScrollDown = snap.canScrollDown.takeIf { it },
+            canScrollUp = snap.canScrollUp.takeIf { it },
+            canScrollLeft = snap.canScrollLeft.takeIf { it },
+            canScrollRight = snap.canScrollRight.takeIf { it },
+            canScrollForward = snap.canScrollForward.takeIf { it },
+            canScrollBackward = snap.canScrollBackward.takeIf { it },
         )
     }
 
@@ -262,11 +296,21 @@ class ScreenDistiller(
         val isScrollable: Boolean = false,
         val isCheckable: Boolean = false,
         val isChecked: Boolean = false,
+        val isSelected: Boolean = false,
         val isVisibleToUser: Boolean = true,
         val left: Int = 0,
         val top: Int = 0,
         val right: Int = 0,
         val bottom: Int = 0,
+        val collectionRows: Int? = null,
+        val collectionCols: Int? = null,
+        val collectionHierarchical: Boolean = false,
+        val canScrollDown: Boolean = false,
+        val canScrollUp: Boolean = false,
+        val canScrollLeft: Boolean = false,
+        val canScrollRight: Boolean = false,
+        val canScrollForward: Boolean = false,
+        val canScrollBackward: Boolean = false,
         /** Test/helper: shared key for nodes in the same list item container. */
         val listItemKey: String? = null,
     ) {
@@ -292,6 +336,8 @@ class ScreenDistiller(
             fun from(node: AccessibilityNodeInfo): NodeSnapshot {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
+                val collection = node.collectionInfo
+                val actions = node.actionList.orEmpty()
                 return NodeSnapshot(
                     text = node.text?.toString(),
                     contentDescription = node.contentDescription?.toString(),
@@ -314,11 +360,35 @@ class ScreenDistiller(
                     isScrollable = node.isScrollable,
                     isCheckable = node.isCheckable,
                     isChecked = node.isChecked,
+                    isSelected = node.isSelected,
                     isVisibleToUser = node.isVisibleToUser,
                     left = bounds.left,
                     top = bounds.top,
                     right = bounds.right,
                     bottom = bounds.bottom,
+                    collectionRows = collection?.rowCount,
+                    collectionCols = collection?.columnCount,
+                    collectionHierarchical = collection?.isHierarchical == true,
+                    canScrollDown = actions.any {
+                        it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+                    },
+                    canScrollUp = actions.any {
+                        it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+                    },
+                    canScrollLeft = actions.any {
+                        it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id
+                    },
+                    canScrollRight = actions.any {
+                        it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id
+                    },
+                    canScrollForward = actions.any {
+                        it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ||
+                            it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id
+                    },
+                    canScrollBackward = actions.any {
+                        it.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD ||
+                            it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD.id
+                    },
                 )
             }
         }
@@ -348,6 +418,8 @@ class ScreenDistiller(
             "RecyclerView",
             "ListView",
             "AbsListView",
+            "ScrollView",
+            "NestedScrollView",
         )
 
         fun isGenericControlLabel(label: String): Boolean {
@@ -373,14 +445,18 @@ class ScreenDistiller(
         }
 
         /**
-         * Picks the largest-area visible scrollable distilled node for scroll-without-node.
+         * Picks a vertical scroll target for scroll-without-node.
+         * Prefers the innermost vertical list; excludes horizontal pagers/tab strips.
          */
-        fun largestScrollableNodeId(nodes: List<DistilledNode>): Int? =
-            nodes
-                .asSequence()
-                .filter { it.scrollable }
-                .maxByOrNull { visibleArea(it) }
-                ?.id
+        fun largestScrollableNodeId(
+            nodes: List<DistilledNode>,
+            excludedIds: Set<Int> = emptySet(),
+        ): Int? =
+            ScrollTargetPolicy.selectVerticalTarget(
+                candidates = ScrollTargetPolicy.fromDistilled(nodes),
+                excludedIds = excludedIds,
+                direction = ScrollTargetPolicy.Direction.DOWN,
+            )?.id
 
         fun visibleArea(node: DistilledNode): Long {
             val left = node.left ?: return 0L

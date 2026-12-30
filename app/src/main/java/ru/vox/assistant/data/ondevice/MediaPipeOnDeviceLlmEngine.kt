@@ -62,10 +62,12 @@ class MediaPipeOnDeviceLlmEngine(
                 return@withContext true
             }
             unloadLocked()
+            val contextLimit = OnDeviceModelCatalog.resolveMaxContextTokens(path = modelPath)
             val sanitized = OnDeviceGenerateOptions.sanitized(
                 maxTokens = options.maxTokens,
                 temperature = options.temperature,
                 topK = options.topK,
+                contextLimit = contextLimit,
             )
             val backends = listOf(LlmInference.Backend.GPU, LlmInference.Backend.CPU)
             var lastThrowable: Throwable? = null
@@ -108,10 +110,14 @@ class MediaPipeOnDeviceLlmEngine(
                     message = lastError ?: "On-device engine is not loaded",
                 )
             }
+            val contextLimit = OnDeviceModelCatalog.resolveMaxContextTokens(
+                path = loadedModelPath,
+            )
             val sanitized = OnDeviceGenerateOptions.sanitized(
                 maxTokens = options.maxTokens,
                 temperature = options.temperature,
                 topK = options.topK,
+                contextLimit = contextLimit,
             )
             val startedAt = System.nanoTime()
             var session: LlmInferenceSession? = null

@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
@@ -261,16 +260,6 @@ fun SetupScreen(modifier: Modifier = Modifier) {
             actionLabel = stringResource(R.string.setup_open_settings),
             accentAction = true,
             onAction = { openHyperOsHints(context) },
-        )
-
-        Text(
-            text = "Vox v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.semantics {
-                contentDescription =
-                    "Версия приложения Vox ${BuildConfig.VERSION_NAME}, код ${BuildConfig.VERSION_CODE}"
-            },
         )
     }
 }

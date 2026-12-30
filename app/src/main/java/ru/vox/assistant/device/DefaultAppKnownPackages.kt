@@ -44,6 +44,29 @@ object DefaultAppKnownPackages {
             "com.miui.contacts",
             "com.android.phone",
         )
+        DefaultAppCategory.BROWSER -> listOf(
+            "com.android.chrome",
+            "com.chrome.beta",
+            "com.chrome.dev",
+            "com.chrome.canary",
+            "com.vivaldi.browser",
+            "com.vivaldi.browser.snapshot",
+            "com.yandex.browser",
+            "com.yandex.browser.lite",
+            "com.yandex.browser.beta",
+            "org.mozilla.firefox",
+            "org.mozilla.fenix",
+            "org.mozilla.focus",
+            "com.opera.browser",
+            "com.opera.mini.native",
+            "com.opera.gx",
+            "com.microsoft.emmx",
+            "com.brave.browser",
+            "com.sec.android.app.sbrowser",
+            "com.mi.globalbrowser",
+            "com.android.browser",
+            "com.duckduckgo.mobile.android",
+        )
         DefaultAppCategory.CALENDAR -> listOf(
             "com.google.android.calendar",
             "com.android.calendar",
@@ -51,6 +74,7 @@ object DefaultAppKnownPackages {
             "com.samsung.android.calendar",
         )
         DefaultAppCategory.TASKS -> listOf(
+            "ru.vox.assistant",
             "com.todoist",
             "com.singularityapp",
             "com.ticktick.task",
@@ -59,6 +83,7 @@ object DefaultAppKnownPackages {
             "org.anydo",
         )
         DefaultAppCategory.NOTES -> listOf(
+            "ru.vox.assistant",
             "com.evernote",
             "com.miui.notes",
             "com.miui.notes.pad",
@@ -239,6 +264,23 @@ object DefaultAppKnownPackages {
             "сообщен",
             "sms",
             "mms",
+        )
+        DefaultAppCategory.BROWSER -> listOf(
+            "chrome",
+            "vivaldi",
+            "yandex.browser",
+            "яндекс.браузер",
+            "яндекс браузер",
+            "firefox",
+            "fenix",
+            "opera",
+            "edge",
+            "brave",
+            "sbrowser",
+            "samsung internet",
+            "duckduckgo",
+            "browser",
+            "браузер",
         )
         else -> emptyList()
     }

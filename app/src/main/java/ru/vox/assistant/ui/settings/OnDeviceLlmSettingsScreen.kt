@@ -56,6 +56,7 @@ import ru.vox.assistant.data.ondevice.OnDeviceCatalogModel
 import ru.vox.assistant.data.ondevice.OnDeviceDownloadStartResult
 import ru.vox.assistant.data.ondevice.OnDeviceDownloadState
 import ru.vox.assistant.data.ondevice.OnDeviceModelCatalog
+import ru.vox.assistant.data.ondevice.OnDeviceModelStore
 import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.core.llm.LlmConfig
 import ru.vox.core.llm.LlmExecutionMode
@@ -80,6 +81,10 @@ fun OnDeviceLlmSettingsScreen(modifier: Modifier = Modifier) {
     var pendingDelete by remember { mutableStateOf<OnDeviceCatalogModel?>(null) }
     var pendingDeleteImportedId by remember { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
+    var showAddChooser by remember { mutableStateOf(false) }
+    var showCustomUrlDialog by remember { mutableStateOf(false) }
+    var customUrlText by remember { mutableStateOf("") }
+    var customUrlBusy by remember { mutableStateOf(false) }
 
     val downloadStates by store.downloadStates.collectAsState()
     val engine = remember { LlmFactory.sharedEngineOrNull() }
@@ -287,6 +292,12 @@ fun OnDeviceLlmSettingsScreen(modifier: Modifier = Modifier) {
                                 contentDescription = "Hugging Face token for gated model downloads"
                             },
                     )
+                    Text(
+                        text = stringResource(R.string.on_device_llm_hf_token_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                    )
                     Button(
                         onClick = { saveModeAndParams() },
                         modifier = Modifier
@@ -384,13 +395,8 @@ fun OnDeviceLlmSettingsScreen(modifier: Modifier = Modifier) {
 
         FloatingActionButton(
             onClick = {
-                if (!importing) {
-                    importLauncher.launch(
-                        arrayOf(
-                            "application/octet-stream",
-                            "*/*",
-                        ),
-                    )
+                if (!importing && !customUrlBusy) {
+                    showAddChooser = true
                 }
             },
             modifier = Modifier
@@ -400,12 +406,115 @@ fun OnDeviceLlmSettingsScreen(modifier: Modifier = Modifier) {
                     contentDescription = context.getString(R.string.on_device_llm_import_a11y)
                 },
         ) {
-            if (importing) {
+            if (importing || customUrlBusy) {
                 CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
             } else {
                 Icon(Icons.Rounded.Add, contentDescription = null)
             }
         }
+    }
+
+    if (showAddChooser) {
+        AlertDialog(
+            onDismissRequest = { showAddChooser = false },
+            title = { Text(stringResource(R.string.on_device_llm_add_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            showAddChooser = false
+                            importLauncher.launch(
+                                arrayOf(
+                                    "application/octet-stream",
+                                    "*/*",
+                                ),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.on_device_llm_add_import))
+                    }
+                    TextButton(
+                        onClick = {
+                            showAddChooser = false
+                            customUrlText = ""
+                            showCustomUrlDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.on_device_llm_add_url))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddChooser = false }) {
+                    Text(stringResource(R.string.on_device_llm_delete_cancel))
+                }
+            },
+        )
+    }
+
+    if (showCustomUrlDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!customUrlBusy) showCustomUrlDialog = false
+            },
+            title = { Text(stringResource(R.string.on_device_llm_custom_url_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = customUrlText,
+                        onValueChange = { customUrlText = it },
+                        label = { Text(stringResource(R.string.on_device_llm_custom_url_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.on_device_llm_custom_url_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val url = customUrlText.trim()
+                        if (url.isEmpty() || customUrlBusy) return@TextButton
+                        store.huggingFaceToken = hfToken
+                        customUrlBusy = true
+                        scope.launch {
+                            when (val result = store.downloadCustomUrl(url)) {
+                                is OnDeviceDownloadStartResult.Failed -> {
+                                    banner = result.message
+                                }
+                                else -> {
+                                    refresh()
+                                    banner = context.getString(
+                                        R.string.on_device_llm_selected,
+                                        OnDeviceModelStore.fileNameFromUrl(url),
+                                    )
+                                }
+                            }
+                            customUrlBusy = false
+                            showCustomUrlDialog = false
+                        }
+                    },
+                    enabled = !customUrlBusy && customUrlText.isNotBlank(),
+                ) {
+                    Text(stringResource(R.string.on_device_llm_custom_url_start))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCustomUrlDialog = false },
+                    enabled = !customUrlBusy,
+                ) {
+                    Text(stringResource(R.string.on_device_llm_delete_cancel))
+                }
+            },
+        )
     }
 
     pendingDelete?.let { model ->

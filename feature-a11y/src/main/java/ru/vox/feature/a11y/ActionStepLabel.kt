@@ -12,4 +12,6 @@ object ActionStepLabel {
             .orEmpty()
         return if (name.isBlank()) "Нажимаю на элемент" else "Нажимаю $name"
     }
+
+    fun scroll(): String = "Прокручиваю экран"
 }

@@ -33,6 +33,9 @@ import ru.vox.feature.a11y.AppNavigationRecovery
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.ScreenFailureContext
 import ru.vox.feature.a11y.SemanticClickHelper
+import ru.vox.assistant.ui.navigation.AppVersionLabel
+import ru.vox.assistant.ui.navigation.AssistantMenu
+import ru.vox.assistant.ui.navigation.AssistantMenuAction
 import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
 import ru.vox.assistant.ui.navigation.VoxBottomTabs
 import ru.vox.assistant.ui.navigation.VoxNavigation
@@ -54,11 +57,11 @@ class ReleaseE2eSmokeTest {
     fun voiceLoop_noAutoListenAfterFinalReply_confirmOnly_andQuietNoMatch() = runBlocking {
         val llm = ScriptedLlm(
             LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:00.")),
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Привет!")),
             ),
         )
-        val result = AgentOrchestrator(llm, BuiltinTools.defaultRegistry()).handleUserText("который час")
-        assertEquals("Сейчас 12:00.", result.assistantText)
+        val result = AgentOrchestrator(llm, BuiltinTools.defaultRegistry()).handleUserText("привет")
+        assertEquals("Привет!", result.assistantText)
         assertFalse(result.awaitingConfirmation)
 
         // Final reply TTS must NOT auto-start STT (ambient speech ≠ new task).
@@ -223,7 +226,7 @@ class ReleaseE2eSmokeTest {
             },
         )
 
-        // call_contact
+        // call_contact — successful Ok terminates ReAct with tool text (0 extra LLM calls)
         var llm = ScriptedLlm(
             LlmResult.Success(
                 LlmResponse(
@@ -242,7 +245,9 @@ class ReleaseE2eSmokeTest {
         var r = AgentOrchestrator(llm, registry).handleUserText("позвони маме")
         assertEquals("мама", called.get())
         assertFalse(r.awaitingConfirmation)
-        assertEquals("Звоню маме.", r.assistantText)
+        assertEquals("Звоню: мама", r.assistantText)
+        assertTrue(r.voiceCallHandoff)
+        assertEquals(1, llm.completionCount)
 
         // create_note
         llm = ScriptedLlm(
@@ -294,25 +299,18 @@ class ReleaseE2eSmokeTest {
         assertFalse(r.awaitingConfirmation)
         assertTrue(r.assistantText!!.contains("ясно"))
 
-        // get_current_time
+        // get_current_time — local fast-path, no LLM
         llm = ScriptedLlm(
             LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(
-                            toolCall("t1", BuiltinTools.GET_CURRENT_TIME, "{}"),
-                        ),
-                    ),
-                ),
-            ),
-            LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:00.")),
+                LlmResponse(message = ChatMessage(role = "assistant", content = "should not run")),
             ),
         )
         r = AgentOrchestrator(llm, registry).handleUserText("который час")
         assertEquals(1, timeHits.get())
+        assertEquals(0, llm.completionCount)
+        assertTrue(r.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
         assertFalse(r.awaitingConfirmation)
+        assertTrue(r.assistantText!!.contains("2026-12-18") || r.assistantText!!.contains("12:00"))
     }
 
     // -------------------------------------------------------------------------
@@ -361,6 +359,8 @@ class ReleaseE2eSmokeTest {
         val result = AgentOrchestrator(llm, registry).handleUserText("Позвони маме", history = history)
         assertTrue(called.get())
         assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
+        assertTrue(result.voiceCallHandoff)
+        assertEquals("Звоню: мама", result.assistantText)
         assertFalse(result.assistantText!!.contains("[tools_used:"))
         assertEquals(
             "Звоню маме.",
@@ -463,25 +463,15 @@ class ReleaseE2eSmokeTest {
 
         llm = ScriptedLlm(
             LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 11:38.")),
-            ),
-            LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(toolCall("t1", BuiltinTools.GET_CURRENT_TIME, "{}")),
-                    ),
-                ),
-            ),
-            LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:31.")),
+                LlmResponse(message = ChatMessage(role = "assistant", content = "should not run")),
             ),
         )
         history = mutableListOf(ChatMessage(role = "assistant", content = "Сейчас 11:38."))
         r = AgentOrchestrator(llm, registry).handleUserText("который час", history = history)
         assertEquals(1, timeHits.get())
+        assertEquals(0, llm.completionCount)
         assertTrue(r.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
-        assertTrue(history.any { it.content == CallActionHeuristics.TIME_TOOL_REMINDER })
+        assertEquals("Сейчас 12:31.", r.assistantText)
     }
 
     @Test
@@ -604,6 +594,7 @@ class ReleaseE2eSmokeTest {
         assertTrue(AppNavigationRecovery.MAX_BACK_STEPS in 2..3)
         assertTrue(AppNavigationRecovery.BACK_SETTLE_MS in 350L..450L)
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("navigate_back"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("выполняй ТОЛЬКО последнее"))
         assertTrue(
             BuiltinTools.defaultRegistry().get(BuiltinTools.UI_ACTION)!!
                 .description.contains("navigate_back"),
@@ -622,7 +613,7 @@ class ReleaseE2eSmokeTest {
     }
 
     // -------------------------------------------------------------------------
-    // App UI: Telegram-style 4-tab bottom nav + Settings hub
+    // App UI: Assistant + Settings bottom nav + Settings hub
     // -------------------------------------------------------------------------
 
     @Test
@@ -630,13 +621,24 @@ class ReleaseE2eSmokeTest {
         assertEquals(
             listOf(
                 VoxNavigation.CHAT,
-                VoxNavigation.PLAN,
-                VoxNavigation.MEMORY,
+                VoxNavigation.TASKS,
+                VoxNavigation.NOTES,
                 VoxNavigation.SETTINGS,
             ),
             VoxNavigation.rootTabs,
         )
         assertEquals(4, VoxBottomTabs.size)
+        assertEquals(VoxNavigation.TASKS, VoxBottomTabs[1].route)
+        assertEquals(VoxNavigation.NOTES, VoxBottomTabs[2].route)
+        assertEquals(
+            listOf(
+                AssistantMenuAction.CLEAR_CHAT,
+                AssistantMenuAction.MEMORY,
+                AssistantMenuAction.PLAN,
+            ),
+            AssistantMenu.actions,
+        )
+        assertEquals("Vox v0.1.0 (1)", AppVersionLabel.display("0.1.0", 1))
         assertEquals(
             listOf(
                 VoxNavigation.PERMISSIONS,
@@ -644,6 +646,8 @@ class ReleaseE2eSmokeTest {
                 VoxNavigation.APP_FUNCTIONS,
                 VoxNavigation.MCP_SERVERS,
                 VoxNavigation.DEFAULT_APPS,
+                VoxNavigation.APP_EXPLORER,
+                VoxNavigation.SELF_CHECK,
                 VoxNavigation.LANGUAGE,
                 VoxNavigation.MODELS,
                 VoxNavigation.LLM,
@@ -653,9 +657,9 @@ class ReleaseE2eSmokeTest {
             VoxNavigation.settingsHubDestinations,
         )
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.CHAT))
-        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.PLAN))
-        assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.MEMORY))
         assertTrue(VoxNavigation.showsBottomBar(VoxNavigation.SETTINGS))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.PLAN))
+        assertFalse(VoxNavigation.showsBottomBar(VoxNavigation.MEMORY))
         VoxNavigation.settingsHubDestinations.forEach { nested ->
             assertFalse(
                 "Bottom pill must hide on nested Settings route: $nested",
@@ -665,6 +669,8 @@ class ReleaseE2eSmokeTest {
             assertNotNull(VoxNavigation.titleResFor(nested))
         }
         listOf(
+            VoxNavigation.PLAN,
+            VoxNavigation.MEMORY,
             VoxNavigation.PLAN_COMPLETED,
             VoxNavigation.planTaskRoute(VoxNavigation.NEW_ITEM_ID),
             VoxNavigation.memoryFactRoute("fact-1"),
@@ -710,14 +716,18 @@ class ReleaseE2eSmokeTest {
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = false),
         )
         assertTrue(
-            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = false),
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.SETTINGS, imeVisible = false),
         )
         assertFalse(
             "Floating pill must hide while IME is visible on Chat",
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.CHAT, imeVisible = true),
         )
         assertFalse(
-            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = true),
+            "Plan is nested — pill stays hidden",
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PLAN, imeVisible = false),
+        )
+        assertFalse(
+            VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.MEMORY, imeVisible = false),
         )
         assertFalse(
             VoxBottomBarStyle.shouldShowFloatingBar(VoxNavigation.PERMISSIONS, imeVisible = false),
@@ -737,6 +747,7 @@ class ReleaseE2eSmokeTest {
     ) : LlmProvider {
         override val id: String = "release-e2e-scripted"
         private var index = 0
+        val completionCount: Int get() = index
 
         override suspend fun complete(request: LlmRequest): LlmResult {
             val result = results.getOrElse(index) { results.last() }

@@ -1,17 +1,17 @@
 package ru.vox.assistant.ui.plan
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,7 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
@@ -36,12 +35,16 @@ import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.components.CompactNavLinkRow
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
+import ru.vox.assistant.ui.components.VoxQuickAddChip
+import ru.vox.assistant.ui.components.VoxQuickAddLogic
+import ru.vox.assistant.ui.components.VoxQuickAddSheet
+import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 
 @Composable
 fun PlanScreen(
+    onBack: () -> Unit,
     onOpenTask: (taskId: String) -> Unit,
     onOpenCompleted: () -> Unit,
-    onCreateTask: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
@@ -51,100 +54,168 @@ fun PlanScreen(
     val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
 
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
+    var showQuickAdd by remember { mutableStateOf(false) }
+    var quickAdd by remember { mutableStateOf(VoxQuickAddLogic.PlanQuickAddDraft()) }
 
     val open = remember(tasks) { PlanListFormatting.openTasks(tasks) }
     val doneCount = remember(tasks) { PlanListFormatting.completedTasks(tasks).size }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
-                end = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
-                top = VoxCompactListStyle.SCREEN_TOP_DP.dp,
-                bottom = VoxCompactListStyle.LIST_FAB_CLEARANCE_DP.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
+    SettingsSubScreenScaffold(
+        title = stringResource(R.string.plan_title),
+        onBack = onBack,
+    ) { scaffoldPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(scaffoldPadding)
+                .navigationBarsPadding(),
         ) {
-            item {
-                Text(
-                    text = stringResource(R.string.plan_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
+                    end = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
+                    top = 8.dp,
+                    bottom = VoxCompactListStyle.LIST_FAB_CLEARANCE_DP.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
+            ) {
+                if (open.isEmpty()) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.plan_empty),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics {
+                                contentDescription = context.getString(R.string.plan_empty)
+                            },
+                        )
+                    }
+                } else {
+                    items(open, key = { it.id }) { task ->
+                        val canResume = task.status == PlanTaskStatus.PAUSED ||
+                            task.status == PlanTaskStatus.PLANNED
+                        val canStop = task.status == PlanTaskStatus.IN_PROGRESS
+                        PlanTaskRow(
+                            task = task,
+                            onOpen = { onOpenTask(task.id) },
+                            onDelete = { pendingDelete = task },
+                            onResume = if (canResume) {
+                                {
+                                    val resume = transparency.prepareUiResume(task)
+                                    agentSession.submit(
+                                        resume.agentText,
+                                        planTaskId = resume.planTaskId,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onStop = if (canStop) {
+                                { transparency.pauseCurrentTask(cancel = true) }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
+
+                if (doneCount > 0) {
+                    item {
+                        CompactNavLinkRow(
+                            title = stringResource(R.string.plan_section_done),
+                            count = doneCount,
+                            onClick = onOpenCompleted,
+                            contentDescription = stringResource(
+                                R.string.plan_completed_link_a11y,
+                                doneCount,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                        )
+                    }
+                }
+            }
+
+            VoxAbovePillFab(
+                onClick = {
+                    quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+                    showQuickAdd = true
+                },
+                contentDescription = stringResource(R.string.plan_add_fab_a11y),
+                modifier = Modifier.align(Alignment.BottomEnd),
+            )
+        }
+    }
+
+    VoxQuickAddSheet(
+        visible = showQuickAdd,
+        onDismiss = {
+            showQuickAdd = false
+            quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+        },
+        primaryText = quickAdd.title,
+        onPrimaryTextChange = { quickAdd = quickAdd.copy(title = it) },
+        placeholder = stringResource(R.string.plan_quick_add_placeholder),
+        primaryFieldContentDescription = stringResource(R.string.plan_field_title),
+        onSubmit = {
+            val payload = VoxQuickAddLogic.buildPlanPayload(quickAdd) ?: return@VoxQuickAddSheet
+            plan.add(
+                title = payload.title,
+                details = payload.details,
+                scheduledNote = payload.scheduledNote,
+            )
+            showQuickAdd = false
+            quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+        },
+        submitContentDescription = stringResource(R.string.plan_quick_add_submit_a11y),
+        chips = listOf(
+            VoxQuickAddChip(
+                id = VoxQuickAddLogic.CHIP_DETAILS,
+                label = stringResource(R.string.plan_quick_add_details_chip),
+                contentDescription = stringResource(R.string.plan_field_details),
+                selected = quickAdd.showDetails,
+                onClick = {
+                    quickAdd = quickAdd.copy(showDetails = !quickAdd.showDetails)
+                },
+            ),
+            VoxQuickAddChip(
+                id = VoxQuickAddLogic.CHIP_NOTE,
+                label = stringResource(R.string.plan_quick_add_note_chip),
+                contentDescription = stringResource(R.string.plan_field_note),
+                selected = quickAdd.showNote,
+                onClick = { quickAdd = quickAdd.copy(showNote = !quickAdd.showNote) },
+            ),
+        ),
+        secondaryContent = {
+            if (quickAdd.showDetails) {
+                OutlinedTextField(
+                    value = quickAdd.details,
+                    onValueChange = { quickAdd = quickAdd.copy(details = it) },
+                    label = { Text(stringResource(R.string.plan_field_details)) },
                     modifier = Modifier
-                        .padding(bottom = 8.dp)
-                        .semantics { heading() },
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = context.getString(R.string.plan_field_details)
+                        },
                 )
             }
-
-            if (open.isEmpty()) {
-                item {
-                    Text(
-                        text = stringResource(R.string.plan_empty),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.semantics {
-                            contentDescription = context.getString(R.string.plan_empty)
+            if (quickAdd.showNote) {
+                OutlinedTextField(
+                    value = quickAdd.scheduledNote,
+                    onValueChange = { quickAdd = quickAdd.copy(scheduledNote = it) },
+                    label = { Text(stringResource(R.string.plan_field_note)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics {
+                            contentDescription = context.getString(R.string.plan_field_note)
                         },
-                    )
-                }
-            } else {
-                items(open, key = { it.id }) { task ->
-                    val canResume = task.status == PlanTaskStatus.PAUSED ||
-                        task.status == PlanTaskStatus.PLANNED
-                    val canStop = task.status == PlanTaskStatus.IN_PROGRESS
-                    PlanTaskRow(
-                        task = task,
-                        onOpen = { onOpenTask(task.id) },
-                        onDelete = { pendingDelete = task },
-                        onResume = if (canResume) {
-                            {
-                                val resume = transparency.prepareUiResume(task)
-                                agentSession.submit(
-                                    resume.agentText,
-                                    planTaskId = resume.planTaskId,
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        onStop = if (canStop) {
-                            { transparency.pauseCurrentTask(cancel = true) }
-                        } else {
-                            null
-                        },
-                    )
-                }
+                )
             }
-
-            if (doneCount > 0) {
-                item {
-                    CompactNavLinkRow(
-                        title = stringResource(R.string.plan_section_done),
-                        count = doneCount,
-                        onClick = onOpenCompleted,
-                        contentDescription = stringResource(
-                            R.string.plan_completed_link_a11y,
-                            doneCount,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                    )
-                }
-            }
-        }
-
-        VoxAbovePillFab(
-            onClick = onCreateTask,
-            contentDescription = stringResource(R.string.plan_add_fab_a11y),
-            modifier = Modifier.align(Alignment.BottomEnd),
-        )
-    }
+        },
+    )
 
     pendingDelete?.let { task ->
         PlanDeleteConfirmDialog(

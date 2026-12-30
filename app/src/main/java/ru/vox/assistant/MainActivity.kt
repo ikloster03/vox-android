@@ -1,5 +1,6 @@
 package ru.vox.assistant
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,9 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,6 +40,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import ru.vox.assistant.ui.chat.ChatScreen
 import ru.vox.assistant.ui.memory.ActionRecipeDetailScreen
 import ru.vox.assistant.ui.memory.MemoryFactEditorScreen
@@ -45,10 +52,15 @@ import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.TelegramBottomBar
 import ru.vox.assistant.ui.navigation.VoxBottomBarContentGap
 import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
+import ru.vox.assistant.ui.navigation.VoxDeepLink
 import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.assistant.ui.plan.PlanCompletedScreen
 import ru.vox.assistant.ui.plan.PlanScreen
 import ru.vox.assistant.ui.plan.PlanTaskEditorScreen
+import ru.vox.assistant.ui.notes.NotesScreen
+import ru.vox.assistant.ui.notes.VoxNoteEditorScreen
+import ru.vox.assistant.ui.tasks.TasksScreen
+import ru.vox.assistant.ui.tasks.VoxTaskEditorScreen
 import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.ui.settings.DefaultAppPickerScreen
 import ru.vox.assistant.ui.settings.DefaultAppsScreen
@@ -60,11 +72,18 @@ import ru.vox.assistant.ui.settings.OnDeviceLlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
 import ru.vox.assistant.ui.settings.AppFunctionsScreen
 import ru.vox.assistant.ui.settings.SystemApisScreen
+import ru.vox.assistant.ui.settings.explorer.AppExplorerDetailScreen
+import ru.vox.assistant.ui.settings.explorer.AppExplorerListScreen
+import ru.vox.assistant.ui.settings.explorer.AppExplorerPickerScreen
+import ru.vox.assistant.ui.settings.selfcheck.SelfCheckScreen
 import ru.vox.assistant.ui.setup.SetupScreen
 import ru.vox.assistant.ui.test.CommandTestScreen
 import ru.vox.assistant.ui.theme.VoxTheme
 
 class MainActivity : ComponentActivity() {
+    private val _deepLinks = MutableStateFlow<VoxDeepLink?>(null)
+    val deepLinks: StateFlow<VoxDeepLink?> = _deepLinks.asStateFlow()
+
     override fun attachBaseContext(newBase: android.content.Context) {
         val app = newBase.applicationContext
         val wrapped = if (app is VoxApp && app.hasLanguagePreferences()) {
@@ -78,18 +97,50 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        consumeDeepLink(intent)
         enableEdgeToEdge()
         setContent {
             VoxTheme {
-                VoxRoot(startInTest = false)
+                VoxRoot(
+                    startInTest = false,
+                    deepLinks = deepLinks,
+                    onDeepLinkConsumed = { _deepLinks.value = null },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeDeepLink(intent)
+    }
+
+    private fun consumeDeepLink(intent: Intent?) {
+        if (intent == null) return
+        val route = intent.getStringExtra(EXTRA_OPEN_ROUTE)?.takeIf { it.isNotBlank() } ?: return
+        val banner = intent.getStringExtra(EXTRA_EXPLORER_COMPLETION_BANNER)
+        _deepLinks.value = VoxDeepLink(
+            route = route,
+            explorerCompletionBanner = banner,
+        )
+        intent.removeExtra(EXTRA_OPEN_ROUTE)
+        intent.removeExtra(EXTRA_EXPLORER_COMPLETION_BANNER)
+    }
+
+    companion object {
+        const val EXTRA_OPEN_ROUTE = "ru.vox.assistant.OPEN_ROUTE"
+        const val EXTRA_EXPLORER_COMPLETION_BANNER = "ru.vox.assistant.EXPLORER_COMPLETION_BANNER"
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun VoxRoot(startInTest: Boolean) {
+internal fun VoxRoot(
+    startInTest: Boolean,
+    deepLinks: StateFlow<VoxDeepLink?> = MutableStateFlow(null),
+    onDeepLinkConsumed: () -> Unit = {},
+) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
@@ -103,12 +154,8 @@ internal fun VoxRoot(startInTest: Boolean) {
         0.dp
     }
     val app = LocalContext.current.applicationContext as VoxApp
-    val planRepo = remember { app.planRepository }
-    val planTasks by planRepo.tasks.collectAsState()
-    val planBadge = planTasks.count {
-        it.status == ru.vox.assistant.data.PlanTaskStatus.PAUSED ||
-            it.status == ru.vox.assistant.data.PlanTaskStatus.IN_PROGRESS
-    }
+    val pendingDeepLink by deepLinks.collectAsState()
+    var explorerBanner by remember { mutableStateOf<String?>(null) }
 
     fun navigateRootTab(route: String) {
         navController.navigate(route) {
@@ -129,6 +176,52 @@ internal fun VoxRoot(startInTest: Boolean) {
         if (!popped) {
             navigateRootTab(VoxNavigation.SETTINGS)
         }
+    }
+
+    fun navigateBackToAssistant() {
+        val popped = navController.popBackStack(VoxNavigation.CHAT, inclusive = false)
+        if (!popped) {
+            navigateRootTab(VoxNavigation.CHAT)
+        }
+    }
+
+    fun navigateFromAssistant(route: String) {
+        navController.navigate(route) { launchSingleTop = true }
+    }
+
+    fun navigateToExplorerList() {
+        navigateRootTab(VoxNavigation.SETTINGS)
+        navController.navigate(VoxNavigation.APP_EXPLORER) {
+            launchSingleTop = true
+        }
+    }
+
+    LaunchedEffect(pendingDeepLink?.seq) {
+        val link = pendingDeepLink ?: return@LaunchedEffect
+        when (link.route) {
+            VoxNavigation.APP_EXPLORER -> {
+                explorerBanner = link.explorerCompletionBanner
+                navigateToExplorerList()
+            }
+            else -> {
+                if (VoxNavigation.isRootTab(link.route)) {
+                    navigateRootTab(link.route)
+                } else if (VoxNavigation.isNestedSettingsRoute(link.route)) {
+                    navigateRootTab(VoxNavigation.SETTINGS)
+                    navController.navigate(link.route) { launchSingleTop = true }
+                } else if (VoxNavigation.isNestedPlanMemoryRoute(link.route)) {
+                    navigateRootTab(VoxNavigation.CHAT)
+                    navController.navigate(link.route) { launchSingleTop = true }
+                } else if (VoxNavigation.isNestedTasksRoute(link.route)) {
+                    navigateRootTab(VoxNavigation.TASKS)
+                    navController.navigate(link.route) { launchSingleTop = true }
+                } else if (VoxNavigation.isNestedNotesRoute(link.route)) {
+                    navigateRootTab(VoxNavigation.NOTES)
+                    navController.navigate(link.route) { launchSingleTop = true }
+                }
+            }
+        }
+        onDeepLinkConsumed()
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -152,20 +245,51 @@ internal fun VoxRoot(startInTest: Boolean) {
                     .fillMaxSize(),
             ) {
                 composable(VoxNavigation.CHAT) {
-                    ChatScreen()
+                    ChatScreen(
+                        onOpenMemory = { navigateFromAssistant(VoxNavigation.MEMORY) },
+                        onOpenPlan = { navigateFromAssistant(VoxNavigation.PLAN) },
+                    )
+                }
+                composable(VoxNavigation.TASKS) {
+                    TasksScreen()
+                }
+                composable(
+                    route = VoxNavigation.VOX_TASK,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.TASK_ID_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    VoxTaskEditorScreen(
+                        taskId = entry.arguments?.getString(VoxNavigation.TASK_ID_ARG),
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable(VoxNavigation.NOTES) {
+                    NotesScreen()
+                }
+                composable(
+                    route = VoxNavigation.VOX_NOTE,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.NOTE_ID_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    VoxNoteEditorScreen(
+                        noteId = entry.arguments?.getString(VoxNavigation.NOTE_ID_ARG),
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 composable(VoxNavigation.PLAN) {
                     PlanScreen(
+                        onBack = ::navigateBackToAssistant,
                         onOpenTask = { taskId ->
                             navController.navigate(VoxNavigation.planTaskRoute(taskId))
                         },
                         onOpenCompleted = {
                             navController.navigate(VoxNavigation.PLAN_COMPLETED)
-                        },
-                        onCreateTask = {
-                            navController.navigate(
-                                VoxNavigation.planTaskRoute(VoxNavigation.NEW_ITEM_ID),
-                            )
                         },
                     )
                 }
@@ -192,13 +316,9 @@ internal fun VoxRoot(startInTest: Boolean) {
                 }
                 composable(VoxNavigation.MEMORY) {
                     MemoryScreen(
+                        onBack = ::navigateBackToAssistant,
                         onOpenFact = { factId ->
                             navController.navigate(VoxNavigation.memoryFactRoute(factId))
-                        },
-                        onCreateFact = {
-                            navController.navigate(
-                                VoxNavigation.memoryFactRoute(VoxNavigation.NEW_ITEM_ID),
-                            )
                         },
                         onOpenAction = { recipeId ->
                             navController.navigate(VoxNavigation.memoryActionRoute(recipeId))
@@ -304,6 +424,73 @@ internal fun VoxRoot(startInTest: Boolean) {
                         )
                     }
                 }
+                composable(VoxNavigation.APP_EXPLORER) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_app_explorer),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        AppExplorerListScreen(
+                            onOpenDetail = { pkg ->
+                                navController.navigate(VoxNavigation.appExplorerDetailRoute(pkg))
+                            },
+                            onOpenPicker = {
+                                navController.navigate(VoxNavigation.APP_EXPLORER_PICKER)
+                            },
+                            completionBanner = explorerBanner,
+                            onCompletionBannerShown = {
+                                app.appExplorerSession.clearCompletionBanner()
+                                app.appExplorerBatchSession.clearCompletionBanner()
+                            },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(
+                    route = VoxNavigation.APP_EXPLORER_DETAIL,
+                    arguments = listOf(
+                        navArgument(VoxNavigation.PACKAGE_NAME_ARG) {
+                            type = NavType.StringType
+                        },
+                    ),
+                ) { entry ->
+                    val pkg = entry.arguments
+                        ?.getString(VoxNavigation.PACKAGE_NAME_ARG)
+                        .orEmpty()
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_app_explorer_detail),
+                        onBack = { navController.popBackStack() },
+                    ) { padding ->
+                        AppExplorerDetailScreen(
+                            packageName = pkg,
+                            onDeleted = { navController.popBackStack() },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(VoxNavigation.APP_EXPLORER_PICKER) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_app_explorer_picker),
+                        onBack = { navController.popBackStack() },
+                    ) { padding ->
+                        AppExplorerPickerScreen(
+                            onStarted = { navController.popBackStack() },
+                            modifier = Modifier.padding(padding),
+                        )
+                    }
+                }
+                composable(VoxNavigation.SELF_CHECK) {
+                    SettingsSubScreenScaffold(
+                        title = stringResource(R.string.settings_self_check),
+                        onBack = ::navigateBackToSettings,
+                    ) { padding ->
+                        SelfCheckScreen(
+                            modifier = Modifier.padding(padding),
+                            onOpenDefaultApps = {
+                                navController.navigate(VoxNavigation.DEFAULT_APPS)
+                            },
+                        )
+                    }
+                }
                 composable(VoxNavigation.LANGUAGE) {
                     SettingsSubScreenScaffold(
                         title = stringResource(R.string.settings_language),
@@ -378,7 +565,6 @@ internal fun VoxRoot(startInTest: Boolean) {
             TelegramBottomBar(
                 currentRoute = current,
                 onTabSelected = ::navigateRootTab,
-                planBadgeCount = planBadge,
             )
         }
     }

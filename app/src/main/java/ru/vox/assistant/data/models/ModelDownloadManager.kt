@@ -5,7 +5,10 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
+import java.util.zip.ZipException
+import java.io.EOFException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +17,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import ru.vox.core.audio.tinyasr.TinyAsrModelHolder
 import ru.vox.core.debug.VoxDebugLog
 
 sealed class ModelDownloadState {
@@ -24,8 +28,13 @@ sealed class ModelDownloadState {
         val percent: Int?,
     ) : ModelDownloadState()
     data object Downloaded : ModelDownloadState()
-    data class Error(val message: String) : ModelDownloadState()
+    data class Error(
+        val message: String,
+        val kind: ModelDownloadErrorKind = ModelDownloadErrorKind.OTHER,
+    ) : ModelDownloadState()
 }
+
+enum class ModelDownloadErrorKind { CANCELLED, HTTP, INTEGRITY, STORAGE, OTHER }
 
 sealed class DownloadStartResult {
     data object Started : DownloadStartResult()
@@ -45,9 +54,11 @@ class ModelDownloadManager(
     private val networkGuard: NetworkGuard,
     private val client: OkHttpClient = OkHttpClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val tinyAsr: TinyAsrModelHolder = TinyAsrModelHolder.shared,
 ) {
     private val states = MutableStateFlow<Map<String, ModelDownloadState>>(emptyMap())
     private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val activePacks = ConcurrentHashMap<String, GzipModelPackDownloader>()
 
     val downloadStates: StateFlow<Map<String, ModelDownloadState>> = states.asStateFlow()
 
@@ -59,7 +70,7 @@ class ModelDownloadManager(
                     val current = states.value[model.id]
                     if (current is ModelDownloadState.Downloading) {
                         current
-                    } else if (storage.isDownloaded(model.id, source.fileName)) {
+                    } else if (source.isDownloaded(model.id, storage)) {
                         ModelDownloadState.Downloaded
                     } else {
                         ModelDownloadState.NotDownloaded
@@ -83,7 +94,7 @@ class ModelDownloadManager(
         if (source !is ModelSource.Downloadable) {
             return DownloadStartResult.Failed("Модель встроена и не требует загрузки")
         }
-        if (storage.isDownloaded(model.id, source.fileName)) {
+        if (source.isDownloaded(model.id, storage)) {
             setState(model.id, ModelDownloadState.Downloaded)
             return DownloadStartResult.AlreadyDownloaded
         }
@@ -92,6 +103,10 @@ class ModelDownloadManager(
         }
         if (!canStartDownload()) {
             return DownloadStartResult.BlockedByWifiGuard
+        }
+
+        if (source.gzipPack.isNotEmpty()) {
+            return downloadPack(model.id, source.gzipPack)
         }
 
         val url = urlOverride?.takeIf { it.isNotBlank() }
@@ -189,14 +204,69 @@ class ModelDownloadManager(
         }
     }
 
+    private suspend fun downloadPack(modelId: String, pack: List<GzipModelFile>): DownloadStartResult {
+        val installer = GzipModelPackDownloader(client, storage, modelId, pack)
+        if (activePacks.putIfAbsent(modelId, installer) != null) {
+            return DownloadStartResult.AlreadyInProgress
+        }
+        fun progress(bytes: Long) {
+            // delete() may have detached this attempt meanwhile.
+            if (activePacks[modelId] !== installer) return
+            setState(
+                modelId,
+                ModelDownloadState.Downloading(
+                    bytesDownloaded = bytes,
+                    totalBytes = installer.totalBytes,
+                    percent = ModelSizeFormatter.percent(bytes, installer.totalBytes),
+                ),
+            )
+        }
+        progress(0L)
+        VoxDebugLog.i(TAG, "download start id=$modelId files=${pack.size}")
+        // Runs to completion so the state and files are always settled; cancel() stops it.
+        return withContext(NonCancellable + ioDispatcher) {
+            try {
+                installer.install(::progress)
+                if (activePacks.remove(modelId, installer)) {
+                    setState(modelId, ModelDownloadState.Downloaded)
+                }
+                VoxDebugLog.i(TAG, "download done id=$modelId bytes=${installer.totalBytes}")
+                DownloadStartResult.Started
+            } catch (t: Throwable) {
+                val kind = when {
+                    installer.isCancelled -> ModelDownloadErrorKind.CANCELLED
+                    t is GzipModelPackDownloader.Failure -> t.reason
+                    t is ZipException || t is EOFException -> ModelDownloadErrorKind.INTEGRITY
+                    else -> ModelDownloadErrorKind.OTHER
+                }
+                val message = if (kind == ModelDownloadErrorKind.CANCELLED) {
+                    VoxDebugLog.i(TAG, "download cancelled id=$modelId")
+                    "Загрузка отменена"
+                } else {
+                    VoxDebugLog.e(TAG, "download fail id=$modelId kind=$kind: ${t.stackTraceToString()}")
+                    t.message ?: "Ошибка загрузки"
+                }
+                if (activePacks.remove(modelId, installer)) {
+                    setState(modelId, ModelDownloadState.Error(message, kind))
+                }
+                DownloadStartResult.Failed(message)
+            } finally {
+                activePacks.remove(modelId, installer)
+            }
+        }
+    }
+
     fun cancel(modelId: String) {
         activeCalls[modelId]?.cancel()
+        activePacks[modelId]?.cancel()
     }
 
     fun delete(model: CatalogModel): Boolean {
         cancel(model.id)
         val source = model.source
         if (source is ModelSource.Builtin) return false
+        activePacks.remove(model.id)
+        if (model.id == TinyAsrModelPack.MODEL_ID) tinyAsr.evict()
         val deleted = storage.deleteModel(model.id)
         setState(model.id, ModelDownloadState.NotDownloaded)
         if (preferences.activeSttModelId == model.id) {
@@ -214,7 +284,7 @@ class ModelDownloadManager(
     fun select(model: CatalogModel): Boolean {
         when (model.group) {
             ModelGroup.STT -> {
-                if (!SttEngineResolver.isSelectableAsActiveStt(model.id)) {
+                if (!SttEngineResolver.isSelectableAsActiveStt(model.id, storage, tinyAsr.backend)) {
                     VoxDebugLog.w(
                         TAG,
                         "refuse select STT '${model.id}' — native runtime not ready; " +
@@ -224,6 +294,7 @@ class ModelDownloadManager(
                     return false
                 }
                 preferences.activeSttModelId = model.id
+                if (model.id != TinyAsrModelPack.MODEL_ID) tinyAsr.evict()
                 return true
             }
             ModelGroup.LLM -> {

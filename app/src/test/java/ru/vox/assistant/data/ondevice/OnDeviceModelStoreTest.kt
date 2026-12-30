@@ -27,23 +27,36 @@ class OnDeviceModelStoreTest {
 
     @Test
     fun partFiles_areNotReady() {
-        val modelId = "gemma3-1b-it-int4"
+        val modelId = OnDeviceModelCatalog.QWEN25_0_5B_ID
+        val fileName = OnDeviceModelCatalog.find(modelId)!!.fileName
         val dir = File(root, modelId).also { it.mkdirs() }
-        val part = File(dir, "gemma3-1b-it-int4.task.part")
+        val part = File(dir, "$fileName${OnDeviceModelStore.PART_SUFFIX}")
         part.writeBytes(ByteArray(128))
         assertTrue(part.exists())
-        assertFalse(isReady(dir, "gemma3-1b-it-int4.task"))
+        assertFalse(isReady(dir, fileName))
         assertTrue(listPartFiles(root).any { it.name.endsWith(OnDeviceModelStore.PART_SUFFIX) })
     }
 
     @Test
     fun finalFile_isReady_andSelectable() {
-        val modelId = "gemma3-270m-it-q8"
+        val modelId = OnDeviceModelCatalog.QWEN25_1_5B_ID
+        val fileName = OnDeviceModelCatalog.find(modelId)!!.fileName
         val dir = File(root, modelId).also { it.mkdirs() }
-        val file = File(dir, "gemma3-270m-it-q8.task")
+        val file = File(dir, fileName)
         file.writeBytes(ByteArray(256))
-        assertTrue(isReady(dir, "gemma3-270m-it-q8.task"))
+        assertTrue(isReady(dir, fileName))
         assertEquals(1, listReadyModels(root).size)
+    }
+
+    @Test
+    fun legacyCatalogId_stillListedAsReadyImport() {
+        // Previously recommended Gemma id — no longer in catalog, but files remain usable.
+        val legacyId = "gemma3-1b-it-int4"
+        val dir = File(root, legacyId).also { it.mkdirs() }
+        File(dir, "gemma3-1b-it-int4.task").writeBytes(ByteArray(64))
+        assertTrue(OnDeviceModelCatalog.find(legacyId) == null)
+        assertEquals(1, listReadyModels(root).size)
+        assertEquals(legacyId, listReadyModels(root).single().parentFile!!.name)
     }
 
     @Test
@@ -58,9 +71,11 @@ class OnDeviceModelStoreTest {
     }
 
     @Test
-    fun catalogIds_areStable() {
+    fun catalogIds_areStablePublic() {
         assertEquals(3, OnDeviceModelCatalog.entries.size)
-        assertTrue(OnDeviceModelCatalog.find(OnDeviceModelCatalog.GEMMA3_1B_ID) != null)
+        assertTrue(OnDeviceModelCatalog.find(OnDeviceModelCatalog.QWEN25_1_5B_ID) != null)
+        assertTrue(OnDeviceModelCatalog.find(OnDeviceModelCatalog.QWEN25_0_5B_ID) != null)
+        assertTrue(OnDeviceModelCatalog.find(OnDeviceModelCatalog.PHI4_MINI_ID) != null)
         assertTrue(OnDeviceModelCatalog.isCompatibleExtension("model.task"))
         assertTrue(OnDeviceModelCatalog.isCompatibleExtension("weights.bin"))
         assertFalse(OnDeviceModelCatalog.isCompatibleExtension("model.gguf"))
@@ -70,6 +85,16 @@ class OnDeviceModelStoreTest {
     fun sanitizeId_stripsUnsafeChars() {
         assertEquals("my-model-1", OnDeviceModelStore.sanitizeId(" My Model 1 "))
         assertEquals("model", OnDeviceModelStore.sanitizeId("!!!"))
+    }
+
+    @Test
+    fun fileNameFromUrl_stripsQueryAndFragment() {
+        assertEquals(
+            "model.task",
+            OnDeviceModelStore.fileNameFromUrl(
+                "https://huggingface.co/org/repo/resolve/main/model.task?download=true#frag",
+            ),
+        )
     }
 
     private fun isReady(dir: File, fileName: String): Boolean {

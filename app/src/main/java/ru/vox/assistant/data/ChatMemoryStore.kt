@@ -229,14 +229,30 @@ class ChatMemoryStore(
     }
 
     /**
-     * Last [limit] turns as LLM [ChatMessage]s (user/assistant only).
+     * Recent turns as LLM [ChatMessage]s (user/assistant only).
+     *
+     * Safety filters (UI / memory dump keep the full stored history):
+     * - Session recency: drops turns from a prior session when the gap to [nowMs]
+     *   or between consecutive turns exceeds [maxGapMs] (default 15 minutes).
+     * - Orphan strip: drops unanswered prior `user` turns (no following `assistant`),
+     *   so cancelled/timed-out commands cannot be re-executed on the next request.
+     *
      * Does NOT inject `[tools_used:…]` / `[past_action_completed…]` into content —
      * those tags taught DeepSeek to hallucinate fake tool use in plain text.
      * Legacy tags are stripped if present in stored history.
      */
-    fun recentMessagesForLlm(limit: Int = DEFAULT_CONTEXT_WINDOW): List<ChatMessage> {
-        val turns = lock.withLock { _messages.value.takeLast(limit) }
-        return turns.mapNotNull { turn ->
+    fun recentMessagesForLlm(
+        limit: Int = DEFAULT_CONTEXT_WINDOW,
+        nowMs: Long = System.currentTimeMillis(),
+        maxGapMs: Long = LLM_SESSION_MAX_GAP_MS,
+    ): List<ChatMessage> {
+        val turns = lock.withLock { _messages.value }
+        return selectTurnsForLlm(
+            turns = turns,
+            limit = limit,
+            nowMs = nowMs,
+            maxGapMs = maxGapMs,
+        ).mapNotNull { turn ->
             when (turn.role) {
                 ROLE_USER -> ChatMessage(
                     role = turn.role,
@@ -305,6 +321,8 @@ class ChatMemoryStore(
         const val MAX_STORED_TURNS = 200
         const val DEFAULT_CONTEXT_WINDOW = 20
         const val MAX_FACTS_FOR_PROMPT = 40
+        /** Max idle gap before prior turns are treated as a stale session for the LLM. */
+        const val LLM_SESSION_MAX_GAP_MS: Long = 15L * 60L * 1000L
         const val ROLE_USER = "user"
         const val ROLE_ASSISTANT = "assistant"
 
@@ -314,6 +332,61 @@ class ChatMemoryStore(
         fun normalizeFact(fact: MemoryFact): MemoryFact {
             val updatedAt = if (fact.updatedAt <= 0L) fact.createdAt else fact.updatedAt
             return if (updatedAt == fact.updatedAt) fact else fact.copy(updatedAt = updatedAt)
+        }
+
+        /**
+         * Pure policy for LLM context: session recency + completed user→assistant pairs only.
+         * Does not mutate stored UI history.
+         */
+        fun selectTurnsForLlm(
+            turns: List<ChatTurn>,
+            limit: Int = DEFAULT_CONTEXT_WINDOW,
+            nowMs: Long,
+            maxGapMs: Long = LLM_SESSION_MAX_GAP_MS,
+        ): List<ChatTurn> {
+            if (limit <= 0 || turns.isEmpty()) return emptyList()
+            val roleFiltered = turns.filter {
+                it.role == ROLE_USER || it.role == ROLE_ASSISTANT
+            }
+            if (roleFiltered.isEmpty()) return emptyList()
+
+            // Entire prior window is stale relative to the current request.
+            val newestTs = roleFiltered.last().timestamp
+            if (nowMs - newestTs > maxGapMs) return emptyList()
+
+            var sessionStart = 0
+            for (i in roleFiltered.lastIndex downTo 1) {
+                val gap = roleFiltered[i].timestamp - roleFiltered[i - 1].timestamp
+                if (gap > maxGapMs) {
+                    sessionStart = i
+                    break
+                }
+            }
+            val session = roleFiltered.subList(sessionStart, roleFiltered.size)
+
+            // Keep only completed user → assistant pairs; drop orphaned users / lone assistants.
+            val paired = ArrayList<ChatTurn>(session.size)
+            var i = 0
+            while (i < session.size) {
+                val turn = session[i]
+                if (turn.role == ROLE_USER) {
+                    val next = session.getOrNull(i + 1)
+                    if (next != null && next.role == ROLE_ASSISTANT) {
+                        paired += turn
+                        paired += next
+                        i += 2
+                    } else {
+                        i += 1 // orphaned user — never feed to the LLM
+                    }
+                } else {
+                    i += 1 // unpaired assistant
+                }
+            }
+
+            // Preserve complete pairs when slicing the window (even message count).
+            val evenLimit = limit - (limit % 2)
+            if (evenLimit <= 0) return emptyList()
+            return paired.takeLast(evenLimit)
         }
 
         /**

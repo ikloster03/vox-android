@@ -26,7 +26,7 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.DefaultAppCategoryGroup
-import ru.vox.assistant.data.defaultapps.DefaultAppSelection
+import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.ui.components.CompactListRow
 import ru.vox.assistant.ui.navigation.VoxNavigation
@@ -81,7 +81,7 @@ fun DefaultAppsScreen(
                             category = category,
                             subtitle = categorySubtitle(
                                 category = category,
-                                selections = selections,
+                                store = store,
                                 installed = installed,
                             ),
                             onOpenCategory = onOpenCategory,
@@ -96,13 +96,10 @@ fun DefaultAppsScreen(
 @Composable
 private fun categorySubtitle(
     category: DefaultAppCategory,
-    selections: Map<DefaultAppCategory, DefaultAppSelection>,
+    store: DefaultAppsStore,
     installed: Set<String>,
 ): String {
-    val stored = selections[category]
-    val effective = stored?.takeIf {
-        installed.contains(it.packageName.lowercase())
-    }
+    val effective = store.resolve(category, installed, clearStale = false)
     return if (effective != null) {
         effective.appLabel
     } else {

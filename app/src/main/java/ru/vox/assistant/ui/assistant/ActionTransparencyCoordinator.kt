@@ -19,8 +19,9 @@ import ru.vox.feature.a11y.VoxAccessibilityService
  *
  * Plan contract:
  * - Every new user task is persisted as [PlanTaskStatus.IN_PROGRESS] immediately.
- * - Pause / fail / cancel / interruption always land as [PlanTaskStatus.PAUSED]
- *   so the Plan tab never loses an abandoned run.
+ * - Pause / fail / interruption land as [PlanTaskStatus.PAUSED] so the Plan tab
+ *   never loses an abandoned run that can still be resumed.
+ * - Explicit overlay Stop lands as [PlanTaskStatus.CANCELLED] (not resumable).
  * - Resume (UI or voice) MUST reuse the existing [PlanTask.id] — never spawn a duplicate.
  */
 class ActionTransparencyCoordinator(
@@ -28,6 +29,11 @@ class ActionTransparencyCoordinator(
     private val speakStep: (String) -> Unit,
     private val cancelAgent: () -> Unit,
 ) {
+    @Volatile
+    private var userOverlayStopInFlight: Boolean = false
+
+    /** True while [cancelFromOverlayStop] owns the cancellation (skip PAUSED persist). */
+    fun isUserOverlayStopInFlight(): Boolean = userOverlayStopInFlight
     val tracker = ActionExecutionTracker(
         listener = object : ActionExecutionTracker.Listener {
             override fun onOverlay(snapshot: ActionRunSnapshot) {
@@ -167,6 +173,7 @@ class ActionTransparencyCoordinator(
             "Plan",
             "beginUserTask planTaskId=$resolvedId instruction=${trackerInstruction.take(80)}",
         )
+        AssistRuntime.toggleFlapGuard.reset()
         tracker.start(
             instruction = trackerInstruction,
             title = trackerTitle,
@@ -195,9 +202,52 @@ class ActionTransparencyCoordinator(
 
     fun pauseFromUserIntervention() {
         if (!tracker.isRunning()) return
+        if (userOverlayStopInFlight) {
+            VoxDebugLog.d("ActionStep", "auto-pause skipped — overlay stop in flight")
+            return
+        }
         VoxDebugLog.i("ActionStep", "auto-pause from user intervention")
         tracker.pause(reason = "user_intervention")
         cancelAgent()
+    }
+
+    /**
+     * Explicit Stop from the action overlay button.
+     * Marks CANCELLED (not PAUSED), hides overlay, then cancels the agent job.
+     * Caller ([AgentSessionController.stopByUserOverlayButton]) owns TTS / speak.
+     *
+     * @return true when a running/paused run was cancelled
+     */
+    fun cancelFromOverlayStop(): Boolean {
+        if (!tracker.isRunning() && !tracker.isPaused()) {
+            VoxDebugLog.d("ActionStep", "cancelFromOverlayStop noop — idle")
+            hideOverlayNow()
+            return false
+        }
+        userOverlayStopInFlight = true
+        return try {
+            VoxDebugLog.i("ActionStep", "agent stopped by user (overlay button)")
+            val snap = tracker.snapshot.value
+            val id = snap.planTaskId
+            val last = snap.lastCompletedStep?.humanDescription ?: snap.currentStepLabel
+            tracker.cancel(reason = "overlay_stop")
+            if (!id.isNullOrBlank()) {
+                planRepository.markCancelled(
+                    idOrTitle = id,
+                    lastCompletedStep = last,
+                )
+                VoxDebugLog.i("Plan", "markCancelled id=$id reason=overlay_stop")
+            }
+            hideOverlayNow()
+            true
+        } finally {
+            // Leave the flag true until the agent job's CancellationException settles;
+            // cleared by [clearUserOverlayStopFlag] from the session controller.
+        }
+    }
+
+    fun clearUserOverlayStopFlag() {
+        userOverlayStopInFlight = false
     }
 
     fun pauseCurrentTask(cancel: Boolean = true): ToolResult {
@@ -216,6 +266,14 @@ class ActionTransparencyCoordinator(
      * Used for CancellationException / explicit cancelActive.
      */
     fun interruptActiveRun(reason: String) {
+        if (userOverlayStopInFlight) {
+            VoxDebugLog.d(
+                "ActionStep",
+                "interruptActiveRun skipped — overlay stop owns cancel reason=$reason",
+            )
+            hideOverlayNow()
+            return
+        }
         if (!tracker.isRunning() && !tracker.isPaused()) {
             VoxDebugLog.d("ActionStep", "interruptActiveRun noop — idle reason=$reason")
             return

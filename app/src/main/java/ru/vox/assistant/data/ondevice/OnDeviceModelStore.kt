@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
-import okhttp3.Request
+import ru.vox.assistant.R
 import ru.vox.assistant.data.models.ModelSizeFormatter
+import ru.vox.assistant.i18n.VoxLocale
+import ru.vox.core.agent.AgentLocale
 import ru.vox.core.debug.VoxDebugLog
 
 sealed class OnDeviceDownloadState {
@@ -55,6 +57,8 @@ class OnDeviceModelStore(
     private val client: OkHttpClient = OkHttpClient(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     prefsName: String = PREFS_NAME,
+    private val modelsRootOverride: File? = null,
+    private val hfTokenStore: OnDeviceHfTokenStore = EncryptedOnDeviceHfTokenStore(context),
 ) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
@@ -71,13 +75,14 @@ class OnDeviceModelStore(
         }
 
     var huggingFaceToken: String
-        get() = prefs.getString(KEY_HF_TOKEN, "").orEmpty()
+        get() = hfTokenStore.token
         set(value) {
-            prefs.edit().putString(KEY_HF_TOKEN, value.trim()).apply()
+            hfTokenStore.token = value
         }
 
     fun modelsRoot(): File =
-        File(context.filesDir, MODELS_DIR).also { it.mkdirs() }
+        modelsRootOverride?.also { it.mkdirs() }
+            ?: File(context.filesDir, MODELS_DIR).also { it.mkdirs() }
 
     fun modelDir(modelId: String): File =
         File(modelsRoot(), sanitizeId(modelId)).also { it.mkdirs() }
@@ -96,7 +101,8 @@ class OnDeviceModelStore(
     }
 
     fun freeBytes(): Long = runCatching {
-        val stat = StatFs(context.filesDir.absolutePath)
+        val path = modelsRootOverride?.absolutePath ?: context.filesDir.absolutePath
+        val stat = StatFs(path)
         stat.availableBlocksLong * stat.blockSizeLong
     }.getOrDefault(0L)
 
@@ -180,6 +186,14 @@ class OnDeviceModelStore(
         return listImportedModels().firstOrNull { it.id == id }?.fileName
     }
 
+    /** Context / KV-cache limit for the active model (catalog or ekvNNNN in file name). */
+    fun activeModelContextLimit(): Int =
+        OnDeviceModelCatalog.resolveMaxContextTokens(
+            modelId = activeModelId,
+            fileName = activeModelFileName(),
+            path = activeModelPath(),
+        )
+
     fun downloadedCount(): Int = listDownloadedModels().size
 
     suspend fun download(
@@ -194,7 +208,10 @@ class OnDeviceModelStore(
             return OnDeviceDownloadStartResult.AlreadyInProgress
         }
         val free = freeBytes()
-        if (free > 0L && free < model.approximateBytes + MIN_FREE_BUFFER_BYTES) {
+        if (model.approximateBytes > 0L &&
+            free > 0L &&
+            free < model.approximateBytes + MIN_FREE_BUFFER_BYTES
+        ) {
             val msg = "Not enough free space (need ~${ModelSizeFormatter.formatBytes(model.approximateBytes)})"
             setState(model.id, OnDeviceDownloadState.Error(msg))
             return OnDeviceDownloadStartResult.Failed(msg)
@@ -210,72 +227,84 @@ class OnDeviceModelStore(
         return withContext(ioDispatcher) {
             val part = partFile(model.id, model.fileName)
             val target = targetFile(model.id, model.fileName)
-            part.parentFile?.mkdirs()
-            if (part.exists()) part.delete()
-            if (target.exists()) target.delete()
-
-            val builder = Request.Builder().url(url).get()
-            val token = huggingFaceToken
-            if (token.isNotBlank()) {
-                builder.header("Authorization", "Bearer $token")
-            }
-            val call = client.newCall(builder.build())
-            activeCalls[model.id] = call
+            val downloader = OnDeviceModelFileDownloader(client)
+            var callRef: Call? = null
+            val result = downloader.download(
+                url = url,
+                token = huggingFaceToken,
+                part = part,
+                target = target,
+                isCancelled = { callRef?.isCanceled() == true },
+                mapHttpError = { code -> httpErrorMessage(code) },
+                onProgress = { progress ->
+                    setState(
+                        model.id,
+                        OnDeviceDownloadState.Downloading(
+                            bytesDownloaded = progress.bytesDownloaded,
+                            totalBytes = progress.totalBytes,
+                            percent = ModelSizeFormatter.percent(
+                                progress.bytesDownloaded,
+                                progress.totalBytes,
+                            ),
+                        ),
+                    )
+                },
+                registerCall = { call ->
+                    callRef = call
+                    activeCalls[model.id] = call
+                },
+            )
             try {
-                call.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IOException("HTTP ${response.code}")
-                    }
-                    val body = response.body ?: throw IOException("Empty response")
-                    val total = body.contentLength().takeIf { it > 0L }
-                    var downloaded = 0L
-                    body.byteStream().use { input ->
-                        part.outputStream().use { output ->
-                            val buffer = ByteArray(DEFAULT_BUFFER)
-                            while (true) {
-                                if (call.isCanceled()) throw IOException(CANCELLED_MESSAGE)
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                output.write(buffer, 0, read)
-                                downloaded += read
-                                setState(
-                                    model.id,
-                                    OnDeviceDownloadState.Downloading(
-                                        bytesDownloaded = downloaded,
-                                        totalBytes = total,
-                                        percent = ModelSizeFormatter.percent(downloaded, total),
-                                    ),
-                                )
-                            }
-                            output.flush()
-                        }
-                    }
-                    if (!part.renameTo(target)) {
-                        part.copyTo(target, overwrite = true)
-                        part.delete()
-                    }
-                    if (!target.isFile || target.length() <= 0L) {
-                        throw IOException("Failed to save model file")
-                    }
-                    // Never treat leftover .part as ready
+                if (result.ok) {
                     cleanupPartFiles(model.id)
                     setState(model.id, OnDeviceDownloadState.Downloaded)
-                    VoxDebugLog.i(TAG, "download done id=${model.id} bytes=${target.length()}")
+                    VoxDebugLog.i(TAG, "download done id=${model.id} bytes=${result.bytesWritten}")
                     OnDeviceDownloadStartResult.Started
+                } else {
+                    val message = result.message ?: "Download failed"
+                    VoxDebugLog.e(TAG, "download fail id=${model.id}: $message")
+                    setState(model.id, OnDeviceDownloadState.Error(message))
+                    OnDeviceDownloadStartResult.Failed(message)
                 }
-            } catch (t: Throwable) {
-                cleanupPartial(part)
-                val message = when {
-                    call.isCanceled() || t.message == CANCELLED_MESSAGE -> "Download cancelled"
-                    else -> t.message ?: "Download failed"
-                }
-                VoxDebugLog.e(TAG, "download fail id=${model.id}: $message")
-                setState(model.id, OnDeviceDownloadState.Error(message))
-                OnDeviceDownloadStartResult.Failed(message)
             } finally {
-                activeCalls.remove(model.id, call)
+                callRef?.let { activeCalls.remove(model.id, it) }
             }
         }
+    }
+
+    /**
+     * Downloads a MediaPipe model from an arbitrary HTTPS URL into a new
+     * `custom-…` directory (used by the on-device “+” custom URL flow).
+     */
+    suspend fun downloadCustomUrl(url: String): OnDeviceDownloadStartResult {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            return OnDeviceDownloadStartResult.Failed("URL is empty")
+        }
+        val fileName = fileNameFromUrl(trimmed)
+        if (!OnDeviceModelCatalog.isCompatibleExtension(fileName)) {
+            return OnDeviceDownloadStartResult.Failed(
+                "Unsupported model extension (use .task or .bin)",
+            )
+        }
+        val id = "custom-" + sanitizeId(
+            fileName.substringBeforeLast('.').ifBlank { "model" },
+        ) + "-" + System.currentTimeMillis().toString(36)
+        val contextTokens = OnDeviceModelCatalog.parseEkvContextTokens(fileName)
+            ?: OnDeviceModelCatalog.DEFAULT_MAX_CONTEXT_TOKENS
+        val model = OnDeviceCatalogModel(
+            id = id,
+            title = fileName,
+            descriptionEn = "Custom download",
+            descriptionRu = "Своя загрузка",
+            fileName = fileName,
+            downloadUrl = trimmed,
+            approximateBytes = 0L,
+            languages = listOf("en", "ru"),
+            needsHuggingFaceToken = OnDeviceDownloadHttp.isHuggingFaceUrl(trimmed),
+            maxContextTokens = contextTokens,
+        )
+        return download(model)
     }
 
     fun cancel(modelId: String) {
@@ -353,8 +382,18 @@ class OnDeviceModelStore(
             .toList()
     }
 
-    private fun cleanupPartial(part: File) {
-        runCatching { if (part.exists()) part.delete() }
+    private fun httpErrorMessage(code: Int): String {
+        val isRu = VoxLocale.agentLocale(context) == AgentLocale.RU
+        val mapped = OnDeviceDownloadHttp.httpErrorMessage(code, isRu)
+        // Prefer string resources when available (parity with values / values-ru).
+        return when (code) {
+            401, 403 -> runCatching {
+                context.getString(R.string.on_device_llm_error_hf_auth, code)
+            }.getOrDefault(mapped)
+            else -> runCatching {
+                context.getString(R.string.on_device_llm_error_http, code)
+            }.getOrDefault(mapped)
+        }
     }
 
     private fun cleanupPartFiles(modelId: String) {
@@ -374,9 +413,6 @@ class OnDeviceModelStore(
         const val PART_SUFFIX = ".part"
         const val PREFS_NAME = "vox_on_device_llm"
         private const val KEY_ACTIVE = "active_model_id"
-        private const val KEY_HF_TOKEN = "hf_token"
-        private const val DEFAULT_BUFFER = 64 * 1024
-        private const val CANCELLED_MESSAGE = "cancelled"
         private const val MIN_FREE_BUFFER_BYTES = 64L * 1024L * 1024L
 
         fun sanitizeId(raw: String): String =
@@ -385,5 +421,11 @@ class OnDeviceModelStore(
                 .replace(Regex("[^a-z0-9._-]"), "-")
                 .trim('-')
                 .ifBlank { "model" }
+
+        fun fileNameFromUrl(url: String): String {
+            val path = url.substringBefore('#').substringBefore('?')
+            val last = path.substringAfterLast('/').trim()
+            return last.ifBlank { "model.task" }
+        }
     }
 }

@@ -1,10 +1,12 @@
 package ru.vox.assistant.ui.memory
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,20 +25,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.ActionRecipe
 import ru.vox.assistant.data.MemoryFact
+import ru.vox.assistant.data.MemoryFactCategory
+import ru.vox.assistant.data.MemoryFactSource
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
+import ru.vox.assistant.ui.components.VoxQuickAddChip
+import ru.vox.assistant.ui.components.VoxQuickAddLogic
+import ru.vox.assistant.ui.components.VoxQuickAddSheet
+import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 
 @Composable
 fun MemoryScreen(
+    onBack: () -> Unit,
     onOpenFact: (factId: String) -> Unit,
-    onCreateFact: () -> Unit,
     onOpenAction: (recipeId: String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -49,113 +56,185 @@ fun MemoryScreen(
     var subsection by remember { mutableStateOf(MemorySubsection.FACTS) }
     var pendingDeleteFact by remember { mutableStateOf<MemoryFact?>(null) }
     var pendingDeleteRecipe by remember { mutableStateOf<ActionRecipe?>(null) }
+    var showQuickAdd by remember { mutableStateOf(false) }
+    var quickAdd by remember { mutableStateOf(VoxQuickAddLogic.MemoryQuickAddDraft()) }
+    var showCategoryPicker by remember { mutableStateOf(false) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
-                end = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
-                top = VoxCompactListStyle.SCREEN_TOP_DP.dp,
-                bottom = if (subsection == MemorySubsection.FACTS) {
-                    VoxCompactListStyle.LIST_FAB_CLEARANCE_DP.dp
-                } else {
-                    VoxCompactListStyle.SCREEN_TOP_DP.dp
-                },
-            ),
-            verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
+    SettingsSubScreenScaffold(
+        title = stringResource(R.string.memory_title),
+        onBack = onBack,
+    ) { scaffoldPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(scaffoldPadding)
+                .navigationBarsPadding(),
         ) {
-            item {
-                Text(
-                    text = stringResource(R.string.memory_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.semantics { heading() },
-                )
-            }
-            item {
-                Text(
-                    text = stringResource(
-                        if (subsection == MemorySubsection.FACTS) {
-                            R.string.memory_hint
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
+                    end = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
+                    top = 8.dp,
+                    bottom = if (subsection == MemorySubsection.FACTS) {
+                        VoxCompactListStyle.LIST_FAB_CLEARANCE_DP.dp
+                    } else {
+                        VoxCompactListStyle.SCREEN_TOP_DP.dp
+                    },
+                ),
+                verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
+            ) {
+                item {
+                    Text(
+                        text = stringResource(
+                            if (subsection == MemorySubsection.FACTS) {
+                                R.string.memory_hint
+                            } else {
+                                R.string.memory_actions_hint
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+                item {
+                    MemorySubsectionTabs(
+                        selected = subsection,
+                        onSelect = { subsection = it },
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+
+                when (subsection) {
+                    MemorySubsection.FACTS -> {
+                        if (facts.isEmpty()) {
+                            item {
+                                Text(
+                                    text = stringResource(R.string.chat_memory_empty),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            "Память пуста. Сохранённых фактов пока нет"
+                                    },
+                                )
+                            }
                         } else {
-                            R.string.memory_actions_hint
-                        },
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            item {
-                MemorySubsectionTabs(
-                    selected = subsection,
-                    onSelect = { subsection = it },
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
+                            items(facts, key = { it.id }) { fact ->
+                                MemoryFactRow(
+                                    fact = fact,
+                                    onOpen = { onOpenFact(fact.id) },
+                                    onDelete = { pendingDeleteFact = fact },
+                                )
+                            }
+                        }
+                    }
+                    MemorySubsection.ACTIONS -> {
+                        if (recipes.isEmpty()) {
+                            item {
+                                Text(
+                                    text = stringResource(R.string.memory_actions_empty),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.semantics {
+                                        contentDescription =
+                                            "Действий пока нет. Сценарии появятся автоматически"
+                                    },
+                                )
+                            }
+                        } else {
+                            items(recipes, key = { it.id }) { recipe ->
+                                ActionRecipeRow(
+                                    recipe = recipe,
+                                    onOpen = { onOpenAction(recipe.id) },
+                                    onDelete = { pendingDeleteRecipe = recipe },
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            when (subsection) {
-                MemorySubsection.FACTS -> {
-                    if (facts.isEmpty()) {
-                        item {
-                            Text(
-                                text = stringResource(R.string.chat_memory_empty),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.semantics {
-                                    contentDescription =
-                                        "Память пуста. Сохранённых фактов пока нет"
-                                },
-                            )
-                        }
-                    } else {
-                        items(facts, key = { it.id }) { fact ->
-                            MemoryFactRow(
-                                fact = fact,
-                                onOpen = { onOpenFact(fact.id) },
-                                onDelete = { pendingDeleteFact = fact },
-                            )
-                        }
-                    }
-                }
-                MemorySubsection.ACTIONS -> {
-                    if (recipes.isEmpty()) {
-                        item {
-                            Text(
-                                text = stringResource(R.string.memory_actions_empty),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.semantics {
-                                    contentDescription =
-                                        "Действий пока нет. Сценарии появятся автоматически"
-                                },
-                            )
-                        }
-                    } else {
-                        items(recipes, key = { it.id }) { recipe ->
-                            ActionRecipeRow(
-                                recipe = recipe,
-                                onOpen = { onOpenAction(recipe.id) },
-                                onDelete = { pendingDeleteRecipe = recipe },
-                            )
-                        }
-                    }
-                }
+            if (subsection == MemorySubsection.FACTS) {
+                VoxAbovePillFab(
+                    onClick = {
+                        quickAdd = VoxQuickAddLogic.MemoryQuickAddDraft()
+                        showQuickAdd = true
+                    },
+                    contentDescription = stringResource(R.string.memory_add_fab_a11y),
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
             }
         }
+    }
 
-        if (subsection == MemorySubsection.FACTS) {
-            VoxAbovePillFab(
-                onClick = onCreateFact,
-                contentDescription = stringResource(R.string.memory_add_fab_a11y),
-                modifier = Modifier.align(Alignment.BottomEnd),
+    VoxQuickAddSheet(
+        visible = showQuickAdd,
+        onDismiss = {
+            showQuickAdd = false
+            quickAdd = VoxQuickAddLogic.MemoryQuickAddDraft()
+        },
+        primaryText = quickAdd.text,
+        onPrimaryTextChange = { quickAdd = quickAdd.copy(text = it) },
+        placeholder = stringResource(R.string.memory_quick_add_placeholder),
+        primaryFieldContentDescription = stringResource(R.string.chat_memory_add_hint),
+        onSubmit = {
+            val payload = VoxQuickAddLogic.buildMemoryPayload(quickAdd) ?: return@VoxQuickAddSheet
+            memory.addFact(
+                text = payload.text,
+                category = payload.category,
+                source = MemoryFactSource.MANUAL,
             )
-        }
+            showQuickAdd = false
+            quickAdd = VoxQuickAddLogic.MemoryQuickAddDraft()
+        },
+        submitContentDescription = stringResource(R.string.memory_quick_add_submit_a11y),
+        chips = listOf(
+            VoxQuickAddChip(
+                id = VoxQuickAddLogic.CHIP_CATEGORY,
+                label = MemoryListFormatting.categoryLabel(quickAdd.category) {
+                    context.getString(it)
+                },
+                contentDescription = stringResource(R.string.memory_fact_category),
+                selected = quickAdd.showCategory ||
+                    quickAdd.category != MemoryFactCategory.OTHER,
+                onClick = { showCategoryPicker = true },
+            ),
+        ),
+    )
+
+    if (showCategoryPicker) {
+        AlertDialog(
+            onDismissRequest = { showCategoryPicker = false },
+            title = { Text(stringResource(R.string.memory_fact_category)) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MemoryFactCategory.entries.forEach { category ->
+                        TextButton(
+                            onClick = {
+                                quickAdd = quickAdd.copy(
+                                    category = category,
+                                    showCategory = true,
+                                )
+                                showCategoryPicker = false
+                            },
+                        ) {
+                            Text(
+                                MemoryListFormatting.categoryLabel(category) {
+                                    context.getString(it)
+                                },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCategoryPicker = false }) {
+                    Text(stringResource(R.string.memory_cancel))
+                }
+            },
+        )
     }
 
     pendingDeleteFact?.let { fact ->

@@ -94,6 +94,7 @@ class AgentOrchestratorTest {
                     ),
                 ),
             ),
+            // Must NOT be consumed — successful call_contact terminates ReAct.
             LlmResult.Success(
                 LlmResponse(message = ChatMessage(role = "assistant", content = "Звоню маме.")),
             ),
@@ -101,7 +102,95 @@ class AgentOrchestratorTest {
         val result = AgentOrchestrator(llm, registry).handleUserText("позвони маме")
         assertEquals("мама", called)
         assertFalse(result.awaitingConfirmation)
-        assertEquals("Звоню маме.", result.assistantText)
+        assertEquals("Звоню: мама", result.assistantText)
+        assertTrue(result.voiceCallHandoff)
+        assertEquals(1, llm.completionCount)
+    }
+
+    @Test
+    fun successfulCallContact_terminatesWithoutExtraLlmRoundTrip() = runBlocking {
+        val registry = BuiltinTools.defaultRegistry(
+            callContact = { name ->
+                ToolResult.Ok("Звоню: $name (+79644260212).")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "c1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.CALL_CONTACT,
+                                    arguments = """{"name_or_number":"Жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "THIS MUST NOT BE USED — hung LLM reply",
+                    ),
+                ),
+            ),
+        )
+        val history = mutableListOf<ChatMessage>()
+        val result = AgentOrchestrator(llm, registry).handleUserText(
+            "Позвони моей жене",
+            history = history,
+        )
+        assertEquals("Звоню: Жена (+79644260212).", result.assistantText)
+        assertTrue(result.voiceCallHandoff)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
+        assertEquals(1, llm.completionCount)
+        assertTrue(history.any { it.role == "assistant" && it.content == result.assistantText })
+    }
+
+    @Test
+    fun failedCallContact_isNotTerminal_letsLlmRecover() = runBlocking {
+        val registry = BuiltinTools.defaultRegistry(
+            callContact = {
+                ToolResult.Err("Нет доступа к контактам. Разрешите «Контакты» в разделе Настройка Vox.")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "c1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.CALL_CONTACT,
+                                    arguments = """{"name_or_number":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        content = "Нужно разрешение на контакты в настройках Vox.",
+                    ),
+                ),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry).handleUserText("позвони жене")
+        assertFalse(result.voiceCallHandoff)
+        assertEquals("Нужно разрешение на контакты в настройках Vox.", result.assistantText)
+        assertEquals(2, llm.completionCount)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
+        assertTrue(result.toolOutputs.any { it.contains("error:") })
     }
 
     @Test
@@ -179,6 +268,130 @@ class AgentOrchestratorTest {
         val confirmed = orchestrator.handleUserText("подтверждаю")
         assertEquals("Готово: forgot:жена", confirmed.assistantText)
         assertEquals("жена", forgotten)
+    }
+
+    @Test
+    fun sensitiveDelete_refusalDropsPendingWithoutRunningTool() = runBlocking {
+        var forgotten: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            forgetFact = { query ->
+                forgotten = query
+                ToolResult.Ok("forgot:$query")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.FORGET_FACT,
+                                    arguments = """{"query":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orchestrator = AgentOrchestrator(llm, registry)
+        val pending = orchestrator.handleUserText("забудь факт про жену")
+        assertTrue(pending.awaitingConfirmation)
+
+        for (refusal in listOf("нет, не делай", "не подтверждаю", "do not confirm")) {
+            val orch = AgentOrchestrator(llm, registry)
+            orch.handleUserText("забудь факт про жену")
+            forgotten = null
+            val denied = orch.handleUserText(refusal)
+            assertEquals(AgentUserCopy.cancelled(AgentLocale.RU), denied.assistantText)
+            assertFalse(denied.awaitingConfirmation)
+            assertTrue(denied.toolsUsed.isEmpty())
+            assertNull(forgotten)
+        }
+    }
+
+    @Test
+    fun sensitiveDelete_daKonechno_authorizesOnlyOnce() = runBlocking {
+        var forgetCount = 0
+        val registry = BuiltinTools.defaultRegistry(
+            forgetFact = { query ->
+                forgetCount++
+                ToolResult.Ok("forgot:$query")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.FORGET_FACT,
+                                    arguments = """{"query":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            // Second «да, конечно» is a normal turn — model replies without tools.
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = "Чем помочь?")),
+            ),
+        )
+        val orchestrator = AgentOrchestrator(llm, registry)
+        assertTrue(orchestrator.handleUserText("забудь факт про жену").awaitingConfirmation)
+        val first = orchestrator.handleUserText("да, конечно")
+        assertEquals(1, forgetCount)
+        assertFalse(first.awaitingConfirmation)
+        val second = orchestrator.handleUserText("да, конечно")
+        assertEquals(1, forgetCount)
+        assertTrue(second.toolsUsed.isEmpty())
+    }
+
+    @Test
+    fun sensitiveDelete_ambiguousKeepsPendingAndRepeatsSummary() = runBlocking {
+        var forgotten: String? = null
+        val registry = BuiltinTools.defaultRegistry(
+            forgetFact = { query ->
+                forgotten = query
+                ToolResult.Ok("forgot:$query")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.FORGET_FACT,
+                                    arguments = """{"query":"жена"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orchestrator = AgentOrchestrator(llm, registry)
+        val pending = orchestrator.handleUserText("забудь факт про жену")
+        val summary = pending.confirmationSummary
+        assertNotNull(summary)
+
+        val ambiguous = orchestrator.handleUserText("отправь сообщение маме да")
+        assertTrue(ambiguous.awaitingConfirmation)
+        assertEquals(summary, ambiguous.confirmationSummary)
+        assertTrue(ambiguous.assistantText!!.contains(summary!!))
+        assertNull(forgotten)
+        assertTrue(ambiguous.toolsUsed.isEmpty())
     }
 
     @Test
@@ -278,31 +491,34 @@ class AgentOrchestratorTest {
 
     @Test
     fun getCurrentTimeToolWorks() = runBlocking {
-        val registry = BuiltinTools.defaultRegistry()
-        val llm = ScriptedLlm(
-            LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(
-                            ToolCall(
-                                id = "t1",
-                                function = ToolFunctionCall(
-                                    name = BuiltinTools.GET_CURRENT_TIME,
-                                    arguments = "{}",
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
+        val fixed = ZonedDateTime.of(2026, 3, 17, 14, 26, 0, 0, ZoneId.of("Europe/Moscow"))
+        var llmCalls = 0
+        val llm = object : LlmProvider {
+            override val id: String = "unused"
+            override suspend fun complete(request: LlmRequest): LlmResult {
+                llmCalls += 1
+                fail("time fast-path must not call the LLM")
+                error("unreachable")
+            }
+        }
+        val result = AgentOrchestrator(
+            llm = llm,
+            registry = BuiltinTools.defaultRegistry(
+                getCurrentTime = {
+                    ToolResult.Ok(CurrentTimeFormatter.formatForTool(fixed))
+                },
             ),
-            LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас около двух.")),
-            ),
-        )
-        val result = AgentOrchestrator(llm, registry).handleUserText("сколько времени?")
-        assertEquals("Сейчас около двух.", result.assistantText)
-        assertTrue(result.toolOutputs.any { it.contains("Сейчас") || it.contains("Часовой") })
+            clock = { fixed },
+        ).handleUserText("сколько времени?")
+        assertEquals(0, llmCalls)
+        assertTrue(result.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
+        assertTrue(result.assistantText!!.contains("14:26"))
+        assertTrue(result.assistantText!!.contains("Сейчас"))
+        assertNull(result.error)
+        assertFalse(result.stalled)
+        assertFalse(result.stepBudgetExhausted)
+        // Must complete Plan/ActionStep — not PAUSED via recordActionMemory=false.
+        assertTrue(result.recordActionMemory)
     }
 
     @Test
@@ -349,7 +565,9 @@ class AgentOrchestratorTest {
         )
         val result = AgentOrchestrator(llm, registry).handleUserText("Позвони маме", history = history)
         assertEquals("мама", called)
-        assertEquals("Звоню маме.", result.assistantText)
+        // Successful call_contact ends the turn with the tool confirmation (no 3rd LLM call).
+        assertEquals("Звоню: мама", result.assistantText)
+        assertTrue(result.voiceCallHandoff)
         assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
         assertTrue(history.any { it.content == CallActionHeuristics.CALL_TOOL_REMINDER })
         // Legacy tags must be stripped from user/assistant turns (system reminders may mention them).
@@ -492,7 +710,7 @@ class AgentOrchestratorTest {
         assertEquals("Звонок в Telegram начат.", result.assistantText)
         assertEquals(2, clicks.get())
         assertTrue(result.toolsUsed.size >= 5)
-        assertEquals(AgentOrchestrator.DEFAULT_MAX_REACT_STEPS, 10)
+        assertEquals(AgentOrchestrator.DEFAULT_MAX_REACT_STEPS, 100)
     }
 
     @Test
@@ -561,7 +779,8 @@ class AgentOrchestratorTest {
             uiJob.cancelAndJoin()
             val result = agentJob.await()
             assertEquals("мама", called)
-            assertEquals("Звоню маме.", result.assistantText)
+            assertEquals("Звоню: мама", result.assistantText)
+            assertTrue(result.voiceCallHandoff)
         }
     }
 
@@ -727,8 +946,15 @@ class AgentOrchestratorTest {
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("поле row"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("Отключен насовсем"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА не переключай"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("set_toggle"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("Отмени будильник"))
         assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("scroll_up"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("выполняй ТОЛЬКО последнее"))
+        assertTrue(AgentOrchestrator.DEFAULT_SYSTEM_PROMPT.contains("НИКОГДА не доделывай"))
+        assertTrue(AgentSystemPrompts.EN.contains("execute ONLY the latest"))
+        assertTrue(AgentSystemPrompts.EN.contains("NEVER finish or repeat old action requests"))
         assertTrue(AgentSystemPrompts.EN.contains("set_alarm"))
+        assertTrue(AgentSystemPrompts.EN.contains("set_toggle"))
         assertTrue(AgentSystemPrompts.EN.contains("UI_CONFIRMATION_REQUIRED"))
         assertTrue(AgentSystemPrompts.EN.contains("New alarm"))
         assertTrue(AgentSystemPrompts.EN.contains("NEVER say the alarm is set"))
@@ -742,6 +968,7 @@ class AgentOrchestratorTest {
         assertEquals(ToolSensitivity.SAFE, registry.get(BuiltinTools.SET_ALARM)!!.sensitivity)
         assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("navigate_back"))
         assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("scrollable"))
+        assertTrue(registry.get(BuiltinTools.UI_ACTION)!!.description.contains("set_toggle"))
     }
 
     @Test
@@ -1137,7 +1364,7 @@ class AgentOrchestratorTest {
     }
 
     @Test
-    fun retriesTimeWhenModelReusesStaleHistoryClock() = runBlocking {
+    fun timeFastPath_ignoresStaleHistoryClock() = runBlocking {
         var hits = 0
         val registry = BuiltinTools.defaultRegistry(
             getCurrentTime = {
@@ -1147,26 +1374,7 @@ class AgentOrchestratorTest {
         )
         val llm = ScriptedLlm(
             LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 11:38.")),
-            ),
-            LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(
-                            ToolCall(
-                                id = "t1",
-                                function = ToolFunctionCall(
-                                    name = BuiltinTools.GET_CURRENT_TIME,
-                                    arguments = "{}",
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Сейчас 12:31.")),
+                LlmResponse(message = ChatMessage(role = "assistant", content = "should not run")),
             ),
         )
         val history = mutableListOf(
@@ -1175,8 +1383,12 @@ class AgentOrchestratorTest {
         )
         val result = AgentOrchestrator(llm, registry).handleUserText("который час", history = history)
         assertEquals(1, hits)
-        assertEquals("Сейчас 12:31.", result.assistantText)
-        assertTrue(history.any { it.content == CallActionHeuristics.TIME_TOOL_REMINDER })
+        assertEquals(
+            "Сейчас 12:31, пятница, 18 апреля 2026. Часовой пояс: Europe/Moscow.",
+            result.assistantText,
+        )
+        assertTrue(result.toolsUsed.contains(BuiltinTools.GET_CURRENT_TIME))
+        assertEquals(0, llm.completionCount)
     }
 
     @Test
@@ -1203,8 +1415,8 @@ class AgentOrchestratorTest {
                                     ToolCall(
                                         id = "t1",
                                         function = ToolFunctionCall(
-                                            name = BuiltinTools.GET_CURRENT_TIME,
-                                            arguments = "{}",
+                                            name = BuiltinTools.OPEN_APP,
+                                            arguments = """{"package":"com.android.settings"}""",
                                         ),
                                     ),
                                 ),
@@ -1222,10 +1434,69 @@ class AgentOrchestratorTest {
             llm = llm,
             registry = BuiltinTools.defaultRegistry(),
             clock = { times[clockIdx++.coerceAtMost(times.lastIndex)] },
-        ).handleUserText("который час")
+        ).handleUserText("открой настройки")
         assertTrue(captured.size >= 2)
         assertTrue(captured[0].contains("12:00"))
         assertTrue(captured[1].contains("12:31"))
+    }
+
+    @Test
+    fun fallbackFromTools_neverLeaksOpenUrlScreenJson() = runBlocking {
+        val openPayload =
+            """{"message":"Открыл https://yandex.ru/search/?text=курс+доллара в com.yandex.browser",""" +
+                """"outcome":"sent","window_changed":false,"app_changed":false,"screen":[]}"""
+        val registry = BuiltinTools.defaultRegistry(
+            openUrl = { ToolResult.Ok(openPayload) },
+            readScreen = { ToolResult.Ok("[]") },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "1",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.OPEN_URL,
+                                    arguments = """{"url":"https://yandex.ru"}""",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            ToolCall(
+                                id = "2",
+                                function = ToolFunctionCall(
+                                    name = BuiltinTools.READ_SCREEN,
+                                    arguments = "{}",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            // Empty final content → fallbackFromTools must humanize, not leak JSON.
+            LlmResult.Success(
+                LlmResponse(message = ChatMessage(role = "assistant", content = null)),
+            ),
+        )
+        val result = AgentOrchestrator(llm, registry)
+            .handleUserText("посмотри через браузер курс доллара")
+        assertNotNull(result.assistantText)
+        assertFalse(result.assistantText!!.contains("\"screen\""))
+        assertFalse(result.assistantText!!.trim() == "[]")
+        assertFalse(result.assistantText!!.contains("\"outcome\""))
+        assertTrue(
+            result.assistantText!!.contains("Открыл") ||
+                result.assistantText!!.contains("Выполнил"),
+        )
     }
 
     private class ScriptedLlm(
@@ -1234,6 +1505,7 @@ class AgentOrchestratorTest {
         override val id: String = "scripted"
         private var index = 0
         val toolChoices = mutableListOf<String?>()
+        val completionCount: Int get() = index
 
         override suspend fun complete(request: LlmRequest): LlmResult {
             toolChoices += request.toolChoice

@@ -9,6 +9,9 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,7 +23,7 @@ import ru.vox.assistant.data.actionmemory.ActionRecipeMatcher
 import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
 import ru.vox.assistant.data.actionmemory.ActionRecipeReplayer
 import ru.vox.core.agent.AgentOrchestrator
-import ru.vox.core.agent.VoiceConfirmationMatcher
+import ru.vox.core.agent.StepBudgetPolicy
 import ru.vox.core.agent.VoiceControlPhrases
 import ru.vox.core.debug.VoxDebugLog
 
@@ -59,6 +62,16 @@ class AgentSessionController(
         val speakText: String = "",
         val speakUtteranceId: String = UTTERANCE_ASSIST,
         val completedSeq: Long = 0L,
+        /**
+         * Bumped when a successful cellular call hands off to the dialer so
+         * [AssistantOverlayActivity] can finish itself without waiting under the call UI.
+         */
+        val dismissOverlaySeq: Long = 0L,
+        /** Explicit outcome of the last finished turn, read by Explorer scenarios. */
+        val lastTurnFailed: Boolean = false,
+        val lastTurnTools: List<String> = emptyList(),
+        /** True while an Explorer scenario owns the turn; disables auto-listen. */
+        val scenarioTurn: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
@@ -66,6 +79,7 @@ class AgentSessionController(
 
     private val seq = AtomicLong(0L)
     private var agentJob: Job? = null
+    @Volatile
     private var orchestrator: AgentOrchestrator? = null
     private var tts: TextToSpeech? = null
     private var ttsFallbackJob: Job? = null
@@ -77,6 +91,7 @@ class AgentSessionController(
     @Volatile
     var actionTransparency: ActionTransparencyCoordinator? = null
 
+    @Synchronized
     private fun orchestrator(): AgentOrchestrator {
         return orchestrator ?: host.createOrchestrator(appContext).also { orchestrator = it }
     }
@@ -201,17 +216,29 @@ class AgentSessionController(
 
     fun isTtsSpeaking(): Boolean = tts?.isSpeaking == true
 
-    fun submit(userText: String, planTaskId: String? = null) {
+    /** True after live session TTS finished init successfully (locale applied). */
+    fun isTtsReady(): Boolean = ttsReady && tts != null
+
+    @Synchronized
+    fun submit(userText: String, planTaskId: String? = null, scenarioTurn: Boolean = false) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
         ensureTts()
+        if (!_state.value.busy) {
+            _state.value = _state.value.copy(
+                scenarioTurn = scenarioTurn,
+                lastTurnFailed = false,
+                lastTurnTools = emptyList(),
+            )
+        }
 
         val control = VoiceControlPhrases.match(trimmed)
         if (control != null && handleControlPhrase(control, allowWhileBusy = true)) {
             return
         }
 
-        if (_state.value.busy) {
+        // The IO coroutine may not have published busy yet.
+        if (_state.value.busy || agentJob?.isActive == true) {
             VoxDebugLog.w(TAG, "submit ignored — agent busy")
             return
         }
@@ -220,15 +247,73 @@ class AgentSessionController(
         }
     }
 
+    /** Ends a scenario-owned turn and drops any pending confirmation. */
+    fun endScenarioTurn() {
+        if (!_state.value.scenarioTurn) return
+        if (_state.value.busy || agentJob?.isActive == true) cancelActive()
+        orchestrator?.clearPending()
+        _state.value = _state.value.copy(
+            awaitingConfirmation = false,
+            confirmationSummary = null,
+            scenarioTurn = false,
+        )
+    }
+
+    @Synchronized
+    private fun cancelTurnAndDropConsent() {
+        agentJob?.cancel()
+        agentJob = null
+        // Detach the old runner too. A late provider result must not arm the next session.
+        orchestrator?.clearPending()
+        orchestrator = null
+        _state.value = _state.value.copy(
+            busy = false,
+            awaitingConfirmation = false,
+            confirmationSummary = null,
+        )
+    }
+
     /** Cancel only on explicit user dismiss / new conflicting session — not on overlay onStop. */
     fun cancelActive() {
         // Persist any in-flight automation into Plan before dropping the coroutine.
         actionRecipeRecorder?.markInterrupted()
         actionTransparency?.interruptActiveRun(reason = "session_cancel")
+        cancelTurnAndDropConsent()
         stopSpeaking()
-        agentJob?.cancel()
-        agentJob = null
-        _state.value = _state.value.copy(busy = false)
+    }
+
+    /**
+     * Explicit Stop from the action-overlay button.
+     * Full cancel (CANCELLED), not auto-pause; no follow-up LLM / retry.
+     */
+    fun stopByUserOverlayButton() {
+        val coord = actionTransparency
+        VoxDebugLog.i(TAG, "agent stopped by user (overlay button)")
+        actionRecipeRecorder?.markInterrupted()
+        actionRecipeRecorder?.clear()
+        val hadRun = coord?.cancelFromOverlayStop() == true
+        cancelTurnAndDropConsent()
+        stopSpeaking()
+        val stoppedText = appContext.getString(ru.vox.assistant.R.string.assist_stopped)
+        _state.value = _state.value.copy(
+            busy = false,
+            awaitingConfirmation = false,
+            confirmationSummary = null,
+            responseText = stoppedText,
+            statusLine = stoppedText,
+            completedSeq = seq.incrementAndGet(),
+        )
+        if (hadRun || _state.value.responseText.isNotBlank()) {
+            emitSpeak(stoppedText, UTTERANCE_ASSIST)
+        }
+        // Allow CancellationException handler to see the flag, then clear shortly after.
+        appScope.launch {
+            try {
+                kotlinx.coroutines.delay(50)
+            } finally {
+                coord?.clearUserOverlayStopFlag()
+            }
+        }
     }
 
     private fun handleControlPhrase(
@@ -305,8 +390,12 @@ class AgentSessionController(
     }
 
     private suspend fun runTurn(text: String, planTaskId: String? = null) {
-        val isConfirmToken =
-            VoiceConfirmationMatcher.match(text) != VoiceConfirmationMatcher.Result.UNKNOWN
+        // Only a live prompt can turn a reply into a continuation of an existing task.
+        val isPendingReply = orchestrator?.let { agent ->
+            agent.hasPendingConfirmation() ||
+                (agent.pendingStepContinuation() != null &&
+                    (StepBudgetPolicy.isContinueAffirmation(text) || StepBudgetPolicy.isDecline(text)))
+        } == true
         _state.value = _state.value.copy(
             busy = true,
             userPhrase = text,
@@ -315,16 +404,25 @@ class AgentSessionController(
             awaitingConfirmation = false,
             confirmationSummary = null,
         )
+        var recordedUserTurn = false
         try {
             val history = host.seedHistory()
-            if (!isConfirmToken) {
+            if (!isPendingReply) {
                 host.recordTurn(role = ChatMemoryStore.ROLE_USER, text = text)
+                recordedUserTurn = true
                 actionTransparency?.beginUserTask(text, planTaskId = planTaskId)
+                AssistRuntime.toggleFlapGuard.reset()
+                AssistRuntime.alarmContext.beginTask(
+                    ActionTransparencyCoordinator.stripResumeAnnotations(text),
+                )
             }
+            val clockPackage = defaultAppsProvider()[
+                ru.vox.assistant.data.defaultapps.DefaultAppCategory.CLOCKS,
+            ]?.packageName
 
             var agentText = text
 
-            if (!isConfirmToken) {
+            if (!isPendingReply) {
                 val match = actionRecipeMatcher?.findMatch(
                     userQuery = text,
                     defaultApps = defaultAppsProvider(),
@@ -340,7 +438,13 @@ class AgentSessionController(
                     ) {
                         is ActionRecipeReplayer.Outcome.Success -> {
                             actionRecipeRecorder?.clear()
-                            val rawReply = "Готово."
+                            val (rawReply, replayCompleted) = applyAlarmGoalGate(
+                                context = appContext,
+                                toolsUsed = listOf("action_memory_replay"),
+                                proposedReply = "Готово.",
+                                proposedMarkCompleted = true,
+                                clockPackage = clockPackage,
+                            )
                             host.recordTurn(
                                 role = ChatMemoryStore.ROLE_ASSISTANT,
                                 text = rawReply,
@@ -348,7 +452,7 @@ class AgentSessionController(
                                 toolsUsed = listOf("action_memory_replay"),
                             )
                             emitSpeak(rawReply, UTTERANCE_ASSIST)
-                            actionTransparency?.onAgentTurnFinished(success = true)
+                            actionTransparency?.onAgentTurnFinished(success = replayCompleted)
                             _state.value = _state.value.copy(
                                 busy = false,
                                 awaitingConfirmation = false,
@@ -356,6 +460,8 @@ class AgentSessionController(
                                 responseText = rawReply,
                                 statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                                 completedSeq = seq.incrementAndGet(),
+                                lastTurnFailed = !replayCompleted,
+                                lastTurnTools = listOf("action_memory_replay"),
                             )
                             return
                         }
@@ -381,7 +487,11 @@ class AgentSessionController(
                             actionRecipeRecorder?.markInterrupted()
                             actionRecipeRecorder?.clear()
                             actionTransparency?.interruptActiveRun(reason = outcome.reason)
-                            _state.value = _state.value.copy(busy = false)
+                            // Close the user turn so it cannot poison the next LLM seed.
+                            if (recordedUserTurn) {
+                                recordCancelledAssistantMarker()
+                            }
+                            _state.value = _state.value.copy(busy = false, lastTurnFailed = true)
                             return
                         }
                     }
@@ -390,11 +500,14 @@ class AgentSessionController(
                 }
             }
 
-            val result = orchestrator().handleUserText(
+            val runner = orchestrator()
+            currentCoroutineContext().ensureActive()
+            val result = runner.handleUserText(
                 agentText,
                 screenJson = host.currentScreenJson(),
                 history = history,
             )
+            currentCoroutineContext().ensureActive()
             if (result.awaitingConfirmation) {
                 // Prefer the orchestrator's human-readable summary / prompt (no JSON / tool names).
                 val summary = result.confirmationSummary
@@ -412,22 +525,40 @@ class AgentSessionController(
                         )
                         append(ru.vox.core.agent.AgentUserCopy.confirmHintSuffix(locale))
                     }
-                emitSpeak(prompt, UTTERANCE_CONFIRM)
-                _state.value = _state.value.copy(
-                    busy = false,
-                    awaitingConfirmation = true,
-                    confirmationSummary = summary,
-                    responseText = summary,
-                    statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_confirmation),
-                    completedSeq = seq.incrementAndGet(),
-                )
+                synchronized(this) {
+                    if (runner !== orchestrator) return
+                    emitSpeak(prompt, UTTERANCE_CONFIRM)
+                    _state.value = _state.value.copy(
+                        busy = false,
+                        awaitingConfirmation = true,
+                        confirmationSummary = summary,
+                        responseText = summary,
+                        statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_confirmation),
+                        completedSeq = seq.incrementAndGet(),
+                    )
+                }
             } else {
                 val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
-                val rawReply = ru.vox.core.agent.AssistantMetaTags.strip(
+                val modelReply = ru.vox.core.agent.AssistantMetaTags.strip(
                     result.error
                         ?: result.assistantText
                         ?: ru.vox.core.agent.AgentUserCopy.done(locale),
                 )
+                val handoff = VoiceCallHandoffSessionPolicy.effectsFor(result)
+                val (rawReply, gatedCompleted) = if (!isPendingReply && handoff.markCompleted &&
+                    !handoff.suppressPostTurnTts
+                ) {
+                    applyAlarmGoalGate(
+                        context = appContext,
+                        toolsUsed = result.toolsUsed,
+                        proposedReply = modelReply,
+                        proposedMarkCompleted = handoff.markCompleted,
+                        clockPackage = clockPackage,
+                    )
+                } else {
+                    if (!isPendingReply) AssistRuntime.alarmContext.finishTask(null)
+                    modelReply to handoff.markCompleted
+                }
                 // Keep full technical context in history for the next ReAct turn / debugging;
                 // speak and show a short human summary without ScreenFailureContext dumps.
                 val spoken = ru.vox.core.agent.UserFacingSpeechSanitizer.forSpeech(rawReply)
@@ -437,15 +568,26 @@ class AgentSessionController(
                     toolSummary = result.toolSummary,
                     toolsUsed = result.toolsUsed,
                 )
-                if (!isConfirmToken) {
+                if (!isPendingReply) {
                     autoFactExtractor?.scheduleAfterTurn(
                         userText = text,
                         assistantText = rawReply,
                     )
-                    actionRecipeRecorder?.commitIfSuccessful(turnSuccess = result.error == null)
+                    actionRecipeRecorder?.commitIfSuccessful(
+                        turnSuccess = result.error == null &&
+                            !result.stepBudgetExhausted &&
+                            !result.stalled &&
+                            gatedCompleted,
+                    )
                 }
-                emitSpeak(spoken, UTTERANCE_ASSIST)
-                actionTransparency?.onAgentTurnFinished(success = result.error == null)
+                if (handoff.suppressPostTurnTts) {
+                    // Dialer owns audio — stop step TTS and never start post-turn speak.
+                    stopSpeaking()
+                    VoxDebugLog.i(TAG, "voice-call handoff — skip TTS, complete plan, dismiss overlay")
+                } else {
+                    emitSpeak(spoken, UTTERANCE_ASSIST)
+                }
+                actionTransparency?.onAgentTurnFinished(success = gatedCompleted)
                 _state.value = _state.value.copy(
                     busy = false,
                     awaitingConfirmation = false,
@@ -453,6 +595,14 @@ class AgentSessionController(
                     responseText = spoken,
                     statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
+                    lastTurnFailed = result.error != null || result.stepBudgetExhausted ||
+                        result.stalled || !gatedCompleted,
+                    lastTurnTools = result.toolsUsed,
+                    dismissOverlaySeq = if (handoff.dismissOverlay) {
+                        seq.incrementAndGet()
+                    } else {
+                        _state.value.dismissOverlaySeq
+                    },
                 )
             }
         } catch (e: CancellationException) {
@@ -461,6 +611,11 @@ class AgentSessionController(
             actionRecipeRecorder?.markInterrupted()
             actionRecipeRecorder?.clear()
             actionTransparency?.interruptActiveRun(reason = "cancellation")
+            // Persist a short assistant marker so an unanswered user turn cannot
+            // be re-fed to the LLM hours later (orphaned «Позвони моей жене» leak).
+            if (recordedUserTurn) {
+                recordCancelledAssistantMarker()
+            }
             _state.value = _state.value.copy(busy = false)
             throw e
         } catch (e: Exception) {
@@ -478,8 +633,22 @@ class AgentSessionController(
                 responseText = err,
                 statusLine = appContext.getString(ru.vox.assistant.R.string.status_error),
                 completedSeq = seq.incrementAndGet(),
+                lastTurnFailed = true,
             )
         }
+    }
+
+    /**
+     * Closes an interrupted user turn in [ChatMemoryStore] so orphaned commands
+     * are not treated as open requests on the next seedHistory().
+     */
+    private fun recordCancelledAssistantMarker() {
+        val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
+        host.recordTurn(
+            role = ChatMemoryStore.ROLE_ASSISTANT,
+            text = ru.vox.core.agent.AgentUserCopy.cancelled(locale),
+            toolSummary = "cancelled",
+        )
     }
 
     private fun emitSpeak(text: String, utteranceId: String) {

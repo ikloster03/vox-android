@@ -71,7 +71,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.core.agent.VoiceConfirmationMatcher
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttListener
 import ru.vox.core.debug.VoxDebugLog
@@ -120,6 +119,8 @@ fun AssistantOverlayScreen(
     /** True when mic was started automatically after confirmation TTS (quiet NO_MATCH). */
     var autoListenAfterTts by remember { mutableStateOf(false) }
     var lastHandledSpeakDoneSeq by remember { mutableStateOf(0L) }
+    // Seed from current seq so a remount after a prior call-handoff does not instantly re-dismiss.
+    var lastHandledDismissOverlaySeq by remember { mutableStateOf(agentState.dismissOverlaySeq) }
 
     val stt = remember(host) { host?.createStt(context) }
     val listenGate = remember { SttListenGate() }
@@ -161,11 +162,11 @@ fun AssistantOverlayScreen(
     }
     stopMediaRef[0] = { bargeIn -> stopOverlayMedia(bargeIn) }
 
-    fun submitToAgent(text: String) {
+    fun submitToAgent(text: String, voiceToken: Int? = null) {
+        val trimmed = listenGate.acceptInput(text, voiceToken) ?: return
+        awaitingVoiceConfirmation = false
         // Mic off as soon as the phrase is accepted — never listen during/after the turn.
         stopListeningIfNeeded(reason = "phrase-accepted")
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
         userPhrase = trimmed
         phase = AssistUiPhase.Executing
         statusLine = context.getString(R.string.assist_executing)
@@ -210,6 +211,15 @@ fun AssistantOverlayScreen(
         }
     }
 
+    // Successful cellular call → dialer owns the UI; finish the sheet immediately.
+    LaunchedEffect(agentState.dismissOverlaySeq) {
+        val dismissSeq = agentState.dismissOverlaySeq
+        if (dismissSeq <= 0L || dismissSeq == lastHandledDismissOverlaySeq) return@LaunchedEffect
+        lastHandledDismissOverlaySeq = dismissSeq
+        VoxDebugLog.i("Overlay", "dismiss requested seq=$dismissSeq (voice-call handoff)")
+        onDismiss()
+    }
+
     // Confirmation-only: start STT after confirmation TTS (+ short pause). Never after final reply.
     LaunchedEffect(
         agentState.speakDoneSeq,
@@ -221,6 +231,7 @@ fun AssistantOverlayScreen(
     ) {
         val doneSeq = agentState.speakDoneSeq
         if (doneSeq <= 0L || doneSeq == lastHandledSpeakDoneSeq) return@LaunchedEffect
+        if (agentState.scenarioTurn) return@LaunchedEffect
         if (!PostTtsAutoListenPolicy.shouldAutoListen(
                 textMode = textMode,
                 busy = agentState.busy,
@@ -274,7 +285,7 @@ fun AssistantOverlayScreen(
             runCatching { engine.stopListening() }
         }
         // Fresh session after errors / «Слушать снова»: hard-reset so BUSY cannot stick.
-        (engine as? AndroidSpeechRecognizerSttEngine)?.hardReset("listen-again")
+        engine.hardReset("listen-again")
         val listenToken = listenGate.begin(reason = if (forConfirmation) "confirm" else "listen")
         awaitingVoiceConfirmation = forConfirmation
         autoListenAfterTts = fromAutoAfterTts && forConfirmation
@@ -324,30 +335,14 @@ fun AssistantOverlayScreen(
                     }
                     partial = text
                     val trimmed = text.trim()
-                    if (forConfirmation || awaitingVoiceConfirmation) {
-                        when (VoiceConfirmationMatcher.match(trimmed)) {
-                            VoiceConfirmationMatcher.Result.CONFIRM -> {
-                                awaitingVoiceConfirmation = false
-                                autoListenAfterTts = false
-                                submitToAgent(context.getString(R.string.assist_confirm_token))
-                            }
-                            VoiceConfirmationMatcher.Result.CANCEL -> {
-                                awaitingVoiceConfirmation = false
-                                autoListenAfterTts = false
-                                submitToAgent(context.getString(R.string.assist_cancel_token))
-                            }
-                            VoiceConfirmationMatcher.Result.UNKNOWN -> {
-                                statusLine = context.getString(R.string.assist_confirm_again)
-                                // Re-prompt via app TTS by re-submitting is wrong; just re-listen.
-                                startListeningRef[0](true, true)
-                            }
-                        }
-                    } else if (autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)) {
+                    if (!forConfirmation && !awaitingVoiceConfirmation &&
+                        autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)
+                    ) {
                         autoListenAfterTts = false
                         onDismiss()
                     } else {
                         autoListenAfterTts = false
-                        submitToAgent(trimmed)
+                        submitToAgent(trimmed, listenToken)
                     }
                 }
 

@@ -39,6 +39,17 @@ object ToolCallFormatter {
             }
             BuiltinTools.UI_ACTION -> describeUiAction(args, argsJson)
             BuiltinTools.READ_SCREEN -> "Прочитать экран"
+            BuiltinTools.WAIT_FOR -> {
+                val target = firstArg(
+                    args,
+                    "text",
+                    "text_contains",
+                    "content_desc",
+                    "resource_id",
+                    "package_name",
+                )
+                if (target.isBlank()) "Подождать экран" else "Подождать: $target"
+            }
             BuiltinTools.GET_CURRENT_TIME -> "Узнать текущее время"
             BuiltinTools.SET_ALARM -> {
                 val hour = firstArg(args, "hour")
@@ -85,6 +96,10 @@ object ToolCallFormatter {
                     else -> "Создать заметку"
                 }
             }
+            BuiltinTools.OPEN_URL -> {
+                val url = firstArg(args, "url", "link", "uri").ifBlank { "сайт" }
+                "Открыть ссылку: $url"
+            }
             BuiltinTools.LIST_PLAN_TASKS -> "Показать задачи в плане"
             BuiltinTools.ADD_PLAN_TASK -> {
                 val title = args["title"].orEmpty().ifBlank { "задача" }
@@ -104,6 +119,86 @@ object ToolCallFormatter {
                 val who = firstArg(args, "id_or_title", "id", "title")
                 if (who.isBlank()) "Продолжить запаузенную задачу"
                 else "Продолжить задачу: $who"
+            }
+            VoxTasksTools.CREATE -> {
+                val title = args["title"].orEmpty().ifBlank { "задача" }
+                "Создать задачу Vox: $title"
+            }
+            VoxTasksTools.LIST -> "Показать задачи Vox"
+            VoxTasksTools.UPDATE -> {
+                val who = firstArg(args, "task_id_or_title", "id_or_title", "id", "title")
+                    .ifBlank { "задача" }
+                "Изменить задачу Vox: $who"
+            }
+            VoxTasksTools.DELETE -> {
+                val who = firstArg(args, "task_id_or_title", "id_or_title", "id", "title", "query")
+                    .ifBlank { "задача" }
+                "Удалить задачу Vox: $who"
+            }
+            VoxTasksTools.PROJECTS -> {
+                val action = args["action"].orEmpty().ifBlank { "list" }
+                val name = args["name"].orEmpty()
+                when (action.lowercase()) {
+                    "delete" -> "Удалить проект задач: ${name.ifBlank { "проект" }}"
+                    "create" -> "Создать проект задач: ${name.ifBlank { "проект" }}"
+                    "rename" -> "Переименовать проект задач: ${name.ifBlank { "проект" }}"
+                    else -> "Список проектов задач Vox"
+                }
+            }
+            VoxTasksTools.SHARE -> {
+                val target = firstArg(args, "task_ids_or_project", "target").ifBlank { "задачи" }
+                "Поделиться задачами Vox: $target"
+            }
+            VoxNotesTools.CREATE -> {
+                val title = args["title"].orEmpty().ifBlank { "заметка" }
+                "Создать заметку Vox: $title"
+            }
+            VoxNotesTools.LIST -> "Показать заметки Vox"
+            VoxNotesTools.OPEN -> {
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title")
+                    .ifBlank { "заметка" }
+                "Открыть заметку Vox: $who"
+            }
+            VoxNotesTools.READ -> {
+                val mode = args["mode"].orEmpty().ifBlank { "full" }
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title")
+                if (who.isBlank()) "Прочитать заметку Vox ($mode)"
+                else "Прочитать заметку Vox: $who ($mode)"
+            }
+            VoxNotesTools.NAVIGATE -> {
+                val target = args["target"].orEmpty().ifBlank { "next" }
+                "Навигация в заметке: $target"
+            }
+            VoxNotesTools.SEARCH -> {
+                val q = args["query"].orEmpty().ifBlank { "запрос" }
+                "Поиск в заметках Vox: $q"
+            }
+            VoxNotesTools.EDIT -> {
+                val op = args["operation"].orEmpty().ifBlank { "изменение" }
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title")
+                if (who.isBlank()) "Изменить заметку Vox: $op"
+                else "Изменить заметку Vox ($who): $op"
+            }
+            VoxNotesTools.DELETE -> {
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title", "query")
+                    .ifBlank { "заметка" }
+                "Удалить заметку Vox: $who"
+            }
+            VoxNotesTools.NOTEBOOKS -> {
+                val action = args["action"].orEmpty().ifBlank { "list" }
+                val name = args["name"].orEmpty()
+                when (action.lowercase()) {
+                    "delete" -> "Удалить блокнот заметок: ${name.ifBlank { "блокнот" }}"
+                    "create" -> "Создать блокнот заметок: ${name.ifBlank { "блокнот" }}"
+                    "rename" -> "Переименовать блокнот заметок: ${name.ifBlank { "блокнот" }}"
+                    else -> "Список блокнотов заметок Vox"
+                }
+            }
+            VoxNotesTools.SHARE -> {
+                val who = firstArg(args, "note_id_or_title", "id_or_title", "id", "title")
+                    .ifBlank { "заметка" }
+                val format = args["format"].orEmpty().ifBlank { "text" }
+                "Поделиться заметкой Vox: $who ($format)"
             }
             SystemApiTools.SEARCH_CONTACTS -> {
                 val q = firstArg(args, "query", "name").ifBlank { "запрос" }
@@ -163,8 +258,7 @@ object ToolCallFormatter {
     }
 
     fun confirmationPrompt(toolName: String, argsJson: String): String =
-        "Подтвердите действие: ${describeForUser(toolName, argsJson)}. " +
-            "Скажите «подтверждаю» или «отмена»."
+        AgentUserCopy.confirmationPrompt(AgentLocale.RU, describeForUser(toolName, argsJson))
 
     private fun describeUiAction(args: Map<String, String>, raw: String): String {
         val action = args["action"].orEmpty().lowercase()

@@ -51,6 +51,7 @@ class AssistantOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ru.vox.feature.a11y.VoxAccessibilityService.instance?.captureSnapshotNow()
         val invocationId = readInvocationId(intent)
         lastInvocationId = invocationId
         sessionId.value = invocationId
@@ -126,8 +127,14 @@ class AssistantOverlayActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    /**
+     * Explicit user dismiss (Закрыть / X / Back) — cancel the app-scoped agent and
+     * clear orphaned ActionOverlay. Must NOT be called from [onStop]: backgrounding
+     * for dialer / open_app must leave UI automation running.
+     */
     private fun finishCleanly() {
         stopActiveMedia(bargeIn = true)
+        AssistRuntime.agentSession?.cancelActive()
         finish()
     }
 

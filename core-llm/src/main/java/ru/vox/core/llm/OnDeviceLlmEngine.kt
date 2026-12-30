@@ -47,15 +47,23 @@ data class OnDeviceGenerateOptions(
         const val DEFAULT_TEMPERATURE = 0.2f
         const val DEFAULT_TOP_K = 40
 
+        /**
+         * @param contextLimit optional model KV-cache / context upper bound (e.g. 1280).
+         * When set, [maxTokens] is clamped to `min(configured, contextLimit, 4096)`.
+         */
         fun sanitized(
             maxTokens: Int = DEFAULT_MAX_TOKENS,
             temperature: Float = DEFAULT_TEMPERATURE,
             topK: Int = DEFAULT_TOP_K,
-        ): OnDeviceGenerateOptions = OnDeviceGenerateOptions(
-            maxTokens = maxTokens.coerceIn(64, 4096),
-            temperature = temperature.coerceIn(0f, 2f),
-            topK = topK.coerceIn(1, 128),
-        )
+            contextLimit: Int? = null,
+        ): OnDeviceGenerateOptions {
+            val upper = (contextLimit ?: 4096).coerceIn(64, 4096)
+            return OnDeviceGenerateOptions(
+                maxTokens = maxTokens.coerceIn(64, upper),
+                temperature = temperature.coerceIn(0f, 2f),
+                topK = topK.coerceIn(1, 128),
+            )
+        }
     }
 }
 

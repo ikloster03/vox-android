@@ -73,6 +73,18 @@ class ToolCallFormatterTest {
     }
 
     @Test
+    fun formatsOpenUrl() {
+        val text = ToolCallFormatter.describeForUser(
+            BuiltinTools.OPEN_URL,
+            """{"url":"https://google.com"}""",
+        )
+        assertTrue(text.contains("Открыть ссылку"))
+        assertTrue(text.contains("https://google.com"))
+        assertFalse(text.contains("open_url"))
+        assertFalse(text.contains("{"))
+    }
+
+    @Test
     fun formatsUiActionsAndScrubsUnknownTools() {
         assertEquals(
             "Нажать кнопку",

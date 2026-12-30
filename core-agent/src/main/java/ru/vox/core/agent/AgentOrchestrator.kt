@@ -24,8 +24,39 @@ class AgentOrchestrator(
     private val clock: () -> ZonedDateTime = { CurrentTimeFormatter.now() },
     private val maxReactSteps: Int = DEFAULT_MAX_REACT_STEPS,
     private val agentLocaleProvider: () -> AgentLocale = { AgentLocale.RU },
+    /** Live screen JSON after ui_action (for stall fingerprinting). */
+    private val screenSnapshotProvider: () -> String? = { null },
+    private val stepBudgetChunk: Int = StepBudgetPolicy.DEFAULT_CHUNK,
+    /** When true, stall finalization may hint at analyze_screen_vision. */
+    private val visionFallbackEnabledProvider: () -> Boolean = { false },
+    /**
+     * Optional compact App Explorer UI map (or outdated hint) for the current
+     * foreground / target package. Return null to omit.
+     */
+    private val appUiMapPromptProvider: () -> String? = { null },
+    /** Optional session context such as the alarm set by the previous task. */
+    private val sessionContextPromptProvider: () -> String? = { null },
 ) {
     private val agentLocale: AgentLocale get() = agentLocaleProvider()
+    private val progressTracker = TaskProgressTracker()
+    private val stallDetector = StallDetector()
+    private var pendingContinuation: StepBudgetContinuation? = null
+    private var activeStepBudget: Int = maxReactSteps
+    private var stepsConsumedInRun: Int = 0
+    private var visionCallsThisTurn: Int = 0
+
+    /** Exposed for tests / session diagnostics. */
+    fun pendingStepContinuation(): StepBudgetContinuation? = pendingContinuation
+
+    fun hasPendingConfirmation(): Boolean = confirmationGuard.pending != null
+
+    fun progressState(): TaskProgressTracker.State = progressTracker.current()
+
+    /** Drops a pending confirmation or step-budget continuation. */
+    fun clearPending() {
+        confirmationGuard.clear()
+        pendingContinuation = null
+    }
 
     data class TurnResult(
         val assistantText: String?,
@@ -35,6 +66,17 @@ class AgentOrchestrator(
         val error: String? = null,
         val toolSummary: String? = null,
         val toolsUsed: List<String> = emptyList(),
+        /**
+         * Successful cellular [BuiltinTools.CALL_CONTACT] — dialer owns the call.
+         * Session must skip post-turn TTS, complete the plan, hide ActionOverlay,
+         * and dismiss OverlayActivity. No further LLM steps in this turn.
+         */
+        val voiceCallHandoff: Boolean = false,
+        /** False when stalled, cancelled, or step-budget exhausted — never ActionMemory ok=1. */
+        val recordActionMemory: Boolean = true,
+        val stepBudgetExhausted: Boolean = false,
+        val stalled: Boolean = false,
+        val pendingContinuation: StepBudgetContinuation? = null,
     )
 
     suspend fun handleUserText(
@@ -44,33 +86,87 @@ class AgentOrchestrator(
     ): TurnResult {
         // If a sensitive tool is pending, treat utterance as confirmation/cancel.
         confirmationGuard.pending?.let { pending ->
-            return when (confirmationGuard.onUserUtterance(userText)) {
+            return when (confirmationGuard.resolveAndConsume(pending, userText)) {
                 ConfirmationGuard.Decision.ALLOW -> {
-                    val action = confirmationGuard.consumePending() ?: pending
-                    val tool = registry.get(action.toolName)
+                    val tool = registry.get(pending.toolName)
                         ?: return TurnResult(
                             assistantText = null,
                             error = AgentUserCopy.unknownTool(agentLocale),
                         )
                     val result = tool.execute(
-                        action.arguments,
+                        pending.arguments,
                         ToolContext(screenJson = screenJson),
                     )
                     TurnResult(
                         assistantText = formatConfirmedToolResult(result),
                         toolOutputs = listOf(result.toLog()),
-                        toolSummary = "${action.toolName}: ${result.toLog()}",
-                        toolsUsed = listOf(action.toolName),
+                        toolSummary = "${pending.toolName}: ${result.toLog()}",
+                        toolsUsed = listOf(pending.toolName),
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> TurnResult(
                     assistantText = AgentUserCopy.cancelled(agentLocale),
                 )
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> TurnResult(
-                    assistantText = AgentUserCopy.sayConfirmOrCancel(agentLocale),
+                    assistantText = AgentUserCopy.confirmationPrompt(agentLocale, pending.summary),
                     awaitingConfirmation = true,
                     confirmationSummary = pending.summary,
                 )
+            }
+        }
+
+        pendingContinuation?.let { cont ->
+            when {
+                StepBudgetPolicy.isContinueAffirmation(userText) -> {
+                    val newBudget = cont.exhaustedBudget + stepBudgetChunk
+                    VoxDebugLog.i(
+                        TAG,
+                        "step-budget continue: ${cont.exhaustedBudget} → $newBudget",
+                    )
+                    pendingContinuation = null
+                    sanitizeHistoryMetaTags(history)
+                    ensureSystemPrompt(history)
+                    history.add(ChatMessage(role = "user", content = userText))
+                    history.add(
+                        ChatMessage(
+                            role = "system",
+                            content = AgentUserCopy.continuationResumeHint(
+                                agentLocale,
+                                cont.originalInstruction,
+                                cont.progressSummary,
+                                newBudget,
+                            ),
+                        ),
+                    )
+                    return runReactLoop(
+                        userText = cont.originalInstruction,
+                        screenJson = screenJson,
+                        history = history,
+                        stepBudget = newBudget,
+                        stepsAlreadyUsed = cont.stepsUsed,
+                        clearProgress = false,
+                    )
+                }
+                StepBudgetPolicy.isDecline(userText) -> {
+                    pendingContinuation = null
+                    progressTracker.clear()
+                    stallDetector.reset()
+                    sanitizeHistoryMetaTags(history)
+                    ensureSystemPrompt(history)
+                    history.add(ChatMessage(role = "user", content = userText))
+                    val reply = AgentUserCopy.continuationDeclined(agentLocale)
+                    history.add(ChatMessage(role = "assistant", content = reply))
+                    return TurnResult(
+                        assistantText = reply,
+                        recordActionMemory = false,
+                    )
+                }
+                else -> {
+                    // Unrelated new request — drop continuation and handle normally.
+                    pendingContinuation = null
+                    progressTracker.clear()
+                    stallDetector.reset()
+                }
             }
         }
 
@@ -79,7 +175,41 @@ class AgentOrchestrator(
         history.add(ChatMessage(role = "user", content = userText))
         VoxDebugLog.i(TAG, "handleUserText len=${userText.length} llm=${llm.id}")
 
+        // Pure time/date questions: answer locally — never wait on cloud/MediaPipe.
+        if (CallActionHeuristics.looksLikeTimeRequest(userText)) {
+            return answerTimeLocally(history, screenJson)
+        }
+
         return runReactLoop(userText, screenJson, history)
+    }
+
+    private suspend fun answerTimeLocally(
+        history: MutableList<ChatMessage>,
+        screenJson: String?,
+    ): TurnResult {
+        val tool = registry.get(BuiltinTools.GET_CURRENT_TIME)
+        val result = try {
+            tool?.execute("{}", ToolContext(screenJson = screenJson))
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            VoxDebugLog.w(TAG, "get_current_time failed: ${t.message}")
+            null
+        }
+        val text = when (result) {
+            is ToolResult.Ok -> result.output
+            is ToolResult.Err -> result.message
+            else -> CurrentTimeFormatter.formatForTool(clock())
+        }
+        history.add(ChatMessage(role = "assistant", content = text))
+        VoxDebugLog.i(TAG, "time fast-path local answer len=${text.length}")
+        // Successful local answer: Plan/ActionStep must COMPLETE. ActionMemory still
+        // skips recipe persistence when there are no UI steps (success=true path).
+        return TurnResult(
+            assistantText = text,
+            toolOutputs = listOf(text),
+            toolsUsed = listOf(BuiltinTools.GET_CURRENT_TIME),
+        )
     }
 
     /** Drop legacy / hallucinated meta tags from any role content before LLM sees them. */
@@ -96,18 +226,29 @@ class AgentOrchestrator(
         userText: String,
         screenJson: String?,
         history: MutableList<ChatMessage>,
+        stepBudget: Int = maxReactSteps,
+        stepsAlreadyUsed: Int = 0,
+        clearProgress: Boolean = true,
     ): TurnResult {
         val allOutputs = mutableListOf<String>()
         val toolsUsed = mutableListOf<String>()
-        var steps = 0
+        var steps = stepsAlreadyUsed
+        activeStepBudget = stepBudget
+        stepsConsumedInRun = steps
+        visionCallsThisTurn = 0
+        stallDetector.reset()
+        if (clearProgress) {
+            progressTracker.clear()
+        }
         var actionHallucinationRetried = false
         var incompleteActionRetried = false
         var screenAccessDenialRetried = false
         /** After a zero-tool hallucination, force OpenAI-compatible tool_choice=required. */
         var requireToolChoice = false
 
-        while (steps < maxReactSteps) {
+        while (steps < stepBudget) {
             steps += 1
+            stepsConsumedInRun = steps
             refreshSystemPrompt(history)
 
             val llmResult = try {
@@ -147,8 +288,15 @@ class AgentOrchestrator(
                     if (toolCalls.isEmpty()) {
                         val hadMetaTags = message.content
                             ?.let { AssistantMetaTags.containsMetaTags(it) } == true
-                        val rawText = sanitizedMessage.content?.takeIf { it.isNotBlank() }
-                            ?: fallbackFromTools(allOutputs)
+                        val llmContent = sanitizedMessage.content?.takeIf { it.isNotBlank() }
+                        val rawText = when {
+                            llmContent == null -> fallbackFromTools(allOutputs)
+                            looksLikeRawJsonDump(llmContent) ||
+                                PseudoToolNarration.containsToolResultJson(llmContent) ->
+                                PseudoToolNarration.humanizeToolOutput(llmContent, agentLocale)
+                                    .ifBlank { fallbackFromTools(allOutputs) }
+                            else -> llmContent
+                        }
                         val text = rawText?.let { AssistantMetaTags.strip(it) }?.takeIf { it.isNotBlank() }
                             ?: rawText
                         // Never accept fake [tools_used:…] or action narration without tools.
@@ -262,6 +410,8 @@ class AgentOrchestrator(
                             )
                             continue
                         }
+                        progressTracker.clear()
+                        pendingContinuation = null
                         return TurnResult(
                             assistantText = text?.let { AssistantMetaTags.strip(it) },
                             toolOutputs = allOutputs,
@@ -272,14 +422,35 @@ class AgentOrchestrator(
 
                     val names = toolCalls.map { it.function.name }
                     VoxDebugLog.i(TAG, "react step=$steps toolCalls=$names")
-                    val step = executeToolCalls(toolCalls, screenJson, history)
+                    val step = executeToolCalls(toolCalls, screenJson, history, userText)
                     allOutputs += step.toolOutputs
                     toolsUsed += step.toolsUsed
+                    if (step.stalled) {
+                        return step.copy(
+                            toolOutputs = allOutputs,
+                            toolSummary = summarizeTools(allOutputs),
+                            toolsUsed = toolsUsed.toList(),
+                            recordActionMemory = false,
+                            stalled = true,
+                        )
+                    }
                     if (step.awaitingConfirmation) {
                         return step.copy(
                             toolOutputs = allOutputs,
                             toolSummary = summarizeTools(allOutputs),
                             toolsUsed = toolsUsed.toList(),
+                        )
+                    }
+                    if (step.voiceCallHandoff) {
+                        VoxDebugLog.i(TAG, "voice-call handoff — ending ReAct without further LLM")
+                        progressTracker.clear()
+                        return step.copy(
+                            assistantText = step.assistantText
+                                ?: fallbackFromTools(allOutputs),
+                            toolOutputs = allOutputs,
+                            toolSummary = summarizeTools(allOutputs),
+                            toolsUsed = toolsUsed.toList(),
+                            voiceCallHandoff = true,
                         )
                     }
                     // Continue loop so the LLM can turn tool results into a natural answer.
@@ -288,13 +459,23 @@ class AgentOrchestrator(
             }
         }
 
-        VoxDebugLog.w(TAG, "react max steps reached ($maxReactSteps)")
+        VoxDebugLog.w(TAG, "react max steps reached ($stepBudget)")
+        val cont = StepBudgetContinuation(
+            originalInstruction = userText,
+            progressSummary = progressTracker.summaryForContinuation(),
+            stepsUsed = steps,
+            exhaustedBudget = stepBudget,
+        )
+        pendingContinuation = cont
+        val ask = StepBudgetPolicy.askToContinue(agentLocale, stepBudget, stepBudgetChunk)
         return TurnResult(
-            assistantText = fallbackFromTools(allOutputs)
-                ?: "Достигнут лимит шагов. Попробуйте ещё раз.",
+            assistantText = ask,
             toolOutputs = allOutputs,
             toolSummary = summarizeTools(allOutputs),
             toolsUsed = toolsUsed.toList(),
+            recordActionMemory = false,
+            stepBudgetExhausted = true,
+            pendingContinuation = cont,
         )
     }
 
@@ -302,6 +483,7 @@ class AgentOrchestrator(
         toolCalls: List<ToolCall>,
         screenJson: String?,
         history: MutableList<ChatMessage>,
+        userText: String? = null,
     ): TurnResult {
         val outputs = mutableListOf<String>()
         val used = mutableListOf<String>()
@@ -326,10 +508,7 @@ class AgentOrchestrator(
             when (confirmationGuard.beforeExecute(tool, call.function.arguments, summary)) {
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
                     return TurnResult(
-                        assistantText = ToolCallFormatter.confirmationPrompt(
-                            tool.name,
-                            call.function.arguments,
-                        ),
+                        assistantText = AgentUserCopy.confirmationPrompt(agentLocale, summary),
                         toolOutputs = outputs,
                         awaitingConfirmation = true,
                         confirmationSummary = summary,
@@ -351,14 +530,37 @@ class AgentOrchestrator(
                 }
                 ConfirmationGuard.Decision.ALLOW -> {
                     val result = try {
-                        tool.execute(
-                            call.function.arguments,
-                            ToolContext(screenJson = screenJson),
-                        )
+                        if (tool.name == BuiltinTools.UPDATE_PROGRESS) {
+                            applyUpdateProgress(call.function.arguments)
+                        } else {
+                            val latestRead = latestReadScreenFromHistory(history) ?: screenJson
+                            val extras = buildMap {
+                                put("vision_calls_this_turn", visionCallsThisTurn.toString())
+                                put(
+                                    "vision_enabled",
+                                    visionFallbackEnabledProvider().toString(),
+                                )
+                                latestRead?.let { put("latest_read_screen", it) }
+                                userText?.takeIf { it.isNotBlank() }?.let { put("user_text", it) }
+                                put(
+                                    "stall_recovery_hint",
+                                    (used.contains(BuiltinTools.UI_ACTION) &&
+                                        VisionFallbackGate.isSparseScreen(latestRead))
+                                        .toString(),
+                                )
+                            }
+                            tool.execute(
+                                call.function.arguments,
+                                ToolContext(screenJson = screenJson, extras = extras),
+                            )
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     }
-                    val logged = result.toLog()
+                    if (tool.name == BuiltinTools.ANALYZE_SCREEN_VISION) {
+                        visionCallsThisTurn += 1
+                    }
+                    val logged = sanitizeVisionToolLog(tool.name, result.toLog())
                     VoxDebugLog.i(TAG, "tool ${tool.name} → ${logged.take(200)}")
                     outputs += logged
                     used += tool.name
@@ -370,6 +572,43 @@ class AgentOrchestrator(
                             content = logged,
                         ),
                     )
+                    if (tool.name in SCREEN_HISTORY_TOOLS) {
+                        ScreenHistoryCompactor.compactStaleScreens(history)
+                    }
+                    val stall = observeStall(tool.name, call.function.arguments, result, logged)
+                    if (stall != null) {
+                        VoxDebugLog.w(TAG, "stall detected: ${stall.reason} on ${stall.stuckOn}")
+                        val finalText = StallFinalizer.format(
+                            locale = agentLocale,
+                            stall = stall,
+                            goal = progressTracker.current().goal,
+                            completionCriteria = progressTracker.current().completionCriteria,
+                            visionEnabled = visionFallbackEnabledProvider(),
+                            visionUsedThisTurn = visionCallsThisTurn > 0 ||
+                                used.contains(BuiltinTools.ANALYZE_SCREEN_VISION),
+                        )
+                        history.add(ChatMessage(role = "assistant", content = finalText))
+                        return TurnResult(
+                            assistantText = finalText,
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            recordActionMemory = false,
+                            stalled = true,
+                        )
+                    }
+                    if (CallContactHandoffPolicy.isTerminalSuccess(tool.name, result)) {
+                        val confirmation = CallContactHandoffPolicy.confirmationText(result)
+                            ?: logged
+                        history.add(
+                            ChatMessage(role = "assistant", content = confirmation),
+                        )
+                        return TurnResult(
+                            assistantText = confirmation,
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            voiceCallHandoff = true,
+                        )
+                    }
                 }
             }
         }
@@ -379,6 +618,112 @@ class AgentOrchestrator(
             toolOutputs = outputs,
             toolsUsed = used.toList(),
         )
+    }
+
+    private fun applyUpdateProgress(argsJson: String): ToolResult {
+        val goal = Args.string(argsJson, "goal")
+        val criteria = Args.string(argsJson, "completion_criteria")
+            ?: Args.string(argsJson, "criteria")
+        val done = Args.string(argsJson, "done_step")
+            ?: Args.string(argsJson, "done")
+        val remaining = Args.string(argsJson, "remaining")
+            ?: Args.string(argsJson, "remaining_hint")
+        val current = Args.string(argsJson, "current_step")
+            ?: Args.string(argsJson, "current")
+        val state = progressTracker.update(
+            goal = goal,
+            completionCriteria = criteria,
+            doneStep = done,
+            remainingHint = remaining,
+            currentStep = current,
+        )
+        return ToolResult.Ok(
+            "progress ok; goal=${state.goal.ifBlank { "-" }}; " +
+                "criteria=${state.completionCriteria.ifBlank { "-" }}; " +
+                "done=${state.doneSteps.size}",
+        )
+    }
+
+    private fun observeStall(
+        toolName: String,
+        argsJson: String,
+        result: ToolResult,
+        logged: String,
+    ): StallDetector.Stall? {
+        val isError = result is ToolResult.Err || logged.startsWith("error:")
+        val fingerprint = when (toolName) {
+            BuiltinTools.READ_SCREEN -> StallDetector.fingerprint(logged)
+            BuiltinTools.UI_ACTION,
+            BuiltinTools.WAIT_FOR,
+            BuiltinTools.OPEN_APP,
+            BuiltinTools.OPEN_URL,
+            -> {
+                // Prefer embedded settled screen from the tool payload, then live snapshot.
+                val embedded = ScreenHistoryCompactor.extractScreenPayload(logged, toolName)
+                StallDetector.fingerprint(
+                    embedded
+                        ?: screenSnapshotProvider()
+                        ?: screenJsonFallback(logged),
+                )
+            }
+            else -> StallDetector.fingerprint(screenSnapshotProvider())
+        }
+        return stallDetector.observe(
+            StallDetector.Observation(
+                toolName = toolName,
+                argumentsNormalized = StallDetector.normalizeArgs(argsJson),
+                screenFingerprint = fingerprint,
+                isError = isError,
+            ),
+        )
+    }
+
+    private fun screenJsonFallback(logged: String): String? =
+        logged.takeIf { it.trimStart().startsWith("[") || it.trimStart().startsWith("{") }
+
+    private fun latestReadScreenFromHistory(history: List<ChatMessage>): String? {
+        for (i in history.indices.reversed()) {
+            val msg = history[i]
+            if (msg.role != "tool") continue
+            val name = msg.name ?: continue
+            if (name !in SCREEN_HISTORY_TOOLS) continue
+            val content = msg.content ?: continue
+            if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(content)) continue
+            val screen = ScreenHistoryCompactor.extractScreenPayload(content, name) ?: continue
+            if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(screen)) continue
+            return screen
+        }
+        return null
+    }
+
+    /**
+     * Defense-in-depth: never let Base64 / data-URL image payloads into tool logs or history.
+     */
+    private fun sanitizeVisionToolLog(toolName: String, logged: String): String {
+        if (toolName != BuiltinTools.ANALYZE_SCREEN_VISION) {
+            // Still strip accidental data-URLs from any tool payload.
+            if (!logged.contains("data:image", ignoreCase = true) &&
+                !looksLikeLargeBase64(logged)
+            ) {
+                return logged
+            }
+        }
+        var cleaned = logged
+        cleaned = cleaned.replace(
+            Regex("""data:image/[a-zA-Z0-9+.-]+;base64,[A-Za-z0-9+/=\s]+"""),
+            "[image omitted]",
+        )
+        if (looksLikeLargeBase64(cleaned)) {
+            return "vision analysis (image payload stripped; length=${logged.length})"
+        }
+        return cleaned
+    }
+
+    private fun looksLikeLargeBase64(text: String): Boolean {
+        if (text.length < 400) return false
+        val sample = text.take(800).replace("\n", "")
+        val base64ish = sample.count { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' }
+        return base64ish.toDouble() / sample.length > 0.9
     }
 
     private fun ensureSystemPrompt(history: MutableList<ChatMessage>) {
@@ -407,6 +752,8 @@ class AgentOrchestrator(
             facts.joinToString("\n") { "- $it" }
         }
         val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider(), locale)
+        val progressBlock = progressTracker.summaryForPrompt(locale)
+        val appUiMapBlock = appUiMapPromptProvider()?.trim()?.takeIf { it.isNotEmpty() }
         return buildString {
             append(base)
             append("\n\n")
@@ -414,6 +761,18 @@ class AgentOrchestrator(
             if (defaultsBlock != null) {
                 append("\n\n")
                 append(defaultsBlock)
+            }
+            if (progressBlock != null) {
+                append("\n\n")
+                append(progressBlock)
+            }
+            if (appUiMapBlock != null) {
+                append("\n\n")
+                append(appUiMapBlock)
+            }
+            sessionContextPromptProvider()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                append("\n\n")
+                append(it)
             }
             append("\n\n")
             append(AgentUserCopy.memoryHeader(locale))
@@ -426,17 +785,20 @@ class AgentOrchestrator(
         if (outputs.isEmpty()) return null
         // Prefer short human-readable tool outputs; avoid dumping large JSON trees
         // and never surface raw «click 27» / step-TTS / `error: …` glue to the user.
+        // Humanize BEFORE dropping JSON dumps so post-action `message` fields survive.
         val readable = outputs
-            .filterNot { looksLikeRawJsonDump(it) }
             .filterNot { PseudoToolNarration.isTechnicalToolNoise(it) }
             .map { PseudoToolNarration.humanizeToolOutput(it, agentLocale) }
+            .map { it.trim() }
             .filter { it.isNotBlank() }
+            .filterNot { looksLikeRawJsonDump(it) }
         if (readable.isEmpty()) return AgentUserCopy.done(agentLocale)
         val joined = readable.joinToString("\n")
         return if (
             PseudoToolNarration.looksLikePseudoExecution(joined) ||
             PseudoToolNarration.looksLikeRawStepDump(joined) ||
-            looksLikeMultiStepToolNarration(readable)
+            looksLikeMultiStepToolNarration(readable) ||
+            PseudoToolNarration.containsToolResultJson(joined)
         ) {
             PseudoToolNarration.humanSummary(joined, agentLocale)
         } else {
@@ -451,18 +813,14 @@ class AgentOrchestrator(
             PseudoToolNarration.looksLikeRawStepDump(line) ||
                 Regex("""(?i)^(?:Открыто|Opened)\s*:""").containsMatchIn(line) ||
                 Regex(
-                    """(?i)^(?:Прокручиваю|Scrolling|Нажимаю|Tapping|Ввожу|Entering|Возвращаюсь|Going)""",
+                    """(?i)^(?:Прокручиваю|Scrolling|Нажимаю|Tapping|Ввожу|Entering|Возвращаюсь|Going|Включаю|Выключаю|Turning)""",
                 ).containsMatchIn(line)
         }
         return stepish >= 2
     }
 
-    private fun looksLikeRawJsonDump(text: String): Boolean {
-        val trimmed = text.trim()
-        return (trimmed.startsWith("[") || trimmed.startsWith("{")) &&
-            trimmed.length > 120 &&
-            trimmed.contains("\"cls\"")
-    }
+    private fun looksLikeRawJsonDump(text: String): Boolean =
+        PseudoToolNarration.looksLikeRawJsonDump(text)
 
     private fun summarizeTools(outputs: List<String>): String? {
         if (outputs.isEmpty()) return null
@@ -490,7 +848,15 @@ class AgentOrchestrator(
 
     companion object {
         private const val TAG = "Agent"
-        const val DEFAULT_MAX_REACT_STEPS = 10
+        const val DEFAULT_MAX_REACT_STEPS = 100
+
+        private val SCREEN_HISTORY_TOOLS = setOf(
+            BuiltinTools.READ_SCREEN,
+            BuiltinTools.UI_ACTION,
+            BuiltinTools.WAIT_FOR,
+            BuiltinTools.OPEN_APP,
+            BuiltinTools.OPEN_URL,
+        )
 
         const val DEFAULT_SYSTEM_PROMPT =
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
@@ -504,17 +870,32 @@ class AgentOrchestrator(
                 "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», «Открыто…», «Заметки открыты…», " +
                 "«В заметке теперь…», «Записал…», «Создал заметку…», «Сделано…», «Готово…», «Отправлено…», " +
                 "если в ТЕКУЩЕМ ходе ты не вызвал соответствующий инструмент " +
-                "(set_alarm, set_timer, call_contact, call_telegram, open_app, create_note, " +
+                "(set_alarm, set_timer, call_contact, call_telegram, open_app, open_url, create_note, " +
                 "send_telegram_message, read_screen, ui_action и т. д.) И инструмент не подтвердил завершение. " +
                 "Без реального tool call действие на устройстве НЕ выполняется. " +
                 "Если инструмент пишет, что действие ещё не завершено / нужно продолжить через экран — " +
-                "НЕ рапортуй успех: продолжай read_screen / ui_action или честно скажи о неудаче. " +
+                "НЕ рапортуй успех: продолжай по screen из ответа / read_screen / ui_action " +
+                "или честно скажи о неудаче. " +
+                "НАВИГАЦИЯ UI: ui_action / open_app / open_url уже возвращают settled screen, " +
+                "outcome (sent|not_sent|unknown), window_changed и app_changed — " +
+                "НЕ вызывай сразу read_screen, если этот screen уже отвечает на вопрос. " +
+                "Для загрузки/диалогов/запуска приложений предпочитай wait_for " +
+                "(текст/selector/package_name), а не слепые клики и циклы read_screen. " +
+                "Когда node_id может сдвинуться — используй selector " +
+                "(text / text_contains / content_desc / resource_id). " +
+                "В длинных списках — ui_action scroll_until_text / scroll_until. " +
                 "Если инструмент или ui_action сообщает о неожиданном окне, блокирующем диалоге " +
-                "или даёт «Контекст экрана» после неудачи — сначала оцени экран (read_screen), " +
+                "или даёт «Контекст экрана» после неудачи — сначала оцени экран " +
+                "(screen из ответа или read_screen), " +
                 "попробуй закрыть окно (ui_action navigate_back или клик «Закрыть»/«Отмена»/«Назад») " +
                 "либо перезапустить приложение (open_app), и только после неудачной попытки " +
                 "сообщай пользователю об ошибке. " +
                 "Сообщения в истории чата — уже завершённые прошлые действия. " +
+                "КРИТИЧНО: выполняй ТОЛЬКО последнее (текущее) сообщение пользователя. " +
+                "Предыдущие реплики — только фон для контекста. " +
+                "НИКОГДА не доделывай и не повторяй старые запросы на действия " +
+                "(звонки, SMS, сообщения, будильники, удаления и т.п.) из более ранних ходов, " +
+                "если пользователь не повторил их явно в текущем сообщении. " +
                 "Если пользователь повторяет команду (например снова «позвони маме» или «открой заметки»), " +
                 "обязательно заново вызови нужный инструмент в этом ходе; " +
                 "не копируй прошлый текстовый ответ и не симулируй успех. " +
@@ -531,35 +912,48 @@ class AgentOrchestrator(
                 "смотри блок «Приложения по умолчанию в Vox» — если задан мессенджер, SMS или почта, " +
                 "сразу используй это приложение и НЕ переспрашивай " +
                 "(пакет Telegram → send_telegram_message; SMS-дефолт → open_app с его packageName; " +
-                "иначе open_app с packageName и при необходимости ui_action / mailto). " +
+                "почта → compose_email; иначе open_app с packageName и при необходимости ui_action). " +
                 "«Отправь СМС / смс / SMS…» при заданном дефолте SMS — сразу open_app этого пакета, не уточняй приложение. " +
+                "Письмо / email / «отправь на почту» — предпочитай compose_email (to, subject?, body?), " +
+                "затем read_screen и «Отправить»/Send, если просили отправить; проверь Отправленные. " +
                 "Если дефолт для канала НЕ задан — НЕ вызывай send tool и НЕ угадывай канал: кратко спроси " +
                 "«Через что отправить: Telegram, SMS или почту?». " +
-                "Заметки: если пользователь просит открыть заметки — вызови open_app " +
-                "(дефолт заметок из блока, иначе query «Заметки»). " +
-                "Если просит что-то записать/сохранить в заметки — вызови create_note " +
-                "(он учитывает дефолт заметок Vox, пока пользователь не назвал другое приложение). " +
-                "Весь диктуемый текст клади в body. " +
-                "title сгенерируй сам короткий по смыслу, ЕСЛИ пользователь явно не сказал " +
-                "«назови заметку…», «с заголовком…», «заголовок…». " +
-                "Таск-менеджер / календарь / карты / время и часы / медиа / здоровье / погода (приложение): " +
+                "Многошаговые UI-задачи: в начале вызови update_progress с goal и completion_criteria " +
+                "(пример: «будильник 16:30 в списке и включён»; «письмо в Отправленных»; " +
+                "«сообщение видно в чате»). Обновляй прогресс кратко; в финале ЯВНО скажи, " +
+                "выполнен ли критерий завершения (или почему нет). " +
+                "Follow-up на текущем экране («отправь», «нажми Отправить», «продолжи»): " +
+                "сначала read_screen; НЕ вызывай open_app снова, если нужное приложение уже на экране. " +
+                "Заметки: если дефолт «Заметки» НЕ Vox — открывай заметки через open_app " +
+                "(дефолт из блока, иначе query «Заметки») и быструю запись через create_note " +
+                "(весь диктуемый текст в body; заголовок сгенерируй сам, если пользователь не назвал). " +
+                "Таск-менеджер / календарь / карты / браузер / время и часы / медиа / здоровье / погода (приложение): " +
                 "при общей фразе без имени приложения и при заданном дефолте Vox — " +
-                "open_app с указанным packageName, не уточняй приложение. " +
-                "Будильник: «поставь будильник на 16:30» — ОБЯЗАТЕЛЬНО set_alarm " +
-                "(hour 0–23, minute 0–59, опционально message); это надёжнее open_app + кликов. " +
+                "open_app с указанным packageName (для сайта/ссылки — open_url), не уточняй приложение. " +
+                "«Открой сайт…» / «найди в интернете…» / «открой ссылку…» — сразу open_url; " +
+                "если задан дефолт «браузер», URL откроется в нём без переспроса. " +
+                "«Открой браузер» без URL при дефолте «браузер» — open_app его packageName. " +
+                "Явно названный браузер («в Chrome», «в Firefox», «в Яндекс.Браузере») важнее дефолта. " +
+                "Будильник: «поставь будильник на 16:30» — если в списке Часов уже есть однократный " +
+                "16:30, включи его через ui_action set_toggle/ensure_checked checked=true " +
+                "(row_time=16:30); иначе set_alarm (hour 0–23, minute 0–59) или FAB «+». " +
                 "После set_alarm НИКОГДА не говори «будильник поставлен», пока сохранение не подтверждено. " +
                 "Если set_alarm вернул status=UI_CONFIRMATION_REQUIRED (например «Новый будильник» на Xiaomi/MIUI/HyperOS) — " +
                 "ОБЯЗАТЕЛЬНО нажми подтверждение (✓ / Сохранить / ОК / Готово) через ui_action, " +
                 "затем read_screen и убедись, что нужное время есть в списке будильников и переключатель включён " +
                 "(прокрути список при необходимости). Если подтвердить/найти не удалось — честно скажи, на каком шаге остановились. " +
-                "СПИСКИ (будильники, настройки, задачи, сообщения): перед кликом по Switch/кнопке с повторяющейся " +
-                "меткой («Включено»/«Выключено»/«Будильник»/On/Off/Удалить/…) ОБЯЗАТЕЛЬНО сверь поле row и координаты top..bottom, " +
-                "чтобы нажать элемент НУЖНОЙ строки (например row с «16:30», а не «12:00»). " +
+                "«Отмени будильник» / «отмени этот» = ВЫКЛЮЧИТЬ переключатель (set_toggle checked=false), " +
+                "НЕ удалять; «этот» — будильник предыдущей задачи. Удаление всегда требует подтверждения. " +
+                "СПИСКИ (будильники, настройки, задачи, сообщения): для Switch/SlidingButton используй " +
+                "set_toggle/ensure_checked с нужным checked — не кликай Switch вслепую (он переключает туда-сюда). " +
+                "Перед действием ОБЯЗАТЕЛЬНО сверь поле row и координаты top..bottom " +
+                "(например row с «16:30», а не «12:00»); не цели в нижние вкладки/FAB. " +
                 "НИКОГДА не переключай и не подтверждай строку, чей row НЕ совпадает с точной целью запроса пользователя. " +
                 "Перед подтверждением необратимого попапа («Отключен насовсем» / Disable permanently) убедись, " +
                 "что он относится к запрошенному пункту; если не уверен — Back/Cancel и снова read_screen. " +
-                "После клика снова read_screen и проверь, что изменилось состояние именно этой строки. " +
-                "ui_action scroll / scroll_up / scroll_down можно без node — выберется крупнейший scrollable-контейнер. " +
+                "После set_toggle проверь verified=true и checked нужной строки; иначе честно скажи «есть, но выключен». " +
+                "ui_action scroll / scroll_up / scroll_down можно без node — выберется вертикальный " +
+                "список/скролл (не горизонтальный pager/вкладки). " +
                 "Таймер: «поставь таймер на 5 минут» — ОБЯЗАТЕЛЬНО set_timer (length_seconds). " +
                 "Те же правила проверки: при UI_CONFIRMATION_REQUIRED нажми Старт/✓, затем read_screen; " +
                 "не рапортуй «таймер поставлен» без проверки. " +
@@ -575,6 +969,11 @@ class AgentOrchestrator(
                 "«Проверь шаги / пульс / сон / фитнес» при дефолте «здоровье и фитнес» — " +
                 "open_app + read_screen. " +
                 "«Открой погоду» / «посмотри погоду в приложении» при дефолте «погода» — open_app этого пакета. " +
+                "VISION-ФОЛЛБЭК: сначала ВСЕГДА read_screen. " +
+                "analyze_screen_vision — только если дерево пустое/редкое (≤3 узлов / нет кликабельного текста), " +
+                "ui_action зациклился без изменений, или пользователь явно просит осмотреть экран визуально/по скриншоту. " +
+                "По координатам из vision жми ui_action click/tap с x,y (node не нужен). " +
+                "Не зачитывай весь vision-анализ вслух, если пользователь не просил прочитать экран. " +
                 "ДОСТУП К ЭКРАНУ: при включённом Accessibility у тебя ЕСТЬ полный доступ к экрану и приложениям " +
                 "через open_app, read_screen и ui_action. " +
                 "Если пользователь просит проверить или узнать данные из приложения " +
@@ -585,7 +984,31 @@ class AgentOrchestrator(
                 "и прочитай экран через read_screen. " +
                 "НИКОГДА не отвечай «нет доступа к экрану / к приложению» и не говори «не могу посмотреть», " +
                 "не попытавшись открыть приложение и прочитать экран. " +
-                "«Добавь в план…» / задачи внутри Vox — add_plan_task (это не внешний таск-менеджер). " +
+                "«Добавь в план…» / задачи автоматизации внутри Vox — add_plan_task " +
+                "(это План автоматизации, не список дел). " +
+                "Встроенные офлайн-задачи (Todo): если в «Приложения по умолчанию» «Задачи» = Vox " +
+                "(ru.vox.assistant) — СРАЗУ используй vox_tasks_create / vox_tasks_list / " +
+                "vox_tasks_update / vox_tasks_delete / vox_tasks_projects / vox_tasks_share " +
+                "(100% офлайн, без open_app и без MCP). " +
+                "Удаление задачи/проекта — SENSITIVE (vox_tasks_delete или projects action=delete), " +
+                "сразу вызывай tool и жди «подтверждаю». " +
+                "Если дефолт «Задачи» — другое приложение, открывай его через open_app. " +
+                "Явно названный внешний таск-менеджер важнее дефолта. " +
+                "Встроенные офлайн-заметки: если в «Приложения по умолчанию» «Заметки» = Vox " +
+                "(ru.vox.assistant) — СРАЗУ используй vox_notes_create / vox_notes_list / vox_notes_open / " +
+                "vox_notes_read / vox_notes_navigate / vox_notes_search / vox_notes_edit / vox_notes_delete / " +
+                "vox_notes_notebooks / vox_notes_share " +
+                "(100% офлайн; без open_app, MCP и create_note для обычного CRUD). " +
+                "Голосовой сценарий: vox_notes_open, затем vox_notes_read и vox_notes_navigate " +
+                "(абзацы, next/prev, find) и vox_notes_search; правки фрагментов — vox_notes_edit. " +
+                "При preserve_original_text или просьбе сохранить формулировку дословно — пиши как сказано, " +
+                "без правки пунктуации и орфографии. " +
+                "Если просят проверить/исправить орфографию или грамматику — предложи исправленный текст " +
+                "и спроси разрешение ПЕРЕД vox_notes_edit. " +
+                "Удаление заметки (vox_notes_delete) или блокнота (notebooks action=delete) — SENSITIVE: " +
+                "сразу вызывай tool и жди «подтверждаю». " +
+                "Если дефолт «Заметки» — другое приложение — open_app и create_note. " +
+                "Явно названное внешнее приложение заметок важнее дефолта. " +
                 "Звонки и контакты: обычный звонок — call_contact; если дефолт звонков задан и нужен open_app — используй его packageName. " +
                 "Подтверждение (через tool со встроенным confirm) ОБЯЗАТЕЛЬНО для destructive действий: " +
                 "удаление данных/сообщений/контактов/файлов/событий/приложений, forget_fact, " +

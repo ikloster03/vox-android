@@ -12,6 +12,7 @@ enum class ActionRunState {
     PAUSED,
     COMPLETED,
     FAILED,
+    CANCELLED,
 }
 
 data class ActionStepBounds(
@@ -63,6 +64,7 @@ class ActionExecutionTracker(
         fun onResumed(snapshot: ActionRunSnapshot) {}
         fun onCompleted(snapshot: ActionRunSnapshot) {}
         fun onFailed(snapshot: ActionRunSnapshot, reason: String?) {}
+        fun onCancelled(snapshot: ActionRunSnapshot, reason: String?) {}
 
         companion object {
             val NOOP = object : Listener {}
@@ -279,6 +281,42 @@ class ActionExecutionTracker(
         next
     }
 
+    /**
+     * Explicit user stop (overlay Stop button). Ends the run as CANCELLED —
+     * not PAUSED — so resume is not offered for this interruption.
+     */
+    fun cancel(reason: String = "overlay_stop"): ActionRunSnapshot = synchronized(lock) {
+        val current = _snapshot.value
+        if (
+            current.state == ActionRunState.IDLE ||
+            current.state == ActionRunState.COMPLETED ||
+            current.state == ActionRunState.CANCELLED
+        ) {
+            return current
+        }
+        val next = current.copy(
+            state = ActionRunState.CANCELLED,
+            currentStepLabel = ActionStepSpeechFormatter.cancelled(),
+            targetBounds = null,
+        )
+        publish(
+            next,
+            logTag = "ActionStep",
+            logMsg = "state=CANCELLED reason=$reason last=${current.lastCompletedStep?.humanDescription}",
+        )
+        listener.onCancelled(next, reason)
+        publish(
+            ActionRunSnapshot(
+                lastCompletedStep = next.lastCompletedStep,
+                state = ActionRunState.IDLE,
+            ),
+            logTag = "ActionOverlay",
+            logMsg = "hide after CANCELLED",
+            notifyOverlay = true,
+        )
+        next
+    }
+
     fun lastActionSummary(): String {
         val snap = _snapshot.value
         val last = snap.lastCompletedStep
@@ -287,6 +325,7 @@ class ActionExecutionTracker(
             ActionRunState.PAUSED -> "на паузе"
             ActionRunState.COMPLETED -> "завершена"
             ActionRunState.FAILED -> "завершилась с ошибкой"
+            ActionRunState.CANCELLED -> "отменена"
             ActionRunState.IDLE -> if (last == null) "нет активной задачи" else "простаивает"
         }
         return if (last == null) {

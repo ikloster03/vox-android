@@ -2,4 +2,6 @@
 <resources>
     <string name="a11y_service_description">Vox читает экран и выполняет семантические действия рядом с TalkBack, без координатных нажатий.</string>
     <string name="a11y_service_summary">Ассистент доступности Vox</string>
+    <string name="action_overlay_controlling">Vox управляет</string>
+    <string name="action_overlay_stop_a11y">Остановить агента</string>
 </resources>
