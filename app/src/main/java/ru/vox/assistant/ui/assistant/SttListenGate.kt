@@ -32,6 +32,20 @@ class SttListenGate {
     fun shouldAccept(token: Int): Boolean =
         token > 0 && token == generation.get()
 
+    /**
+     * Both typed input and a final STT callback retire the active listener.
+     * Preserve the complete phrase for the agent's single consent decision.
+     */
+    fun acceptInput(text: String, voiceToken: Int? = null): String? {
+        val input = text.trim().ifEmpty { return null }
+        if (voiceToken == null) {
+            invalidate("typed-input")
+        } else if (voiceToken <= 0 || !generation.compareAndSet(voiceToken, voiceToken + 1)) {
+            return null
+        }
+        return input
+    }
+
     /** Pure helper for unit tests without constructing a gate. */
     companion object {
         fun shouldAccept(activeGeneration: Int, callbackGeneration: Int): Boolean =
