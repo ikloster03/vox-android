@@ -12,7 +12,7 @@
 
 ## 3. Acceptance
 
-- [x] 3.1 Inject short writes, malformed primary and backup, missing first-run file and restart after successful replacement. Also cover IoError mutations, quarantine move failure, corrupt primary with backup I/O, and stale backup after a failed refresh.
+- [x] 3.1 Inject short writes, malformed primary and backup, missing first-run file and restart after successful replacement. Also cover IoError mutations, quarantine move failure, corrupt primary with backup I/O, stale backup after a failed refresh, startup backup sync, resume guard merge, and unsaved-run single-row saves.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
 
 ### 3.2 split — automated (agent)

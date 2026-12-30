@@ -52,9 +52,13 @@ object TelegramResumeSendGuard {
 
     private val pending = linkedMapOf<String, Pending>()
 
+    /** Keys verified in this process; a stale disk copy must not restore them. */
+    private val verifiedKeys = mutableSetOf<String>()
+
     @Synchronized
     fun reset() {
         pending.clear()
+        verifiedKeys.clear()
     }
 
     @Synchronized
@@ -90,13 +94,18 @@ object TelegramResumeSendGuard {
         val c = norm(chat)
         val t = norm(text)
         if (planTaskId != null) {
-            pending.remove(keyOf(planTaskId.trim(), c, t))
+            val key = keyOf(planTaskId.trim(), c, t)
+            pending.remove(key)
+            verifiedKeys.add(key)
             return
         }
         pending.keys.filter {
             val p = pending[it] ?: return@filter false
             p.chatNorm == c && p.textNorm == t
-        }.forEach { pending.remove(it) }
+        }.forEach {
+            pending.remove(it)
+            verifiedKeys.add(it)
+        }
     }
 
     /** Only an unambiguous reply for one pending send may authorize a retry. */
@@ -272,24 +281,62 @@ object TelegramResumeSendGuard {
 
     /**
      * Replace pending entries for [planTaskId] only — other Plan rows stay intact.
+     * Prefer [mergeWithPlan] on resume so a newer in-memory entry is kept.
      */
     @Synchronized
     fun restoreFromPlan(planTaskId: String, entries: List<UnconfirmedTelegramSend>) {
+        mergeWithPlan(planTaskId, entries, keepMemory = false)
+    }
+
+    /**
+     * Merge disk entries with the in-memory guard for [planTaskId].
+     * Memory wins on the same chat+text. Disk entries already verified in this
+     * process are not restored. Returns the merged persistable list.
+     */
+    @Synchronized
+    fun mergeWithPlan(
+        planTaskId: String,
+        diskEntries: List<UnconfirmedTelegramSend>,
+        keepMemory: Boolean = true,
+    ): List<UnconfirmedTelegramSend> {
         val id = planTaskId.trim()
-        if (id.isEmpty()) return
-        clearForPlan(id)
-        entries.forEach { e ->
-            if (e.chatNorm.isNotBlank() && e.textNorm.isNotBlank()) {
-                val k = keyOf(id, e.chatNorm, e.textNorm)
-                pending[k] = Pending(
-                    planTaskId = id,
-                    chatNorm = e.chatNorm,
-                    textNorm = e.textNorm,
-                    beforeMessageCount = e.beforeMessageCount,
-                    sendStartedAtEpochMs = e.sendStartedAtEpochMs,
-                )
+        if (id.isEmpty()) return emptyList()
+        val merged = linkedMapOf<String, Pending>()
+        diskEntries.forEach { e ->
+            val chat = norm(e.chatNorm)
+            val text = norm(e.textNorm)
+            if (chat.isBlank() || text.isBlank()) return@forEach
+            val key = keyOf(id, chat, text)
+            if (key in verifiedKeys) return@forEach
+            merged[key] = Pending(
+                planTaskId = id,
+                chatNorm = chat,
+                textNorm = text,
+                beforeMessageCount = e.beforeMessageCount,
+                sendStartedAtEpochMs = e.sendStartedAtEpochMs,
+            )
+        }
+        if (keepMemory) {
+            pending.values.filter { it.planTaskId == id }.forEach { live ->
+                merged[live.key()] = live
             }
         }
+        clearForPlan(id)
+        merged.values.forEach { pending[it.key()] = it }
+        return merged.values.map {
+            UnconfirmedTelegramSend(
+                chatNorm = it.chatNorm,
+                textNorm = it.textNorm,
+                beforeMessageCount = it.beforeMessageCount,
+                sendStartedAtEpochMs = it.sendStartedAtEpochMs,
+            )
+        }
+    }
+
+    @Synchronized
+    fun forgetVerifiedForPlan(planTaskId: String) {
+        val prefix = planTaskId.trim() + "\u0000"
+        verifiedKeys.removeAll { it.startsWith(prefix) }
     }
 
     fun clearMatching(chat: String, text: String) = noteVerified(chat, text)

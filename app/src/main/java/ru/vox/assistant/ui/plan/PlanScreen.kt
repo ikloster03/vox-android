@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,6 +73,16 @@ fun PlanScreen(
     var mutationInFlight by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val health by plan.loadHealth.collectAsState()
+    val runSnapshot by transparency.tracker.snapshot.collectAsState()
+    val liveRunningId = PlanRunActions.liveRunningTaskId(runSnapshot)
+
+    LaunchedEffect(health) {
+        if (health is PlanLoadHealth.IoError) {
+            withContext(Dispatchers.IO) {
+                plan.retryLoadIfIoError()
+            }
+        }
+    }
 
     fun announce(message: String) {
         actionError = message
@@ -135,8 +146,8 @@ fun PlanScreen(
                     }
                 } else {
                     items(open, key = { it.id }) { task ->
-                        val canResume = transparency.canResumeTask(task)
-                        val canStop = transparency.isLiveRun(task.id)
+                        val canResume = PlanRunActions.canResume(task, liveRunningId)
+                        val canStop = PlanRunActions.canStop(task, liveRunningId)
                         PlanTaskRow(
                             task = task,
                             onOpen = { onOpenTask(task.id) },

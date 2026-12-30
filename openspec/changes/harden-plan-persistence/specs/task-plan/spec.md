@@ -71,3 +71,35 @@ successful primary commit.
 #### Scenario: Completion save fails while a resend guard is active
 - **WHEN** marking a task completed fails to persist
 - **THEN** the in-memory Telegram resend guard for that task is not cleared and the user is told the action was done but the plan mark was not saved
+
+#### Scenario: Plan notice does not cut off the answer
+- **WHEN** a turn finishes with both an answer and a Plan notice
+- **THEN** the answer is spoken first and completes, and the notice follows in the same utterance
+
+#### Scenario: Resume merges a newer in-memory resend guard
+- **WHEN** an unconfirmed Telegram send was kept in memory after a failed save and the task is later resumed successfully
+- **THEN** the in-memory entry stays blocked and is written in the same commit as the status change
+
+#### Scenario: Verified send is not restored from a stale backup copy
+- **WHEN** a send was verified in memory but the disk copy is stale and the task is resumed
+- **THEN** the verified entry does not return and is not blocked again
+
+#### Scenario: Unsaved run saves at most one Plan row
+- **WHEN** an ephemeral run is paused, settled, or re-armed more than once
+- **THEN** later saves update the same row and the plan contains exactly one matching task
+
+#### Scenario: Plan buttons follow the live tracker
+- **WHEN** a task is IN_PROGRESS and the tracker starts or stops
+- **THEN** Resume and Stop follow the live run, including after a failed pause save
+
+#### Scenario: Startup syncs a missing or stale backup
+- **WHEN** the primary loads as valid and the backup is missing or different
+- **THEN** the backup is refreshed to the primary without changing visible tasks or load health
+
+#### Scenario: Opening Plan retries a startup I/O error
+- **WHEN** startup reported an I/O error and the user opens the Plan screen
+- **THEN** the store retries the read off the main thread and publishes the recovered tasks
+
+#### Scenario: Deleted Plan id is not reported as a save error
+- **WHEN** resume is requested for a Plan id that no longer exists
+- **THEN** the user is told the task was not found

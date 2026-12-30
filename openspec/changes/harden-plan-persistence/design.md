@@ -76,7 +76,8 @@ announced as saved.
 | Valid primary | Use it (including legitimate empty `[]`) — never fall back to backup |
 | Missing primary + missing backup | First run → empty plan, no error |
 | Corrupt primary (readable but undecodable) + valid backup | Restore backup into memory, recover orphaned `IN_PROGRESS` → `PAUSED`, rewrite primary+backup only after that commit succeeds |
-| Temporary I/O error reading primary | Not treated as corrupt; leave files untouched; surface load error. Before any later mutation or lookup, retry the load. If it still fails, return PersistFailed and change no files |
+| Temporary I/O error reading primary | Not treated as corrupt; leave files untouched; surface load error. Opening Plan retries the read off the main thread. Before any later mutation or lookup, retry the load. If it still fails, return PersistFailed and change no files |
+| Valid primary, missing or stale backup | Refresh backup to the primary bytes, best-effort; do not change visible tasks or health |
 | Corrupt primary + backup I/O error | Report IoError; do not quarantine a backup that may still be healthy |
 | Quarantine move fails | Fail the mutation, keep the quarantine flag, leave damaged files in place |
 | Backup refresh fails after a commit | Delete the stale backup; if delete fails, retry on the next mutation and log only the kind |

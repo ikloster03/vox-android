@@ -79,6 +79,8 @@ class ActionTransparencyPersistFailureTest {
         assertTrue(coord.tracker.isRunning())
         assertTrue(repo.list().isEmpty())
         assertTrue(started.notice!!.contains("не сохранена"))
+        val notice = coord.consumeUserNotice()
+        assertTrue(notice!!.contains("не сохранена"))
         assertTrue(coord.consumeUserNotice() == null)
     }
 
@@ -218,5 +220,150 @@ class ActionTransparencyPersistFailureTest {
         assertTrue(coord.canResumeTask(task))
         coord.beginUserTask("run", planTaskId = task.id)
         assertFalse(coord.canResumeTask(repo.find(task.id)!!))
+    }
+
+    @Test
+    fun unsavedTask_completionKeepsSingleStartNotice() {
+        fs.failNextWrite = true
+        coord.beginUserTask("который час")
+        coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        val notice = coord.consumeUserNotice()
+        assertTrue(notice!!.contains("не сохранена"))
+        assertFalse(notice.contains("отметку в плане"))
+        assertTrue(coord.consumeUserNotice() == null)
+    }
+
+    @Test
+    fun deletedPlanTaskId_reportsNotFound() {
+        val begun = coord.beginUserTask("do", planTaskId = "missing-id")
+        val blocked = begun as ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked
+        assertTrue(blocked.notice.contains("не найдена"))
+        assertFalse(blocked.notice.contains("сохранить"))
+    }
+
+    @Test
+    fun staleNotice_isClearedOnNextBegin() {
+        coord.beginUserTask("первая")
+        fs.failNextWrite = true
+        coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        assertNotNull(coord.consumeUserNotice())
+        coord.beginUserTask("вторая")
+        assertTrue(coord.consumeUserNotice() == null)
+    }
+
+    @Test
+    fun resumeBeginUserTask_keepsUnsavedGuard() {
+        assertGuardSurvivesResume { id ->
+            coord.beginUserTask("do", planTaskId = id)
+        }
+    }
+
+    @Test
+    fun resumePlanTask_keepsUnsavedGuard() {
+        assertGuardSurvivesResume { id ->
+            val result = coord.resumePlanTask(id)
+            assertTrue(result is ToolResult.Ok)
+        }
+    }
+
+    @Test
+    fun matchInProgressResume_keepsUnsavedGuard() {
+        assertGuardSurvivesResume {
+            coord.beginUserTask("do")
+        }
+    }
+
+    @Test
+    fun resume_doesNotRestoreVerifiedGuardFromStaleDisk() {
+        val task = repo.add(
+            title = "P",
+            details = "do",
+            status = PlanTaskStatus.PAUSED,
+        ).requireOk()
+        TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = task.id)
+        repo.setUnconfirmedTelegramSends(
+            task.id,
+            TelegramResumeSendGuard.snapshotForPlan(task.id),
+        ).requireOk()
+        TelegramResumeSendGuard.noteVerified("chat", "text", planTaskId = task.id)
+        fs.failNextWrite = true
+        repo.setUnconfirmedTelegramSends(task.id, emptyList())
+        assertTrue(repo.find(task.id)!!.unconfirmedTelegramSends.isNotEmpty())
+        coord.beginUserTask("do", planTaskId = task.id)
+        assertTrue(TelegramResumeSendGuard.blockReason("chat", "text", planTaskId = task.id) == null)
+        assertTrue(repo.find(task.id)!!.unconfirmedTelegramSends.isEmpty())
+    }
+
+    @Test
+    fun ephemeralPause_writesExactlyOneRow() {
+        fs.failNextWrite = true
+        coord.beginUserTask("который час")
+        coord.interruptActiveRun(reason = "user")
+        assertEquals(1, repo.list().size)
+        coord.interruptActiveRun(reason = "again")
+        assertEquals(1, repo.list().size)
+    }
+
+    @Test
+    fun settleRunningEphemeral_writesExactlyOneRow() {
+        fs.failNextWrite = true
+        coord.beginUserTask("первая без записи")
+        coord.beginUserTask("вторая задача")
+        assertEquals(1, repo.list().count { it.details.contains("первая") })
+    }
+
+    @Test
+    fun pausedEphemeralTurnFinished_writesExactlyOneRow() {
+        fs.failNextWrite = true
+        coord.beginUserTask("пауза")
+        coord.interruptActiveRun(reason = "user")
+        coord.onAgentTurnFinished(AgentTurnOutcome.Failed)
+        assertEquals(1, repo.list().size)
+    }
+
+    @Test
+    fun settlePausedEphemeral_writesExactlyOneRow() {
+        fs.failNextWrite = true
+        coord.beginUserTask("пауза")
+        coord.interruptActiveRun(reason = "user")
+        coord.beginUserTask("другая")
+        assertEquals(1, repo.list().count { it.details.contains("пауза") })
+    }
+
+    @Test
+    fun rearmPausedEphemeral_doesNotAddSecondRow() {
+        fs.failNextWrite = true
+        coord.beginUserTask("пауза")
+        coord.interruptActiveRun(reason = "user")
+        assertEquals(1, repo.list().size)
+        val rearmed = coord.rearmCurrentRun()
+        assertTrue(rearmed is ActionTransparencyCoordinator.BeginUserTaskResult.Started)
+        assertEquals(1, repo.list().size)
+    }
+
+    private fun assertGuardSurvivesResume(resume: (String) -> Unit) {
+        val task = repo.add(
+            title = "P",
+            details = "do",
+            status = PlanTaskStatus.IN_PROGRESS,
+        ).requireOk()
+        TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = task.id)
+        fs.failNextWrite = true
+        repo.setUnconfirmedTelegramSends(
+            task.id,
+            TelegramResumeSendGuard.snapshotForPlan(task.id),
+        )
+        fs.failNextWrite = true
+        repo.savePausedFromRun(
+            instruction = "do",
+            title = "P",
+            lastCompletedStep = "step",
+            existingTaskId = task.id,
+            unconfirmedTelegramSends = TelegramResumeSendGuard.snapshotForPlan(task.id),
+        )
+        assertTrue(repo.find(task.id)!!.unconfirmedTelegramSends.isEmpty())
+        resume(task.id)
+        assertNotNull(TelegramResumeSendGuard.blockReason("chat", "text", planTaskId = task.id))
+        assertTrue(repo.find(task.id)!!.unconfirmedTelegramSends.isNotEmpty())
     }
 }

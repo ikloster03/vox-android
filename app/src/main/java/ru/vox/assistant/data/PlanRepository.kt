@@ -132,6 +132,9 @@ class PlanRepository(
                 } else {
                     _loadHealth.value = PlanLoadHealth.Ok
                     _tasks.value = loaded.tasks
+                    if (!loaded.fromBackup) {
+                        syncBackupWithPrimaryLocked()
+                    }
                 }
             }
             is LoadOutcome.IoError -> {
@@ -373,8 +376,26 @@ class PlanRepository(
         )
     }
 
-    fun markInProgress(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanMutationResult<PlanTask> =
-        edit(idOrTitle = idOrTitle, status = PlanTaskStatus.IN_PROGRESS, nowMs = nowMs)
+    fun markInProgress(
+        idOrTitle: String,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> =
+        edit(
+            idOrTitle = idOrTitle,
+            status = PlanTaskStatus.IN_PROGRESS,
+            unconfirmedTelegramSends = unconfirmedTelegramSends,
+            nowMs = nowMs,
+        )
+
+    /** Retry a startup [PlanLoadHealth.IoError] without requiring a mutation. */
+    fun retryLoadIfIoError() {
+        lock.withLock {
+            if (_loadHealth.value is PlanLoadHealth.IoError) {
+                bootstrapLocked()
+            }
+        }
+    }
 
     fun markCompleted(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanMutationResult<PlanTask> =
         edit(
@@ -586,6 +607,28 @@ class PlanRepository(
             // Never log t.message — may quote path or payload fragments.
             CommitOutcome.Failed(t.javaClass.simpleName)
         }
+    }
+
+    /**
+     * When primary is the source of truth, make backup match it.
+     * Best-effort: visible tasks and load health stay unchanged.
+     */
+    private fun syncBackupWithPrimaryLocked() {
+        val primary = try {
+            if (!fs.exists(file)) return
+            fs.readUtf8(file)
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "backup sync primary read failed kind=${t.javaClass.simpleName}")
+            return
+        }
+        val backupMatches = try {
+            fs.exists(backupFile) && fs.readUtf8(backupFile) == primary
+        } catch (t: Throwable) {
+            VoxDebugLog.e(TAG, "backup sync read failed kind=${t.javaClass.simpleName}")
+            false
+        }
+        if (backupMatches) return
+        refreshBackupLocked(primary)
     }
 
     private fun refreshBackupLocked(payload: String) {

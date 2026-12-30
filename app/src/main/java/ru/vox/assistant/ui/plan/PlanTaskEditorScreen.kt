@@ -53,6 +53,8 @@ fun PlanTaskEditorScreen(
     val tasks by plan.tasks.collectAsState()
     val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
     val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
+    val runSnapshot by transparency.tracker.snapshot.collectAsState()
+    val liveRunningId = PlanRunActions.liveRunningTaskId(runSnapshot)
 
     val isCreate = taskId.isNullOrBlank() || taskId == VoxNavigation.NEW_ITEM_ID
     val existing: PlanTask? = if (isCreate) null else tasks.firstOrNull { it.id == taskId }
@@ -199,8 +201,8 @@ fun PlanTaskEditorScreen(
             }
 
             if (!isCreate && existing != null) {
-                val canResume = transparency.canResumeTask(existing)
-                val canStop = transparency.isLiveRun(existing.id)
+                val canResume = PlanRunActions.canResume(existing, liveRunningId)
+                val canStop = PlanRunActions.canStop(existing, liveRunningId)
                 if (canResume) {
                     Button(
                         onClick = {

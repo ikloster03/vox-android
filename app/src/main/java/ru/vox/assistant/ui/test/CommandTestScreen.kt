@@ -689,12 +689,11 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
     suspend fun runTrackedCommand(text: String): String {
         val trimmed = text.trim()
         val coord = transparency()
-        val startNotice = when (val begun = coord.beginUserTask(trimmed)) {
+        when (val begun = coord.beginUserTask(trimmed)) {
             is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked -> {
                 return begun.notice
             }
-            is ActionTransparencyCoordinator.BeginUserTaskResult.Started -> begun.notice
-            else -> null
+            else -> Unit
         }
         return try {
             val screen = VoxAccessibilityService.instance?.currentScreenJson()
@@ -714,7 +713,6 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     result.toolOutputs.forEach { line -> appendLine(" - $line") }
                 }
                 result.error?.let { err -> appendLine("error: $err") }
-                startNotice?.let { notice -> appendLine("plan: $notice") }
                 coord.consumeUserNotice()?.let { notice -> appendLine("plan: $notice") }
                 appendLine()
                 appendLine("screen:")

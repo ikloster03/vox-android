@@ -47,6 +47,13 @@ class ActionTransparencyCoordinator(
     @Volatile
     private var pausedPersistAttempted: Boolean = false
 
+    /** Ephemeral run id → committed Plan row after the first successful save. */
+    @Volatile
+    private var ephemeralBoundId: String? = null
+
+    @Volatile
+    private var ephemeralSourceId: String? = null
+
     /** Outcome of [beginUserTask]. Resume save failure must not start the agent. */
     sealed class BeginUserTaskResult {
         data class Started(
@@ -135,6 +142,7 @@ class ActionTransparencyCoordinator(
     fun beginUserTask(instruction: String, planTaskId: String? = null): BeginUserTaskResult {
         val trimmed = instruction.trim()
         if (trimmed.isEmpty()) return BeginUserTaskResult.Skipped
+        pendingUserNotice = null
 
         val existing = planTaskId?.takeIf { it.isNotBlank() }?.let { planRepository.find(it) }
         val resolvedId: String
@@ -144,7 +152,12 @@ class ActionTransparencyCoordinator(
         var startNotice: String? = null
 
         if (planTaskId?.isNotBlank() == true && existing == null) {
-            val notice = "Не удалось сохранить продолжение задачи. Задача не запущена."
+            val health = planRepository.loadHealth.value
+            val notice = if (health is PlanLoadHealth.IoError) {
+                "Не удалось сохранить продолжение задачи. Задача не запущена."
+            } else {
+                "Задача не найдена."
+            }
             return BeginUserTaskResult.ResumeBlocked(notice)
         }
 
@@ -158,16 +171,15 @@ class ActionTransparencyCoordinator(
                     else -> Unit
                 }
             }
-            when (val marked = planRepository.markInProgress(existing.id)) {
-                is PlanMutationResult.Ok -> Unit
+            val merged = mergeTelegramGuard(existing)
+            when (val marked = planRepository.markInProgress(existing.id, unconfirmedTelegramSends = merged)) {
+                is PlanMutationResult.Ok -> {
+                    TelegramResumeSendGuard.forgetVerifiedForPlan(existing.id)
+                }
                 is PlanMutationResult.PersistFailed,
                 PlanMutationResult.NotFound,
                 -> {
                     VoxDebugLog.e("Plan", "beginUserTask resume not saved id=${existing.id}")
-                    // Keep an in-memory guard; only reload from disk when memory is empty.
-                    if (TelegramResumeSendGuard.snapshotForPlan(existing.id).isEmpty()) {
-                        restoreTelegramGuard(existing)
-                    }
                     val notice = "Не удалось сохранить продолжение задачи. Задача не запущена."
                     return BeginUserTaskResult.ResumeBlocked(notice)
                 }
@@ -175,7 +187,6 @@ class ActionTransparencyCoordinator(
             resolvedId = existing.id
             trackerInstruction = cleanDetails
             trackerTitle = existing.title
-            restoreTelegramGuard(existing)
         } else {
             AssistRuntime.resumeGuardAllowAsk = false
             settlePriorRunBeforeNewTask()
@@ -185,10 +196,23 @@ class ActionTransparencyCoordinator(
                     !isLiveRun(it.id)
             }
             if (matchInProgress != null) {
+                val merged = mergeTelegramGuard(matchInProgress)
+                when (
+                    val marked = planRepository.markInProgress(
+                        matchInProgress.id,
+                        unconfirmedTelegramSends = merged,
+                    )
+                ) {
+                    is PlanMutationResult.Ok -> {
+                        TelegramResumeSendGuard.forgetVerifiedForPlan(matchInProgress.id)
+                    }
+                    else -> {
+                        VoxDebugLog.e("Plan", "beginUserTask match resume not saved id=${matchInProgress.id}")
+                    }
+                }
                 resolvedId = matchInProgress.id
                 trackerInstruction = matchInProgress.details
                 trackerTitle = matchInProgress.title
-                restoreTelegramGuard(matchInProgress)
             } else {
                 when (
                     val added = planRepository.add(
@@ -212,6 +236,9 @@ class ActionTransparencyCoordinator(
                         trackerTitle = null
                         savedToPlan = false
                         startNotice = "Задача не сохранена в план. Выполняю без записи."
+                        noteUserNotice(startNotice)
+                        ephemeralSourceId = resolvedId
+                        ephemeralBoundId = null
                         VoxDebugLog.e("Plan", "beginUserTask add not saved; using ephemeral id")
                     }
                 }
@@ -261,11 +288,13 @@ class ActionTransparencyCoordinator(
     private fun settlePriorRunBeforeNewTask() {
         when {
             tracker.isPaused() -> {
-                persistPaused(tracker.snapshot.value, reason = "superseded")
+                if (!pausedPersistAttempted) {
+                    persistPaused(tracker.snapshot.value, reason = "superseded")
+                }
                 tracker.clear()
             }
             tracker.isRunning() -> {
-                persistPaused(tracker.snapshot.value, reason = "interrupted")
+                // fail() → onFailed → persistPaused once
                 tracker.fail("interrupted_by_new_task")
             }
         }
@@ -318,7 +347,7 @@ class ActionTransparencyCoordinator(
         return try {
             VoxDebugLog.i("ActionStep", "agent stopped by user (overlay button)")
             val snap = tracker.snapshot.value
-            val id = snap.planTaskId
+            val id = boundPlanId(snap.planTaskId)
             val last = snap.lastCompletedStep?.humanDescription ?: snap.currentStepLabel
             tracker.cancel(reason = "overlay_stop")
             hideOverlayNow()
@@ -484,14 +513,30 @@ class ActionTransparencyCoordinator(
         }
     }
 
+    private fun mergeTelegramGuard(task: PlanTask): List<ru.vox.assistant.data.UnconfirmedTelegramSend> {
+        val merged = TelegramResumeSendGuard.mergeWithPlan(task.id, task.unconfirmedTelegramSends)
+        AssistRuntime.resumeGuardAllowAsk = merged.isNotEmpty()
+        return merged
+    }
+
     private fun restoreTelegramGuard(task: PlanTask) {
-        TelegramResumeSendGuard.restoreFromPlan(task.id, task.unconfirmedTelegramSends)
-        AssistRuntime.resumeGuardAllowAsk = task.unconfirmedTelegramSends.isNotEmpty()
+        mergeTelegramGuard(task)
+    }
+
+    private fun boundPlanId(planId: String?): String? {
+        if (planId.isNullOrBlank()) return planId
+        if (planId.startsWith("ephemeral-") &&
+            ephemeralSourceId == planId &&
+            !ephemeralBoundId.isNullOrBlank()
+        ) {
+            return ephemeralBoundId
+        }
+        return planId
     }
 
     /** Active Plan row id for tying unconfirmed Telegram sends. */
     fun activePlanTaskId(): String? =
-        tracker.snapshot.value.planTaskId ?: lastPlanTaskId
+        boundPlanId(tracker.snapshot.value.planTaskId ?: lastPlanTaskId)
 
     /**
      * Persist current [TelegramResumeSendGuard] entries for the active Plan row
@@ -534,8 +579,11 @@ class ActionTransparencyCoordinator(
                 },
             )
         val clean = ensureCleanDetails(task)
-        when (val marked = planRepository.markInProgress(clean.id)) {
-            is PlanMutationResult.Ok -> Unit
+        val merged = mergeTelegramGuard(clean)
+        when (val marked = planRepository.markInProgress(clean.id, unconfirmedTelegramSends = merged)) {
+            is PlanMutationResult.Ok -> {
+                TelegramResumeSendGuard.forgetVerifiedForPlan(clean.id)
+            }
             PlanMutationResult.NotFound ->
                 return ToolResult.Err("Задача не найдена: ${clean.id}")
             is PlanMutationResult.PersistFailed ->
@@ -557,7 +605,6 @@ class ActionTransparencyCoordinator(
             )
         }
         lastPlanTaskId = clean.id
-        restoreTelegramGuard(clean)
         return ToolResult.Ok(buildResumeMessage(clean))
     }
 
@@ -611,8 +658,22 @@ class ActionTransparencyCoordinator(
             if (tracker.isRunning() && tracker.snapshot.value.planTaskId == id) {
                 return BeginUserTaskResult.Started(id, savedToPlan = false)
             }
-            val instruction = tracker.snapshot.value.instruction ?: return BeginUserTaskResult.Skipped
-            return beginUserTask(instruction, planTaskId = null)
+            val bound = boundPlanId(id)
+            if (!bound.isNullOrBlank() && bound != id) {
+                val task = planRepository.find(bound) ?: return BeginUserTaskResult.Skipped
+                return beginUserTask(task.details, planTaskId = bound)
+            }
+            val instruction = tracker.snapshot.value.instruction
+                ?: return BeginUserTaskResult.Skipped
+            // Still unsaved: restart the same ephemeral run, do not add a row.
+            tracker.start(
+                instruction = instruction,
+                title = tracker.snapshot.value.title,
+                planTaskId = id,
+            )
+            lastPlanTaskId = id
+            pausedPersistAttempted = false
+            return BeginUserTaskResult.Started(id, savedToPlan = false)
         }
         val task = planRepository.find(id) ?: return BeginUserTaskResult.Skipped
         if (task.status == PlanTaskStatus.COMPLETED ||
@@ -630,7 +691,7 @@ class ActionTransparencyCoordinator(
         activePlanTaskId()?.let { TelegramResumeSendGuard.snapshotForPlan(it).isNotEmpty() } == true
 
     fun onAgentTurnFinished(outcome: AgentTurnOutcome) {
-        val id = tracker.snapshot.value.planTaskId
+        val id = boundPlanId(tracker.snapshot.value.planTaskId)
         val effective = if (outcome == AgentTurnOutcome.Completed && hasUnconfirmedTelegramSend()) {
             AgentTurnOutcome.Failed
         } else outcome
@@ -640,9 +701,7 @@ class ActionTransparencyCoordinator(
                     tracker.complete()
                     if (!id.isNullOrBlank()) {
                         if (id.startsWith("ephemeral-")) {
-                            noteUserNotice(
-                                "Действие выполнено, но отметку в плане сохранить не удалось.",
-                            )
+                            // Start already queued the single unsaved notice.
                         } else when (val completed = planRepository.markCompleted(id)) {
                             is PlanMutationResult.Ok -> {
                                 TelegramResumeSendGuard.clearForPlan(id)
@@ -660,6 +719,7 @@ class ActionTransparencyCoordinator(
                             }
                             PlanMutationResult.NotFound -> {
                                 VoxDebugLog.e("Plan", "markCompleted not found id=$id")
+                                noteUserNotice("Задача не найдена.")
                             }
                         }
                     }
@@ -681,10 +741,12 @@ class ActionTransparencyCoordinator(
                         hideOverlayNow()
                     }
                     tracker.isPaused() -> {
-                        persistPaused(
-                            tracker.snapshot.value,
-                            reason = "${effective.javaClass.simpleName.lowercase()}_while_paused",
-                        )
+                        if (!pausedPersistAttempted) {
+                            persistPaused(
+                                tracker.snapshot.value,
+                                reason = "${effective.javaClass.simpleName.lowercase()}_while_paused",
+                            )
+                        }
                         hideOverlayNow()
                     }
                 }
@@ -724,8 +786,11 @@ class ActionTransparencyCoordinator(
         val cleanInstruction = stripResumeAnnotations(instruction).ifBlank { instruction }
         hideOverlayNow()
         pausedPersistAttempted = true
-        val planId = snapshot.planTaskId
-        val sends = planId?.let { TelegramResumeSendGuard.snapshotForPlan(it) }.orEmpty()
+        val rawId = snapshot.planTaskId
+        val planId = boundPlanId(rawId)
+        val sends = listOfNotNull(rawId, planId).distinct()
+            .flatMap { TelegramResumeSendGuard.snapshotForPlan(it) }
+            .distinctBy { it.chatNorm to it.textNorm }
         if (planId != null && planId.startsWith("ephemeral-")) {
             when (
                 val added = planRepository.add(
@@ -739,8 +804,10 @@ class ActionTransparencyCoordinator(
             ) {
                 is PlanMutationResult.Ok -> {
                     lastPlanTaskId = added.value.id
+                    ephemeralSourceId = planId
+                    ephemeralBoundId = added.value.id
                     if (sends.isNotEmpty()) {
-                        TelegramResumeSendGuard.restoreFromPlan(added.value.id, sends)
+                        TelegramResumeSendGuard.mergeWithPlan(added.value.id, sends)
                         TelegramResumeSendGuard.clearForPlan(planId)
                     }
                 }
@@ -774,6 +841,7 @@ class ActionTransparencyCoordinator(
             }
             PlanMutationResult.NotFound -> {
                 VoxDebugLog.e("Plan", "persistPaused not found reason=$reason")
+                noteUserNotice("Задача не найдена.")
             }
         }
         hideOverlayNow()

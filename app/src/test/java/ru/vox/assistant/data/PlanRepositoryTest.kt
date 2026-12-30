@@ -427,6 +427,63 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun staleBackupAtStartup_isRewrittenToMatchPrimary() {
+        val first = repo()
+        val task = first.add(title = "Temp", details = "remove me").requireOk()
+        first.setUnconfirmedTelegramSends(
+            task.id,
+            listOf(UnconfirmedTelegramSend(chatNorm = "chat", textNorm = "secret-text")),
+        ).requireOk()
+        val staleBackup = backupFile().readText()
+        first.delete(task.id).requireOk()
+        backupFile().writeText(staleBackup)
+        planFile().writeText("[]")
+
+        val loaded = repo()
+        assertTrue(loaded.list().isEmpty())
+        assertEquals(PlanLoadHealth.Ok, loaded.loadHealth.value)
+        assertEquals(planFile().readText(), backupFile().readText())
+        assertFalse(backupFile().readText().contains("secret-text"))
+
+        planFile().writeText("{broken")
+        val reloaded = repo()
+        assertTrue(reloaded.list().none { it.id == task.id })
+        assertFalse(reloaded.list().any { row ->
+            row.unconfirmedTelegramSends.any { it.textNorm == "secret-text" }
+        })
+    }
+
+    @Test
+    fun upgradeWithOnlyPrimary_createsMatchingBackup() {
+        val first = repo()
+        first.add(title = "Keep", details = "stay").requireOk()
+        assertTrue(backupFile().delete())
+        assertFalse(backupFile().exists())
+
+        val loaded = repo()
+        assertEquals(1, loaded.list().size)
+        assertEquals(PlanLoadHealth.Ok, loaded.loadHealth.value)
+        assertTrue(backupFile().exists())
+        assertEquals(planFile().readText(), backupFile().readText())
+    }
+
+    @Test
+    fun retryLoadIfIoError_recoversWithoutMutation() {
+        val fs = ControllablePlanFileSystem()
+        val first = repo(fs)
+        val kept = first.add(title = "Keep", details = "stay").requireOk()
+        fs.failReads = true
+        fs.failReadNameContains = PlanRepository.FILE_NAME
+        val broken = PlanRepository(planFile(), fs)
+        assertTrue(broken.loadHealth.value is PlanLoadHealth.IoError)
+        assertTrue(broken.list().isEmpty())
+        fs.failReads = false
+        broken.retryLoadIfIoError()
+        assertEquals(PlanLoadHealth.Ok, broken.loadHealth.value)
+        assertEquals(kept.id, broken.list().single().id)
+    }
+
+    @Test
     fun primaryIoError_isNotTreatedAsCorrupt() {
         val fs = ControllablePlanFileSystem()
         val first = repo(fs)

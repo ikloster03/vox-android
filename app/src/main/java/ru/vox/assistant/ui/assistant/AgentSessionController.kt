@@ -448,9 +448,7 @@ class AgentSessionController(
                         return
                     }
                     is ActionTransparencyCoordinator.BeginUserTaskResult.Started -> {
-                        begun.notice?.let { notice ->
-                            emitSpeak(notice, UTTERANCE_STEP)
-                        }
+                        // Notice is spoken after the answer so QUEUE_FLUSH cannot cut it.
                     }
                     else -> Unit
                 }
@@ -591,13 +589,17 @@ class AgentSessionController(
                 synchronized(this) {
                     if (runner !== orchestrator) return
                     actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
-                    emitSpeak(question, UTTERANCE_ASSIST)
+                    val spokenQuestion = PlanNoticeSpeech.answerThenNotice(
+                        question,
+                        actionTransparency?.consumeUserNotice(),
+                    )
+                    emitSpeak(spokenQuestion, UTTERANCE_ASSIST)
                     _state.value = _state.value.copy(
                         busy = false,
                         awaitingConfirmation = false,
                         confirmationSummary = null,
                         awaitingClarification = true,
-                        responseText = question,
+                        responseText = spokenQuestion,
                         statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_clarification),
                         completedSeq = seq.incrementAndGet(),
                         lastTurnFailed = false,
@@ -625,7 +627,11 @@ class AgentSessionController(
                     if (runner !== orchestrator) return
                     // NeedsInput: do not complete Plan / recipes / announce success.
                     actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
-                    emitSpeak(prompt, UTTERANCE_CONFIRM)
+                    val spokenPrompt = PlanNoticeSpeech.answerThenNotice(
+                        prompt,
+                        actionTransparency?.consumeUserNotice(),
+                    )
+                    emitSpeak(spokenPrompt, UTTERANCE_CONFIRM)
                     _state.value = _state.value.copy(
                         busy = false,
                         awaitingConfirmation = true,
@@ -694,24 +700,22 @@ class AgentSessionController(
                         turnSuccess = effectiveOutcome.allowsRecipePersist,
                     )
                 }
+                actionTransparency?.onAgentTurnFinished(effectiveOutcome)
+                val planNotice = actionTransparency?.consumeUserNotice()
+                val spokenWithNotice = PlanNoticeSpeech.answerThenNotice(spoken, planNotice)
                 if (handoff.suppressPostTurnTts && effectiveOutcome is AgentTurnOutcome.Completed) {
                     // Dialer owns audio — stop step TTS and never start post-turn speak.
                     stopSpeaking()
                     VoxDebugLog.i(TAG, "voice-call handoff — skip TTS, complete plan, dismiss overlay")
                 } else {
-                    emitSpeak(spoken, UTTERANCE_ASSIST)
-                }
-                actionTransparency?.onAgentTurnFinished(effectiveOutcome)
-                val planNotice = actionTransparency?.consumeUserNotice()
-                if (!planNotice.isNullOrBlank()) {
-                    emitSpeak(planNotice, UTTERANCE_STEP)
+                    emitSpeak(spokenWithNotice, UTTERANCE_ASSIST)
                 }
                 _state.value = _state.value.copy(
                     busy = false,
                     awaitingConfirmation = false,
                     confirmationSummary = null,
                     awaitingClarification = false,
-                    responseText = if (planNotice.isNullOrBlank()) spoken else "$spoken $planNotice",
+                    responseText = spokenWithNotice,
                     statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
                     completedSeq = seq.incrementAndGet(),
                     lastTurnFailed = effectiveOutcome.reportsAsFailure,
@@ -731,7 +735,9 @@ class AgentSessionController(
             actionRecipeRecorder?.markInterrupted()
             actionRecipeRecorder?.clear()
             actionTransparency?.interruptActiveRun(reason = "cancellation")
-            actionTransparency?.consumeUserNotice()?.let { emitSpeak(it, UTTERANCE_ASSIST) }
+            actionTransparency?.consumeUserNotice()?.let { notice ->
+                emitSpeak(PlanNoticeSpeech.answerThenNotice("", notice), UTTERANCE_ASSIST)
+            }
             // Persist a short assistant marker so an unanswered user turn cannot
             // be re-fed to the LLM hours later (orphaned «Позвони моей жене» leak).
             if (recordedUserTurn) {
@@ -748,10 +754,14 @@ class AgentSessionController(
             val err = ru.vox.core.agent.AgentUserCopy.errorWith(locale, detail)
             host.recordTurn(role = ChatMemoryStore.ROLE_ASSISTANT, text = err)
             actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.Failed)
-            emitSpeak(err, UTTERANCE_ASSIST)
+            val spokenErr = PlanNoticeSpeech.answerThenNotice(
+                err,
+                actionTransparency?.consumeUserNotice(),
+            )
+            emitSpeak(spokenErr, UTTERANCE_ASSIST)
             _state.value = _state.value.copy(
                 busy = false,
-                responseText = err,
+                responseText = spokenErr,
                 statusLine = appContext.getString(ru.vox.assistant.R.string.status_error),
                 completedSeq = seq.incrementAndGet(),
                 lastTurnFailed = true,
