@@ -12,6 +12,9 @@
 - [x] 2.3 Keep unresolved tool failures across the whole turn and step-budget continuation; passive or unrelated later tools must not clear them.
 - [x] 2.4 Re-arm the same Plan entry on continuation / confirmation / clarification resume so a later Completed can finish the original task.
 - [x] 2.5 Treat clarifying questions and ambiguous Telegram recipients as NeedsInput without the yes/no confirmation prompt.
+- [x] 2.6 Key failures by action identity (tool + normalized target); a success for another target must not clear them.
+- [x] 2.7 Passive tools clear their own later success; soft observations may clear when a primary goal is verified; weather without success stays Failed.
+- [x] 2.8 Screen handoffs clear only on verified goal evidence; resume after unconfirmed send must not blind-resend; alarm gate must not fail a confirmed deletion.
 
 ## 3. Acceptance
 

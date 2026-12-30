@@ -113,7 +113,7 @@ class AgentOrchestrator(
                         pending.arguments,
                         ToolContext(screenJson = screenJson),
                     )
-                    failureLedger.record(pending.toolName, result)
+                    failureLedger.record(pending.toolName, result, pending.arguments)
                     val confirmed = confirmedToolTurnResult(pending.toolName, result)
                     if (confirmed.awaitingClarification) pendingClarification = true
                     confirmed
@@ -583,7 +583,7 @@ class AgentOrchestrator(
                     val denied = "Denied: $summary"
                     outputs += denied
                     used += tool.name
-                    failureLedger.recordDenied(tool.name)
+                    failureLedger.recordDenied(tool.name, call.function.arguments)
                     history.add(
                         ChatMessage(
                             role = "tool",
@@ -629,7 +629,7 @@ class AgentOrchestrator(
                     VoxDebugLog.i(TAG, "tool ${tool.name} → ${logged.take(200)}")
                     outputs += logged
                     used += tool.name
-                    failureLedger.record(tool.name, result)
+                    failureLedger.record(tool.name, result, call.function.arguments)
                     if (result is ToolResult.NeedsClarification) {
                         history.add(
                             ChatMessage(

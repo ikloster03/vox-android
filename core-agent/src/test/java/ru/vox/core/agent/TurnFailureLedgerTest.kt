@@ -117,21 +117,191 @@ class TurnFailureLedgerTest {
     }
 
     @Test
-    fun uiActionMissThenRecovery_isCompleted() = runBlocking {
+    fun uiActionMissThenSameTargetRecovery_isCompleted() = runBlocking {
         var clicks = 0
         val result = run(
             registry = BuiltinTools.defaultRegistry(
                 uiAction = {
                     clicks++
                     if (clicks == 1) ToolResult.Err("node 3 not found")
-                    else ToolResult.Ok("clicked Send")
+                    else ToolResult.Ok("clicked Отправить")
                 },
             ),
-            toolCalls(BuiltinTools.UI_ACTION, """{"action":"click","node":3}"""),
-            toolCalls(BuiltinTools.UI_ACTION, """{"action":"click","node":7}"""),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","node":3,"text_contains":"Отправить"}""",
+            ),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","node":7,"text_contains":"Отправить"}""",
+            ),
             text("Нажал Отправить."),
         )
         assertEquals(2, clicks)
+        assertEquals(AgentTurnOutcome.Completed, result.outcome)
+    }
+
+    @Test
+    fun twoRecipients_firstFailsSecondSucceeds_isFailed() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                sendTelegram = { chat, _ ->
+                    if (chat.equals("мама", ignoreCase = true)) ToolResult.Err("send failed")
+                    else ToolResult.Ok("Сообщение доставлено в чат папа.")
+                },
+            ),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"папа","text":"привет"}"""),
+            text("Отправил папе."),
+        )
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+        assertFalse(result.outcome.allowsRecipePersist)
+    }
+
+    @Test
+    fun sameRecipient_retriedWithRephrasedArgs_isCompleted() = runBlocking {
+        var attempts = 0
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                sendTelegram = { _, _ ->
+                    attempts++
+                    if (attempts == 1) ToolResult.Err("send failed")
+                    else ToolResult.Ok("Сообщение доставлено в чат мама.")
+                },
+            ),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"Мама","text":"Привет!"}"""),
+            text("Отправил маме."),
+        )
+        assertEquals(2, attempts)
+        assertEquals(AgentTurnOutcome.Completed, result.outcome)
+    }
+
+    @Test
+    fun failedSendTapThenUnrelatedTap_isFailed() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                uiAction = { args ->
+                    when {
+                        args.contains("Отправить") -> ToolResult.Err("Send not found")
+                        else -> ToolResult.Ok("clicked Назад")
+                    }
+                },
+            ),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Отправить"}""",
+            ),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Назад"}""",
+            ),
+            text("Нажал Назад."),
+        )
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+    }
+
+    @Test
+    fun readScreenErrorThenSuccess_isCompleted() = runBlocking {
+        var reads = 0
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                readScreen = {
+                    reads++
+                    if (reads == 1) ToolResult.Err("screen unavailable")
+                    else ToolResult.Ok("""[{"id":1,"text":"ok"}]""")
+                },
+            ),
+            toolCalls(BuiltinTools.READ_SCREEN, "{}"),
+            toolCalls(BuiltinTools.READ_SCREEN, "{}"),
+            text("На экране всё видно."),
+        )
+        assertEquals(2, reads)
+        assertEquals(AgentTurnOutcome.Completed, result.outcome)
+    }
+
+    @Test
+    fun waitForTimeoutThenGoalVerified_isCompleted() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                waitFor = { ToolResult.Err("timeout waiting for Send") },
+                sendTelegram = { _, _ ->
+                    ToolResult.Ok(
+                        "Текст убран из поля ввода после Отправить — похоже, сообщение ушло.",
+                    )
+                },
+            ),
+            toolCalls(
+                BuiltinTools.WAIT_FOR,
+                """{"text_contains":"Отправить","timeout_ms":1000}""",
+            ),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+            text("Отправил маме."),
+        )
+        assertEquals(AgentTurnOutcome.Completed, result.outcome)
+    }
+
+    @Test
+    fun weatherErrorWithNoLaterSuccess_isFailed() = runBlocking {
+        val result = AgentOrchestrator(
+            ScriptedLlm(
+                toolCalls(BuiltinTools.GET_WEATHER, """{"city":"Москва"}"""),
+                text("Не смог узнать погоду."),
+            ),
+            BuiltinTools.defaultRegistry(
+                getWeather = { ToolResult.Err("сеть недоступна") },
+            ),
+        ).handleUserText("какая погода в Москве")
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+    }
+
+    @Test
+    fun telegramHandoffThenUiActionWithoutEvidence_isFailed() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                sendTelegram = { _, _ ->
+                    ToolResult.Ok(
+                        "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                    )
+                },
+                uiAction = { ToolResult.Ok("clicked Отправить") },
+            ),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Отправить"}""",
+            ),
+            text("Отправил."),
+        )
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+        assertFalse(result.outcome.marksPlanCompleted)
+    }
+
+    @Test
+    fun telegramHandoffThenVerifiedSend_isCompleted() = runBlocking {
+        var attempts = 0
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                sendTelegram = { _, _ ->
+                    attempts++
+                    if (attempts == 1) {
+                        ToolResult.Ok(
+                            "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                        )
+                    } else {
+                        ToolResult.Ok(
+                            "Текст убран из поля ввода после Отправить — похоже, сообщение ушло.",
+                        )
+                    }
+                },
+                uiAction = { ToolResult.Ok("typed") },
+            ),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+            toolCalls(BuiltinTools.UI_ACTION, """{"action":"set_text","text":"привет"}"""),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"Мама","text":"привет"}"""),
+            text("Отправил маме."),
+        )
+        assertEquals(2, attempts)
         assertEquals(AgentTurnOutcome.Completed, result.outcome)
     }
 
@@ -190,10 +360,10 @@ class TurnFailureLedgerTest {
     @Test
     fun deniedThenReadScreen_isFailed() = runBlocking {
         val ledger = TurnFailureLedger()
-        ledger.recordDenied(BuiltinTools.FORGET_FACT)
-        ledger.record(BuiltinTools.READ_SCREEN, ToolResult.Ok("[]"))
+        ledger.recordDenied(BuiltinTools.FORGET_FACT, """{"query":"жена"}""")
+        ledger.record(BuiltinTools.READ_SCREEN, ToolResult.Ok("[]"), "{}")
         assertTrue(ledger.hasUnresolved())
-        assertTrue(ledger.snapshot().keys.any { it.startsWith("denied:") })
+        assertTrue(ledger.snapshot().keys.any { it.startsWith("action:forget_fact") })
     }
 
     @Test

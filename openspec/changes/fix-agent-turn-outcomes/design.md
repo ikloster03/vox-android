@@ -14,7 +14,7 @@ Checking only the last tool log, or overwriting a per-batch flag, dropped earlie
 ## Decisions
 
 - Map confirmed, rejected, stalled and exhausted turns at the orchestration boundary.
-- Track unresolved failures for the whole run in `TurnFailureLedger`, from typed `ToolResult` where possible. Passive tools never clear a failure. A failure clears only when the same action later succeeds, or a missed `ui_action` is recovered by a later successful `ui_action`. Unknown-tool and Denied outputs stay unresolved. The ledger survives step-budget continuation.
+- Track unresolved failures for the whole run in `TurnFailureLedger`, from typed `ToolResult` where possible. Keys are action identities (tool + normalized target: recipient, alarm time, UI selector/node, package, city, …), not bare tool names — so two recipients are two entries, and a retry may rephrase arguments. Passive tools clear only their own later success; they never clear another tool's failure. Soft observation failures (`read_screen`, `wait_for`, …) may also clear when a primary goal is verified. Screen handoffs («продолжи через ui_action») clear only on verified goal evidence for the same identity, never on an arbitrary `ui_action` success. Unknown-tool and Denied outputs stay unresolved. The ledger survives step-budget continuation. Resume after an unconfirmed send must not arm a blind UI resend.
 - Feed the outcome through AgentSessionController and ActionTransparencyCoordinator after goal verification.
 - On continuation affirmation, confirmation reply, or clarification answer, re-arm the same `planTaskId` (IN_PROGRESS, no duplicate) so the final outcome can complete Plan and show the overlay as in a normal run. Decline leaves the task paused. An unrelated new request does not touch the old entry.
 - Clarification uses `ToolResult.NeedsClarification` (ambiguous or missing Telegram recipient) or a downgrade-only missing-slot question check. It sets `awaitingClarification`, not `awaitingConfirmation`. Overlay auto-listen for clarification submits ordinary text, not the yes/no confirmation mode. The answer continues the same Plan entry. Chat replies that merely end with a polite question still Complete.
@@ -27,7 +27,7 @@ A valid informational answer can have zero tools. Preserve local time answers an
 
 The missing-slot clarification check is wording-based and may only downgrade success, never create it.
 
-Cross-tool alternative routes that cannot be tied to the same action stay Failed rather than guessing success.
+Cross-tool alternative routes that cannot be tied to the same action identity stay Failed rather than guessing success. A node-only UI miss followed by a differently labeled tap stays Failed when the targets cannot be matched.
 
 ## Verification
 

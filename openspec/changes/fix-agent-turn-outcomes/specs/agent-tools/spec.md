@@ -18,9 +18,21 @@ Vox SHALL use a single explicit outcome to drive Plan completion, overlay feedba
 - **WHEN** an action fails or its goal is unverified and a later `read_screen`, `update_progress`, wait, or unrelated successful tool runs in the same turn
 - **THEN** the turn is not Completed, Plan is not marked completed and no successful recipe is saved
 
+#### Scenario: Failures are keyed by action identity
+- **WHEN** `send_telegram_message` to one recipient fails and the same tool later succeeds for a different recipient, or a failed tap target is followed by an unrelated successful tap
+- **THEN** the first failure stays unresolved and the turn is not Completed
+
 #### Scenario: Same-action retry or verified recovery may complete
-- **WHEN** the same action later succeeds, or a missed `ui_action` is recovered by a later successful `ui_action`
+- **WHEN** the same action identity later succeeds (including a rephrased retry to the same recipient or the same UI target reached by another node), or a verified goal clears a screen handoff
 - **THEN** the turn MAY be Completed only if no other unresolved failure remains
+
+#### Scenario: Passive tools clear only their own failure
+- **WHEN** a transient `read_screen` or `wait_for` error is followed by a successful call of the same tool, or a wait times out but the primary goal is later verified
+- **THEN** that observation failure does not keep the turn from Completing; a requested answer such as weather that never succeeds still fails
+
+#### Scenario: Screen handoff needs goal evidence
+- **WHEN** a tool returns a deliberate screen handoff such as «продолжи через ui_action» and later UI steps run
+- **THEN** the turn Completes only when there is verified goal evidence for the same identity (for Telegram: confirmed send after recipient verification); an arbitrary `ui_action` success alone is not enough, and resume after an unconfirmed send must not blind-resend
 
 #### Scenario: Step-budget continuation keeps unresolved failures
 - **WHEN** a turn exhausts its step budget with an unresolved tool failure and the user continues

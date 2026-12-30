@@ -66,7 +66,6 @@ import ru.vox.feature.a11y.ScrollTargetPolicy
 import ru.vox.feature.a11y.ScrollUntilTextPolicy
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.TelegramRecipientGate
-import ru.vox.feature.a11y.TelegramSendClickPolicy
 import ru.vox.feature.a11y.TelegramSendPlanner
 import ru.vox.feature.a11y.ToggleFlapGuard
 import ru.vox.feature.a11y.ToggleSetPolicy
@@ -288,9 +287,7 @@ class DefaultAssistRuntimeHost(
                 val result = telegram.sendMessage(chat, text)
                 // Only recover a pre-send navigation failure. Never authorize a second
                 // generic Send after success, an ambiguous selection or an uncertain click.
-                if (!result.ok && !TelegramAdapter.isRecipientGateFailure(result.message) &&
-                    !result.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
-                ) {
+                if (!result.ok && TelegramSendRecoveryPolicy.shouldArmUiRecovery(result.message)) {
                     val recipient = TelegramSendPlanner.normalizeChatAndText(chat, text).chat
                     turn?.queries = TelegramSendPlanner.chatSearchQueries(recipient)
                 }
@@ -1577,9 +1574,7 @@ internal suspend fun applyAlarmGoalGate(
 ): Pair<String, Boolean> {
     val goals = AssistRuntime.alarmContext.currentGoals()
     val service = VoxAccessibilityService.instance
-    val mutated = toolsUsed.any { it == BuiltinTools.SET_ALARM || it == BuiltinTools.UI_ACTION }
-    val acted = toolsUsed.any { it in ALARM_GATE_TOOLS } &&
-        (mutated || !proposedReply.trimEnd().endsWith("?"))
+    val acted = AlarmGoalGatePolicy.shouldEvaluate(toolsUsed, proposedReply)
     if (goals.isEmpty() || service == null || !acted) {
         AssistRuntime.alarmContext.finishTask(null)
         return proposedReply to proposedMarkCompleted
