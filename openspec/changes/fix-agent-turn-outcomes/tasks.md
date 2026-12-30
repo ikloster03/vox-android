@@ -27,6 +27,7 @@
 - [x] 2.18 AskUser only when `resumeGuardAllowAsk` (restored resume of that send); unrelated Telegram reads return the normal screen.
 - [x] 2.19 Resume test asserts UNIQUE `TargetChatOpen` without explicit-resend fallback; explicit request tested separately.
 - [x] 2.20 Exercise voice resume after repository reload, isolate retry permission by Plan id, and reject completion while a send is still unverified.
+- [x] 2.21 Reuse verified Telegram delivery within the turn if ReAct queued the same send after the screen check.
 
 ## 3. Acceptance
 

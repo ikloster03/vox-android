@@ -115,6 +115,7 @@ object AssistRuntime {
     internal class TelegramTurn : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<TelegramTurn>
 
+        val receipts = TelegramResumeSendGuard.TurnReceipts()
         var queries: List<String> = emptyList()
         /** Handoff identity for structured [ToolResult.GoalAchieved] after UI Send. */
         var pendingChat: String? = null
@@ -308,7 +309,7 @@ class DefaultAssistRuntimeHost(
                 val turn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
                 turn?.clearPendingHandoff()
                 val planId = AssistRuntime.actionTransparency?.activePlanTaskId()
-                TelegramResumeSendGuard.dispatch(chat, text, planId) {
+                TelegramResumeSendGuard.dispatch(chat, text, planId, turn?.receipts) {
                     val normalized = TelegramSendPlanner.normalizeChatAndText(chat, text)
                     val result = telegram.sendMessage(chat, text)
                     // Only recover a pre-send navigation failure. Never authorize a second
@@ -348,6 +349,7 @@ class DefaultAssistRuntimeHost(
                     }
                     when {
                         result.ok -> {
+                            turn?.receipts?.remember(planId, normalized.chat, normalized.text)
                             TelegramResumeSendGuard.noteVerified(
                                 normalized.chat,
                                 normalized.text,
@@ -1066,6 +1068,11 @@ class DefaultAssistRuntimeHost(
                         )
                     ) {
                         is TelegramResumeSendGuard.ScreenCheckResult.AlreadySent -> {
+                            val turn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
+                            turn?.receipts?.remember(
+                                AssistRuntime.actionTransparency?.activePlanTaskId(), check.chat, check.text,
+                            )
+                            turn?.clearPendingHandoff()
                             AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
                             return@defaultRegistry ToolResult.GoalAchieved(
                                 identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
@@ -1748,6 +1755,11 @@ internal fun settleTelegramUiSendClick(
     )
     return when (decision) {
         is TelegramUiSendDecision.Outcome.Achieved -> {
+            turn?.receipts?.remember(
+                AssistRuntime.actionTransparency?.activePlanTaskId(),
+                turn.pendingChat.orEmpty(),
+                turn.pendingText.orEmpty(),
+            )
             turn?.clearPendingHandoff()
             AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
             decision.result

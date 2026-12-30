@@ -481,6 +481,22 @@ class TelegramResumeNoBlindResendTest {
     }
 
     @Test
+    fun queuedSendAfterScreenVerificationDoesNotDispatchTwice() = runBlocking {
+        TelegramResumeSendGuard.noteUnconfirmed("мама", "привет", "p")
+        val verified = TelegramResumeSendGuard.evaluateScreenCheck(
+            uniqueMamaChat(bubbleText = "привет"), tgPkg, planTaskId = "p",
+        ) as TelegramResumeSendGuard.ScreenCheckResult.AlreadySent
+        val receipts = TelegramResumeSendGuard.TurnReceipts()
+        receipts.remember("p", verified.chat, verified.text)
+        val result = TelegramResumeSendGuard.dispatch("Мама", "Привет", "p", receipts) {
+            error("adapter must not resend a verified message")
+        }
+        assertTrue(result is ToolResult.GoalAchieved)
+        assertFalse(receipts.contains("p", "мама", "другой текст"))
+        assertFalse(receipts.contains("other", "мама", "привет"))
+    }
+
+    @Test
     fun swappedArgumentsCannotBypassAdapterGuard() = runBlocking {
         TelegramResumeSendGuard.noteUnconfirmed("мама", "Как твои дела?", "p")
         val result = TelegramResumeSendGuard.dispatch("Как твои дела?", "мама", "p") {

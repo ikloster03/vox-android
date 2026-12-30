@@ -89,3 +89,7 @@ Vox SHALL use a single explicit outcome to drive Plan completion, overlay feedba
 #### Scenario: Independent retry authorizations
 - **WHEN** two Plan rows have pending sends and the user answers a retry clarification or the screen is checked for one row
 - **THEN** only that row MAY be unlocked and unrelated or negated requests MUST NOT authorize a resend
+
+#### Scenario: Queued send after a verified screen read
+- **WHEN** a Telegram screen read confirms delivery and the same turn requests the same message for that Plan row and recipient
+- **THEN** Vox MUST reuse the verified result without invoking the adapter again

@@ -3,7 +3,9 @@ package ru.vox.assistant.ui.assistant
 import java.time.Instant
 import java.time.ZoneId
 import ru.vox.assistant.data.UnconfirmedTelegramSend
+import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.ToolResult
+import ru.vox.core.agent.TurnFailureLedger
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.TelegramChatContext
 import ru.vox.feature.a11y.TelegramRecipientGate
@@ -213,14 +215,34 @@ object TelegramResumeSendGuard {
             TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY
     }
 
+    /** ReAct may queue a Send directly after read_screen in the same batch. */
+    class TurnReceipts {
+        private val verified = mutableSetOf<String>()
+
+        fun remember(planId: String?, chat: String, text: String) {
+            verified += keyOf(planId.orEmpty(), norm(chat), norm(text))
+        }
+
+        fun contains(planId: String?, chat: String, text: String): Boolean =
+            keyOf(planId.orEmpty(), norm(chat), norm(text)) in verified
+    }
+
     /** Check the same normalized recipient and body that the adapter will use. */
     suspend fun dispatch(
         chat: String,
         text: String,
         planTaskId: String?,
+        receipts: TurnReceipts? = null,
         send: suspend () -> ToolResult,
     ): ToolResult {
         val args = TelegramSendPlanner.normalizeChatAndText(chat, text)
+        if (receipts?.contains(planTaskId, args.chat, args.text) == true) {
+            return ToolResult.GoalAchieved(
+                identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                identityArgsJson = TurnFailureLedger.telegramIdentityArgsJson(args.chat),
+                summary = "Отправка уже подтверждена. Повторно не отправляю.",
+            )
+        }
         blockReason(args.chat, args.text, planTaskId.orEmpty())?.let { return ToolResult.Err(it) }
         return send()
     }
