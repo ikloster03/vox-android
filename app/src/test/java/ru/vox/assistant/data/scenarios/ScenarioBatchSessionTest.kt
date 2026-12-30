@@ -13,6 +13,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.vox.assistant.data.mediacleanup.FakeMediaCleanupDevice
 import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
+import ru.vox.assistant.data.mediacleanup.MediaSessionId
+import ru.vox.assistant.data.mediacleanup.MediaSessionInfo
+import ru.vox.assistant.data.mediacleanup.MediaShadeFixtures
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScenarioBatchSessionTest {
@@ -121,11 +124,33 @@ class ScenarioBatchSessionTest {
     }
 
     @Test
-    fun absentRecentsCard_withoutWindow_isNotInRecents() = runTest {
+    fun unverifiedClose_listedEvenWhenSweepFindsNoCard() = runTest {
         val gmail = "com.google.android.gm"
         val device = FakeMediaCleanupDevice(gmail).apply {
             recentsPackages.clear()
             recentsPackages += ownPackage
+            processRunning = null
+        }
+        closer = MediaCleanupRunner(device)
+        val s = session(this, listOf(item("calls.open_search_nocall", gmail))) { q, _ ->
+            result(q, ScenarioRunStatus.PASSED)
+        }
+        s.start()
+        advanceUntilIdle()
+        val r = s.state.value.results.single()
+        assertEquals("no", r.appClosed)
+        assertTrue(r.cleanupDetail.orEmpty().contains("not_in_recents_unverified"))
+        assertEquals(listOf(gmail), s.state.value.summary!!.appsLeftOpen)
+        assertEquals(ScenarioBatchStatus.COMPLETED_WITH_ERRORS, s.state.value.batchStatus)
+    }
+
+    @Test
+    fun verifiedAbsent_processDead_isNotInRecents() = runTest {
+        val gmail = "com.google.android.gm"
+        val device = FakeMediaCleanupDevice(gmail).apply {
+            recentsPackages.clear()
+            recentsPackages += ownPackage
+            processRunning = false
         }
         closer = MediaCleanupRunner(device)
         val s = session(this, listOf(item("calls.open_search_nocall", gmail))) { q, _ ->
@@ -146,6 +171,7 @@ class ScenarioBatchSessionTest {
         val device = FakeMediaCleanupDevice(gmail).apply {
             recentsPackages.clear()
             recentsPackages += ownPackage
+            processRunning = null
             windows += ru.vox.assistant.data.mediacleanup.MediaWindowInfo(
                 gmail, isPip = false, isFloating = true,
             )
@@ -158,7 +184,7 @@ class ScenarioBatchSessionTest {
         advanceUntilIdle()
         val r = s.state.value.results.single()
         assertEquals("no", r.appClosed)
-        assertTrue(r.cleanupDetail.orEmpty().contains("recents_card_not_found"))
+        assertTrue(r.cleanupDetail.orEmpty().contains("not_in_recents_unverified"))
         assertEquals(listOf(gmail), s.state.value.summary!!.appsLeftOpen)
         assertEquals(ScenarioBatchStatus.COMPLETED_WITH_ERRORS, s.state.value.batchStatus)
     }
@@ -179,6 +205,58 @@ class ScenarioBatchSessionTest {
         advanceUntilIdle()
         assertEquals(listOf(true), seen)
         assertEquals(ScenarioCleanupStatus.PASSED, s.state.value.results[0].cleanupStatus)
+    }
+
+    @Test
+    fun lateVideoAfterFailedPlay_cleanupPauses_nextNotAlreadyInUse() = runTest {
+        val vlc = "org.videolan.vlc"
+        val device = FakeMediaCleanupDevice(vlc).apply {
+            sessionAccess = false
+            // Foreign app already playing — must never be paused.
+            foreignNodes = MediaShadeFixtures.youtubeShade(playing = true)
+            lateOwnPlaybackAfterSettles = 1
+            lateOwnNodes = MediaShadeFixtures.vlcPipPlayer()
+            lateOwnSession = MediaSessionInfo(
+                MediaSessionId(vlc, "late"),
+                playing = true,
+                title = "clip.mp4",
+            )
+        }
+        closer = MediaCleanupRunner(device)
+        val play = item("local_video.play_pause_next", vlc)
+        val notif = item("local_video.notification_controls", vlc)
+        var sawAlreadyInUse = false
+        val s = session(this, listOf(play, notif)) { q, ctx ->
+            when (q.scenario.id) {
+                "local_video.play_pause_next" -> {
+                    ctx.claimMediaPackage(vlc)
+                    ctx.artifacts.put(
+                        ScenarioArtifact(ScenarioArtifactKind.MEDIA, vlc, "media", 1L),
+                    )
+                    // Fail before playback is visible — cleanup must still catch late start.
+                    result(q, ScenarioRunStatus.FAILED).copy(error = "media_not_playing")
+                }
+                "local_video.pause" -> {
+                    ctx.artifacts.remove(vlc, ScenarioArtifactKind.MEDIA)
+                    result(q, ScenarioRunStatus.PASSED)
+                }
+                "local_video.notification_controls" -> {
+                    assertTrue(ctx.batchOwnsMediaPackage(vlc))
+                    if (!ctx.batchOwnsMediaPackage(vlc)) sawAlreadyInUse = true
+                    result(q, ScenarioRunStatus.PASSED)
+                }
+                else -> result(q, ScenarioRunStatus.PASSED)
+            }
+        }
+        s.start()
+        advanceUntilIdle()
+        assertFalse(sawAlreadyInUse)
+        assertTrue("late VLC playback must be paused", device.a11yPauses > 0 || device.pausedSessions.isNotEmpty())
+        assertTrue(device.sessions.none { it.id.packageName == vlc && it.playing })
+        // Foreign YouTube pause control must not have been clicked.
+        assertTrue(device.clicks.none { it.contains("YouTube", ignoreCase = true) })
+        assertEquals(ScenarioRunStatus.FAILED, s.state.value.results[0].status)
+        assertFalse(s.state.value.results.getOrNull(1)?.error == "already_in_use")
     }
 
     @Test

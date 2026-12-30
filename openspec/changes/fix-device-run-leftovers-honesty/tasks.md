@@ -4,20 +4,21 @@
 
 ## 2. Clock recovery and idle
 - [x] 2.1 Alarm tab: exit selection/dialog, wait/retry, already-on-alarm counts
-- [x] 2.2 Stopwatch: positive idle + reset-effect verify; UNKNOWN never passes
+- [x] 2.2 Stopwatch: positive idle (zero or labelled start on confirmed page); blank ≠ idle; resetEffect ignores empty before
 - [x] 2.3 World city: fix SKIPPED cleanup path; cleanup reason on report; batch-start stale cities
+- [x] 2.4 Clock tabs: tap when present/unselected; content-only only without tab strip; no cross-tab pause/zero matches
 
 ## 3. Recents / media / notifications
-- [x] 3.1 Contacts: absent card + not foreground + no window → distinct truthful state
-- [x] 3.2 Yandex Music: session play + distinct fail reason codes
-- [x] 3.3 VLC video detection + cleanup pause after failed start; batch already_in_use guard
-- [x] 3.4 notification_access_off when listener off + unmatched
+- [x] 3.1 Recents: closed only after full scan + `isProcessRunning==false`; else `not_in_recents_unverified` + apps_left_open; Contacts Phone/Телефон/Контакты; privacy-safe cards/scan_end/process
+- [x] 3.2 Yandex Music: try play first; blockers only after fail on actionable whole-word walls; `listener=no` in diag; no unbound media keys; do not claim fixed on device
+- [x] 3.3 VLC: late-start cleanup poll; sticky batch media ownership; `musicBefore` in mediaFailReason; foreign never paused
+- [x] 3.4 notification_access_off as possible cause + unmatched code visible; soft RU hint
 
 ## 4. Report diagnostics
 - [x] 4.1 Privacy-safe diag= on non-passed scenarios
 - [x] 4.2 Vox version + versionCode in report header
 
 ## 5. Tests and gates
-- [x] 5.1 Regression tests per item (incl. negative: unknown stopwatch, unrecorded city, unmatched control, no personal text)
-- [x] 5.2 lintDebug, testDebugUnitTest, assembleDebug, releaseE2eSmokeTest ×2
-- [x] 5.3 Draft PR vs main with Device Verification Checklist (no merge)
+- [x] 5.1 Regression tests per review blocker (unverified close restored; blank/wrong-tab/unlabelled pause; cross-tab; Ya Plus banner; late video batch sequence; musicBefore; hint wording)
+- [ ] 5.2 lintDebug, testDebugUnitTest, assembleDebug, releaseE2eSmokeTest ×2 on final head
+- [ ] 5.3 Draft PR updated vs main with Device Verification Checklist (no merge, no archive)

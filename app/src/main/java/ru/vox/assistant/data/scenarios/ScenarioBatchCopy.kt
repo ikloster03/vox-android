@@ -50,13 +50,16 @@ object ScenarioBatchCopy {
     }
 
     /** Short RU/EN hint for machine reason codes shown in the UI. */
-    fun reasonHint(code: String, localeIsRu: Boolean): String? = when (code) {
-        "notification_access_off" -> if (localeIsRu) {
-            "Включите доступ Vox к уведомлениям в настройках Android."
-        } else {
-            "Enable Vox notification access in Android settings."
+    fun reasonHint(code: String, localeIsRu: Boolean): String? {
+        val tokens = code.split(';', ',').map { it.trim() }.filter { it.isNotEmpty() }
+        return when {
+            "notification_access_off" in tokens -> if (localeIsRu) {
+                "Возможная причина: у Vox нет доступа к уведомлениям"
+            } else {
+                "Possible cause: Vox has no notification access"
+            }
+            else -> null
         }
-        else -> null
     }
 
     /** One short Russian warning naming remaining clock leftovers. */

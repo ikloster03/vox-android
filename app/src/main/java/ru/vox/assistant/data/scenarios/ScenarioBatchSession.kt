@@ -84,8 +84,20 @@ class ScenarioBatchSession(
         val askUser: suspend (String) -> Boolean = { false },
         /** Artifact kinds whose deletion the user confirmed for this batch. */
         val confirmedKinds: Set<ScenarioArtifactKind> = emptySet(),
+        /**
+         * Packages whose media this batch started (or attempted). Survives artifact
+         * removal after cleanup PASSED so a late-started player is not foreign.
+         */
+        private val ownedMediaPackages: MutableSet<String> = mutableSetOf(),
     ) {
         val cleanLeftovers: Boolean get() = confirmedKinds.isNotEmpty()
+
+        fun claimMediaPackage(packageName: String) {
+            if (packageName.isNotBlank()) ownedMediaPackages += packageName.lowercase()
+        }
+
+        fun batchOwnsMediaPackage(packageName: String): Boolean =
+            packageName.lowercase() in ownedMediaPackages
     }
 
     private class PendingCleanup(
@@ -118,6 +130,8 @@ class ScenarioBatchSession(
         val openApps = mutableListOf<Int>()
         var appsLeftOpen: List<String> = emptyList()
         var clockLeftovers: List<String> = emptyList()
+        /** Sticky media ownership across scenarios in this batch (survives artifact clear). */
+        val ownedMediaPackages: MutableSet<String> = mutableSetOf()
     }
 
     private val lock = Any()
@@ -312,6 +326,7 @@ class ScenarioBatchSession(
             localeIsRu = run.localeIsRu,
             askUser = { summary -> askUser(run, summary) },
             confirmedKinds = run.confirmedKinds,
+            ownedMediaPackages = run.ownedMediaPackages,
         )
         prerequisiteSkip(run, item)?.let { return it }
         val result = try {
@@ -551,6 +566,7 @@ class ScenarioBatchSession(
             isStopRequested = { run.cleanupAborted },
             localeIsRu = run.localeIsRu,
             isCleanup = true,
+            ownedMediaPackages = run.ownedMediaPackages,
         )
         val result = try {
             guardedRun(run, item, ctx, cleanupTimeoutMs)
@@ -771,6 +787,7 @@ class ScenarioBatchSession(
                         isStopRequested = { run.cleanupAborted },
                         localeIsRu = run.localeIsRu,
                         isCleanup = true,
+                        ownedMediaPackages = run.ownedMediaPackages,
                     )
                     val result = guardedRun(run, item, ctx, cleanupTimeoutMs)
                     if (result.status == ScenarioRunStatus.PASSED) {

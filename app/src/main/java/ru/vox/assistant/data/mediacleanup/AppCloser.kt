@@ -36,26 +36,31 @@ class AppCloser(
             return fail(P.REASON_UNAVAILABLE, codes)
         }
         var found = locate(overview, packageName, label, settleMs)
-        if (found == null) {
+        if (found.card == null) {
+            // Privacy-safe evidence only — never card titles.
+            codes += "cards=${found.cardCount}"
+            codes += "scan_end=${if (found.scanReachedEnd) "yes" else "no"}"
+            val process = device.isProcessRunning(packageName)
+            codes += "process=${processState(process)}"
             device.home()
             device.settle(settleMs / 2)
-            val fg = device.foregroundPackage()
-            val inForeground = fg != null && fg.equals(packageName, ignoreCase = true)
-            val hasWindow = device.packageWindows(packageName).isNotEmpty()
             if (device.killBackgroundProcess(packageName)) codes += "kill_bg"
-            // No card and verifiably not on screen — truthful absent state, not recents_dismiss.
-            if (!inForeground && !hasWindow) {
+            // Missing card may count as closed ONLY with positive evidence:
+            // full Recents scan AND process confirmed not running (false, not null).
+            if (found.scanReachedEnd && process == false) {
                 codes.add(0, P.REASON_NOT_IN_RECENTS)
                 codes += "app_closed"
                 return Outcome(true, P.CLOSED_VIA_NOT_IN_RECENTS, codes)
             }
-            return fail(P.REASON_CARD_NOT_FOUND, codes)
+            codes.add(0, P.REASON_NOT_IN_RECENTS_UNVERIFIED)
+            return Outcome(false, P.CLOSED_VIA_NONE, codes)
         }
 
         // HyperOS grid dismiss can flap; retry with a fresh locate before giving up.
         var dismissed = false
+        var located = found
         for (attempt in 0 until DISMISS_ATTEMPTS) {
-            val card = found ?: break
+            val card = located.card ?: break
             if (dismiss(card.second, card.first, packageName, label, settleMs, codes)) {
                 dismissed = true
                 break
@@ -63,8 +68,8 @@ class AppCloser(
             if (attempt + 1 >= DISMISS_ATTEMPTS) break
             device.settle(settleMs)
             val again = openOverview(settleMs) ?: break
-            found = locate(again, packageName, label, settleMs)
-            if (found == null) {
+            located = locate(again, packageName, label, settleMs)
+            if (located.card == null) {
                 dismissed = true
                 break
             }
@@ -75,7 +80,7 @@ class AppCloser(
         if (killed) codes += "kill_bg"
 
         val check = openOverview(settleMs)
-        val stillThere = check?.let { locate(it, packageName, label, settleMs) != null }
+        val stillThere = check?.let { locate(it, packageName, label, settleMs).card != null }
         device.home()
         device.settle(settleMs / 2)
         when {
@@ -151,15 +156,28 @@ class AppCloser(
         return strategy.findCard(snapshot, pkg, launcher, others)
     }
 
+    private data class LocateResult(
+        val card: Pair<RecentsSnapshot, P.Card>?,
+        val cardCount: Int,
+        val scanReachedEnd: Boolean,
+    )
+
     /** Finds the card on screen or after scrolling the Recents container. */
     private fun locate(
         overview: RecentsSnapshot,
         pkg: String,
         label: String?,
         settleMs: Long,
-    ): Pair<RecentsSnapshot, P.Card>? {
+    ): LocateResult {
         var found: Pair<RecentsSnapshot, P.Card>? = null
-        walk(overview, settleMs) { snap ->
+        var maxCards = 0
+        var reachedEnd = true
+        walk(
+            overview,
+            settleMs,
+            onIncomplete = { reachedEnd = false },
+        ) { snap ->
+            maxCards = maxOf(maxCards, P.cardCount(snap))
             val card = find(snap, pkg, label)
             if (card != null) {
                 found = snap to card
@@ -168,30 +186,53 @@ class AppCloser(
                 snap
             }
         }
-        return found
+        return LocateResult(found, maxCards, reachedEnd)
     }
 
     /**
      * Visits the overview and then each scrolled page in both directions.
      * [visit] returns the snapshot to continue from, or null to stop.
+     * [onIncomplete] runs when the walk aborts before both scroll directions settle
+     * (overview lost, scroll failure mid-way without fingerprint stability).
      */
-    private fun walk(start: RecentsSnapshot, settleMs: Long, visit: (RecentsSnapshot) -> RecentsSnapshot?) {
+    private fun walk(
+        start: RecentsSnapshot,
+        settleMs: Long,
+        onIncomplete: (() -> Unit)? = null,
+        visit: (RecentsSnapshot) -> RecentsSnapshot?,
+    ) {
         var snap = visit(start) ?: return
+        var completedBoth = true
         for (forward in listOf(true, false)) {
+            var directionSettled = false
             for (i in 0 until MAX_SCROLLS) {
-                val container = strategy.scrollContainer(snap) ?: return
+                val container = strategy.scrollContainer(snap)
+                if (container == null) {
+                    // No scrollable container — single page is the full list.
+                    directionSettled = true
+                    break
+                }
                 val before = P.fingerprint(snap)
-                if (!device.scrollRecents(container, forward)) break
+                if (!device.scrollRecents(container, forward)) {
+                    directionSettled = true
+                    break
+                }
                 device.settle(settleMs)
                 val next = device.recentsSnapshot()
-                if (!P.isOverview(next)) return
+                if (!P.isOverview(next)) {
+                    onIncomplete?.invoke()
+                    return
+                }
                 if (P.fingerprint(next) == before) {
                     snap = next
+                    directionSettled = true
                     break
                 }
                 snap = visit(next) ?: return
             }
+            if (!directionSettled) completedBoth = false
         }
+        if (!completedBoth) onIncomplete?.invoke()
     }
 
     private fun fail(reason: String, codes: MutableList<String>): Outcome {
@@ -256,6 +297,12 @@ class AppCloser(
             }
         }
         return false
+    }
+
+    private fun processState(running: Boolean?): String = when (running) {
+        true -> "yes"
+        false -> "no"
+        null -> "unknown"
     }
 
     private companion object {

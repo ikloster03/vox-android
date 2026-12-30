@@ -70,12 +70,12 @@ class MediaCleanupRunner(
                 closedVia = close.via,
             )
         }
-        val ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
+        var ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
             before,
             device.sessionsFor(packageName),
             packageName,
         )
-        val a11yPause = device.windowNodes(packageName)
+        var a11yPause = device.windowNodes(packageName)
             .any { MediaNotificationControls.isPause(it) }
 
         var sawPackageShade = false
@@ -94,11 +94,42 @@ class MediaCleanupRunner(
             }
         }
 
-        val hadOwn = MediaCleanupPolicy.hadOwnPlayback(
+        var hadOwn = MediaCleanupPolicy.hadOwnPlayback(
             ownSessions = ownSessions,
             packageA11yPauseVisible = a11yPause,
             packageShadeNotificationPresent = sawPackageShade,
         )
+
+        // Late start: playback may appear after the scenario already timed out.
+        // Bounded re-check for package-bound pause / new session only — never foreign apps.
+        if (!hadOwn && !quick && !skipMediaPause) {
+            val lateRetries = if (retries <= 1) 1 else 2
+            repeat(lateRetries) { attempt ->
+                device.settle(settleMs)
+                ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
+                    before,
+                    device.sessionsFor(packageName),
+                    packageName,
+                )
+                a11yPause = device.windowNodes(packageName)
+                    .any { MediaNotificationControls.isPause(it) }
+                if (!sawPackageShade && runNotificationControls) {
+                    sawPackageShade = controlsRunner.hasPackageMediaNotification(
+                        packageName,
+                        settleMs / 2,
+                    )
+                }
+                hadOwn = MediaCleanupPolicy.hadOwnPlayback(
+                    ownSessions = ownSessions,
+                    packageA11yPauseVisible = a11yPause,
+                    packageShadeNotificationPresent = sawPackageShade,
+                )
+                if (hadOwn) {
+                    codes += "late_own_playback_$attempt"
+                    return@repeat
+                }
+            }
+        }
 
         var paused: Boolean? = null
         if (hadOwn) {

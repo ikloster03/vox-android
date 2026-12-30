@@ -49,9 +49,16 @@ class MediaNotificationControlsRunner(
         return strategy.match(nodes, packageName, evidence(packageName))
     }
 
+    /**
+     * When listener access is off, report it as a possible cause while keeping the
+     * unmatched code visible — access off is not a proven root cause (VLC can still pass).
+     */
     private fun unmatchedReason(): String =
-        if (!device.hasMediaSessionAccess()) "notification_access_off"
-        else "package_notification_unmatched"
+        if (!device.hasMediaSessionAccess()) {
+            "notification_access_off;package_notification_unmatched"
+        } else {
+            "package_notification_unmatched"
+        }
 
     /** Counts only — never logs titles, session names, or node text. */
     private fun logUnmatched(packageName: String) {

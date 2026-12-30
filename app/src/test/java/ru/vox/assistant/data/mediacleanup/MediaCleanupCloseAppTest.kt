@@ -35,26 +35,46 @@ class MediaCleanupCloseAppTest {
     }
 
     @Test
-    fun missingCard_withoutWindow_isNotInRecents() {
-        val d = device().apply { recentsPackages.remove(F.VLC) }
-        val report = MediaCleanupRunner(d).closeApp(F.VLC)
-        assertEquals(MediaTriState.YES, report.appClosed)
-        assertEquals(P.CLOSED_VIA_NOT_IN_RECENTS, report.closedVia)
-        assertTrue(report.wireDetail().contains(P.REASON_NOT_IN_RECENTS))
-        assertFalse(report.failed)
-        assertTrue(d.recentsActions.isEmpty())
-    }
-
-    @Test
-    fun missingCard_withWindow_isFailure() {
+    fun missingCard_withoutProcessConfirm_isUnverified() {
         val d = device().apply {
             recentsPackages.remove(F.VLC)
-            windows += MediaWindowInfo(F.VLC, isPip = false, isFloating = true)
+            processRunning = null
         }
         val report = MediaCleanupRunner(d).closeApp(F.VLC)
         assertEquals(MediaTriState.NO, report.appClosed)
         assertEquals(P.CLOSED_VIA_NONE, report.closedVia)
-        assertTrue(report.wireDetail().startsWith(P.REASON_CARD_NOT_FOUND))
+        assertTrue(report.wireDetail().contains(P.REASON_NOT_IN_RECENTS_UNVERIFIED))
+        assertTrue(report.wireDetail().contains("process=unknown"))
+        assertTrue(report.wireDetail().contains("scan_end="))
+        assertTrue(report.failed)
+        assertTrue(d.recentsActions.isEmpty())
+    }
+
+    @Test
+    fun missingCard_fullScanAndProcessDead_isNotInRecents() {
+        val d = device().apply {
+            recentsPackages.remove(F.VLC)
+            processRunning = false
+        }
+        val report = MediaCleanupRunner(d).closeApp(F.VLC)
+        assertEquals(MediaTriState.YES, report.appClosed)
+        assertEquals(P.CLOSED_VIA_NOT_IN_RECENTS, report.closedVia)
+        assertTrue(report.wireDetail().contains(P.REASON_NOT_IN_RECENTS))
+        assertTrue(report.wireDetail().contains("process=no"))
+        assertFalse(report.failed)
+    }
+
+    @Test
+    fun missingCard_withWindow_isUnverified() {
+        val d = device().apply {
+            recentsPackages.remove(F.VLC)
+            windows += MediaWindowInfo(F.VLC, isPip = false, isFloating = true)
+            processRunning = null
+        }
+        val report = MediaCleanupRunner(d).closeApp(F.VLC)
+        assertEquals(MediaTriState.NO, report.appClosed)
+        assertEquals(P.CLOSED_VIA_NONE, report.closedVia)
+        assertTrue(report.wireDetail().contains(P.REASON_NOT_IN_RECENTS_UNVERIFIED))
         assertTrue(report.failed)
     }
 

@@ -20,18 +20,18 @@ and leftovers matter most for a blind TalkBack user.
    `cleanup=SKIPPED leftover=world_city` without a reason; put the cleanup reason
    code on the report line; batch-start cleanup removes cities recorded by earlier
    runs; never delete an unrecorded city.
-4. **Contacts / Recents honesty** — when no card exists and the app is not
-   foreground and has no window, report a distinct truthful state (not
-   `closed_via=recents`).
-5. **Yandex Music** — try package-bound media session play; separate reason codes
-   for not_started / login / paywall / onboarding / no_network /
-   playback_undetected.
-6. **VLC video detection** — stronger playback evidence; cleanup always confirms
-   pause even when start was judged failed; `already_in_use` must not fire for
-   playback this batch started.
-7. **Notification access** — when listener is off and controls are unmatched,
-   report `notification_access_off` with a short RU UI hint; never press
-   unattributed controls.
+4. **Contacts / Recents honesty** — missing card is closed only after a full
+   Recents scan AND `isProcessRunning==false`; otherwise
+   `not_in_recents_unverified` + stay in `apps_left_open`; Phone/Телефон/Контакты
+   aliases; privacy-safe card/scan/process evidence.
+5. **Yandex Music** — try UI play first; session play only with listener +
+   package-bound session (never unbound keys); blockers only after failed start
+   on actionable whole-word walls; `listener=no` in diag when access is off.
+6. **VLC / batch media** — late-start cleanup poll; sticky batch ownership so
+   cleanup PASSED does not cause `already_in_use`; `musicBefore` for fail reasons;
+   foreign playback never paused.
+7. **Notification access** — `notification_access_off` as a possible cause with
+   unmatched code kept visible; soft RU hint; never press unattributed controls.
 8. **Report evidence** — privacy-safe `diag=` for non-passed scenarios (view ids,
    classes, control states, clock state, tab count, reason codes — no personal
    text); header includes Vox `version` and `versionCode`.

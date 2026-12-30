@@ -170,19 +170,42 @@ data class MediaStartStrategy(
     }
 
     /**
-     * Recognizable non-playback walls. Returns a machine reason or null when the
-     * screen does not clearly match a known blocker.
+     * Real playback walls only — after a failed start attempt.
+     * Matches whole-word / exact labels on actionable controls; never substrings
+     * inside track or playlist titles, and never Plus/subscription banners alone.
      */
     fun playbackBlockerReason(nodes: List<DistilledNode>): String? {
-        fun hit(words: Collection<String>): Boolean =
-            nodes.any { n -> V.labels(n).any { l -> words.any { l.contains(it) } } } ||
-                nodes.any { n -> words.any { V.viewId(n).contains(it.replace(' ', '_')) } }
+        fun actionableWall(words: Collection<String>): Boolean =
+            nodes.any { n ->
+                // Login/subscribe walls are often on FORBIDDEN click targets — still count as walls.
+                n.clickable && !V.isDeleteControl(n) && !isTrackOrPlaylistTitle(n) &&
+                    V.labels(n).any { l -> wholeWordHit(V.tabHead(l), words) }
+            }
         return when {
-            hit(LOGIN_WORDS) -> "media_login_required"
-            hit(PAYWALL_WORDS) -> "media_paywall"
-            hit(ONBOARDING_BLOCK) -> "media_onboarding"
-            hit(NO_NETWORK_WORDS) -> "media_no_network"
+            actionableWall(LOGIN_EXACT) -> "media_login_required"
+            actionableWall(PAYWALL_EXACT) -> "media_paywall"
+            actionableWall(ONBOARDING_EXACT) -> "media_onboarding"
+            actionableWall(NO_NETWORK_EXACT) -> "media_no_network"
             else -> null
+        }
+    }
+
+    private fun isTrackOrPlaylistTitle(n: DistilledNode): Boolean {
+        val id = V.viewId(n)
+        if (itemIds.any { id.contains(it) }) return true
+        if (id.contains("title") || id.contains("track") || id.contains("playlist") ||
+            id.contains("album") || id.contains("song")
+        ) {
+            return true
+        }
+        return V.labels(n).any { l -> itemHints.any { h -> l.contains(h) } && !n.clickable }
+    }
+
+    private fun wholeWordHit(label: String, words: Collection<String>): Boolean {
+        if (label.isEmpty()) return false
+        return words.any { w ->
+            label == w || label.startsWith("$w ") || label.endsWith(" $w") ||
+                label.contains(" $w ")
         }
     }
 
@@ -272,18 +295,20 @@ data class MediaStartStrategy(
         private val DECLINE = setOf("пропустить", "skip", "не сейчас", "not now", "позже", "later", "отмена", "cancel")
         private val ADVANCE = setOf("далее", "next", "готово", "done", "завершить", "finish")
         private val GRANT = listOf("разрешить", "предоставить", "allow", "grant")
-        private val LOGIN_WORDS = listOf(
-            "войти", "вход", "авторизац", "логин", "login", "sign in", "log in", "зарегистрир", "sign up",
+        /** Exact / whole-word labels on actionable controls — never loose substrings. */
+        private val LOGIN_EXACT = listOf(
+            "войти", "войти в аккаунт", "авторизация", "логин", "login", "sign in", "log in",
+            "sign up", "зарегистрироваться",
         )
-        private val PAYWALL_WORDS = listOf(
-            "подписк", "premium", "премиум", "plus", "оформить", "попробовать бесплатно", "trial",
-            "купить", "purchase", "subscribe",
+        private val PAYWALL_EXACT = listOf(
+            "оформить подписку", "купить подписку", "subscribe", "try premium",
+            "попробовать premium", "попробовать премиум", "purchase", "купить plus",
         )
-        private val ONBOARDING_BLOCK = listOf(
+        private val ONBOARDING_EXACT = listOf(
             "добро пожаловать", "welcome", "выберите интересы", "choose your interests",
-            "разрешени", "permission",
+            "разрешить доступ", "allow access", "grant permission",
         )
-        private val NO_NETWORK_WORDS = listOf(
+        private val NO_NETWORK_EXACT = listOf(
             "нет сети", "нет интернета", "проверьте соединение", "no internet", "no network",
             "offline", "без сети", "connection error", "ошибка сети",
         )

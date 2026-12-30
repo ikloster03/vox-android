@@ -411,13 +411,10 @@ class BuiltinScenarioExecutor(
                     attempts++
                     continue
                 }
-                // Already showing this page — success even without a selected tab node.
-                if (V.clockPageShows(screen, tab)) {
-                    val target = V.clockTab(screen, tab)
-                    if (recording && target != null) recipes?.click(target)
-                    return
-                }
+                val anyTab = ClockTab.entries.any { V.clockTab(screen, it) != null }
                 val target = V.clockTab(screen, tab)
+                // When the target tab is present and not known selected — tap it.
+                // Content-only recognition only when no tab strip is visible.
                 if (target != null) {
                     if (V.isTabSelected(target)) {
                         if (recording) recipes?.click(target)
@@ -430,27 +427,36 @@ class BuiltinScenarioExecutor(
                         settle()
                     }
                     val after = nodes()
-                    if (V.clockPageShows(after, tab)) return
                     val again = V.clockTab(after, tab)
+                    if (again != null && V.isTabSelected(again)) return
+                    if (V.clockPageShows(after, tab) &&
+                        ClockTab.entries.none { t ->
+                            t != tab && V.clockTab(after, t)?.let(V::isTabSelected) == true
+                        }
+                    ) {
+                        return
+                    }
                     val otherSelected = ClockTab.entries.any { t ->
                         t != tab && V.clockTab(after, t)?.let(V::isTabSelected) == true
                     }
                     if (!clicked || otherSelected) {
                         if (again != null && device.tap(again, pkg)) {
                             settle()
-                            if (V.clockPageShows(nodes(), tab)) return
+                            val latest = nodes()
+                            if (V.clockTab(latest, tab)?.let(V::isTabSelected) == true) return
+                            if (V.clockPageShows(latest, tab)) return
                         } else if (!clicked) {
                             fail("click_failed")
                         }
-                    } else {
-                        return
                     }
+                } else if (!anyTab && V.clockPageShows(screen, tab)) {
+                    return
                 }
                 // Tabs missing: back out and relaunch. Tab strip visible but target missing:
                 // wait for layout — never Back (that would leave Clock entirely).
                 val latest = nodes()
-                val anyTab = ClockTab.entries.any { V.clockTab(latest, it) != null }
-                if (!anyTab) {
+                val stripVisible = ClockTab.entries.any { V.clockTab(latest, it) != null }
+                if (!stripVisible) {
                     leaveSubScreen(latest)
                     settle(400L)
                     openApp()
@@ -1406,15 +1412,20 @@ class BuiltinScenarioExecutor(
             val ticking = isTicking(end)
             val state = clockStrategy.runState(end)
             val afterReset = readouts(end)
-            val resetEffect = !resetPressed || beforeReset.isEmpty() || afterReset != beforeReset ||
-                V.isZeroReadout(end)
+            // Unknown before-state is not evidence of an effect.
+            val resetEffect = when {
+                !resetPressed -> true
+                V.isZeroReadout(end) -> true
+                beforeReset.isNotEmpty() && afterReset != beforeReset -> true
+                else -> false
+            }
             // Positive stopwatch idle may override UNKNOWN; PAUSED never passes.
             val positiveIdle = kind == ScenarioArtifactKind.STOPWATCH &&
                 V.isPositiveStopwatchIdle(end) && !ticking && resetEffect
             val pass = when {
                 ticking || state == RunState.PAUSED -> false
                 kind == ScenarioArtifactKind.STOPWATCH ->
-                    positiveIdle || (state == RunState.IDLE && resetEffect)
+                    positiveIdle || (state == RunState.IDLE && resetEffect && V.isPositiveStopwatchIdle(end))
                 state == RunState.IDLE -> true
                 else -> false
             }
@@ -1423,11 +1434,6 @@ class BuiltinScenarioExecutor(
             ) {
                 rememberDiag(end, state)
                 verify(Check(false, "clock_not_zero"))
-            }
-            if (kind == ScenarioArtifactKind.STOPWATCH && resetPressed && !resetEffect && !V.isZeroReadout(end)) {
-                leftoverCode = kind.wire
-                rememberDiag(end, state)
-                verify(Check(false, "clock_reset_ineffective"))
             }
             if (!pass) {
                 leftoverCode = kind.wire
@@ -1440,6 +1446,8 @@ class BuiltinScenarioExecutor(
             val detail = when {
                 pass -> "clock_idle"
                 state == RunState.PAUSED -> "clock_paused"
+                kind == ScenarioArtifactKind.STOPWATCH && resetPressed && !resetEffect &&
+                    !V.isZeroReadout(end) && state != RunState.UNKNOWN -> "clock_reset_ineffective"
                 state == RunState.UNKNOWN -> "clock_unknown"
                 else -> "clock_${state.name.lowercase()}"
             }
@@ -1723,9 +1731,10 @@ class BuiltinScenarioExecutor(
             return now.isNotEmpty() && now != before && !V.isPlayLabel(now)
         }
 
-        /** True when this batch already owns a media artifact for [pkg]. */
+        /** True when this batch already owns media for [pkg] (artifact or sticky claim). */
         fun batchOwnsMedia(): Boolean =
-            ctx.artifacts.get(pkg, ScenarioArtifactKind.MEDIA) != null
+            ctx.artifacts.get(pkg, ScenarioArtifactKind.MEDIA) != null ||
+                ctx.batchOwnsMediaPackage(pkg)
 
         suspend fun pauseBatchOwnedMedia() {
             strategy.pauseControl(nodes())?.let { pressSafe(it) }
@@ -1744,11 +1753,27 @@ class BuiltinScenarioExecutor(
             skip("already_in_use")
         }
 
-        fun mediaFailReason(screen: List<DistilledNode>, attempted: Boolean): String {
-            strategy.playbackBlockerReason(screen)?.let { return it }
+        fun mediaFailReason(
+            screen: List<DistilledNode>,
+            attempted: Boolean,
+            musicBefore: Boolean,
+        ): String {
+            if (attempted) strategy.playbackBlockerReason(screen)?.let { return it }
             if (!attempted) return "media_not_started"
-            if (sessionPlaying() || media?.isMusicActive() == true) return "playback_undetected"
+            if (sessionPlaying()) return "playback_undetected"
+            // Foreign music already active before start is not "our" undetected playback.
+            if (!musicBefore && media?.isMusicActive() == true) return "playback_undetected"
             return "media_not_playing"
+        }
+
+        fun mediaListenerDiag(): String {
+            val access = media?.hasMediaSessionAccess()
+            val listener = when (access) {
+                true -> "yes"
+                false -> "no"
+                null -> "unknown"
+            }
+            return "listener=$listener"
         }
 
         suspend fun media() {
@@ -1760,6 +1785,7 @@ class BuiltinScenarioExecutor(
             // but AudioManager musicActive flips as soon as streaming starts.
             val musicBefore = media?.isMusicActive() == true
             val a = startMediaPlayback()
+            ctx.claimMediaPackage(pkg)
             val playing = waitFor(12) {
                 isPlaying(it) || (!musicBefore && media?.isMusicActive() == true) || sessionPlaying()
             }
@@ -1767,10 +1793,11 @@ class BuiltinScenarioExecutor(
             val musicFlipped = !musicBefore && media?.isMusicActive() == true
             if (!uiPlaying && !musicFlipped && !sessionPlaying()) {
                 logMediaStartDiagnostics(playing)
-                lastDiag = "strategy=${strategy.name};music=${media?.isMusicActive() == true};" +
+                lastDiag = "strategy=${strategy.name};${mediaListenerDiag()};" +
+                    "music=${media?.isMusicActive() == true};" +
                     "sessions=${media?.sessionsFor(pkg)?.size ?: 0}"
                 // Keep artifact so cleanup still pauses leftover playback.
-                fail(mediaFailReason(playing, attempted = true))
+                fail(mediaFailReason(playing, attempted = true, musicBefore = musicBefore))
             }
             markVerified(a)
             step("pause")
@@ -1874,6 +1901,7 @@ class BuiltinScenarioExecutor(
         suspend fun playTarget(first: DistilledNode): ScenarioArtifact {
             toggleBefore = strategy.miniPlayerToggle(nodes())?.let(V::label)?.takeIf { it.isNotEmpty() }
             val a = track(ScenarioArtifactKind.MEDIA, "media")
+            ctx.claimMediaPackage(pkg)
             pressSafe(first)
             // An album, playlist or video page may need one more press.
             // VLC video often hides controls; wait longer and accept session/window evidence.
@@ -1938,19 +1966,22 @@ class BuiltinScenarioExecutor(
 
         suspend fun startYandexMusic(): ScenarioArtifact {
             var screen = nodes()
-            strategy.playbackBlockerReason(screen)?.let { unsupported(it) }
-            // Package-bound media session play before hunting UI (listener may be off).
-            media?.sessionsFor(pkg)?.firstOrNull()?.let { session ->
-                val a = track(ScenarioArtifactKind.MEDIA, "media")
-                if (session.playing || media.playSession(session)) {
-                    settle(800L)
-                    if (isPlaying(nodes()) || sessionPlaying() || media.isMusicActive()) return a
-                }
-            }
+            // Try UI play first — never refuse on Plus/subscription banners before attempting.
+            // Session play only when listener has a package-bound session (never unbound keys).
             fun home(s: List<DistilledNode>) =
                 strategy.vibeControl(s) ?: strategy.playControl(s) ?: strategy.miniPlayerToggle(s)
                     ?.takeIf { V.isPlayLabel(V.label(it)) }
             home(screen)?.let { return playTarget(it) }
+            // Package-bound session play only when a real session exists for this package.
+            if (media?.hasMediaSessionAccess() == true) {
+                media.sessionsFor(pkg).firstOrNull()?.let { session ->
+                    val a = track(ScenarioArtifactKind.MEDIA, "media")
+                    if (session.playing || media.playSession(session)) {
+                        settle(800L)
+                        if (isPlaying(nodes()) || sessionPlaying() || media.isMusicActive()) return a
+                    }
+                }
+            }
             val main = strategy.findTab(screen, listOf("главная", "home"))
             if (main != null && !V.isTabSelected(main)) {
                 pressSafe(main)
@@ -1968,23 +1999,31 @@ class BuiltinScenarioExecutor(
                     screen = waitFor(4) { strategy.playableItem(it) != null }
                 }
             }
-            strategy.playbackBlockerReason(screen)?.let { unsupported(it) }
-            // Last resort: any large play-labelled control that is not a tab.
+            // Larger play / vibe targets: prefer explicit play ids and vibe over list rows.
+            home(screen)?.let { return playTarget(it) }
             val target = strategy.playableItem(screen) ?: strategy.playControl(screen)
                 ?: screen.firstOrNull { n ->
                     !V.isForbidden(n) && n.clickable && V.labels(n).any { V.isPlayLabel(it) } &&
-                        !ClickOcclusionPolicy.isNavigationTab(n)
+                        !ClickOcclusionPolicy.isNavigationTab(n) &&
+                        V.labels(n).none { l ->
+                            val h = V.tabHead(l)
+                            h.contains("plus") || h.contains("premium") || h.contains("подписк") ||
+                                h.contains("войти") || h == "вход"
+                        }
                 }
             if (target == null) {
-                // Retry session play once more after UI navigation.
-                media?.sessionsFor(pkg)?.firstOrNull()?.let { session ->
-                    val a = track(ScenarioArtifactKind.MEDIA, "media")
-                    if (media.playSession(session)) {
-                        settle(800L)
-                        if (isPlaying(nodes()) || sessionPlaying() || media.isMusicActive()) return a
+                if (media?.hasMediaSessionAccess() == true) {
+                    media.sessionsFor(pkg).firstOrNull()?.let { session ->
+                        val a = track(ScenarioArtifactKind.MEDIA, "media")
+                        if (media.playSession(session)) {
+                            settle(800L)
+                            if (isPlaying(nodes()) || sessionPlaying() || media.isMusicActive()) return a
+                        }
                     }
                 }
-                unsupported(strategy.playbackBlockerReason(screen) ?: "no_play_control")
+                // Blocker only after a failed start, and only for a real actionable wall.
+                val wall = strategy.playbackBlockerReason(screen)
+                unsupported(wall ?: "no_play_control")
             }
             return playTarget(target)
         }
@@ -2014,13 +2053,14 @@ class BuiltinScenarioExecutor(
             refuseForeignPlayback()
             val musicBefore = bridge.isMusicActive()
             val a = startMediaPlayback()
+            ctx.claimMediaPackage(pkg)
             val playingUi = waitFor(12) {
                 isPlaying(it) || (!musicBefore && bridge.isMusicActive()) || sessionPlaying()
             }
             if (!isPlaying(playingUi) && !sessionPlaying() && (musicBefore || !bridge.isMusicActive())) {
                 logMediaStartDiagnostics(playingUi)
-                lastDiag = "strategy=${strategy.name};listener=${bridge.hasMediaSessionAccess()}"
-                fail(mediaFailReason(playingUi, attempted = true))
+                lastDiag = "strategy=${strategy.name};${mediaListenerDiag()}"
+                fail(mediaFailReason(playingUi, attempted = true, musicBefore = musicBefore))
             }
             markVerified(a)
             closeStep(ScenarioRunStatus.PASSED, null)
