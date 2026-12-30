@@ -12,8 +12,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.vox.assistant.ui.assistant.PostTtsAutoListenPolicy
 import ru.vox.assistant.ui.assistant.SttListenGate
+import ru.vox.assistant.ui.assistant.VoiceCallHandoffSessionPolicy
 import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.core.agent.AgentOrchestrator
+import ru.vox.core.agent.AgentTurnOutcome
 import ru.vox.core.agent.AssistantMetaTags
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.CallActionHeuristics
@@ -160,6 +162,8 @@ class ReleaseE2eSmokeTest {
         assertFalse(result.assistantText!!.contains("Сообщение отправлено"))
         assertFalse(result.assistantText!!.startsWith("Готово:"))
         assertTrue(result.assistantText!!.contains("продолжаю через экран"))
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+        assertFalse(VoiceCallHandoffSessionPolicy.effectsFor(result).markCompleted)
     }
 
     @Test
@@ -190,10 +194,129 @@ class ReleaseE2eSmokeTest {
         val orch = AgentOrchestrator(llm, registry)
         val pending = orch.handleUserText("забудь факт про жену")
         assertTrue(pending.awaitingConfirmation)
+        assertEquals(AgentTurnOutcome.NeedsInput, pending.outcome)
         assertEquals(null, forgotten.get())
         val confirmed = orch.handleUserText("подтверждаю")
         assertEquals("жена", forgotten.get())
         assertFalse(confirmed.awaitingConfirmation)
+        assertEquals(AgentTurnOutcome.Completed, confirmed.outcome)
+    }
+
+    @Test
+    fun turnOutcomes_success_reject_failure_exhausted_local() = runBlocking {
+        // Local informational answer
+        val timeHits = AtomicInteger(0)
+        val registry = BuiltinTools.defaultRegistry(
+            getCurrentTime = {
+                timeHits.incrementAndGet()
+                ToolResult.Ok("Сейчас 12:00.")
+            },
+            forgetFact = { ToolResult.Err("storage down") },
+            openApp = { ToolResult.Ok("opened:$it") },
+            readScreen = { ToolResult.Ok("""[{"id":1}]""") },
+            uiAction = { ToolResult.Ok("clicked") },
+        )
+        val local = AgentOrchestrator(
+            ScriptedLlm(
+                LlmResult.Success(
+                    LlmResponse(message = ChatMessage(role = "assistant", content = "no")),
+                ),
+            ),
+            registry,
+        ).handleUserText("который час")
+        assertEquals(AgentTurnOutcome.Completed, local.outcome)
+        assertTrue(VoiceCallHandoffSessionPolicy.effectsFor(local).markCompleted)
+
+        // Chat with zero tools
+        val chat = AgentOrchestrator(
+            ScriptedLlm(
+                LlmResult.Success(
+                    LlmResponse(message = ChatMessage(role = "assistant", content = "Привет!")),
+                ),
+            ),
+            BuiltinTools.defaultRegistry(),
+        ).handleUserText("привет")
+        assertEquals(AgentTurnOutcome.Completed, chat.outcome)
+
+        // Rejection
+        val denyLlm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("f1", BuiltinTools.FORGET_FACT, """{"query":"x"}"""),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val denyOrch = AgentOrchestrator(denyLlm, registry)
+        assertEquals(AgentTurnOutcome.NeedsInput, denyOrch.handleUserText("забудь факт x").outcome)
+        val denied = denyOrch.handleUserText("отмена")
+        assertEquals(AgentTurnOutcome.Rejected, denied.outcome)
+        assertFalse(VoiceCallHandoffSessionPolicy.effectsFor(denied).markCompleted)
+
+        // Confirmed tool failure
+        val failLlm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("f2", BuiltinTools.FORGET_FACT, """{"query":"x"}"""),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val failOrch = AgentOrchestrator(failLlm, registry)
+        failOrch.handleUserText("забудь факт x")
+        val failed = failOrch.handleUserText("подтверждаю")
+        assertEquals(AgentTurnOutcome.Failed, failed.outcome)
+        assertFalse(VoiceCallHandoffSessionPolicy.effectsFor(failed).markCompleted)
+
+        // Exhausted budget
+        val exhaustLlm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("1", BuiltinTools.OPEN_APP, """{"package":"x"}"""),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("2", BuiltinTools.READ_SCREEN, "{}"),
+                        ),
+                    ),
+                ),
+            ),
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall("3", BuiltinTools.UI_ACTION, """{"action":"click","node":1}"""),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val exhausted = AgentOrchestrator(
+            exhaustLlm,
+            registry,
+            maxReactSteps = 3,
+            stepBudgetChunk = 3,
+        ).handleUserText("длинная задача")
+        assertEquals(AgentTurnOutcome.Exhausted, exhausted.outcome)
+        assertFalse(VoiceCallHandoffSessionPolicy.effectsFor(exhausted).markCompleted)
     }
 
     // -------------------------------------------------------------------------

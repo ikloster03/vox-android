@@ -103,7 +103,7 @@ class PlanResumeReuseTest {
             status = PlanTaskStatus.PAUSED,
         )
         coord.beginUserTask("Отправь в Telegram\nУже сделано ранее: x.", planTaskId = task.id)
-        coord.onAgentTurnFinished(success = true)
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Completed)
         assertEquals(1, repo.list().size)
         assertEquals(PlanTaskStatus.COMPLETED, repo.find(task.id)!!.status)
     }

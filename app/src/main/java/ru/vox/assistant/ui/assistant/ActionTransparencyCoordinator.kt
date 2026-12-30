@@ -8,6 +8,7 @@ import ru.vox.core.agent.ActionRunSnapshot
 import ru.vox.core.agent.ActionRunState
 import ru.vox.core.agent.ActionStepBounds
 import ru.vox.core.agent.ActionStepSpeechFormatter
+import ru.vox.core.agent.AgentTurnOutcome
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.ActionAutomationHooks
@@ -31,6 +32,10 @@ class ActionTransparencyCoordinator(
 ) {
     @Volatile
     private var userOverlayStopInFlight: Boolean = false
+
+    /** Survives [tracker.fail] going IDLE so continuation / confirm can re-arm. */
+    @Volatile
+    private var lastPlanTaskId: String? = null
 
     /** True while [cancelFromOverlayStop] owns the cancellation (skip PAUSED persist). */
     fun isUserOverlayStopInFlight(): Boolean = userOverlayStopInFlight
@@ -122,7 +127,9 @@ class ActionTransparencyCoordinator(
             resolvedId = existing.id
             trackerInstruction = cleanDetails
             trackerTitle = existing.title
+            restoreTelegramGuard(existing)
         } else {
+            AssistRuntime.resumeGuardAllowAsk = false
             val matchInProgress = planRepository.list().firstOrNull {
                 it.status == PlanTaskStatus.IN_PROGRESS &&
                     it.details.equals(trimmed, ignoreCase = true)
@@ -169,6 +176,7 @@ class ActionTransparencyCoordinator(
             }
         }
 
+        lastPlanTaskId = resolvedId
         VoxDebugLog.i(
             "Plan",
             "beginUserTask planTaskId=$resolvedId instruction=${trackerInstruction.take(80)}",
@@ -318,6 +326,9 @@ class ActionTransparencyCoordinator(
             ?: return ToolResult.Err("Задача не найдена: $idOrTitle")
         cancelRunIfMatches(task.id)
         val ok = planRepository.delete(task.id)
+        if (ok) {
+            TelegramResumeSendGuard.clearForPlan(task.id)
+        }
         return if (ok) {
             ToolResult.Ok("Удалил задачу: ${task.title}")
         } else {
@@ -332,7 +343,32 @@ class ActionTransparencyCoordinator(
     fun deletePlanTaskFromUi(taskId: String): Boolean {
         val task = planRepository.find(taskId) ?: return false
         cancelRunIfMatches(task.id)
-        return planRepository.delete(task.id)
+        val ok = planRepository.delete(task.id)
+        if (ok) TelegramResumeSendGuard.clearForPlan(task.id)
+        return ok
+    }
+
+    private fun restoreTelegramGuard(task: PlanTask) {
+        TelegramResumeSendGuard.restoreFromPlan(task.id, task.unconfirmedTelegramSends)
+        AssistRuntime.resumeGuardAllowAsk = task.unconfirmedTelegramSends.isNotEmpty()
+    }
+
+    /** Active Plan row id for tying unconfirmed Telegram sends. */
+    fun activePlanTaskId(): String? =
+        tracker.snapshot.value.planTaskId ?: lastPlanTaskId
+
+    /**
+     * Persist current [TelegramResumeSendGuard] entries for the active Plan row
+     * only (no message text in logs). Called after unconfirmed / verified send paths.
+     */
+    fun persistUnconfirmedTelegramSends() {
+        val id = activePlanTaskId() ?: return
+        val snap = TelegramResumeSendGuard.snapshotForPlan(id)
+        planRepository.setUnconfirmedTelegramSends(id, snap)
+        VoxDebugLog.i(
+            "Plan",
+            "persist unconfirmedTelegramSends count=${snap.size} id=$id",
+        )
     }
 
     /**
@@ -365,6 +401,8 @@ class ActionTransparencyCoordinator(
                 planTaskId = clean.id,
             )
         }
+        lastPlanTaskId = clean.id
+        restoreTelegramGuard(clean)
         return ToolResult.Ok(buildResumeMessage(clean))
     }
 
@@ -399,25 +437,72 @@ class ActionTransparencyCoordinator(
         val agentText: String,
     )
 
-    fun onAgentTurnFinished(success: Boolean) {
+    /**
+     * Re-arms the same Plan row after exhaustion / pause so a later
+     * [onAgentTurnFinished] can apply [AgentTurnOutcome.Completed].
+     * No duplicate Plan entry.
+     */
+    fun currentRunInstruction(): String? =
+        tracker.snapshot.value.instruction?.takeIf { it.isNotBlank() }
+            ?: lastPlanTaskId?.let { planRepository.find(it)?.details }
+
+    fun rearmCurrentRun() {
+        val id = tracker.snapshot.value.planTaskId ?: lastPlanTaskId ?: return
+        val task = planRepository.find(id) ?: return
+        if (task.status == ru.vox.assistant.data.PlanTaskStatus.COMPLETED ||
+            task.status == ru.vox.assistant.data.PlanTaskStatus.CANCELLED
+        ) {
+            return
+        }
+        if (tracker.isRunning() && tracker.snapshot.value.planTaskId == id) {
+            return
+        }
+        beginUserTask(task.details, planTaskId = id)
+    }
+
+    fun hasUnconfirmedTelegramSend(): Boolean =
+        activePlanTaskId()?.let { TelegramResumeSendGuard.snapshotForPlan(it).isNotEmpty() } == true
+
+    fun onAgentTurnFinished(outcome: AgentTurnOutcome) {
         val id = tracker.snapshot.value.planTaskId
-        when {
-            success && tracker.isRunning() -> {
-                tracker.complete()
-                if (!id.isNullOrBlank()) {
-                    planRepository.markCompleted(id)
-                    VoxDebugLog.i("Plan", "markCompleted id=$id")
+        val effective = if (outcome == AgentTurnOutcome.Completed && hasUnconfirmedTelegramSend()) {
+            AgentTurnOutcome.Failed
+        } else outcome
+        when (effective) {
+            AgentTurnOutcome.Completed -> {
+                if (tracker.isRunning()) {
+                    tracker.complete()
+                    if (!id.isNullOrBlank()) {
+                        planRepository.markCompleted(id)
+                        TelegramResumeSendGuard.clearForPlan(id)
+                        AssistRuntime.resumeGuardAllowAsk = false
+                        VoxDebugLog.i("Plan", "markCompleted id=$id")
+                    }
+                    hideOverlayNow()
                 }
-                hideOverlayNow()
             }
-            !success && tracker.isRunning() -> {
-                // fail() → onFailed → persistPaused
-                tracker.fail("agent_error")
-                hideOverlayNow()
+            AgentTurnOutcome.NeedsInput -> {
+                // Confirmation / clarification — leave Plan IN_PROGRESS; overlay stays.
+                VoxDebugLog.i("Plan", "turn needs input — leave running id=$id")
             }
-            !success && tracker.isPaused() -> {
-                persistPaused(tracker.snapshot.value, reason = "agent_error_while_paused")
-                hideOverlayNow()
+            AgentTurnOutcome.Rejected,
+            AgentTurnOutcome.Failed,
+            AgentTurnOutcome.Stalled,
+            AgentTurnOutcome.Exhausted -> {
+                when {
+                    tracker.isRunning() -> {
+                        // fail() → onFailed → persistPaused (recoverable)
+                        tracker.fail(effective.javaClass.simpleName.lowercase())
+                        hideOverlayNow()
+                    }
+                    tracker.isPaused() -> {
+                        persistPaused(
+                            tracker.snapshot.value,
+                            reason = "${effective.javaClass.simpleName.lowercase()}_while_paused",
+                        )
+                        hideOverlayNow()
+                    }
+                }
             }
         }
     }
@@ -463,9 +548,14 @@ class ActionTransparencyCoordinator(
                 ?: snapshot.currentStepLabel,
             existingTaskId = snapshot.planTaskId,
         )
+        val sends = TelegramResumeSendGuard.snapshotForPlan(saved.id)
+        if (sends.isNotEmpty()) {
+            planRepository.setUnconfirmedTelegramSends(saved.id, sends)
+        }
         VoxDebugLog.i(
             "Plan",
-            "paused task id=${saved.id} reason=$reason last=${saved.lastCompletedStep}",
+            "paused task id=${saved.id} reason=$reason last=${saved.lastCompletedStep} " +
+                "unconfirmedSends=${sends.size}",
         )
         hideOverlayNow()
     }

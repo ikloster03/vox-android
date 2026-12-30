@@ -77,6 +77,7 @@ object ScenarioBatchFactory {
                         busy = st.busy,
                         completedSeq = st.completedSeq,
                         awaitingConfirmation = st.awaitingConfirmation,
+                        awaitingClarification = st.awaitingClarification,
                         confirmationSummary = st.confirmationSummary,
                         responseText = st.responseText,
                         failed = st.lastTurnFailed,
