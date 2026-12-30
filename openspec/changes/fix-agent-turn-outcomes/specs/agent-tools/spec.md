@@ -43,8 +43,12 @@ Vox SHALL use a single explicit outcome to drive Plan completion, overlay feedba
 - **THEN** failures stay keyed by normalized schema parameters (or an args fingerprint), never the bare tool name, and a regression test fails if a new state-changing tool has no identity rule
 
 #### Scenario: Resume after unconfirmed send does not blind-resend
-- **WHEN** an unconfirmed Telegram send leaves the Plan entry PAUSED and the user resumes (Plan UI or «продолжи») with a scripted second `send_telegram_message` for the same chat and text
-- **THEN** the Telegram adapter is not called again until the chat has been checked via `read_screen` or the user explicitly asks to send again
+- **WHEN** an unconfirmed Telegram send (adapter or guarded UI Send without confirm) leaves the Plan entry PAUSED and the user resumes (Plan UI or «продолжи») with a scripted second `send_telegram_message` or guarded Send click for the same chat and text
+- **THEN** the send is blocked until the target chat is open per recipient verification, the outgoing message is already visible (treated as done), the user is asked when ambiguous, or the user explicitly asks to send again; several pending sends are kept and survive process restart on the Plan row
+
+#### Scenario: Ordinary success does not erase failed taps
+- **WHEN** a `ui_action` miss is followed by a successful `read_screen`, `open_app`, `set_volume`, or `get_current_time`, or a second goal succeeds while the first still has a miss
+- **THEN** the turn stays Failed; only evidence for the goal that owned the miss may settle it
 
 #### Scenario: Step-budget continuation keeps unresolved failures
 - **WHEN** a turn exhausts its step budget with an unresolved tool failure and the user continues

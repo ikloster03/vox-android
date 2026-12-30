@@ -223,6 +223,139 @@ class TurnFailureLedgerTest {
     }
 
     @Test
+    fun failedSendTapThenReadScreen_isFailed() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                uiAction = { ToolResult.Err("Send not found") },
+                readScreen = { ToolResult.Ok("""[{"id":1,"text":"ok"}]""") },
+            ),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Отправить"}""",
+            ),
+            toolCalls(BuiltinTools.READ_SCREEN, "{}"),
+            text("На экране всё видно."),
+        )
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+    }
+
+    @Test
+    fun failedSendTapThenOpenApp_isFailed() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                uiAction = { ToolResult.Err("Send not found") },
+                openApp = { ToolResult.Ok("opened") },
+            ),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Отправить"}""",
+            ),
+            toolCalls(BuiltinTools.OPEN_APP, """{"package":"org.telegram.messenger"}"""),
+            text("Открыл Telegram."),
+        )
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+    }
+
+    @Test
+    fun failedSendTapThenGetCurrentTime_isFailed() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                uiAction = { ToolResult.Err("Send not found") },
+                getCurrentTime = { ToolResult.Ok("Сейчас 12:00") },
+            ),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Отправить"}""",
+            ),
+            toolCalls(BuiltinTools.GET_CURRENT_TIME, "{}"),
+            text("Сейчас полдень."),
+        )
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+    }
+
+    @Test
+    fun failedSendTapThenSetVolume_isFailed() = runBlocking {
+        val setVolume = AgentTool(
+            name = SystemApiTools.SET_VOLUME,
+            description = "vol",
+            sensitivity = ToolSensitivity.SAFE,
+            parameters = kotlinx.serialization.json.buildJsonObject {
+                put("type", kotlinx.serialization.json.JsonPrimitive("object"))
+            },
+            execute = { _, _ -> ToolResult.Ok("volume set") },
+        )
+        val registry = ToolRegistry(BuiltinTools.defaultRegistry(
+            uiAction = { ToolResult.Err("Send not found") },
+        ).all() + setVolume)
+        val result = AgentOrchestrator(
+            ScriptedLlm(
+                toolCalls(
+                    BuiltinTools.UI_ACTION,
+                    """{"action":"click","text_contains":"Отправить"}""",
+                ),
+                toolCalls(
+                    SystemApiTools.SET_VOLUME,
+                    """{"stream":"media","level_percent":50}""",
+                ),
+                text("Громкость 50."),
+            ),
+            registry,
+        ).handleUserText("отправь и громкость")
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+    }
+
+    @Test
+    fun twoGoals_missInFirst_secondGoalSuccess_isFailed() = runBlocking {
+        val result = run(
+            registry = BuiltinTools.defaultRegistry(
+                sendTelegram = { chat, _ ->
+                    if (chat.equals("мама", ignoreCase = true)) {
+                        ToolResult.Ok(
+                            "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                        )
+                    } else {
+                        ToolResult.Ok(
+                            "Текст убран из поля ввода после Отправить — похоже, сообщение ушло.",
+                        )
+                    }
+                },
+                uiAction = { ToolResult.Err("Send not found") },
+            ),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+            toolCalls(
+                BuiltinTools.UI_ACTION,
+                """{"action":"click","text_contains":"Отправить"}""",
+            ),
+            toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"папа","text":"привет"}"""),
+            text("Отправил папе."),
+        )
+        assertEquals(AgentTurnOutcome.Failed, result.outcome)
+    }
+
+    @Test
+    fun goalAchievedIdentityArgs_handlesQuotesAndSwappedChat() {
+        val quoted = TurnFailureLedger.telegramIdentityArgsJson("""мама "дома"""")
+        val parsed = kotlinx.serialization.json.Json.parseToJsonElement(quoted)
+        assertTrue(parsed is kotlinx.serialization.json.JsonObject)
+        val chatVal = (parsed as kotlinx.serialization.json.JsonObject)["chat"]
+            ?.let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        assertTrue(chatVal!!.contains("мама"))
+        assertTrue(chatVal.contains("дома") || chatVal.contains('"'))
+
+        val swappedArgs = """{"chat":"привет как дела сегодня вечером?","text":"Мама"}"""
+        val keyFromSwapped = TurnFailureLedger.actionKey(
+            BuiltinTools.SEND_TELEGRAM_MESSAGE,
+            swappedArgs,
+        )
+        val keyFromAchieved = TurnFailureLedger.actionKey(
+            BuiltinTools.SEND_TELEGRAM_MESSAGE,
+            TurnFailureLedger.telegramIdentityArgsJson("Мама"),
+        )
+        assertEquals(keyFromSwapped, keyFromAchieved)
+        assertTrue(keyFromSwapped.contains("мама"))
+    }
+
+    @Test
     fun readScreenErrorThenSuccess_isCompleted() = runBlocking {
         var reads = 0
         val result = run(

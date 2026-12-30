@@ -18,6 +18,10 @@
 - [x] 2.9 Resolve `ui_action` node ids to stable snapshot identity; settle intermediate misses on goal verify, not on unrelated taps.
 - [x] 2.10 Explicit identity rules for state-changing tools (incl. System API / Vox Tasks/Notes / AppFunctions) + schema regression test; args fingerprint fallback.
 - [x] 2.11 Enforce `TelegramResumeSendGuard` on resume (Plan + «продолжи»); cover confirmed alarm-off through `AlarmGoalTurnGate` end to end in unit tests.
+- [x] 2.12 `looksLikeGoalEvidence` allowlist-only; scoped UI-miss clearing per goal; no erase via read_screen/open_app/set_volume/time.
+- [x] 2.13 Unconfirmed guarded UI Send records pending; guard covers second UI Send; production `TelegramUiSendDecision` used by tests.
+- [x] 2.14 Chat-checked only with #84 target chat; already-sent resolves done; ambiguous asks; multi-pending + Plan persistence without logging message text.
+- [x] 2.15 `telegramIdentityArgsJson` via JSON API + shared chat normalization (quotes / swap).
 
 ## 3. Acceptance
 

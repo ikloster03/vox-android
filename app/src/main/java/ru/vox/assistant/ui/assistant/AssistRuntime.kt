@@ -322,11 +322,13 @@ class DefaultAssistRuntimeHost(
                         )
                 ) {
                     TelegramResumeSendGuard.noteUnconfirmed(chat, text)
+                    AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
                 }
                 when {
                     result.ok -> {
                         TelegramResumeSendGuard.noteVerified(chat, text)
                         turn?.clearPendingHandoff()
+                        AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
                         ToolResult.Ok(result.message)
                     }
                     result.message.contains(TelegramAdapter.MSG_RECIPIENT_AMBIGUOUS) ||
@@ -719,6 +721,17 @@ class DefaultAssistRuntimeHost(
                                             targetFound = true,
                                         )
                                     } else {
+                                        val uiBlock = TelegramUiSendDecision.blockUiSendIfNeeded(
+                                            telegramTurn?.pendingChat,
+                                            telegramTurn?.pendingText,
+                                        )
+                                        if (uiBlock != null) {
+                                            RawUi(
+                                                ok = false,
+                                                message = uiBlock,
+                                                targetFound = true,
+                                            )
+                                        } else {
                                         // Gate evaluated a Send target (evidence present).
                                         if (sendGate.evidence != null) {
                                             telegramSendClickAllowed = true
@@ -747,6 +760,7 @@ class DefaultAssistRuntimeHost(
                                             },
                                             targetFound = true,
                                         )
+                                        }
                                     }
                                 }
                             }
@@ -910,12 +924,12 @@ class DefaultAssistRuntimeHost(
                         success = raw.ok,
                     )
                 }
-                val achieved = maybeTelegramUiGoalAchieved(
+                val settled = settleTelegramUiSendClick(
                     telegram = telegram,
                     turn = telegramTurn,
                     sendClickSucceeded = raw.ok && telegramSendClickAllowed,
                 )
-                achieved ?: toolResult
+                settled ?: toolResult
             },
             analyzeScreenVision = { question, ctx ->
                 val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
@@ -1014,7 +1028,28 @@ class DefaultAssistRuntimeHost(
                         "nodes≈$nodeCount bytes=${json.length}",
                 )
                 if (TelegramRecipientGate.isTelegramPackage(pkg)) {
-                    TelegramResumeSendGuard.noteChatChecked()
+                    val nodes = service.currentDistilledNodes()
+                    when (
+                        val check = TelegramResumeSendGuard.evaluateScreenCheck(nodes, pkg)
+                    ) {
+                        is TelegramResumeSendGuard.ScreenCheckResult.AlreadySent -> {
+                            AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
+                            return@defaultRegistry ToolResult.GoalAchieved(
+                                identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                                identityArgsJson = TurnFailureLedger.telegramIdentityArgsJson(
+                                    check.chat,
+                                ),
+                                summary = "Сообщение уже в чате «${check.chat}» — повторная отправка не нужна.",
+                            )
+                        }
+                        is TelegramResumeSendGuard.ScreenCheckResult.AskUser -> {
+                            return@defaultRegistry ToolResult.NeedsClarification(check.question)
+                        }
+                        is TelegramResumeSendGuard.ScreenCheckResult.TargetChatOpen -> {
+                            AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
+                        }
+                        TelegramResumeSendGuard.ScreenCheckResult.NoMatch -> Unit
+                    }
                 }
                 ToolResult.Ok(json)
             },
@@ -1655,31 +1690,40 @@ private val ALARM_GATE_TOOLS = setOf(
 )
 
 /**
- * After a gated Telegram Send click, emit structured goal evidence so a prior
- * `send_telegram_message` handoff can Complete without a second adapter send.
+ * After a gated Telegram Send click: GoalAchieved, or unconfirmed (records the
+ * resume guard so a second adapter/`ui_action` Send cannot fire blindly).
  */
-internal fun maybeTelegramUiGoalAchieved(
+internal fun settleTelegramUiSendClick(
     telegram: TelegramAdapter,
     turn: AssistRuntime.TelegramTurn?,
     sendClickSucceeded: Boolean,
-): ToolResult.GoalAchieved? {
-    if (!sendClickSucceeded) return null
-    val chat = turn?.pendingChat?.takeIf { it.isNotBlank() } ?: return null
-    val text = turn.pendingText?.takeIf { it.isNotBlank() } ?: return null
-    val started = turn.sendStartedAt ?: java.time.Instant.now()
-    val confirmed = telegram.verifyUiPathSend(
-        messageText = text,
-        beforeCount = turn.beforeMessageCount,
-        sendStartedAt = started,
+): ToolResult? {
+    val decision = TelegramUiSendDecision.afterGuardedSendClick(
+        sendClickSucceeded = sendClickSucceeded,
+        chat = turn?.pendingChat,
+        text = turn?.pendingText,
+        beforeMessageCount = turn?.beforeMessageCount ?: 0,
+        sendStartedAt = turn?.sendStartedAt,
+        verifyConfirmed = { messageText, beforeCount, started ->
+            telegram.verifyUiPathSend(
+                messageText = messageText,
+                beforeCount = beforeCount,
+                sendStartedAt = started,
+            )
+        },
     )
-    if (!confirmed) return null
-    TelegramResumeSendGuard.noteVerified(chat, text)
-    turn.clearPendingHandoff()
-    return ToolResult.GoalAchieved(
-        identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
-        identityArgsJson = """{"chat":"$chat"}""",
-        summary = "Сообщение отправлено ($chat): подтверждено на экране после Отправить.",
-    )
+    return when (decision) {
+        is TelegramUiSendDecision.Outcome.Achieved -> {
+            turn?.clearPendingHandoff()
+            AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
+            decision.result
+        }
+        is TelegramUiSendDecision.Outcome.Unconfirmed -> {
+            AssistRuntime.actionTransparency?.persistUnconfirmedTelegramSends()
+            decision.result
+        }
+        TelegramUiSendDecision.Outcome.NotApplicable -> null
+    }
 }
 
 internal fun isScrollAction(action: String?, direction: String?): Boolean {

@@ -4,10 +4,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /**
  * Tracks unresolved tool failures for one agent run (including step-budget
@@ -24,6 +26,8 @@ import kotlinx.serialization.json.jsonPrimitive
 class TurnFailureLedger {
     private val unresolved = linkedMapOf<String, Entry>()
     private val softKeys = linkedSetOf<String>()
+    /** UI miss key → primary goal key it belonged to (open handoff/unconfirmed). */
+    private val uiMissRelatedGoal = linkedMapOf<String, String>()
 
     fun recordUnknownTool(name: String) {
         putHard(unknownKey(name), "unknown:$name")
@@ -45,7 +49,7 @@ class TurnFailureLedger {
                 unresolved.remove(key)
                 softKeys.remove(key)
                 clearSoftObservations()
-                clearUiActionMisses()
+                clearUiActionMissesFor(key)
             }
             is ToolResult.Err -> {
                 val key = actionKey(toolName, argsJson, screenJson)
@@ -54,8 +58,12 @@ class TurnFailureLedger {
                         putHard(key, "handoff:${result.message}")
                     isUnconfirmedGoal(result.message) ->
                         putHard(key, "unconfirmed:${result.message}")
-                    else ->
+                    else -> {
                         put(key, "err:${result.message}", soft = isSoftObservation(toolName))
+                        if (toolName == BuiltinTools.UI_ACTION) {
+                            tagUiMissWithOpenGoal(key)
+                        }
+                    }
                 }
             }
             is ToolResult.Ok -> {
@@ -71,18 +79,19 @@ class TurnFailureLedger {
                         unresolved.remove(key)
                         softKeys.remove(key)
                         clearSoftObservations()
-                        clearUiActionMisses()
+                        clearUiActionMissesFor(key)
                     }
                     isPassive(toolName) -> {
+                        // Own later success only — never settle another action's failure.
                         unresolved.remove(key)
                         softKeys.remove(key)
+                        uiMissRelatedGoal.remove(key)
                     }
                     else -> {
+                        // Action-tool Ok clears only its own key (and softs of that key).
                         unresolved.remove(key)
                         softKeys.remove(key)
-                        if (isPrimaryGoalTool(toolName)) {
-                            clearSoftObservations()
-                        }
+                        uiMissRelatedGoal.remove(key)
                     }
                 }
             }
@@ -100,6 +109,7 @@ class TurnFailureLedger {
     fun restore(entries: Map<String, String>) {
         unresolved.clear()
         softKeys.clear()
+        uiMissRelatedGoal.clear()
         entries.forEach { (k, v) ->
             val soft = k.startsWith("action:read_screen") ||
                 k.startsWith("action:wait_for") ||
@@ -114,6 +124,7 @@ class TurnFailureLedger {
     fun clear() {
         unresolved.clear()
         softKeys.clear()
+        uiMissRelatedGoal.clear()
     }
 
     private fun putHard(key: String, detail: String) = put(key, detail, soft = false)
@@ -124,19 +135,36 @@ class TurnFailureLedger {
     }
 
     private fun clearSoftObservations() {
-        softKeys.toList().forEach { unresolved.remove(it) }
+        softKeys.toList().forEach {
+            unresolved.remove(it)
+            uiMissRelatedGoal.remove(it)
+        }
         softKeys.clear()
     }
 
-    /** Intermediate UI misses toward a verified goal — not cleared by unrelated taps. */
-    private fun clearUiActionMisses() {
-        unresolved.keys
-            .filter { it.startsWith("action:${BuiltinTools.UI_ACTION}") }
+    /**
+     * Settle intermediate UI misses that belonged to [goalKey] only.
+     * Success of another goal must not clear them.
+     */
+    private fun clearUiActionMissesFor(goalKey: String) {
+        uiMissRelatedGoal
+            .filter { it.value == goalKey }
+            .keys
             .toList()
             .forEach {
                 unresolved.remove(it)
                 softKeys.remove(it)
+                uiMissRelatedGoal.remove(it)
             }
+    }
+
+    private fun tagUiMissWithOpenGoal(uiKey: String) {
+        val related = unresolved.entries.lastOrNull { (k, e) ->
+            k != uiKey &&
+                !k.startsWith("action:${BuiltinTools.UI_ACTION}") &&
+                (e.detail.startsWith("handoff:") || e.detail.startsWith("unconfirmed:"))
+        }?.key ?: return
+        uiMissRelatedGoal[uiKey] = related
     }
 
     private data class Entry(val detail: String, val soft: Boolean)
@@ -281,11 +309,51 @@ class TurnFailureLedger {
                     lower.contains("звоню") ||
                         lower.contains("набираю") ||
                         lower.contains("звонок начат")
-                // UI clicks are never goal evidence by themselves — only
-                // ToolResult.GoalAchieved (or a same-identity retry) settles.
-                BuiltinTools.UI_ACTION -> false
-                else -> !isIncomplete(output)
+                // Never treat ordinary Ok (read_screen, open_app, set_volume, …)
+                // as goal evidence — that would erase unrelated UI misses.
+                else -> false
             }
+        }
+
+        /**
+         * Build `GoalAchieved.identityArgsJson` with the JSON API so quotes /
+         * backslashes in chat names stay valid, using the same normalization as
+         * [normalizeTarget] for [BuiltinTools.SEND_TELEGRAM_MESSAGE].
+         */
+        fun telegramIdentityArgsJson(chat: String): String {
+            val normalized = resolveTelegramChat(chat, text = null) ?: norm(chat).orEmpty()
+            return buildJsonObject { put("chat", normalized) }.toString()
+        }
+
+        /**
+         * Align with [TelegramSendPlanner.normalizeChatAndText] swap heuristic so
+         * a rewritten chat argument keys the same as GoalAchieved.
+         */
+        fun resolveTelegramChat(chat: String?, text: String?): String? {
+            val c = chat?.trim().orEmpty()
+            val t = text?.trim().orEmpty()
+            if (c.isEmpty()) return null
+            if (t.isNotEmpty() && looksLikeMessageBody(c) && looksLikeChatName(t)) {
+                return norm(t)
+            }
+            return norm(c)
+        }
+
+        private fun looksLikeMessageBody(value: String): Boolean {
+            val v = value.trim()
+            if (v.length >= 40) return true
+            val words = v.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            if (words.size >= 4) return true
+            if (v.contains('?') || v.contains('!')) return true
+            if (v.count { it == '.' } >= 1 && words.size >= 3) return true
+            return false
+        }
+
+        private fun looksLikeChatName(value: String): Boolean {
+            val v = value.trim()
+            if (v.isEmpty() || v.length > 40) return false
+            val words = v.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            return words.size <= 3 && !looksLikeMessageBody(v)
         }
 
         fun actionKey(
@@ -323,7 +391,10 @@ class TurnFailureLedger {
             }
             val explicit = when (toolName) {
                 BuiltinTools.SEND_TELEGRAM_MESSAGE ->
-                    norm(Args.string(argsJson, "chat"))
+                    resolveTelegramChat(
+                        Args.string(argsJson, "chat"),
+                        Args.string(argsJson, "text"),
+                    )
                 BuiltinTools.OPEN_APP ->
                     norm(Args.string(argsJson, "package") ?: argsJson.trim().trim('"'))
                 BuiltinTools.GET_WEATHER ->
