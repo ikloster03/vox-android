@@ -187,13 +187,6 @@ class ActionRecipeReplayer(
                             clicked && after == toggleGoal
                         }
                     } else when (step.actionType.lowercase()) {
-                        "click" -> device.performClick(
-                            matched.id,
-                            matched.left,
-                            matched.top,
-                            matched.right,
-                            matched.bottom,
-                        )
                         "set_text" -> {
                             val text = resolveTextArg(step, slotValues)
                             if (text == null) {
@@ -205,7 +198,52 @@ class ActionRecipeReplayer(
                                     nowMs,
                                 )
                             }
+                            val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
+                            val gate = ru.vox.feature.a11y.TelegramRecipientGate.beforeTypeOrSend(
+                                nodes = liveNodes,
+                                packageName = pkg,
+                                expectedChatQueries =
+                                    ru.vox.assistant.ui.assistant.AssistRuntime.expectedTelegramChatQueries,
+                                targetNode = matched,
+                                action = ru.vox.feature.a11y.TelegramRecipientGate.Action.SET_TEXT,
+                            )
+                            if (!gate.allowed) {
+                                return fallback(
+                                    recipe,
+                                    completed,
+                                    "telegram_recipient_unverified",
+                                    step.ordinal,
+                                    nowMs,
+                                )
+                            }
                             device.performSetText(matched.id, text)
+                        }
+                        "click" -> {
+                            val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
+                            val sendGate = ru.vox.feature.a11y.TelegramRecipientGate.beforeTypeOrSend(
+                                nodes = liveNodes,
+                                packageName = pkg,
+                                expectedChatQueries =
+                                    ru.vox.assistant.ui.assistant.AssistRuntime.expectedTelegramChatQueries,
+                                targetNode = matched,
+                                action = ru.vox.feature.a11y.TelegramRecipientGate.Action.CLICK_SEND,
+                            )
+                            if (!sendGate.allowed) {
+                                return fallback(
+                                    recipe,
+                                    completed,
+                                    "telegram_recipient_unverified",
+                                    step.ordinal,
+                                    nowMs,
+                                )
+                            }
+                            device.performClick(
+                                matched.id,
+                                matched.left,
+                                matched.top,
+                                matched.right,
+                                matched.bottom,
+                            )
                         }
                         "scroll" -> device.performScroll(matched.id)
                         else -> false

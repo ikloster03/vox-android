@@ -117,6 +117,55 @@ class ActionRecipeReplayerTest {
     fun replay_succeedsWithoutBlindClick_andRecordsSuccess() = runBlocking {
         val store = store()
         store.upsert(sampleRecipe())
+        // Unique open-chat header required before Telegram set_text (recipient gate).
+        val device = FakeDevice(
+            nodes = listOf(
+                ScreenDistiller.DistilledNode(
+                    id = 1,
+                    text = "Избранное",
+                    editable = false,
+                    packageName = "org.telegram.messenger",
+                    top = 40,
+                    bottom = 100,
+                ),
+                ScreenDistiller.DistilledNode(
+                    id = 5,
+                    text = null,
+                    desc = "Сообщение",
+                    cls = "EditText",
+                    viewId = "message",
+                    editable = true,
+                    packageName = "org.telegram.messenger",
+                    left = 10,
+                    top = 900,
+                    right = 900,
+                    bottom = 1000,
+                ),
+            ),
+        )
+        ru.vox.assistant.ui.assistant.AssistRuntime.expectedTelegramChatQueries =
+            listOf("Избранное", "Saved Messages")
+        try {
+            val replayer = ActionRecipeReplayer(device, store)
+            val outcome = replayer.replay(
+                recipe = store.findById("r1")!!,
+                slotValues = mapOf("text" to "пока"),
+            )
+            assertTrue(outcome is ActionRecipeReplayer.Outcome.Success)
+            assertEquals(listOf("org.telegram.messenger"), device.opened)
+            assertEquals(listOf(5 to "пока"), device.texts)
+            assertEquals(2, store.findById("r1")!!.successCount)
+            assertEquals(0, store.findById("r1")!!.failCount)
+            assertEquals(0, device.llmCalls)
+        } finally {
+            ru.vox.assistant.ui.assistant.AssistRuntime.expectedTelegramChatQueries = emptyList()
+        }
+    }
+
+    @Test
+    fun replay_telegramSetTextWithoutUniqueRecipient_fallsBack() = runBlocking {
+        val store = store()
+        store.upsert(sampleRecipe(failCount = 0))
         val device = FakeDevice(
             nodes = listOf(
                 ScreenDistiller.DistilledNode(
@@ -134,17 +183,20 @@ class ActionRecipeReplayerTest {
                 ),
             ),
         )
-        val replayer = ActionRecipeReplayer(device, store)
-        val outcome = replayer.replay(
-            recipe = store.findById("r1")!!,
-            slotValues = mapOf("text" to "пока"),
-        )
-        assertTrue(outcome is ActionRecipeReplayer.Outcome.Success)
-        assertEquals(listOf("org.telegram.messenger"), device.opened)
-        assertEquals(listOf(5 to "пока"), device.texts)
-        assertEquals(2, store.findById("r1")!!.successCount)
-        assertEquals(0, store.findById("r1")!!.failCount)
-        assertEquals(0, device.llmCalls)
+        ru.vox.assistant.ui.assistant.AssistRuntime.expectedTelegramChatQueries = listOf("Мама")
+        try {
+            val replayer = ActionRecipeReplayer(device, store)
+            val outcome = replayer.replay(
+                recipe = store.findById("r1")!!,
+                slotValues = mapOf("text" to "пока"),
+            )
+            assertTrue(outcome is ActionRecipeReplayer.Outcome.Fallback)
+            val fallback = outcome as ActionRecipeReplayer.Outcome.Fallback
+            assertEquals("telegram_recipient_unverified", fallback.reason)
+            assertTrue(device.texts.isEmpty())
+        } finally {
+            ru.vox.assistant.ui.assistant.AssistRuntime.expectedTelegramChatQueries = emptyList()
+        }
     }
 
     @Test

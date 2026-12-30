@@ -412,6 +412,7 @@ class AgentSessionController(
                 recordedUserTurn = true
                 actionTransparency?.beginUserTask(text, planTaskId = planTaskId)
                 AssistRuntime.toggleFlapGuard.reset()
+                AssistRuntime.expectedTelegramChatQueries = emptyList()
                 AssistRuntime.alarmContext.beginTask(
                     ActionTransparencyCoordinator.stripResumeAnnotations(text),
                 )

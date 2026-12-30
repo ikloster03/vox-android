@@ -62,6 +62,8 @@ import ru.vox.feature.a11y.ScreenSettleMode
 import ru.vox.feature.a11y.ScrollTargetPolicy
 import ru.vox.feature.a11y.ScrollUntilTextPolicy
 import ru.vox.feature.a11y.TelegramAdapter
+import ru.vox.feature.a11y.TelegramRecipientGate
+import ru.vox.feature.a11y.TelegramSendPlanner
 import ru.vox.feature.a11y.ToggleFlapGuard
 import ru.vox.feature.a11y.ToggleSetPolicy
 import ru.vox.feature.a11y.UiActionArgsParser
@@ -95,6 +97,14 @@ object AssistRuntime {
 
     @Volatile
     var actionRecipeRecorder: ru.vox.assistant.data.actionmemory.ActionRecipeRecorder? = null
+
+    /**
+     * Intended Telegram chat queries from the latest [send_telegram_message] in this
+     * turn — used so ReAct `ui_action` fallbacks cannot type/Send without the same
+     * unique-recipient gate.
+     */
+    @Volatile
+    var expectedTelegramChatQueries: List<String> = emptyList()
 
     interface Host {
         fun createStt(context: Context): SttEngine
@@ -270,6 +280,9 @@ class DefaultAssistRuntimeHost(
                     BuiltinTools.SEND_TELEGRAM_MESSAGE,
                     """{"chat":"$chat","text":"$text"}""",
                 )
+                // Kept for ui_action recovery in the same turn; cleared on next task.
+                AssistRuntime.expectedTelegramChatQueries =
+                    TelegramSendPlanner.chatSearchQueries(chat)
                 val result = telegram.sendMessage(chat, text)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
@@ -631,28 +644,47 @@ class DefaultAssistRuntimeHost(
                                         extra = mapOf("after" to (fresh?.let { JsonPrimitive(it) } ?: JsonNull)),
                                     )
                                 } else {
-                                    val ok = service.performSemanticClick(
-                                        resolvedNodeId,
-                                        highlightLabel = spoken,
-                                        toggleOnly = toggle,
+                                    val sendGate = TelegramRecipientGate.beforeTypeOrSend(
+                                        nodes = distilled,
+                                        packageName = before.packageName,
+                                        expectedChatQueries =
+                                            AssistRuntime.expectedTelegramChatQueries,
+                                        targetNode = matchedNode,
+                                        action = TelegramRecipientGate.Action.CLICK_SEND,
                                     )
-                                    if (ok && toggle && isClockScreen &&
-                                        ToggleSetPolicy.resolveChecked(matchedNode) == false
-                                    ) {
-                                        AssistRuntime.alarmContext.noteTouched(ToggleSetPolicy.timeOf(matchedNode))
-                                    }
-                                    RawUi(
-                                        ok = ok,
-                                        message = if (ok) {
-                                            spoken ?: ActionStepSpeechFormatter.clickElement(
-                                                nodeLabel,
-                                                agentLocale,
+                                    if (!sendGate.allowed) {
+                                        RawUi(
+                                            ok = false,
+                                            message = sendGate.abortMessage
+                                                ?: TelegramAdapter.MSG_RECIPIENT_UNVERIFIED,
+                                            targetFound = true,
+                                        )
+                                    } else {
+                                        val ok = service.performSemanticClick(
+                                            resolvedNodeId,
+                                            highlightLabel = spoken,
+                                            toggleOnly = toggle,
+                                        )
+                                        if (ok && toggle && isClockScreen &&
+                                            ToggleSetPolicy.resolveChecked(matchedNode) == false
+                                        ) {
+                                            AssistRuntime.alarmContext.noteTouched(
+                                                ToggleSetPolicy.timeOf(matchedNode),
                                             )
-                                        } else {
-                                            "click failed"
-                                        },
-                                        targetFound = true,
-                                    )
+                                        }
+                                        RawUi(
+                                            ok = ok,
+                                            message = if (ok) {
+                                                spoken ?: ActionStepSpeechFormatter.clickElement(
+                                                    nodeLabel,
+                                                    agentLocale,
+                                                )
+                                            } else {
+                                                "click failed"
+                                            },
+                                            targetFound = true,
+                                        )
+                                    }
                                 }
                             }
                             else -> RawUi(
@@ -667,16 +699,33 @@ class DefaultAssistRuntimeHost(
                         if (id == null) {
                             RawUi(ok = false, message = "node or selector required", targetFound = false)
                         } else {
-                            val ok = service.performSetText(id, text.orEmpty())
-                            RawUi(
-                                ok = ok,
-                                message = if (ok) {
-                                    spoken ?: ActionStepSpeechFormatter.enterText(text, agentLocale)
-                                } else {
-                                    "set_text failed"
-                                },
-                                targetFound = true,
+                            val target = distilled.firstOrNull { it.id == id }
+                            val gate = TelegramRecipientGate.beforeTypeOrSend(
+                                nodes = distilled,
+                                packageName = before.packageName,
+                                expectedChatQueries = AssistRuntime.expectedTelegramChatQueries,
+                                targetNode = target,
+                                action = TelegramRecipientGate.Action.SET_TEXT,
                             )
+                            if (!gate.allowed) {
+                                RawUi(
+                                    ok = false,
+                                    message = gate.abortMessage
+                                        ?: TelegramAdapter.MSG_RECIPIENT_UNVERIFIED,
+                                    targetFound = true,
+                                )
+                            } else {
+                                val ok = service.performSetText(id, text.orEmpty())
+                                RawUi(
+                                    ok = ok,
+                                    message = if (ok) {
+                                        spoken ?: ActionStepSpeechFormatter.enterText(text, agentLocale)
+                                    } else {
+                                        "set_text failed"
+                                    },
+                                    targetFound = true,
+                                )
+                            }
                         }
                     }
                     else -> {

@@ -7,7 +7,7 @@ TelegramChatContext can confuse a short message bubble with a title. A successfu
 ## Goals / Non-Goals
 
 - Goal — Require unique recipient evidence in the active Telegram window before entering text and before every send attempt.
-- Scope — preserve unrelated Vox behavior and existing user data. This proposal authorizes no implementation or release.
+- Scope — preserve unrelated Vox behavior and existing user data. Owner authorized apply implementation on PR #84.
 
 ## Decisions
 
