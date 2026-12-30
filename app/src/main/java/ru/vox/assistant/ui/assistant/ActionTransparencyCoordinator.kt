@@ -235,7 +235,7 @@ class ActionTransparencyCoordinator(
                         trackerInstruction = trimmed
                         trackerTitle = null
                         savedToPlan = false
-                        startNotice = "Задача не сохранена в план. Выполняю без записи."
+                        startNotice = "Задача не сохранена в план."
                         noteUserNotice(startNotice)
                         ephemeralSourceId = resolvedId
                         ephemeralBoundId = null

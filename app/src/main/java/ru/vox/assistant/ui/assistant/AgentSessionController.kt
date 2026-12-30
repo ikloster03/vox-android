@@ -589,9 +589,9 @@ class AgentSessionController(
                 synchronized(this) {
                     if (runner !== orchestrator) return
                     actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
-                    val spokenQuestion = PlanNoticeSpeech.answerThenNotice(
-                        question,
+                    val spokenQuestion = PlanNoticeSpeech.noticeThenQuestion(
                         actionTransparency?.consumeUserNotice(),
+                        question,
                     )
                     emitSpeak(spokenQuestion, UTTERANCE_ASSIST)
                     _state.value = _state.value.copy(
@@ -627,9 +627,9 @@ class AgentSessionController(
                     if (runner !== orchestrator) return
                     // NeedsInput: do not complete Plan / recipes / announce success.
                     actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
-                    val spokenPrompt = PlanNoticeSpeech.answerThenNotice(
-                        prompt,
+                    val spokenPrompt = PlanNoticeSpeech.noticeThenQuestion(
                         actionTransparency?.consumeUserNotice(),
+                        prompt,
                     )
                     emitSpeak(spokenPrompt, UTTERANCE_CONFIRM)
                     _state.value = _state.value.copy(

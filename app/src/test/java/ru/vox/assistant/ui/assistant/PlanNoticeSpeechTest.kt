@@ -10,12 +10,26 @@ class PlanNoticeSpeechTest {
     fun answerThenNotice_speaksAnswerFirstThenNotice() {
         val utterance = PlanNoticeSpeech.answerThenNotice(
             "Сейчас полдень.",
-            "Задача не сохранена в план. Выполняю без записи.",
+            "Задача не сохранена в план.",
         )
         assertTrue(utterance.startsWith("Сейчас полдень."))
-        assertTrue(utterance.endsWith("Задача не сохранена в план. Выполняю без записи."))
+        assertTrue(utterance.endsWith("Задача не сохранена в план."))
         assertEquals(
-            "Сейчас полдень. Задача не сохранена в план. Выполняю без записи.",
+            "Сейчас полдень. Задача не сохранена в план.",
+            utterance,
+        )
+    }
+
+    @Test
+    fun noticeThenQuestion_speaksNoticeFirstThenQuestion() {
+        val utterance = PlanNoticeSpeech.noticeThenQuestion(
+            "Задача не сохранена в план.",
+            "Отправить?",
+        )
+        assertTrue(utterance.startsWith("Задача не сохранена в план."))
+        assertTrue(utterance.endsWith("Отправить?"))
+        assertEquals(
+            "Задача не сохранена в план. Отправить?",
             utterance,
         )
     }

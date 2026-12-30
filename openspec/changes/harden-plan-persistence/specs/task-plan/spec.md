@@ -76,6 +76,10 @@ successful primary commit.
 - **WHEN** a turn finishes with both an answer and a Plan notice
 - **THEN** the answer is spoken first and completes, and the notice follows in the same utterance
 
+#### Scenario: Confirmation question stays last after a Plan notice
+- **WHEN** a confirmation or clarification turn also has a Plan notice
+- **THEN** the notice is spoken first and the question is the last thing spoken
+
 #### Scenario: Resume merges a newer in-memory resend guard
 - **WHEN** an unconfirmed Telegram send was kept in memory after a failed save and the task is later resumed successfully
 - **THEN** the in-memory entry stays blocked and is written in the same commit as the status change
