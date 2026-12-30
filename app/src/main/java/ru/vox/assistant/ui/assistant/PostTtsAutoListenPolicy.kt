@@ -59,8 +59,9 @@ object PostTtsAutoListenPolicy {
         expectedSpeakSeq: Long,
         interruptedSpeakSeq: Long = 0L,
         awaitingConfirmation: Boolean = false,
+        awaitingClarification: Boolean = false,
     ): Boolean =
-        awaitingConfirmation &&
+        (awaitingConfirmation || awaitingClarification) &&
             !textMode &&
             !busy &&
             expectedSpeakSeq > 0L &&

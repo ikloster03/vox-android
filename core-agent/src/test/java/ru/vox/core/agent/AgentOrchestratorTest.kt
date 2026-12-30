@@ -517,8 +517,9 @@ class AgentOrchestratorTest {
         assertNull(result.error)
         assertFalse(result.stalled)
         assertFalse(result.stepBudgetExhausted)
-        // Must complete Plan/ActionStep — not PAUSED via recordActionMemory=false.
-        assertTrue(result.recordActionMemory)
+        // Plan/ActionStep complete via explicit outcome — not via recordActionMemory.
+        assertEquals(AgentTurnOutcome.Completed, result.outcome)
+        assertTrue(result.outcome.marksPlanCompleted)
     }
 
     @Test
@@ -909,6 +910,8 @@ class AgentOrchestratorTest {
         assertFalse(result.assistantText!!.startsWith("Готово:"))
         assertTrue(result.assistantText!!.contains("продолжаю через экран"))
         assertFalse(result.assistantText!!.contains("Сообщение отправлено"))
+        assertEquals(ru.vox.core.agent.AgentTurnOutcome.Failed, result.outcome)
+        assertFalse(result.outcome.allowsRecipePersist)
     }
 
     @Test

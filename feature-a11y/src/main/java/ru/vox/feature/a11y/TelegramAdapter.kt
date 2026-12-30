@@ -23,7 +23,14 @@ class TelegramAdapter(
     private val context: Context,
     private val serviceProvider: () -> VoxAccessibilityService? = { VoxAccessibilityService.instance },
 ) {
-    data class Result(val ok: Boolean, val message: String)
+    data class Result(
+        val ok: Boolean,
+        val message: String,
+        /** Transcript match count before the Send click (when known). */
+        val beforeMessageCount: Int? = null,
+        /** Epoch ms of the Send attempt (when known). */
+        val sendStartedAtEpochMs: Long? = null,
+    )
 
     suspend fun openTelegram(): Result = openTelegramInternal(cleanRelaunch = false)
 
@@ -472,8 +479,8 @@ class TelegramAdapter(
         )
         val avoidBlindResend = !verify.composerStuck
         return Result(
-            false,
-            buildString {
+            ok = false,
+            message = buildString {
                 append(MSG_OPENED_CONTINUE)
                 append(' ')
                 if (verify.composerStuck) {
@@ -488,6 +495,8 @@ class TelegramAdapter(
                     append(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
                 }
             },
+            beforeMessageCount = beforeCount,
+            sendStartedAtEpochMs = sendStartedAt.toEpochMilli(),
         )
     }
 
@@ -620,6 +629,25 @@ class TelegramAdapter(
         val timeCorrelation: GoalTimestampVerifier.CorrelationResult?,
         val breakdown: String,
     )
+
+    /**
+     * Post-UI-path Send verification for [AssistRuntime] after a gated
+     * `ui_action` click. Returns true only when composer/feed evidence confirms
+     * the send — used to emit structured [ru.vox.core.agent.ToolResult.GoalAchieved].
+     */
+    fun verifyUiPathSend(
+        messageText: String,
+        beforeCount: Int,
+        sendStartedAt: Instant,
+    ): Boolean {
+        val service = serviceProvider() ?: return false
+        return verifySendGoalState(service, messageText, beforeCount, sendStartedAt).confirmed
+    }
+
+    fun countVisibleMessages(messageText: String): Int {
+        val service = serviceProvider() ?: return 0
+        return countMessageInChat(service, messageText)
+    }
 
     private fun verifySendGoalState(
         service: VoxAccessibilityService,

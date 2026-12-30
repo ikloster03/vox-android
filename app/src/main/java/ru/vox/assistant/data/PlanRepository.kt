@@ -22,6 +22,21 @@ enum class PlanTaskStatus {
     CANCELLED,
 }
 
+/**
+ * Unconfirmed Telegram send held across Plan pause / process restart.
+ * [textNorm] is required for matching and must never be written to logs or
+ * self-check / list-tool output.
+ */
+@Serializable
+data class UnconfirmedTelegramSend(
+    val chatNorm: String,
+    val textNorm: String,
+    /** Transcript match count before the unconfirmed Send click. */
+    val beforeMessageCount: Int = 0,
+    /** Epoch ms when that Send was attempted (for timestamp correlation). */
+    val sendStartedAtEpochMs: Long = 0L,
+)
+
 @Serializable
 data class PlanTask(
     val id: String,
@@ -30,6 +45,7 @@ data class PlanTask(
     val status: PlanTaskStatus = PlanTaskStatus.PLANNED,
     val lastCompletedStep: String? = null,
     val scheduledNote: String? = null,
+    val unconfirmedTelegramSends: List<UnconfirmedTelegramSend> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
 )
@@ -138,6 +154,8 @@ class PlanRepository(
         status: PlanTaskStatus? = null,
         lastCompletedStep: String? = null,
         clearLastStep: Boolean = false,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
+        clearUnconfirmedTelegramSends: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
     ): PlanTask? {
         return lock.withLock {
@@ -156,6 +174,11 @@ class PlanRepository(
                     clearLastStep -> null
                     lastCompletedStep != null -> lastCompletedStep
                     else -> current.lastCompletedStep
+                },
+                unconfirmedTelegramSends = when {
+                    clearUnconfirmedTelegramSends -> emptyList()
+                    unconfirmedTelegramSends != null -> unconfirmedTelegramSends
+                    else -> current.unconfirmedTelegramSends
                 },
                 updatedAt = nowMs,
             )
@@ -228,7 +251,12 @@ class PlanRepository(
         edit(idOrTitle = idOrTitle, status = PlanTaskStatus.IN_PROGRESS, nowMs = nowMs)
 
     fun markCompleted(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanTask? =
-        edit(idOrTitle = idOrTitle, status = PlanTaskStatus.COMPLETED, nowMs = nowMs)
+        edit(
+            idOrTitle = idOrTitle,
+            status = PlanTaskStatus.COMPLETED,
+            clearUnconfirmedTelegramSends = true,
+            nowMs = nowMs,
+        )
 
     fun markCancelled(
         idOrTitle: String,
@@ -239,8 +267,16 @@ class PlanRepository(
             idOrTitle = idOrTitle,
             status = PlanTaskStatus.CANCELLED,
             lastCompletedStep = lastCompletedStep,
+            clearUnconfirmedTelegramSends = true,
             nowMs = nowMs,
         )
+
+    fun setUnconfirmedTelegramSends(
+        idOrTitle: String,
+        sends: List<UnconfirmedTelegramSend>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanTask? =
+        edit(idOrTitle = idOrTitle, unconfirmedTelegramSends = sends, nowMs = nowMs)
 
     fun formatListForTool(): String {
         val items = _tasks.value.filter {

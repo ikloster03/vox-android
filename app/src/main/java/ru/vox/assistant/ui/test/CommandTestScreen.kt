@@ -676,12 +676,10 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         return try {
             val screen = VoxAccessibilityService.instance?.currentScreenJson()
             val result = buildOrchestrator().handleUserText(trimmed, screenJson = screen)
-            if (!result.awaitingConfirmation) {
-                coord.onAgentTurnFinished(
-                    success = result.error == null &&
-                        !result.stepBudgetExhausted &&
-                        !result.stalled,
-                )
+            if (!result.awaitingConfirmation && !result.awaitingClarification) {
+                coord.onAgentTurnFinished(result.outcome)
+            } else {
+                coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.NeedsInput)
             }
             buildString {
                 appendLine("assistant: ${result.assistantText ?: "—"}")
@@ -698,7 +696,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 append(screen ?: VoxAccessibilityService.instance?.lastDistilledJson ?: "[]")
             }
         } catch (t: Throwable) {
-            coord.onAgentTurnFinished(success = false)
+            coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Failed)
             throw t
         }
     }

@@ -182,7 +182,12 @@ fun AssistantOverlayScreen(
     }
 
     // Mirror application-scoped agent state into overlay UI (mic starts after TTS — see below).
-    LaunchedEffect(agentState.completedSeq, agentState.busy, agentState.awaitingConfirmation) {
+    LaunchedEffect(
+        agentState.completedSeq,
+        agentState.busy,
+        agentState.awaitingConfirmation,
+        agentState.awaitingClarification,
+    ) {
         if (agentState.busy) {
             autoListenAfterTts = false
             phase = AssistUiPhase.Executing
@@ -199,6 +204,15 @@ fun AssistantOverlayScreen(
             statusLine = OverlaySessionController.confirmationStatusHeader(
                 context.getString(R.string.assist_confirm_title),
             )
+            return@LaunchedEffect
+        }
+        if (agentState.awaitingClarification) {
+            awaitingVoiceConfirmation = false
+            phase = AssistUiPhase.Response
+            responseText = agentState.responseText
+            statusLine = agentState.statusLine.ifBlank {
+                context.getString(R.string.status_need_clarification)
+            }
             return@LaunchedEffect
         }
         if (agentState.completedSeq > 0L && agentState.responseText.isNotBlank()) {
@@ -226,6 +240,7 @@ fun AssistantOverlayScreen(
         agentState.speakSeq,
         agentState.interruptedSpeakSeq,
         agentState.awaitingConfirmation,
+        agentState.awaitingClarification,
         textMode,
         agentState.busy,
     ) {
@@ -239,6 +254,7 @@ fun AssistantOverlayScreen(
                 expectedSpeakSeq = agentState.speakSeq,
                 interruptedSpeakSeq = agentState.interruptedSpeakSeq,
                 awaitingConfirmation = agentState.awaitingConfirmation,
+                awaitingClarification = agentState.awaitingClarification,
             )
         ) {
             return@LaunchedEffect
@@ -253,11 +269,18 @@ fun AssistantOverlayScreen(
                 expectedSpeakSeq = agentState.speakSeq,
                 interruptedSpeakSeq = agentState.interruptedSpeakSeq,
                 awaitingConfirmation = agentState.awaitingConfirmation,
+                awaitingClarification = agentState.awaitingClarification,
             )
         ) {
             return@LaunchedEffect
         }
-        startListeningRef[0](true, true)
+        startListeningRef[0](
+            OverlayListenMode.forConfirmationListen(
+                awaitingConfirmation = agentState.awaitingConfirmation,
+                awaitingClarification = agentState.awaitingClarification,
+            ),
+            true,
+        )
     }
 
     fun startListening(forConfirmation: Boolean = false, fromAutoAfterTts: Boolean = false) {
