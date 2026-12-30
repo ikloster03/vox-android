@@ -16,17 +16,25 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.ui.assistant.AssistRuntime
@@ -45,6 +53,8 @@ fun PlanTaskEditorScreen(
     val tasks by plan.tasks.collectAsState()
     val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
     val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
+    val runSnapshot by transparency.tracker.snapshot.collectAsState()
+    val liveRunningId = PlanRunActions.liveRunningTaskId(runSnapshot)
 
     val isCreate = taskId.isNullOrBlank() || taskId == VoxNavigation.NEW_ITEM_ID
     val existing: PlanTask? = if (isCreate) null else tasks.firstOrNull { it.id == taskId }
@@ -59,6 +69,15 @@ fun PlanTaskEditorScreen(
         mutableStateOf(existing?.scheduledNote.orEmpty())
     }
     var pendingDelete by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var errorSeq by remember { mutableIntStateOf(0) }
+    var mutationInFlight by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    fun announce(message: String) {
+        saveError = message
+        errorSeq += 1
+    }
 
     val screenTitle = if (isCreate) {
         stringResource(R.string.plan_dialog_add_title)
@@ -126,23 +145,52 @@ fun PlanTaskEditorScreen(
                 singleLine = true,
             )
 
+            saveError?.let { message ->
+                androidx.compose.runtime.key(errorSeq) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics {
+                            contentDescription = message
+                            liveRegion = LiveRegionMode.Assertive
+                        },
+                    )
+                }
+            }
+
             Button(
                 onClick = {
+                    if (mutationInFlight) return@Button
                     if (fieldTitle.isBlank() && fieldDetails.isBlank()) return@Button
                     val title = fieldTitle.ifBlank { fieldDetails.take(48) }
                     val details = fieldDetails.ifBlank { fieldTitle }
                     val note = fieldNote.trim().ifBlank { null }
-                    if (isCreate) {
-                        plan.add(title = title, details = details, scheduledNote = note)
-                    } else if (existing != null) {
-                        plan.edit(
-                            idOrTitle = existing.id,
-                            title = title,
-                            details = details,
-                            scheduledNote = note,
-                        )
+                    mutationInFlight = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            if (isCreate) {
+                                plan.add(title = title, details = details, scheduledNote = note)
+                            } else if (existing != null) {
+                                plan.edit(
+                                    idOrTitle = existing.id,
+                                    title = title,
+                                    details = details,
+                                    scheduledNote = note,
+                                )
+                            } else {
+                                PlanMutationResult.NotFound
+                            }
+                        }
+                        mutationInFlight = false
+                        when (result) {
+                            is PlanMutationResult.Ok -> {
+                                saveError = null
+                                onBack()
+                            }
+                            else -> announce(context.getString(R.string.plan_persist_failed))
+                        }
                     }
-                    onBack()
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -153,9 +201,8 @@ fun PlanTaskEditorScreen(
             }
 
             if (!isCreate && existing != null) {
-                val canResume = existing.status == PlanTaskStatus.PAUSED ||
-                    existing.status == PlanTaskStatus.PLANNED
-                val canStop = existing.status == PlanTaskStatus.IN_PROGRESS
+                val canResume = PlanRunActions.canResume(existing, liveRunningId)
+                val canStop = PlanRunActions.canStop(existing, liveRunningId)
                 if (canResume) {
                     Button(
                         onClick = {
@@ -212,9 +259,19 @@ fun PlanTaskEditorScreen(
             task = existing,
             onDismiss = { pendingDelete = false },
             onConfirm = {
-                transparency.deletePlanTaskFromUi(existing.id)
-                pendingDelete = false
-                onBack()
+                if (mutationInFlight) return@PlanDeleteConfirmDialog
+                mutationInFlight = true
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) {
+                        transparency.deletePlanTaskFromUi(existing.id)
+                    }
+                    mutationInFlight = false
+                    pendingDelete = false
+                    when (deleted) {
+                        is PlanMutationResult.Ok -> onBack()
+                        else -> announce(context.getString(R.string.plan_delete_persist_failed))
+                    }
+                }
             },
         )
     }

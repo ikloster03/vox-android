@@ -66,7 +66,7 @@ class PlanResumeReuseTest {
             details = "Отправь погоду",
             status = PlanTaskStatus.PAUSED,
             lastCompletedStep = "Открыл Telegram",
-        )
+        ).requireOk()
         val first = coord.prepareUiResume(task)
         coord.beginUserTask(first.agentText, planTaskId = first.planTaskId)
         coord.interruptActiveRun(reason = "user")
@@ -87,7 +87,7 @@ class PlanResumeReuseTest {
             details = "Создай заметку",
             status = PlanTaskStatus.PAUSED,
             lastCompletedStep = "Открыл приложение",
-        )
+        ).requireOk()
         val result = coord.resumePlanTask(task.id)
         assertTrue(result is ru.vox.core.agent.ToolResult.Ok)
         assertEquals(1, repo.list().size)
@@ -101,7 +101,7 @@ class PlanResumeReuseTest {
             title = "TG",
             details = "Отправь в Telegram",
             status = PlanTaskStatus.PAUSED,
-        )
+        ).requireOk()
         coord.beginUserTask("Отправь в Telegram\nУже сделано ранее: x.", planTaskId = task.id)
         coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Completed)
         assertEquals(1, repo.list().size)
@@ -114,8 +114,8 @@ class PlanResumeReuseTest {
             title = "A",
             details = "do A",
             status = PlanTaskStatus.PAUSED,
-        )
-        assertTrue(coord.deletePlanTaskFromUi(task.id))
+        ).requireOk()
+        assertTrue(coord.deletePlanTaskFromUi(task.id).isOk)
         assertTrue(repo.list().isEmpty())
     }
 
@@ -124,7 +124,7 @@ class PlanResumeReuseTest {
         coord.beginUserTask("Активная задача")
         val id = repo.list().single().id
         assertTrue(coord.tracker.isRunning())
-        assertTrue(coord.deletePlanTaskFromUi(id))
+        assertTrue(coord.deletePlanTaskFromUi(id).isOk)
         assertTrue(repo.list().isEmpty())
         assertFalse(coord.tracker.isActive())
         assertTrue(cancelCount >= 1)

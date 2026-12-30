@@ -35,6 +35,11 @@
     <string name="plan_delete_confirm">Удалить</string>
     <string name="plan_cancel">Отмена</string>
     <string name="plan_save">Сохранить</string>
+    <string name="plan_persist_failed">Не удалось сохранить план. Предыдущие задачи не изменились.</string>
+    <string name="plan_delete_persist_failed">Не удалось удалить задачу. Она осталась в плане.</string>
+    <string name="plan_load_unrecoverable">Не удалось прочитать файл плана. Повреждённые файлы оставлены на диске. Сохранение новой задачи перенесёт их в сторону и начнёт новый план.</string>
+    <string name="plan_load_io_error">Сейчас не удалось прочитать план. Попробуйте чуть позже. Файлы не изменялись.</string>
+    <string name="plan_restored_from_backup">План восстановлен из резервной копии после повреждения файла.</string>
     <string name="plan_field_title">Название</string>
     <string name="plan_field_details">Описание / инструкция</string>
     <string name="plan_field_note">Пометка времени (необязательно)</string>

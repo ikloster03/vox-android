@@ -262,10 +262,10 @@ class TelegramResumeNoBlindResendTest {
     @Test
     fun planScoped_completingOneLeavesOtherProtected_afterRestart() {
         val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
-        val mama = repo.add(title = "Мама", details = "напиши маме привет")
-        val papa = repo.add(title = "Папа", details = "напиши папе пока")
-        repo.edit(mama.id, status = PlanTaskStatus.PAUSED)
-        repo.edit(papa.id, status = PlanTaskStatus.PAUSED)
+        val mama = repo.add(title = "Мама", details = "напиши маме привет").requireOk()
+        val papa = repo.add(title = "Папа", details = "напиши папе пока").requireOk()
+        repo.edit(mama.id, status = PlanTaskStatus.PAUSED).requireOk()
+        repo.edit(papa.id, status = PlanTaskStatus.PAUSED).requireOk()
 
         TelegramResumeSendGuard.noteUnconfirmed(
             "мама", "привет", planTaskId = mama.id, beforeMessageCount = 0, sendStartedAt = Instant.now(),
@@ -307,8 +307,8 @@ class TelegramResumeNoBlindResendTest {
     @Test
     fun planScoped_deletingOneLeavesOtherProtected() {
         val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
-        val mama = repo.add(title = "Мама", details = "tg мама")
-        val papa = repo.add(title = "Папа", details = "tg папа")
+        val mama = repo.add(title = "Мама", details = "tg мама").requireOk()
+        val papa = repo.add(title = "Папа", details = "tg папа").requireOk()
         val coord = ActionTransparencyCoordinator(
             planRepository = repo,
             speakStep = {},
@@ -319,7 +319,7 @@ class TelegramResumeNoBlindResendTest {
         repo.setUnconfirmedTelegramSends(mama.id, TelegramResumeSendGuard.snapshotForPlan(mama.id))
         repo.setUnconfirmedTelegramSends(papa.id, TelegramResumeSendGuard.snapshotForPlan(papa.id))
 
-        assertTrue(coord.deletePlanTaskFromUi(mama.id))
+        assertTrue(coord.deletePlanTaskFromUi(mama.id).isOk)
         assertNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
         assertNotNull(TelegramResumeSendGuard.blockReason("папа", "пока"))
         assertEquals(1, repo.find(papa.id)!!.unconfirmedTelegramSends.size)
@@ -549,7 +549,7 @@ class TelegramResumeNoBlindResendTest {
 
         TelegramResumeSendGuard.reset()
         assertFalse(TelegramResumeSendGuard.hasPending())
-        val paused = repo.edit(id, status = PlanTaskStatus.PAUSED)!!
+        val paused = repo.edit(id, status = PlanTaskStatus.PAUSED).requireOk()
         TelegramResumeSendGuard.restoreFromPlan(id, paused.unconfirmedTelegramSends)
         assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
         assertEquals(2, TelegramResumeSendGuard.snapshotForPlan(id).single().beforeMessageCount)
@@ -575,7 +575,7 @@ class TelegramResumeNoBlindResendTest {
         val id = repo.list().single().id
         TelegramResumeSendGuard.noteUnconfirmed("мама", "hi", planTaskId = id)
         coord.persistUnconfirmedTelegramSends()
-        assertTrue(coord.deletePlanTaskFromUi(id))
+        assertTrue(coord.deletePlanTaskFromUi(id).isOk)
         assertFalse(TelegramResumeSendGuard.hasPending())
     }
 
