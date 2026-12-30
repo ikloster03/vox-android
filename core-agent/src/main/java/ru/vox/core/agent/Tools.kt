@@ -30,7 +30,15 @@ sealed class ToolResult {
     data class Err(val message: String) : ToolResult()
     data class NeedsConfirmation(val summary: String) : ToolResult()
     /** Missing user input — not a yes/no confirmation and not a failure. */
-    data class NeedsClarification(val question: String) : ToolResult()
+    /**
+     * @param question Spoken / shown to the user (no raw ids).
+     * @param agentHint Optional machine hint for tool history so the model can
+     *   pass a chosen id without reading it aloud.
+     */
+    data class NeedsClarification(
+        val question: String,
+        val agentHint: String? = null,
+    ) : ToolResult()
 
     /**
      * Structured app-layer proof that a prior goal identity succeeded
@@ -151,9 +159,10 @@ object BuiltinTools {
             { idOrTitle, title, details, note ->
                 ToolResult.Ok("Обновил задачу $idOrTitle")
             },
-        deletePlanTask: suspend (String) -> ToolResult = { idOrTitle ->
-            ToolResult.Ok("Удалил задачу: $idOrTitle")
-        },
+        deletePlanTask: suspend (String, String?, String?) -> ToolResult =
+            { idOrTitle, _, _ ->
+                ToolResult.Ok("Удалил задачу: $idOrTitle")
+            },
         pauseCurrentTask: suspend () -> ToolResult = {
             ToolResult.Ok("Поставил текущую задачу на паузу.")
         },
@@ -1028,12 +1037,16 @@ object BuiltinTools {
                     )
                 },
                 execute = { args, _ ->
-                    val idOrTitle = Args.string(args, "id_or_title")
-                        ?: Args.string(args, "id")
+                    val idOrTitle = Args.string(args, "id")
+                        ?: Args.string(args, "id_or_title")
                         ?: Args.string(args, "title")
                         ?: Args.string(args, "query")
                         ?: return@AgentTool ToolResult.Err("Нужен id_or_title")
-                    deletePlanTask(idOrTitle)
+                    deletePlanTask(
+                        idOrTitle,
+                        Args.string(args, "confirmed_title"),
+                        Args.string(args, "confirmed_details"),
+                    )
                 },
             ),
             AgentTool(

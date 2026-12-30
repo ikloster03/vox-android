@@ -21,4 +21,4 @@ PlanRepository.findIndexLocked picks the first title or detail substring. A spok
 
 ## Impact
 
-Roadmap 05/24. Related implementation steps 01, 04. Separate read-only fuzzy search from mutation resolution. Resolve ID or unique title before prompting and carry the selected ID and displayed summary through execution.
+Roadmap 05/24. Related implementation steps 01, 04. Separate read-only fuzzy search from mutation resolution. Resolve ID or unique title before prompting and carry the selected ID and displayed summary through execution. Owner approved OpenSpec apply.

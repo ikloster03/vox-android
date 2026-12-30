@@ -240,7 +240,7 @@ class PlanRepository(
     }
 
     fun edit(
-        idOrTitle: String,
+        id: String,
         title: String? = null,
         details: String? = null,
         scheduledNote: String? = null,
@@ -253,7 +253,7 @@ class PlanRepository(
     ): PlanMutationResult<PlanTask> {
         return lock.withLock {
             blockedByUnreadableStoreLocked()?.let { return@withLock it }
-            val index = findIndexLocked(idOrTitle) ?: return@withLock PlanMutationResult.NotFound
+            val index = findIndexByIdLocked(id) ?: return@withLock PlanMutationResult.NotFound
             val current = _tasks.value[index]
             val updated = current.copy(
                 title = title?.trim()?.takeIf { it.isNotEmpty() } ?: current.title,
@@ -291,11 +291,22 @@ class PlanRepository(
         }
     }
 
-    fun delete(idOrTitle: String): PlanMutationResult<Unit> {
+    /**
+     * Deletes by exact [id]. When [consent] is set, title/details must still match
+     * under the lock or the result is [PlanMutationResult.Stale] and nothing changes.
+     */
+    fun delete(
+        id: String,
+        consent: PlanConsentSnapshot? = null,
+    ): PlanMutationResult<Unit> {
         return lock.withLock {
             blockedByUnreadableStoreLocked()?.let { return@withLock it }
-            val index = findIndexLocked(idOrTitle) ?: return@withLock PlanMutationResult.NotFound
+            val index = findIndexByIdLocked(id) ?: return@withLock PlanMutationResult.NotFound
             val removed = _tasks.value[index]
+            if (consent != null && !consent.matches(removed)) {
+                VoxDebugLog.i(TAG, "delete stale id=$id")
+                return@withLock PlanMutationResult.Stale
+            }
             val next = _tasks.value.toMutableList().also { it.removeAt(index) }
             when (val commit = commitLocked(next)) {
                 is CommitOutcome.Success -> {
@@ -311,9 +322,59 @@ class PlanRepository(
         }
     }
 
-    fun find(idOrTitle: String): PlanTask? = lock.withLock {
+    /** Exact id only. Use [lookup] for spoken labels. */
+    fun find(id: String): PlanTask? = lock.withLock {
         if (blockedByUnreadableStoreLocked() != null) return@withLock null
-        findIndexLocked(idOrTitle)?.let { _tasks.value[it] }
+        findIndexByIdLocked(id)?.let { _tasks.value[it] }
+    }
+
+    /**
+     * Read-only fuzzy resolution. Never mutates. Logs only kind + counts.
+     */
+    fun lookup(query: String): PlanLookupResult = lock.withLock {
+        val blocked = blockedByUnreadableStoreLocked()
+        if (blocked is PlanMutationResult.PersistFailed) {
+            return@withLock PlanLookupResult.StoreUnreadable(blocked.kind)
+        }
+        val needle = query.trim()
+        if (needle.isEmpty()) return@withLock PlanLookupResult.NotFound
+
+        val byId = _tasks.value.firstOrNull { it.id == needle }
+        if (byId != null) {
+            VoxDebugLog.i(TAG, "lookup kind=unique_id")
+            return@withLock PlanLookupResult.Unique(byId)
+        }
+
+        val exactTitle = _tasks.value.filter { it.title.equals(needle, ignoreCase = true) }
+        when {
+            exactTitle.size == 1 -> {
+                VoxDebugLog.i(TAG, "lookup kind=unique_title")
+                return@withLock PlanLookupResult.Unique(exactTitle[0])
+            }
+            exactTitle.size > 1 -> {
+                VoxDebugLog.i(TAG, "lookup kind=ambiguous_title count=${exactTitle.size}")
+                return@withLock PlanLookupResult.Ambiguous(exactTitle)
+            }
+        }
+
+        val partial = _tasks.value.filter {
+            it.title.contains(needle, ignoreCase = true) ||
+                it.details.contains(needle, ignoreCase = true)
+        }
+        return@withLock when {
+            partial.isEmpty() -> {
+                VoxDebugLog.i(TAG, "lookup kind=not_found")
+                PlanLookupResult.NotFound
+            }
+            partial.size == 1 -> {
+                VoxDebugLog.i(TAG, "lookup kind=unique_partial")
+                PlanLookupResult.Unique(partial[0])
+            }
+            else -> {
+                VoxDebugLog.i(TAG, "lookup kind=ambiguous_partial count=${partial.size}")
+                PlanLookupResult.Ambiguous(partial)
+            }
+        }
     }
 
     fun latestPaused(): PlanTask? =
@@ -332,7 +393,7 @@ class PlanRepository(
         if (!existingTaskId.isNullOrBlank()) {
             when (
                 val edited = edit(
-                    idOrTitle = existingTaskId,
+                    id = existingTaskId,
                     status = PlanTaskStatus.PAUSED,
                     lastCompletedStep = lastCompletedStep,
                     unconfirmedTelegramSends = unconfirmedTelegramSends,
@@ -341,6 +402,7 @@ class PlanRepository(
             ) {
                 is PlanMutationResult.Ok -> return edited
                 is PlanMutationResult.PersistFailed -> return edited
+                PlanMutationResult.Stale -> return PlanMutationResult.NotFound
                 // A deleted or never-saved id must not fall through and re-add the row.
                 PlanMutationResult.NotFound -> return PlanMutationResult.NotFound
             }
@@ -353,7 +415,7 @@ class PlanRepository(
             }
             if (existing != null) {
                 return@withLock edit(
-                    idOrTitle = existing.id,
+                    id = existing.id,
                     status = PlanTaskStatus.PAUSED,
                     lastCompletedStep = lastCompletedStep,
                     unconfirmedTelegramSends = unconfirmedTelegramSends,
@@ -372,12 +434,12 @@ class PlanRepository(
     }
 
     fun markInProgress(
-        idOrTitle: String,
+        id: String,
         unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): PlanMutationResult<PlanTask> =
         edit(
-            idOrTitle = idOrTitle,
+            id = id,
             status = PlanTaskStatus.IN_PROGRESS,
             unconfirmedTelegramSends = unconfirmedTelegramSends,
             nowMs = nowMs,
@@ -392,21 +454,21 @@ class PlanRepository(
         }
     }
 
-    fun markCompleted(idOrTitle: String, nowMs: Long = System.currentTimeMillis()): PlanMutationResult<PlanTask> =
+    fun markCompleted(id: String, nowMs: Long = System.currentTimeMillis()): PlanMutationResult<PlanTask> =
         edit(
-            idOrTitle = idOrTitle,
+            id = id,
             status = PlanTaskStatus.COMPLETED,
             clearUnconfirmedTelegramSends = true,
             nowMs = nowMs,
         )
 
     fun markCancelled(
-        idOrTitle: String,
+        id: String,
         lastCompletedStep: String? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): PlanMutationResult<PlanTask> =
         edit(
-            idOrTitle = idOrTitle,
+            id = id,
             status = PlanTaskStatus.CANCELLED,
             lastCompletedStep = lastCompletedStep,
             clearUnconfirmedTelegramSends = true,
@@ -414,11 +476,11 @@ class PlanRepository(
         )
 
     fun setUnconfirmedTelegramSends(
-        idOrTitle: String,
+        id: String,
         sends: List<UnconfirmedTelegramSend>,
         nowMs: Long = System.currentTimeMillis(),
     ): PlanMutationResult<PlanTask> =
-        edit(idOrTitle = idOrTitle, unconfirmedTelegramSends = sends, nowMs = nowMs)
+        edit(id = id, unconfirmedTelegramSends = sends, nowMs = nowMs)
 
     fun formatListForTool(): String {
         val items = _tasks.value.filter {
@@ -434,18 +496,10 @@ class PlanRepository(
         }
     }
 
-    private fun findIndexLocked(idOrTitle: String): Int? {
-        val needle = idOrTitle.trim()
+    private fun findIndexByIdLocked(id: String): Int? {
+        val needle = id.trim()
         if (needle.isEmpty()) return null
-        val byId = _tasks.value.indexOfFirst { it.id == needle }
-        if (byId >= 0) return byId
-        val byTitle = _tasks.value.indexOfFirst { it.title.equals(needle, ignoreCase = true) }
-        if (byTitle >= 0) return byTitle
-        val byContains = _tasks.value.indexOfFirst {
-            it.title.contains(needle, ignoreCase = true) ||
-                it.details.contains(needle, ignoreCase = true)
-        }
-        return byContains.takeIf { it >= 0 }
+        return _tasks.value.indexOfFirst { it.id == needle }.takeIf { it >= 0 }
     }
 
     private sealed class LoadOutcome {

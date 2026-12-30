@@ -36,6 +36,13 @@ class AgentOrchestrator(
     private val appUiMapPromptProvider: () -> String? = { null },
     /** Optional session context such as the alarm set by the previous task. */
     private val sessionContextPromptProvider: () -> String? = { null },
+    /**
+     * Resolves sensitive tool targets before confirmation is published
+     * (e.g. Plan delete → exact id + displayed summary).
+     */
+    private val sensitiveCallPreparer: SensitiveCallPreparer = SensitiveCallPreparer { _, _, _ ->
+        SensitiveCallPrep.Passthrough
+    },
 ) {
     private val agentLocale: AgentLocale get() = agentLocaleProvider()
     private val progressTracker = TaskProgressTracker()
@@ -567,8 +574,80 @@ class AgentOrchestrator(
                 continue
             }
 
-            val summary = ToolCallFormatter.describeForUser(tool.name, call.function.arguments)
-            when (confirmationGuard.beforeExecute(tool, call.function.arguments, summary)) {
+            val defaultSummary =
+                ToolCallFormatter.describeForUser(tool.name, call.function.arguments)
+            var effectiveArgs = call.function.arguments
+            var summary = defaultSummary
+            if (tool.sensitivity == ToolSensitivity.SENSITIVE ||
+                (tool.name == VoxTasksTools.PROJECTS && VoxTasksTools.isProjectsDelete(call.function.arguments)) ||
+                (tool.name == VoxNotesTools.NOTEBOOKS && VoxNotesTools.isNotebooksDelete(call.function.arguments))
+            ) {
+                when (
+                    val prep = sensitiveCallPreparer.prepare(
+                        tool.name,
+                        call.function.arguments,
+                        defaultSummary,
+                    )
+                ) {
+                    SensitiveCallPrep.Passthrough -> Unit
+                    is SensitiveCallPrep.Ready -> {
+                        effectiveArgs = prep.arguments
+                        summary = prep.summary
+                    }
+                    is SensitiveCallPrep.Clarify -> {
+                        val logged = ToolResult.NeedsClarification(
+                            prep.question,
+                            prep.agentHint,
+                        ).let { clarificationLog(it) }
+                        outputs += logged
+                        used += tool.name
+                        history.add(
+                            ChatMessage(
+                                role = "tool",
+                                toolCallId = call.id,
+                                name = tool.name,
+                                content = logged,
+                            ),
+                        )
+                        pendingClarification = true
+                        return TurnResult(
+                            assistantText = prep.question,
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            awaitingClarification = true,
+                            recordActionMemory = false,
+                            outcome = AgentTurnOutcome.NeedsInput,
+                        )
+                    }
+                    is SensitiveCallPrep.Fail -> {
+                        val logged = "error: ${prep.message}"
+                        outputs += logged
+                        used += tool.name
+                        failureLedger.record(
+                            tool.name,
+                            ToolResult.Err(prep.message),
+                            call.function.arguments,
+                        )
+                        history.add(
+                            ChatMessage(
+                                role = "tool",
+                                toolCallId = call.id,
+                                name = tool.name,
+                                content = logged,
+                            ),
+                        )
+                        return TurnResult(
+                            assistantText = AgentUserCopy.errorWith(agentLocale, prep.message),
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            error = prep.message,
+                            recordActionMemory = false,
+                            outcome = AgentTurnOutcome.Failed,
+                        )
+                    }
+                }
+            }
+            when (confirmationGuard.beforeExecute(tool, effectiveArgs, summary)) {
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
                     return TurnResult(
                         assistantText = AgentUserCopy.confirmationPrompt(agentLocale, summary),
@@ -584,7 +663,7 @@ class AgentOrchestrator(
                     val denied = "Denied: $summary"
                     outputs += denied
                     used += tool.name
-                    failureLedger.recordDenied(tool.name, call.function.arguments)
+                    failureLedger.recordDenied(tool.name, effectiveArgs)
                     history.add(
                         ChatMessage(
                             role = "tool",
@@ -597,7 +676,7 @@ class AgentOrchestrator(
                 ConfirmationGuard.Decision.ALLOW -> {
                     val result = try {
                         if (tool.name == BuiltinTools.UPDATE_PROGRESS) {
-                            applyUpdateProgress(call.function.arguments)
+                            applyUpdateProgress(effectiveArgs)
                         } else {
                             val latestRead = latestReadScreenFromHistory(history) ?: screenJson
                             val extras = buildMap {
@@ -616,7 +695,7 @@ class AgentOrchestrator(
                                 )
                             }
                             tool.execute(
-                                call.function.arguments,
+                                effectiveArgs,
                                 ToolContext(screenJson = screenJson, extras = extras),
                             )
                         }
@@ -1000,8 +1079,17 @@ class AgentOrchestrator(
         is ToolResult.Ok -> output
         is ToolResult.Err -> "error: $message"
         is ToolResult.NeedsConfirmation -> "needs_confirmation: $summary"
-        is ToolResult.NeedsClarification -> "needs_clarification: $question"
+        is ToolResult.NeedsClarification -> clarificationLog(this)
         is ToolResult.GoalAchieved -> summary
+    }
+
+    private fun clarificationLog(result: ToolResult.NeedsClarification): String {
+        val hint = result.agentHint?.takeIf { it.isNotBlank() }
+        return if (hint == null) {
+            "needs_clarification: ${result.question}"
+        } else {
+            "needs_clarification: ${result.question}\n$hint"
+        }
     }
 
     private fun formatConfirmedToolResult(result: ToolResult): String = when (result) {

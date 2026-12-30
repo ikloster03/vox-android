@@ -1376,10 +1376,13 @@ class DefaultAssistRuntimeHost(
                 AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
                     ?: ToolResult.Err("План недоступен.")
             },
-            deletePlanTask = { idOrTitle ->
+            deletePlanTask = { idOrTitle, confirmedTitle, confirmedDetails ->
                 AssistRuntime.actionRecipeRecorder?.onToolUsed(BuiltinTools.DELETE_PLAN_TASK)
-                AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
-                    ?: ToolResult.Err("План недоступен.")
+                AssistRuntime.actionTransparency?.deletePlanTask(
+                    idOrTitle,
+                    confirmedTitle,
+                    confirmedDetails,
+                ) ?: ToolResult.Err("План недоступен.")
             },
             pauseCurrentTask = {
                 AssistRuntime.actionRecipeRecorder?.markInterrupted()
@@ -1585,6 +1588,15 @@ class DefaultAssistRuntimeHost(
             },
             visionFallbackEnabledProvider = {
                 app.settingsStore.loadVisionSettings().enabled
+            },
+            sensitiveCallPreparer = { toolName, arguments, defaultSummary ->
+                when (toolName) {
+                    BuiltinTools.DELETE_PLAN_TASK ->
+                        AssistRuntime.actionTransparency
+                            ?.prepareDeleteConfirmation(arguments, defaultSummary)
+                            ?: ru.vox.core.agent.SensitiveCallPrep.Fail("План недоступен.")
+                    else -> ru.vox.core.agent.SensitiveCallPrep.Passthrough
+                }
             },
             sessionContextPromptProvider = {
                 AssistRuntime.alarmContext.promptBlock(

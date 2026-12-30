@@ -411,31 +411,14 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             },
             editPlanTask = { idOrTitle, title, details, note ->
                 AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
-                    ?: run {
-                        when (
-                            val updated = app.planRepository.edit(idOrTitle, title, details, note)
-                        ) {
-                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
-                                ToolResult.Ok("Обновил задачу «${updated.value.title}»")
-                            ru.vox.assistant.data.PlanMutationResult.NotFound ->
-                                ToolResult.Err("Задача не найдена: $idOrTitle")
-                            is ru.vox.assistant.data.PlanMutationResult.PersistFailed ->
-                                ToolResult.Err("Не удалось сохранить изменения задачи.")
-                        }
-                    }
+                    ?: ToolResult.Err("План недоступен.")
             },
-            deletePlanTask = { idOrTitle ->
-                AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
-                    ?: run {
-                        when (val deleted = app.planRepository.delete(idOrTitle)) {
-                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
-                                ToolResult.Ok("Удалил задачу: $idOrTitle")
-                            ru.vox.assistant.data.PlanMutationResult.NotFound ->
-                                ToolResult.Err("Задача не найдена: $idOrTitle")
-                            is ru.vox.assistant.data.PlanMutationResult.PersistFailed ->
-                                ToolResult.Err("Не удалось удалить задачу: изменения не сохранены.")
-                        }
-                    }
+            deletePlanTask = { idOrTitle, confirmedTitle, confirmedDetails ->
+                AssistRuntime.actionTransparency?.deletePlanTask(
+                    idOrTitle,
+                    confirmedTitle,
+                    confirmedDetails,
+                ) ?: ToolResult.Err("План недоступен.")
             },
             pauseCurrentTask = {
                 AssistRuntime.actionTransparency?.pauseCurrentTask(cancel = false)
@@ -557,6 +540,15 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             accessibilityAvailableProvider = { VoxAccessibilityService.instance != null },
             agentLocaleProvider = {
                 ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+            },
+            sensitiveCallPreparer = { toolName, arguments, defaultSummary ->
+                when (toolName) {
+                    BuiltinTools.DELETE_PLAN_TASK ->
+                        AssistRuntime.actionTransparency
+                            ?.prepareDeleteConfirmation(arguments, defaultSummary)
+                            ?: ru.vox.core.agent.SensitiveCallPrep.Fail("План недоступен.")
+                    else -> ru.vox.core.agent.SensitiveCallPrep.Passthrough
+                }
             },
         )
     }

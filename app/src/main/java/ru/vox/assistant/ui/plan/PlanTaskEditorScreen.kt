@@ -173,7 +173,7 @@ fun PlanTaskEditorScreen(
                                 plan.add(title = title, details = details, scheduledNote = note)
                             } else if (existing != null) {
                                 plan.edit(
-                                    idOrTitle = existing.id,
+                                    id = existing.id,
                                     title = title,
                                     details = details,
                                     scheduledNote = note,
@@ -255,6 +255,7 @@ fun PlanTaskEditorScreen(
     }
 
     if (pendingDelete && existing != null) {
+        val consent = ru.vox.assistant.data.PlanConsentSnapshot.of(existing)
         PlanDeleteConfirmDialog(
             task = existing,
             onDismiss = { pendingDelete = false },
@@ -263,12 +264,15 @@ fun PlanTaskEditorScreen(
                 mutationInFlight = true
                 scope.launch {
                     val deleted = withContext(Dispatchers.IO) {
-                        transparency.deletePlanTaskFromUi(existing.id)
+                        transparency.deletePlanTaskFromUi(consent.id, consent)
                     }
                     mutationInFlight = false
                     pendingDelete = false
                     when (deleted) {
                         is PlanMutationResult.Ok -> onBack()
+                        PlanMutationResult.Stale,
+                        PlanMutationResult.NotFound,
+                        -> announce(context.getString(R.string.plan_delete_stale))
                         else -> announce(context.getString(R.string.plan_delete_persist_failed))
                     }
                 }

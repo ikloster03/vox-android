@@ -12,6 +12,12 @@ sealed class PlanMutationResult<out T> {
     data object NotFound : PlanMutationResult<Nothing>()
 
     /**
+     * Id still exists but title/details no longer match the consent snapshot.
+     * Callers must change nothing and ask the user to select again.
+     */
+    data object Stale : PlanMutationResult<Nothing>()
+
+    /**
      * @param kind Exception simple class name only — never a message that may quote JSON.
      */
     data class PersistFailed(val kind: String) : PlanMutationResult<Nothing>()
@@ -23,6 +29,7 @@ sealed class PlanMutationResult<out T> {
     fun requireOk(): T = when (this) {
         is Ok -> value
         NotFound -> error("PlanMutationResult.NotFound")
+        Stale -> error("PlanMutationResult.Stale")
         is PersistFailed -> error("PlanMutationResult.PersistFailed kind=$kind")
     }
 }

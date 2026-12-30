@@ -290,6 +290,7 @@ fun PlanScreen(
     )
 
     pendingDelete?.let { task ->
+        val consent = ru.vox.assistant.data.PlanConsentSnapshot.of(task)
         PlanDeleteConfirmDialog(
             task = task,
             onDismiss = { pendingDelete = null },
@@ -298,12 +299,15 @@ fun PlanScreen(
                 mutationInFlight = true
                 scope.launch {
                     val deleted = withContext(Dispatchers.IO) {
-                        transparency.deletePlanTaskFromUi(task.id)
+                        transparency.deletePlanTaskFromUi(consent.id, consent)
                     }
                     mutationInFlight = false
                     pendingDelete = null
                     when (deleted) {
                         is PlanMutationResult.Ok -> actionError = null
+                        PlanMutationResult.Stale,
+                        PlanMutationResult.NotFound,
+                        -> announce(context.getString(R.string.plan_delete_stale))
                         else -> announce(context.getString(R.string.plan_delete_persist_failed))
                     }
                 }
