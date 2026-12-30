@@ -241,7 +241,7 @@ object TelegramSendButtonFinder {
             nodes.filter { it.clickable || it.editable }
         }
         return row.take(limit).joinToString("; ") { node ->
-            "id=${node.id} cls=${node.cls ?: "?"} desc=${node.desc ?: "—"} " +
+            "id=${node.id} cls=${node.cls ?: "?"} " +
                 "clickable=${node.clickable} bounds=[${node.left},${node.top},${node.right},${node.bottom}]"
         }.ifBlank { "(no row candidates)" }
     }

@@ -502,11 +502,13 @@ class AgentSessionController(
 
             val runner = orchestrator()
             currentCoroutineContext().ensureActive()
-            val result = runner.handleUserText(
-                agentText,
-                screenJson = host.currentScreenJson(),
-                history = history,
-            )
+            val result = kotlinx.coroutines.withContext(AssistRuntime.TelegramTurn()) {
+                runner.handleUserText(
+                    agentText,
+                    screenJson = host.currentScreenJson(),
+                    history = history,
+                )
+            }
             currentCoroutineContext().ensureActive()
             if (result.awaitingConfirmation) {
                 // Prefer the orchestrator's human-readable summary / prompt (no JSON / tool names).
