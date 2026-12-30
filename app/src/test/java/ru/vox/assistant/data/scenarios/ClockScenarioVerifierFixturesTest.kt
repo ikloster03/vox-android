@@ -364,6 +364,20 @@ class ClockScenarioVerifierFixturesTest {
     }
 
     @Test
+    fun cleanup_ambiguousAfterDeleteFailure_doesNotToggleEitherAlarm() = runTest {
+        val device = FakeClockDevice().apply {
+            blockSelectionDelete = true
+            duplicateOnDelete = true
+        }
+        val executor = BuiltinScenarioExecutor(device)
+        val context = ctx()
+        assertEquals(ScenarioRunStatus.PASSED, executor.execute(item("clocks.alarm.create", device), context).status)
+        val result = executor.execute(item("clocks.alarm.delete", device), ctx(true, context.artifacts))
+        assertEquals("alarm_enabled", result.leftover)
+        assertEquals(2, device.alarms.count { it.label == label && it.on })
+    }
+
+    @Test
     fun cleanup_disableFallback_reportsAlarmDisabled() = runTest {
         val device = FakeClockDevice().apply { blockSelectionDelete = true }
         val executor = BuiltinScenarioExecutor(device)

@@ -935,7 +935,7 @@ class BuiltinScenarioExecutor(
                     }
                 }
                 if (!deleted) {
-                    disableRunAlarmOrLeftover(a, card, time)
+                    disableRunAlarmOrLeftover(a)
                     return
                 }
             } else {
@@ -943,7 +943,7 @@ class BuiltinScenarioExecutor(
                     ?: V.alarmMatches(screen, time, a.label).singleOrNull()
                     ?: run {
                         if (ctx.isCleanup) {
-                            disableRunAlarmOrLeftover(a, card, time)
+                            disableRunAlarmOrLeftover(a)
                             return
                         }
                         skip("artifact_unidentified")
@@ -960,27 +960,25 @@ class BuiltinScenarioExecutor(
                     (a.preCreateKeys.isNotEmpty() && V.newAlarmCards(it, a.preCreateKeys, time, a.label).isNotEmpty())
             }
             if (stillThere && ctx.isCleanup) {
-                disableRunAlarmOrLeftover(a, card, time)
+                disableRunAlarmOrLeftover(a)
                 return
             }
             verify(Check(!stillThere, if (stillThere) "alarm_still_present" else "alarm_deleted"))
         }
 
         /**
-         * When delete fails but [card] is positively ours: switch OFF and report
-         * leftover=alarm_disabled (or alarm_enabled if the toggle cannot be verified).
+         * Re-identify after leaving selection because the list may have changed.
+         * Report alarm_disabled only after re-reading the uniquely identified switch.
          */
-        suspend fun disableRunAlarmOrLeftover(a: ScenarioArtifact, card: V.AlarmCard, time: String) {
+        suspend fun disableRunAlarmOrLeftover(a: ScenarioArtifact) {
             step("disable")
             leaveSelection()
-            openAlarmList()
-            val again = identifyRunAlarm(a)?.second ?: card
-            val sw = again.members.firstOrNull { ToggleSetPolicy.isToggleLike(it) }
+            val sw = identifyRunAlarm(a)?.second?.members?.singleOrNull { ToggleSetPolicy.isToggleLike(it) }
             if (sw == null) {
                 leftoverCode = "alarm_enabled"
                 fail("alarm_enabled")
             }
-            val result = ToggleSetPolicy.execute(
+            ToggleSetPolicy.execute(
                 target = sw,
                 desired = false,
                 guard = flap,
@@ -993,11 +991,10 @@ class BuiltinScenarioExecutor(
                 localeRu = ctx.localeIsRu,
                 log = { VoxDebugLog.i(TAG, it) },
             )
-            openAlarmList()
             val off = identifyRunAlarm(a)?.let { (_, c) ->
-                c.members.firstOrNull { ToggleSetPolicy.isToggleLike(it) }
+                c.members.singleOrNull { ToggleSetPolicy.isToggleLike(it) }
                     ?.let { ToggleSetPolicy.resolveChecked(it) == false }
-            } == true || result.verified
+            } == true
             leftoverCode = if (off) "alarm_disabled" else "alarm_enabled"
             verifier = leftoverCode
             // Cleanup reports leftover via leftoverCode; status stays FAILED so batch errors.

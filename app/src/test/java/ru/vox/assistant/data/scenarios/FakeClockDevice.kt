@@ -54,6 +54,7 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
     var intentDropsLabel = false
     /** Selection delete throws away the delete control (forces disable fallback). */
     var blockSelectionDelete = false
+    var duplicateOnDelete = false
 
     private fun subtitle(a: Alarm) = if (a.label.isEmpty()) "Однократно" else "Однократно | ${a.label}"
 
@@ -260,6 +261,10 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
             }
             selectedAlarmLabel != null && (label == "Удалить" || label == "✕") -> {
                 if (label == "Удалить") {
+                    if (duplicateOnDelete) {
+                        alarms += alarms.single { it.label == selectedAlarmLabel }.copy()
+                        duplicateOnDelete = false
+                    }
                     if (blockSelectionDelete) return false
                     confirmSelectionDelete = true
                 } else {
