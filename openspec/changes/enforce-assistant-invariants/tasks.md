@@ -14,5 +14,5 @@
 
 - [x] 3.1 Run the suite offline (≥5 anti-flake) and demonstrate failures with deliberately incorrect fake outcomes, then document TalkBack focus checks. *(Device TalkBack steps written in `DEVICE_CHECKLIST.md` — on-device run still pending.)*
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
-  - [ ] 3.2a lintDebug / testDebugUnitTest / assembleDebug + releaseE2eSmokeTest ×2 on the late-STT production-path head
+  - [x] 3.2a lintDebug / testDebugUnitTest / assembleDebug + releaseE2eSmokeTest ×2 (19/19); anti-flake ×5 also 19/19
   - [ ] 3.2b Device checks on Xiaomi 17 / Android 16 / HyperOS 3.0.303.0 / TalkBack (see `DEVICE_CHECKLIST.md`) — owner/device
