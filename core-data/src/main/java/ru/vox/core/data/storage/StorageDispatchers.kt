@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
  */
 class StorageDispatchers(
     val io: CoroutineDispatcher = Dispatchers.IO,
-    private val isMainThread: () -> Boolean = {
+    val isMainThread: () -> Boolean = {
         Looper.getMainLooper()?.thread === Thread.currentThread()
     },
     /**

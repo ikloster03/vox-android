@@ -35,6 +35,7 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.MemoryFact
 import ru.vox.assistant.data.MemoryFactCategory
 import ru.vox.assistant.data.MemoryFactSource
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.VoxNavigation
@@ -46,6 +47,7 @@ fun MemoryFactEditorScreen(factId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val memory = remember { app.chatMemoryStore }
+    if (!storageReady(memory.loadState, memory::load)) return
     val scope = rememberCoroutineScope()
     val facts by memory.facts.collectAsState()
 

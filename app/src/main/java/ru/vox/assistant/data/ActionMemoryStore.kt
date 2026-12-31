@@ -101,15 +101,10 @@ class ActionMemoryStore(
     private val _recipes = MutableStateFlow<List<ActionRecipe>>(emptyList())
     val recipes: StateFlow<List<ActionRecipe>> = _recipes.asStateFlow()
 
-    suspend fun load() {
-        _loadState.value = StorageLoadState.Loading
-        try {
-            storageDispatchers.onIo {
-                lock.withLock { bootstrapLocked() }
-            }
-            _loadState.value = StorageLoadState.Ready
-        } catch (t: Throwable) {
-            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
+    suspend fun load() = storageDispatchers.onIo {
+        lock.withLock {
+            _loadState.value = StorageLoadState.Loading
+            readLocked()
         }
     }
 
@@ -122,14 +117,18 @@ class ActionMemoryStore(
         }
     }
 
-    private fun ensureBootstrappedLocked() {
-        if (_loadState.value is StorageLoadState.Ready) return
+    private fun readLocked() {
         try {
             bootstrapLocked()
             _loadState.value = StorageLoadState.Ready
-        } catch (t: Throwable) {
-            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
+        } catch (failure: Exception) {
+            _loadState.value = StorageLoadState.Failed(failure.javaClass.simpleName)
         }
+    }
+
+    private fun ensureBootstrappedLocked() {
+        if (_loadState.value !is StorageLoadState.Ready) readLocked()
+        check(_loadState.value is StorageLoadState.Ready) { "Cannot modify an unreadable store" }
     }
 
     private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
@@ -346,12 +345,7 @@ class ActionMemoryStore(
 
     private fun loadFromDisk(): List<ActionRecipe> {
         if (!file.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString<ActionMemoryFile>(file.readText()).recipes
-        }.getOrElse {
-            VoxDebugLog.w(TAG, "failed to load action memory: ${it.message}")
-            emptyList()
-        }
+        return json.decodeFromString<ActionMemoryFile>(file.readText()).recipes
     }
 
     private fun persist(recipes: List<ActionRecipe>) {

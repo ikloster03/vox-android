@@ -21,6 +21,16 @@ class ActionMemoryStoreTest {
     }
 
     @Test
+    fun damagedFileCannotBeOverwrittenByANewEntry() = runBlocking {
+        val file = File(tmp.root, ActionMemoryStore.FILE_NAME).apply { writeText("{broken") }
+        val store = ActionMemoryStore(file)
+        store.load()
+        assertTrue(store.loadState.value is ru.vox.core.data.storage.StorageLoadState.Failed)
+        assertTrue(runCatching { store.upsert(ActionRecipe(id = "one", title = "One")) }.isFailure)
+        assertEquals("{broken", file.readText())
+    }
+
+    @Test
     fun upsert_persistsAcrossReload() {
         val file = File(tmp.root, ActionMemoryStore.FILE_NAME)
         val first = runBlocking { ActionMemoryStore(file).also { it.load() } }

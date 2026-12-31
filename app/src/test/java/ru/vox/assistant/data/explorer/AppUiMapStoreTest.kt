@@ -44,6 +44,16 @@ class AppUiMapStoreTest {
     )
 
     @Test
+    fun damagedFileCannotBeOverwrittenByANewEntry() = runBlocking {
+        val file = File(tmp.root, AppUiMapStore.FILE_NAME).apply { writeText("{broken") }
+        val store = AppUiMapStore(file)
+        store.load()
+        assertTrue(store.loadState.value is ru.vox.core.data.storage.StorageLoadState.Failed)
+        assertTrue(runCatching { store.upsert(sample()) }.isFailure)
+        assertEquals("{broken", file.readText())
+    }
+
+    @Test
     fun saveListOverwriteDelete() = runBlocking {
         val file = File(tmp.root, AppUiMapStore.FILE_NAME)
         val first = runBlocking { AppUiMapStore(file).also { it.load() } }

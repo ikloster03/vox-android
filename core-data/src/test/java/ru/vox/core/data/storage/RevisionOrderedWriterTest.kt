@@ -76,7 +76,7 @@ class RevisionOrderedWriterTest {
 
         val first = writer.submitNow("old")
         advanceTimeBy(1)
-        advanceUntilIdle() // first acquires lock and starts delay inside commit
+        assertEquals(listOf("start:old"), commits.toList())
 
         // Newer revision while first is still in flight.
         val second = writer.submitNow("new")
@@ -84,7 +84,7 @@ class RevisionOrderedWriterTest {
         advanceUntilIdle()
 
         assertEquals("end:new", commits.last())
-        assertTrue(commits.contains("end:new"))
+        assertEquals(listOf("start:old", "end:old", "start:new", "end:new"), commits.toList())
         // Stale completion must not be the last durable write.
         assertEquals(second, writer.lastWrittenRevision)
     }

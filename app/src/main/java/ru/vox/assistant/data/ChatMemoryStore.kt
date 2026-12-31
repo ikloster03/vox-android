@@ -51,37 +51,37 @@ class ChatMemoryStore(
     private val _facts = MutableStateFlow<List<MemoryFact>>(emptyList())
     val facts: StateFlow<List<MemoryFact>> = _facts.asStateFlow()
 
-    suspend fun load() {
-        _loadState.value = StorageLoadState.Loading
-        try {
-            storageDispatchers.onIo {
-                lock.withLock { bootstrapLocked() }
-            }
-            _loadState.value = StorageLoadState.Ready
-        } catch (t: Throwable) {
-            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
+    suspend fun load() = storageDispatchers.onIo {
+        lock.withLock {
+            _loadState.value = StorageLoadState.Loading
+            readLocked()
         }
     }
 
     private fun bootstrapLocked() {
         val rawHistory = loadHistory()
         val cleanedHistory = rawHistory.map { stripTurnForDisplay(it) }
-        _messages.value = cleanedHistory
+        val facts = loadFacts().map { normalizeFact(it) }
         // Rewrite poisoned assistant lines so the user does not need to clear chat.
         if (cleanedHistory != rawHistory) {
             persistHistory(cleanedHistory)
         }
-        _facts.value = loadFacts().map { normalizeFact(it) }
+        _messages.value = cleanedHistory
+        _facts.value = facts
     }
 
-    private fun ensureBootstrappedLocked() {
-        if (_loadState.value is StorageLoadState.Ready) return
+    private fun readLocked() {
         try {
             bootstrapLocked()
             _loadState.value = StorageLoadState.Ready
-        } catch (t: Throwable) {
-            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
+        } catch (failure: Exception) {
+            _loadState.value = StorageLoadState.Failed(failure.javaClass.simpleName)
         }
+    }
+
+    private fun ensureBootstrappedLocked() {
+        if (_loadState.value !is StorageLoadState.Ready) readLocked()
+        check(_loadState.value is StorageLoadState.Ready) { "Cannot modify an unreadable store" }
     }
 
     /** Suspend path for UI / coroutine callers (roadmap 10). */
@@ -96,10 +96,11 @@ class ChatMemoryStore(
      * Temporary blocking bridge for sync agent hooks (roadmap 11).
      * Must not be called from the main looper.
      */
-    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
+    private fun recordIfReadable(block: () -> Unit) = storageDispatchers.blockingIo {
         lock.withLock {
-            ensureBootstrappedLocked()
-            block()
+            if (_loadState.value !is StorageLoadState.Ready) readLocked()
+            // History is best effort. A failed read must never wipe the file or abort a turn.
+            if (_loadState.value is StorageLoadState.Ready) block()
         }
     }
 
@@ -118,18 +119,18 @@ class ChatMemoryStore(
             toolsUsed = toolsUsed,
             timestamp = timestamp,
         )
-        onDiskBlocking {
+        recordIfReadable {
             val next = (_messages.value + turn).takeLast(MAX_STORED_TURNS)
-            _messages.value = next
             persistHistory(next)
+            _messages.value = next
         }
         return turn
     }
 
     suspend fun clearChat() {
         onDiskAsync {
-            _messages.value = emptyList()
             persistHistory(emptyList())
+            _messages.value = emptyList()
         }
     }
 
@@ -160,8 +161,8 @@ class ChatMemoryStore(
                         updatedAt = createdAt,
                     )
                     val next = _facts.value.toMutableList().also { it[existingIndex] = updated }
-                    _facts.value = next
                     persistFacts(next)
+                    _facts.value = next
                     return@onDiskAsync updated
                 }
             }
@@ -174,8 +175,8 @@ class ChatMemoryStore(
                 updatedAt = createdAt,
             )
             val next = _facts.value + fact
-            _facts.value = next
             persistFacts(next)
+            _facts.value = next
             fact
         }
     }
@@ -191,8 +192,8 @@ class ChatMemoryStore(
                     fact.text.contains(needle, ignoreCase = true)
             }
             if (next.size == before.size) return@onDiskAsync false
-            _facts.value = next
             persistFacts(next)
+            _facts.value = next
             true
         }
     }
@@ -202,8 +203,8 @@ class ChatMemoryStore(
             val before = _facts.value
             val next = before.filterNot { it.id == id }
             if (next.size == before.size) return@onDiskAsync false
-            _facts.value = next
             persistFacts(next)
+            _facts.value = next
             true
         }
     }
@@ -260,8 +261,8 @@ class ChatMemoryStore(
                     updatedAt = nowMs,
                 )
                 withoutDupes[idx] = updated
-                _facts.value = withoutDupes
                 persistFacts(withoutDupes)
+                _facts.value = withoutDupes
                 return@onDiskAsync updated
             }
             val updated = current.copy(
@@ -271,8 +272,8 @@ class ChatMemoryStore(
                 updatedAt = nowMs,
             )
             val next = _facts.value.toMutableList().also { it[index] = updated }
-            _facts.value = next
             persistFacts(next)
+            _facts.value = next
             updated
         }
     }
@@ -337,16 +338,12 @@ class ChatMemoryStore(
 
     private fun loadHistory(): List<ChatTurn> {
         if (!historyFile.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString<ChatHistoryFile>(historyFile.readText()).turns
-        }.getOrDefault(emptyList())
+        return json.decodeFromString<ChatHistoryFile>(historyFile.readText()).turns
     }
 
     private fun loadFacts(): List<MemoryFact> {
         if (!memoryFile.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString<MemoryFile>(memoryFile.readText()).facts
-        }.getOrDefault(emptyList())
+        return json.decodeFromString<MemoryFile>(memoryFile.readText()).facts
     }
 
     private fun persistHistory(turns: List<ChatTurn>) {

@@ -52,26 +52,25 @@ class McpServerStore(
     private val _servers = MutableStateFlow<List<McpServerMeta>>(emptyList())
     val servers: StateFlow<List<McpServerMeta>> = _servers.asStateFlow()
 
-    suspend fun load() {
-        _loadState.value = StorageLoadState.Loading
+    suspend fun load() = storageDispatchers.onIo {
+        lock.withLock {
+            _loadState.value = StorageLoadState.Loading
+            readLocked()
+        }
+    }
+
+    private fun readLocked() {
         try {
-            storageDispatchers.onIo {
-                lock.withLock { _servers.value = loadFromDisk() }
-            }
+            _servers.value = loadFromDisk()
             _loadState.value = StorageLoadState.Ready
-        } catch (t: Throwable) {
-            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
+        } catch (failure: Exception) {
+            _loadState.value = StorageLoadState.Failed(failure.javaClass.simpleName)
         }
     }
 
     private fun ensureBootstrappedLocked() {
-        if (_loadState.value is StorageLoadState.Ready) return
-        try {
-            _servers.value = loadFromDisk()
-            _loadState.value = StorageLoadState.Ready
-        } catch (t: Throwable) {
-            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
-        }
+        if (_loadState.value !is StorageLoadState.Ready) readLocked()
+        check(_loadState.value is StorageLoadState.Ready) { "Cannot modify an unreadable store" }
     }
 
     private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
@@ -197,12 +196,7 @@ class McpServerStore(
 
     private fun loadFromDisk(): List<McpServerMeta> {
         if (!file.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString(McpServersFile.serializer(), file.readText()).servers
-        }.getOrElse {
-            VoxDebugLog.w(TAG, "failed to load mcp servers: ${it.message}")
-            emptyList()
-        }
+        return json.decodeFromString(McpServersFile.serializer(), file.readText()).servers
     }
 
     private fun persist(servers: List<McpServerMeta>) {

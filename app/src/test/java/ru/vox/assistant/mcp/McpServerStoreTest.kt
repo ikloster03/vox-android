@@ -117,8 +117,21 @@ class McpServerStoreTest {
     }
 
     @Test
-    fun corruptFileLoadsEmpty() {
-        val file = File(tmp.root, McpServerStore.FILE_NAME).apply { writeText("{oops") }
-        assertTrue(newStore(file).list().isEmpty())
+    fun corruptFileKeepsServersAndTokensUntilRetry() = runBlocking {
+        val file = File(tmp.root, McpServerStore.FILE_NAME)
+        val store = newStore(file)
+        val server = McpServerMeta("one", "One", "https://example.com")
+        store.upsert(server, token = "keep")
+        val original = file.readText()
+        file.writeText("{oops")
+        store.load()
+        assertTrue(store.loadState.value is ru.vox.core.data.storage.StorageLoadState.Failed)
+        assertEquals("one", store.list().single().id)
+        assertTrue(runCatching { store.delete("one") }.isFailure)
+        assertEquals("keep", store.tokenFor("one"))
+        assertEquals("{oops", file.readText())
+        file.writeText(original)
+        store.load()
+        assertTrue(store.delete("one"))
     }
 }

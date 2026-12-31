@@ -5,9 +5,14 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -62,11 +67,17 @@ class PlanRepository(
     private val file: File,
     private val fs: PlanFileSystem = RealPlanFileSystem,
     private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    private val callbackScope: CoroutineScope? = null,
 ) {
     constructor(
         context: Context,
         storageDispatchers: StorageDispatchers = StorageDispatchers(),
-    ) : this(File(context.filesDir, FILE_NAME), storageDispatchers = storageDispatchers)
+        callbackScope: CoroutineScope? = null,
+    ) : this(
+        File(context.filesDir, FILE_NAME),
+        storageDispatchers = storageDispatchers,
+        callbackScope = callbackScope,
+    )
 
     private val lock = ReentrantLock()
     private val json = Json {
@@ -95,24 +106,43 @@ class PlanRepository(
     @Volatile
     private var staleBackupNeedsCleanup: Boolean = false
 
-    /** Explicit startup / reload. Never replaces a prior snapshot with empty on I/O failure. */
-    suspend fun load() {
-        _loadHealth.value = PlanLoadHealth.Loading
-        storageDispatchers.onIo {
-            lock.withLock { bootstrapLocked() }
-        }
-    }
+    /** A first mutation may have completed startup before the deferred loader runs. */
+    suspend fun load() = onDiskAsync { ensureBootstrappedLocked() }
 
-    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
-        lock.withLock { block() }
-    }
+    @Volatile
+    private var lastCallback: Job? = null
 
     /**
-     * Temporary blocking bridge for sync agent coordinators (roadmap 11).
-     * Must not be called from the main looper — prefer [onDiskAsync] from UI.
+     * Tracker callbacks can arrive on the UI thread. Capture the transition immediately,
+     * then order its disk work before subsequent edits or resume attempts. Only the main
+     * thread enqueues jobs, and a job never waits for itself on a nested repository call.
      */
-    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
-        lock.withLock { block() }
+    internal fun persistFromCallback(block: () -> Unit) {
+        val scope = callbackScope
+        if (scope == null || !storageDispatchers.isMainThread()) {
+            block()
+            return
+        }
+        val previous = lastCallback
+        val job = scope.launch(storageDispatchers.io, start = CoroutineStart.LAZY) {
+            previous?.join()
+            storageDispatchers.onIo { lock.withLock(block) }
+        }
+        lastCallback = job
+        job.start()
+    }
+
+    private suspend fun <T> onDiskAsync(block: () -> T): T {
+        lastCallback?.join()
+        return storageDispatchers.onIo { lock.withLock(block) }
+    }
+
+    /** Temporary blocking bridge for background agent coordinators. */
+    private fun <T> onDisk(block: () -> T): T {
+        if (lock.isHeldByCurrentThread) return block()
+        val pending = lastCallback
+        if (pending != null && !pending.isCompleted) runBlocking { pending.join() }
+        return storageDispatchers.blockingIo { lock.withLock(block) }
     }
 
     private fun bootstrapLocked() {

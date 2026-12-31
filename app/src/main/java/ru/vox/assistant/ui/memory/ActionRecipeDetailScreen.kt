@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 
@@ -41,6 +42,7 @@ fun ActionRecipeDetailScreen(recipeId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val store = remember { app.actionMemoryStore }
+    if (!storageReady(store.loadState, store::load)) return
     val scope = rememberCoroutineScope()
     val recipes by store.recipes.collectAsState()
     val existing = recipes.firstOrNull { it.id == recipeId }

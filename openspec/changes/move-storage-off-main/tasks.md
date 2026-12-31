@@ -12,5 +12,12 @@
 
 ## 3. Acceptance
 
-- [x] 3.1 Exercise Notes, Tasks and Plan with slow and failing storage and inspect debug StrictMode during cold startup and editing.
-- [x] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+- [ ] 3.1 Exercise Notes, Tasks and Plan with slow and failing storage and inspect debug StrictMode during cold startup and editing.
+- [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+
+## 4. Review follow-up
+
+- [x] 4.1 Exercise delayed first insert, rapid edits, editor changes and retry after a failed save.
+- [x] 4.2 Cover partial SQLite reads and malformed files. Keep the last snapshot and block destructive replacement after a failed read.
+- [x] 4.3 Cover deferred Plan startup and ordered persistence of UI callbacks.
+- [ ] 4.4 Confirm StrictMode, TalkBack and Xiaomi device behavior on the updated revision. Record two release smoke passes for this revision.

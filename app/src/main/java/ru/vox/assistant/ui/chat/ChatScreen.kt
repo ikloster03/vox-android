@@ -74,6 +74,7 @@ import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.ChatTurn
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.SttListenGate
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.navigation.AssistantMenu
 import ru.vox.assistant.ui.navigation.AssistantMenuAction
 import ru.vox.core.audio.SttListener
@@ -98,6 +99,7 @@ fun ChatScreen(onOpenMemory: () -> Unit = {}, onOpenPlan: () -> Unit = {}) {
     val host = remember { AssistRuntime.host }
     val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
     val memory = remember { app.chatMemoryStore }
+    if (!storageReady(memory.loadState, memory::load)) return
 
     val turns by memory.messages.collectAsState()
     val agentState by agentSession.state.collectAsState()

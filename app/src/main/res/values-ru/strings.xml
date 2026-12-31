@@ -44,6 +44,7 @@
     <string name="plan_retry">Повторить</string>
     <string name="storage_loading">Загрузка…</string>
     <string name="storage_load_error">Не удалось загрузить данные. Уже загруженные данные не изменялись.</string>
+    <string name="notes_save_error">Не удалось сохранить заметку. Повторите попытку, чтобы сохранить изменения.</string>
     <string name="storage_retry">Повторить</string>
     <string name="plan_restored_from_backup">План восстановлен из резервной копии после повреждения файла.</string>
     <string name="plan_field_title">Название</string>

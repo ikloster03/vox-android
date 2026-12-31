@@ -23,6 +23,27 @@ class ChatMemoryStoreTest {
     }
 
     @Test
+    fun failedFactReadPreservesBothSnapshotsAndDoesNotRewriteHistory() = runBlocking {
+        val history = File(tmp.root, "history")
+        val memory = File(tmp.root, "facts")
+        val store = ChatMemoryStore(history, memory)
+        store.appendTurn("user", "prior")
+        store.addFact("keep")
+        val original = memory.readText()
+        memory.writeText("{invalid")
+        history.writeText("""{"turns":[]}""")
+        store.load()
+        assertTrue(store.loadState.value is ru.vox.core.data.storage.StorageLoadState.Failed)
+        assertEquals("keep", store.facts.value.single().text)
+        assertEquals("prior", store.messages.value.single().text)
+        store.appendTurn("user", "next")
+        assertEquals("""{"turns":[]}""", history.readText())
+        memory.writeText(original)
+        store.load()
+        assertTrue(store.messages.value.isEmpty())
+    }
+
+    @Test
     fun persistsTurnsAcrossReload() {
         val dir = tmp.newFolder("persist")
         val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
