@@ -1,0 +1,256 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:ActionNodeSelectorFactory.kt$ActionNodeSelectorFactory$left == null || top == null || right == null || bottom == null</ID>
+    <ID>ComplexCondition:ActionRecipeRecorder.kt$ActionRecipeRecorder$act == "click" &amp;&amp; node != null &amp;&amp; ActionMemoryMigration.isAmbiguousToggleStep( ActionRecipeStep( ordinal = 0, actionType = "click", humanLabel = "", selector = selector, rowContext = rowContext, ), ) &amp;&amp; rowContext.isNullOrBlank()</ID>
+    <ID>ComplexCondition:ActionRecipeReplayer.kt$ActionRecipeReplayer$expectedPackage.isNotEmpty() &amp;&amp; recipe.appVersionCode &gt; 0L &amp;&amp; device.appVersionCode(expectedPackage).let { it &gt; 0L &amp;&amp; it != recipe.appVersionCode }</ID>
+    <ID>ComplexCondition:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$left != null &amp;&amp; top != null &amp;&amp; right != null &amp;&amp; bottom != null</ID>
+    <ID>ComplexCondition:AgentSessionController.kt$AgentSessionController$_state.value.speakSeq == next &amp;&amp; _state.value.speakDoneSeq &lt; next &amp;&amp; next &gt; _state.value.interruptedSpeakSeq &amp;&amp; !isTtsSpeaking()</ID>
+    <ID>ComplexCondition:AgentSessionController.kt$AgentSessionController$_state.value.speakSeq == next &amp;&amp; _state.value.speakDoneSeq &lt; next &amp;&amp; next &gt; _state.value.interruptedSpeakSeq &amp;&amp; isTtsSpeaking() &amp;&amp; waited &lt; PostTtsAutoListenPolicy.TTS_DONE_FALLBACK_MAX_MS</ID>
+    <ID>ComplexCondition:AppFunctionManagerBridge.kt$AppFunctionManagerBridge$bag.strings.isEmpty() &amp;&amp; bag.longs.isEmpty() &amp;&amp; bag.doubles.isEmpty() &amp;&amp; bag.booleans.isEmpty()</ID>
+    <ID>ComplexCondition:AssistRuntime.kt$DefaultAssistRuntimeHost$(isClick || action in setOf("set_text", "input_text", "type")) &amp;&amp; node == null &amp;&amp; clickSelector != null</ID>
+    <ID>ComplexCondition:AssistRuntime.kt$DefaultAssistRuntimeHost$(isClick || isToggleSet) &amp;&amp; !isPointTap &amp;&amp; matchedNode != null &amp;&amp; ToggleSetPolicy.isToggleLike(matchedNode)</ID>
+    <ID>ComplexCondition:AssistRuntime.kt$DefaultAssistRuntimeHost$isClick &amp;&amp; !isPointTap &amp;&amp; baseNode == null &amp;&amp; (node != null || clickSelector != null)</ID>
+    <ID>ComplexCondition:AssistRuntime.kt$DefaultAssistRuntimeHost$isClick &amp;&amp; !isPointTap &amp;&amp; isClockScreen &amp;&amp; ToggleSetPolicy.isToggleLike(baseNode)</ID>
+    <ID>ComplexCondition:AssistRuntime.kt$DefaultAssistRuntimeHost$isClick &amp;&amp; node == null &amp;&amp; clickSelector != null &amp;&amp; ClickOcclusionPolicy.selectorCollidesWithTab(distilled, clickSelector)</ID>
+    <ID>ComplexCondition:AssistRuntime.kt$DefaultAssistRuntimeHost$ok &amp;&amp; toggle &amp;&amp; isClockScreen &amp;&amp; ToggleSetPolicy.resolveChecked(matchedNode) == false</ID>
+    <ID>ComplexCondition:AssistantOverlayScreen.kt$&lt;no name provided&gt;$!forConfirmation &amp;&amp; !awaitingVoiceConfirmation &amp;&amp; autoListenAfterTts &amp;&amp; PostTtsAutoListenPolicy.isDismissPhrase(trimmed)</ID>
+    <ID>ComplexCondition:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$!isPlaying(playingUi) &amp;&amp; !sessionPlaying() &amp;&amp; (musicBefore || !bridge.isMusicActive())</ID>
+    <ID>ComplexCondition:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$id.startsWith("clocks.") &amp;&amp; ctx.cleanLeftovers &amp;&amp; !ctx.isCleanup &amp;&amp; ctx.artifacts.claimOnce("clocks:$pkg")</ID>
+    <ID>ComplexCondition:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$kind == ScenarioArtifactKind.STOPWATCH &amp;&amp; pass &amp;&amp; readouts(end).isNotEmpty() &amp;&amp; !V.isZeroReadout(end)</ID>
+    <ID>ComplexCondition:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$kind == ScenarioArtifactKind.TIMER &amp;&amp; state == RunState.UNKNOWN &amp;&amp; (clockStrategy.resetControl(screen) != null || V.deleteControl(screen) != null)</ID>
+    <ID>ComplexCondition:DeviceProfileDetector.kt$DeviceProfileDetector$miOsName.isNotEmpty() || miOsInc.isNotEmpty() || (xiaomi &amp;&amp; hyperOsVersion(incremental) != null)</ID>
+    <ID>ComplexCondition:MediaStartStrategy.kt$MediaStartStrategy$id.contains("title") || id.contains("track") || id.contains("playlist") || id.contains("album") || id.contains("song")</ID>
+    <ID>ComplexCondition:RecentsDismissPolicy.kt$RecentsDismissPolicy$cur.id != hit.id &amp;&amp; (cur.scrollable || CONTAINER_IDS.any { id == it || id.endsWith(it) })</ID>
+    <ID>ComplexCondition:RecentsDismissPolicy.kt$RecentsDismissPolicy$r.width &lt; 8 || r.height &lt; 8 || w &lt; 8 || h &lt; 8</ID>
+    <ID>ComplexCondition:ScenarioBatchSession.kt$ScenarioBatchSession$existing != null &amp;&amp; existing.cleanup.id == def.id &amp;&amp; result.error != PREREQUISITE_FAILED &amp;&amp; !retryClockStop</ID>
+    <ID>ComplexCondition:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$(before == null || !before.isLetter()) &amp;&amp; (after == null || !after.isLetter())</ID>
+    <ID>ComplexCondition:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$head == "google" || head.startsWith("google -") || head.startsWith("google —") || head.startsWith("google –") || head.endsWith("- google") || head.endsWith("— google")</ID>
+    <ID>ComplexCondition:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$id.isEmpty() || id.contains("playlist") || id.contains("display") || id.contains("player_")</ID>
+    <ID>ComplexCondition:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$norm(n.cls).contains("numberpicker") || viewId(n).let { it.contains("hour") || it.contains("minute") || it.contains("second") }</ID>
+    <ID>ComplexCondition:SetupScreen.kt$!detail.isNullOrBlank() &amp;&amp; !detail.equals(status, ignoreCase = true) &amp;&amp; detail != statusOk &amp;&amp; detail != statusMissing</ID>
+    <ID>ComplexCondition:SetupStatus.kt$SetupStatus$!detail.isNullOrBlank() &amp;&amp; !detail.equals(status, ignoreCase = true) &amp;&amp; detail != done &amp;&amp; detail != missing</ID>
+    <ID>CyclomaticComplexMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
+    <ID>CyclomaticComplexMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun onUiAction( action: String, node: ScreenDistiller.DistilledNode?, textArg: String?, success: Boolean, )</ID>
+    <ID>CyclomaticComplexMethod:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun beginUserTask(instruction: String, planTaskId: String? = null): BeginUserTaskResult</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun rearmCurrentRun(): BeginUserTaskResult</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:AgentSessionController.kt$AgentSessionController$private fun emitSpeak(text: String, utteranceId: String)</ID>
+    <ID>CyclomaticComplexMethod:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
+    <ID>CyclomaticComplexMethod:AppCloser.kt$AppCloser$fun close(packageName: String, appLabel: String? = null, settleMs: Long = 700L): Outcome</ID>
+    <ID>CyclomaticComplexMethod:AppCloser.kt$AppCloser$private fun dismiss( first: P.Card, overview: RecentsSnapshot, pkg: String, label: String?, settleMs: Long, codes: MutableList&lt;String&gt;, ): Boolean</ID>
+    <ID>CyclomaticComplexMethod:AppExplorerBatchSession.kt$AppExplorerBatchSession$private suspend fun execute(run: Run)</ID>
+    <ID>CyclomaticComplexMethod:AppExplorerBatchSession.kt$AppExplorerBatchSession$private suspend fun exploreOne( run: Run, item: ExplorerBatchQueueBuilder.QueueItem, overlayLabel: String, ): ExplorerBatchAppResult</ID>
+    <ID>CyclomaticComplexMethod:AppExplorerListScreen.kt$@Composable fun AppExplorerListScreen( onOpenDetail: (String) -&gt; Unit, onOpenPicker: () -&gt; Unit, modifier: Modifier = Modifier, completionBanner: String? = null, onCompletionBannerShown: () -&gt; Unit = {}, )</ID>
+    <ID>CyclomaticComplexMethod:AppExplorerSession.kt$AppExplorerSession$fun start(packageName: String, appLabel: String)</ID>
+    <ID>CyclomaticComplexMethod:AssistRuntime.kt$DefaultAssistRuntimeHost$override fun createOrchestrator(context: Context): AgentOrchestrator</ID>
+    <ID>CyclomaticComplexMethod:AssistantOverlayScreen.kt$@Composable fun AssistantOverlayScreen( onDismiss: () -&gt; Unit, onBindStopMedia: (((bargeIn: Boolean) -&gt; Unit) -&gt; Unit)? = null, /** When true (new assist session), stop TTS then start a single clean STT. */ bargeInOnStart: Boolean = false, )</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor$private suspend fun withAgentFallback( item: ScenarioQueueBuilder.QueueItem, ctx: ScenarioBatchSession.RunContext, result: ScenarioResult, ): ScenarioResult</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun alarmCreate()</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun alarmDelete()</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun clockStop(kind: ScenarioArtifactKind, tab: ClockTab)</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun deleteViaSelectionMode( target: DistilledNode, label: String, time: String?, allowUnlabeledAtTime: Boolean = false, )</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun media()</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun openClockTab(tab: ClockTab)</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun removeCity(name: String, target: DistilledNode)</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun setAlarmLabel(label: String): Boolean</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun startMediaPlayback(): ScenarioArtifact</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun startVlc(): ScenarioArtifact</ID>
+    <ID>CyclomaticComplexMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun startYandexMusic(): ScenarioArtifact</ID>
+    <ID>CyclomaticComplexMethod:CalendarRepository.kt$CalendarRepository$fun listEvents( context: Context, fromIso: String? = null, toIso: String? = null, limit: Int? = null, zone: ZoneId = ZoneId.systemDefault(), ): ListResult</ID>
+    <ID>CyclomaticComplexMethod:ChatScreen.kt$@Composable fun ChatScreen( onOpenMemory: () -&gt; Unit = {}, onOpenPlan: () -&gt; Unit = {}, )</ID>
+    <ID>CyclomaticComplexMethod:ClockOemStrategy.kt$BaseClockStrategy$protected fun checkedItems(nodes: List&lt;DistilledNode&gt;): List&lt;DistilledNode&gt;</ID>
+    <ID>CyclomaticComplexMethod:ClockOemStrategy.kt$HyperOsClockStrategy$private fun roundControl(nodes: List&lt;DistilledNode&gt;): DistilledNode?</ID>
+    <ID>CyclomaticComplexMethod:CommandTestScreen.kt$@Composable fun CommandTestScreen(modifier: Modifier = Modifier)</ID>
+    <ID>CyclomaticComplexMethod:ContactsRepository.kt$ContactsRepository$fun search(context: Context, query: String, limit: Int = DEFAULT_LIMIT): SearchResult</ID>
+    <ID>CyclomaticComplexMethod:DeviceProfileDetector.kt$DeviceProfileDetector$private fun detectFamily( manufacturer: String, brand: String, incremental: String, androidRelease: String, props: Map&lt;String, String&gt;, ): Pair&lt;RomFamily, String&gt;</ID>
+    <ID>CyclomaticComplexMethod:ExplorerBatchQueueBuilder.kt$ExplorerBatchQueueBuilder$fun build( selections: Map&lt;DefaultAppCategory, DefaultAppSelection?&gt;, orderedCategories: List&lt;DefaultAppCategory&gt; = DefaultAppCategoryGroup.orderedCategories, isInstalled: (String) -&gt; Boolean, isLaunchable: (String) -&gt; Boolean, perAppTimeoutMs: Long = ExplorerConfig().timeoutMs, ): Result</ID>
+    <ID>CyclomaticComplexMethod:GzipModelPackDownloader.kt$GzipModelPackDownloader$private fun download(file: GzipModelFile, to: File, onProgress: (Long) -&gt; Unit)</ID>
+    <ID>CyclomaticComplexMethod:InstalledAppsCatalog.kt$InstalledAppsCatalog$fun recommendedFor(category: DefaultAppCategory): List&lt;CatalogApp&gt;</ID>
+    <ID>CyclomaticComplexMethod:InstalledAppsCatalog.kt$InstalledAppsCatalog.Companion$private fun queryIntentPackages( pm: PackageManager, category: DefaultAppCategory, ): Set&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:LlmSettingsScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun LlmSettingsScreen(modifier: Modifier = Modifier)</ID>
+    <ID>CyclomaticComplexMethod:MainActivity.kt$@OptIn(ExperimentalLayoutApi::class) @Composable internal fun VoxRoot( startInTest: Boolean, deepLinks: StateFlow&lt;VoxDeepLink?&gt; = MutableStateFlow(null), onDeepLinkConsumed: () -&gt; Unit = {}, )</ID>
+    <ID>CyclomaticComplexMethod:McpServerEditorScreen.kt$@Composable fun McpServerEditorScreen( serverId: String?, onDone: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>CyclomaticComplexMethod:MediaCleanupRunner.kt$MediaCleanupRunner$fun cleanup( packageName: String, before: MediaCleanupSnapshot, quick: Boolean = false, runNotificationControls: Boolean = true, closeApp: Boolean = true, appLabel: String? = null, /** Clock packs: never treat timer/alarm notifications as media or pause them. */ skipMediaPause: Boolean = false, ): MediaCleanupReport</ID>
+    <ID>CyclomaticComplexMethod:MediaNotificationControls.kt$MediaNotificationControls$fun forPackageVerified( nodes: List&lt;DistilledNode&gt;, packageName: String, evidence: List&lt;String&gt;, ): MediaControls</ID>
+    <ID>CyclomaticComplexMethod:MediaNotificationControlsRunner.kt$MediaNotificationControlsRunner$private fun runSteps( packageName: String, settleMs: Long, steps: MutableList&lt;Step&gt;, enter: (String) -&gt; Unit, ): Result</ID>
+    <ID>CyclomaticComplexMethod:MediaStartStrategy.kt$MediaStartStrategy$fun playableItem(nodes: List&lt;DistilledNode&gt;): DistilledNode?</ID>
+    <ID>CyclomaticComplexMethod:MediaStartStrategy.kt$MediaStartStrategy$fun vibeControl(nodes: List&lt;DistilledNode&gt;): DistilledNode?</ID>
+    <ID>CyclomaticComplexMethod:MemoryContextDump.kt$MemoryContextDump$fun format(snapshot: Snapshot, recentLimit: Int = DEFAULT_RECENT_TURNS): String</ID>
+    <ID>CyclomaticComplexMethod:ModelDownloadManager.kt$ModelDownloadManager$suspend fun download(model: CatalogModel, urlOverride: String? = null): DownloadStartResult</ID>
+    <ID>CyclomaticComplexMethod:ModelsScreen.kt$@Composable private fun ModelCard( model: CatalogModel, state: ModelDownloadState, selected: Boolean, customUrlExpanded: Boolean, customUrl: String, onToggleCustomUrl: () -&gt; Unit, onCustomUrlChange: (String) -&gt; Unit, onDownload: () -&gt; Unit, onCancel: () -&gt; Unit, onDelete: () -&gt; Unit, onSelect: () -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:ModelsScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun ModelsScreen(modifier: Modifier = Modifier)</ID>
+    <ID>CyclomaticComplexMethod:NotesCreator.kt$NotesCreator$fun create( context: Context, title: String?, body: String, preferredPackageName: String? = null, ): Result</ID>
+    <ID>CyclomaticComplexMethod:NotesScreen.kt$@OptIn( androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ) @Composable fun NotesScreen()</ID>
+    <ID>CyclomaticComplexMethod:OnDeviceLlmSettingsScreen.kt$@Composable fun OnDeviceLlmSettingsScreen(modifier: Modifier = Modifier)</ID>
+    <ID>CyclomaticComplexMethod:OnDeviceModelFileDownloader.kt$OnDeviceModelFileDownloader$fun download( url: String, token: String, part: File, target: File, isCancelled: () -&gt; Boolean = { false }, mapHttpError: (Int) -&gt; String = { code -&gt; OnDeviceDownloadHttp.httpErrorMessage(code, isRu = false) }, onProgress: (Progress) -&gt; Unit = {}, registerCall: (Call) -&gt; Unit = {}, ): Result</ID>
+    <ID>CyclomaticComplexMethod:PlanScreen.kt$@Composable fun PlanScreen( onBack: () -&gt; Unit, onOpenTask: (taskId: String) -&gt; Unit, onOpenCompleted: () -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:PlanTaskEditorScreen.kt$@Composable fun PlanTaskEditorScreen( taskId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:RecentsDismissPolicy.kt$RecentsDismissPolicy$private fun cardRoot(hit: RecentsNode, byId: Map&lt;Int, RecentsNode&gt;, snapshot: RecentsSnapshot): RecentsNode</ID>
+    <ID>CyclomaticComplexMethod:ScenarioBatchSession.kt$ScenarioBatchSession$private fun closeOpenApps(run: Run, final: Boolean)</ID>
+    <ID>CyclomaticComplexMethod:ScenarioBatchSession.kt$ScenarioBatchSession$private fun record(run: Run, item: ScenarioQueueBuilder.QueueItem, result: ScenarioResult)</ID>
+    <ID>CyclomaticComplexMethod:ScenarioBatchSession.kt$ScenarioBatchSession$private suspend fun execute(run: Run)</ID>
+    <ID>CyclomaticComplexMethod:ScenarioBatchSession.kt$ScenarioBatchSession$private suspend fun finalClockCheck(run: Run): List&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:ScenarioBatchSummaryFormatter.kt$ScenarioBatchSummaryFormatter$fun format(summary: ScenarioBatchSummary, localeIsRu: Boolean = true): String</ID>
+    <ID>CyclomaticComplexMethod:ScenarioDeleteSafety.kt$ScenarioDeleteSafety$fun artifactPlan( scenarios: List&lt;ScenarioDefinition&gt;, localeIsRu: Boolean = true, ): ArtifactPlan</ID>
+    <ID>CyclomaticComplexMethod:ScenarioDictation.kt$@Composable fun rememberScenarioDictation(): ScenarioDictation</ID>
+    <ID>CyclomaticComplexMethod:ScenarioQueueBuilder.kt$ScenarioQueueBuilder$fun build( scenarios: List&lt;Scenario&gt;, selections: Map&lt;DefaultAppCategory, DefaultAppSelection?&gt;, orderedCategories: List&lt;DefaultAppCategory&gt; = DefaultAppCategoryGroup.orderedCategories, isInstalled: (String) -&gt; Boolean, isLaunchable: (String) -&gt; Boolean, perScenarioTimeoutMs: Long = 45_000L, categoryFilter: String? = null, scenarioIdFilter: String? = null, ): Result</ID>
+    <ID>CyclomaticComplexMethod:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$fun alarmCards(nodes: List&lt;DistilledNode&gt;, label: String, time: String? = null): List&lt;AlarmCard&gt;</ID>
+    <ID>CyclomaticComplexMethod:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$fun cardMembers(nodes: List&lt;DistilledNode&gt;, anchor: DistilledNode): List&lt;DistilledNode&gt;</ID>
+    <ID>CyclomaticComplexMethod:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$fun clockPageShows(nodes: List&lt;DistilledNode&gt;, tab: ClockTab): Boolean</ID>
+    <ID>CyclomaticComplexMethod:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$fun roundButton(nodes: List&lt;DistilledNode&gt;): DistilledNode?</ID>
+    <ID>CyclomaticComplexMethod:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$fun unlabeledAlarmCards(nodes: List&lt;DistilledNode&gt;, time: String): List&lt;AlarmCard&gt;</ID>
+    <ID>CyclomaticComplexMethod:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$fun verifyPageTitle(nodes: List&lt;DistilledNode&gt;): Check</ID>
+    <ID>CyclomaticComplexMethod:ScenariosTabContent.kt$@Composable fun ScenariosTabContent( modifier: Modifier = Modifier, )</ID>
+    <ID>CyclomaticComplexMethod:SttEngineSettings.kt$@Composable internal fun SttEngineSettings( app: VoxApp, onChanged: () -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:TelegramResumeSendGuard.kt$TelegramResumeSendGuard$@Synchronized fun evaluateScreenCheck( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, packageName: String?, allowAskUser: Boolean = false, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), planTaskId: String? = null, ): ScreenCheckResult</ID>
+    <ID>CyclomaticComplexMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen( noteId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun read( noteIdOrTitle: String?, mode: String, paragraphIndex: Int?, endIndex: Int?, ): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet( taskId: Long, onDismiss: () -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen( taskId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LargeClass:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator</ID>
+    <ID>LargeClass:AgentSessionController.kt$AgentSessionController</ID>
+    <ID>LargeClass:AssistRuntime.kt$DefaultAssistRuntimeHost : Host</ID>
+    <ID>LargeClass:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor$Run</ID>
+    <ID>LargeClass:ScenarioBatchSession.kt$ScenarioBatchSession</ID>
+    <ID>LargeClass:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers</ID>
+    <ID>LongMethod:ActionRecipeDetailScreen.kt$@Composable fun ActionRecipeDetailScreen( recipeId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
+    <ID>LongMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun onUiAction( action: String, node: ScreenDistiller.DistilledNode?, textArg: String?, success: Boolean, )</ID>
+    <ID>LongMethod:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun beginUserTask(instruction: String, planTaskId: String? = null): BeginUserTaskResult</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$private fun persistPaused(snapshot: ActionRunSnapshot, reason: String)</ID>
+    <ID>LongMethod:AgentSessionController.kt$AgentSessionController$private fun emitSpeak(text: String, utteranceId: String)</ID>
+    <ID>LongMethod:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
+    <ID>LongMethod:AndroidSelfCheckDeps.kt$AndroidSelfCheckDeps$override suspend fun probeOnDeviceLlmSmoke(): OnDeviceLlmSmokeProbeResult</ID>
+    <ID>LongMethod:AndroidSelfCheckDeps.kt$AndroidSelfCheckDeps$override suspend fun probeSafeNavigation(): NavProbeResult</ID>
+    <ID>LongMethod:AppCloser.kt$AppCloser$fun close(packageName: String, appLabel: String? = null, settleMs: Long = 700L): Outcome</ID>
+    <ID>LongMethod:AppExplorerBatchSession.kt$AppExplorerBatchSession$private suspend fun exploreOne( run: Run, item: ExplorerBatchQueueBuilder.QueueItem, overlayLabel: String, ): ExplorerBatchAppResult</ID>
+    <ID>LongMethod:AppExplorerBatchSession.kt$AppExplorerBatchSession.Companion$fun create( appContext: Context, store: AppUiMapStore, defaultAppsStore: DefaultAppsStore, scope: CoroutineScope, ): AppExplorerBatchSession</ID>
+    <ID>LongMethod:AppExplorerDetailScreen.kt$@Composable fun AppExplorerDetailScreen( packageName: String, onDeleted: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:AppExplorerListScreen.kt$@Composable fun AppExplorerListScreen( onOpenDetail: (String) -&gt; Unit, onOpenPicker: () -&gt; Unit, modifier: Modifier = Modifier, completionBanner: String? = null, onCompletionBannerShown: () -&gt; Unit = {}, )</ID>
+    <ID>LongMethod:AppExplorerListScreen.kt$@Composable private fun BatchSummaryCard( summary: ExplorerBatchSummary, onShare: (() -&gt; Unit)?, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:AppExplorerPickerScreen.kt$@Composable fun AppExplorerPickerScreen( onStarted: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:AppExplorerSession.kt$AppExplorerSession$fun start(packageName: String, appLabel: String)</ID>
+    <ID>LongMethod:AppFunctionsScreen.kt$@Composable fun AppFunctionsScreen(modifier: Modifier = Modifier)</ID>
+    <ID>LongMethod:AssistRuntime.kt$DefaultAssistRuntimeHost$override fun createOrchestrator(context: Context): AgentOrchestrator</ID>
+    <ID>LongMethod:AssistantOverlayScreen.kt$@Composable fun AssistantOverlayScreen( onDismiss: () -&gt; Unit, onBindStopMedia: (((bargeIn: Boolean) -&gt; Unit) -&gt; Unit)? = null, /** When true (new assist session), stop TTS then start a single clean STT. */ bargeInOnStart: Boolean = false, )</ID>
+    <ID>LongMethod:AssistantOverlayScreen.kt$fun startListening(forConfirmation: Boolean = false, fromAutoAfterTts: Boolean = false)</ID>
+    <ID>LongMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun alarmCreate()</ID>
+    <ID>LongMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun alarmDelete()</ID>
+    <ID>LongMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun clockStop(kind: ScenarioArtifactKind, tab: ClockTab)</ID>
+    <ID>LongMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun media()</ID>
+    <ID>LongMethod:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun openClockTab(tab: ClockTab)</ID>
+    <ID>LongMethod:BuiltinScenarioPacks.kt$BuiltinScenarioPacks$fun clocks(): List&lt;ScenarioDefinition&gt;</ID>
+    <ID>LongMethod:BuiltinScenarioPacks.kt$BuiltinScenarioPacks$private fun media(): List&lt;ScenarioDefinition&gt;</ID>
+    <ID>LongMethod:CalendarRepository.kt$CalendarRepository$fun listEvents( context: Context, fromIso: String? = null, toIso: String? = null, limit: Int? = null, zone: ZoneId = ZoneId.systemDefault(), ): ListResult</ID>
+    <ID>LongMethod:ChatScreen.kt$@Composable fun ChatScreen( onOpenMemory: () -&gt; Unit = {}, onOpenPlan: () -&gt; Unit = {}, )</ID>
+    <ID>LongMethod:ChatScreen.kt$@Composable private fun ChatBubble( turn: ChatTurn, isLastInGroup: Boolean, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:ChatScreen.kt$@Composable private fun ChatComposer( value: String, onValueChange: (String) -&gt; Unit, enabled: Boolean, listening: Boolean, onSend: () -&gt; Unit, onMic: () -&gt; Unit, )</ID>
+    <ID>LongMethod:ChatScreen.kt$@Composable private fun ChatHeaderCapsule( status: String, onClearChat: () -&gt; Unit, onOpenMemory: () -&gt; Unit, onOpenPlan: () -&gt; Unit, )</ID>
+    <ID>LongMethod:CommandTestScreen.kt$@Composable fun CommandTestScreen(modifier: Modifier = Modifier)</ID>
+    <ID>LongMethod:CommandTestScreen.kt$fun buildMemoryContextDump(): String</ID>
+    <ID>LongMethod:CommandTestScreen.kt$fun buildOrchestrator(): AgentOrchestrator</ID>
+    <ID>LongMethod:ContactsRepository.kt$ContactsRepository$fun create(context: Context, name: String, phone: String, email: String? = null): Result</ID>
+    <ID>LongMethod:ContactsRepository.kt$ContactsRepository$fun search(context: Context, query: String, limit: Int = DEFAULT_LIMIT): SearchResult</ID>
+    <ID>LongMethod:DefaultAppKnownPackages.kt$DefaultAppKnownPackages$fun heuristicKeywords(category: DefaultAppCategory): List&lt;String&gt;</ID>
+    <ID>LongMethod:DefaultAppKnownPackages.kt$DefaultAppKnownPackages$fun recommended(category: DefaultAppCategory): List&lt;String&gt;</ID>
+    <ID>LongMethod:DefaultAppPickerScreen.kt$@Composable fun DefaultAppPickerScreen( categoryId: String, onDone: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:ExplorerBatchQueueBuilder.kt$ExplorerBatchQueueBuilder$fun build( selections: Map&lt;DefaultAppCategory, DefaultAppSelection?&gt;, orderedCategories: List&lt;DefaultAppCategory&gt; = DefaultAppCategoryGroup.orderedCategories, isInstalled: (String) -&gt; Boolean, isLaunchable: (String) -&gt; Boolean, perAppTimeoutMs: Long = ExplorerConfig().timeoutMs, ): Result</ID>
+    <ID>LongMethod:ExplorerBatchSummaryFormatter.kt$ExplorerBatchSummaryFormatter$fun format(summary: ExplorerBatchSummary, localeIsRu: Boolean = true): String</ID>
+    <ID>LongMethod:InstalledAppsCatalog.kt$InstalledAppsCatalog.Companion$private fun queryIntentPackages( pm: PackageManager, category: DefaultAppCategory, ): Set&lt;String&gt;</ID>
+    <ID>LongMethod:LanguageSettingsScreen.kt$@Composable fun LanguageSettingsScreen( modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:LlmSettingsScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun LlmSettingsScreen(modifier: Modifier = Modifier)</ID>
+    <ID>LongMethod:MainActivity.kt$@OptIn(ExperimentalLayoutApi::class) @Composable internal fun VoxRoot( startInTest: Boolean, deepLinks: StateFlow&lt;VoxDeepLink?&gt; = MutableStateFlow(null), onDeepLinkConsumed: () -&gt; Unit = {}, )</ID>
+    <ID>LongMethod:McpServerEditorScreen.kt$@Composable fun McpServerEditorScreen( serverId: String?, onDone: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:McpServersScreen.kt$@Composable fun McpServersScreen( onOpenServer: (String) -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:MediaCleanupRunner.kt$MediaCleanupRunner$fun cleanup( packageName: String, before: MediaCleanupSnapshot, quick: Boolean = false, runNotificationControls: Boolean = true, closeApp: Boolean = true, appLabel: String? = null, /** Clock packs: never treat timer/alarm notifications as media or pause them. */ skipMediaPause: Boolean = false, ): MediaCleanupReport</ID>
+    <ID>LongMethod:MediaPipeOnDeviceLlmEngine.kt$MediaPipeOnDeviceLlmEngine$override suspend fun generate( prompt: String, options: OnDeviceGenerateOptions, ): OnDeviceGenerateResult</ID>
+    <ID>LongMethod:MemoryContextDump.kt$MemoryContextDump$fun format(snapshot: Snapshot, recentLimit: Int = DEFAULT_RECENT_TURNS): String</ID>
+    <ID>LongMethod:MemoryFactEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun MemoryFactEditorScreen( factId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:MemoryScreen.kt$@Composable fun MemoryScreen( onBack: () -&gt; Unit, onOpenFact: (factId: String) -&gt; Unit, onOpenAction: (recipeId: String) -&gt; Unit, )</ID>
+    <ID>LongMethod:ModelDownloadManager.kt$ModelDownloadManager$suspend fun download(model: CatalogModel, urlOverride: String? = null): DownloadStartResult</ID>
+    <ID>LongMethod:ModelsScreen.kt$@Composable private fun ModelCard( model: CatalogModel, state: ModelDownloadState, selected: Boolean, customUrlExpanded: Boolean, customUrl: String, onToggleCustomUrl: () -&gt; Unit, onCustomUrlChange: (String) -&gt; Unit, onDownload: () -&gt; Unit, onCancel: () -&gt; Unit, onDelete: () -&gt; Unit, onSelect: () -&gt; Unit, )</ID>
+    <ID>LongMethod:ModelsScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun ModelsScreen(modifier: Modifier = Modifier)</ID>
+    <ID>LongMethod:NotebooksBottomSheet.kt$@Composable private fun NotebookSheetRow( notebook: NoteNotebook, noteCount: Int, selected: Boolean, onSelect: () -&gt; Unit, onRename: () -&gt; Unit, onDelete: () -&gt; Unit, )</ID>
+    <ID>LongMethod:NotebooksBottomSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun NotebooksBottomSheet( notebooks: List&lt;NoteNotebook&gt;, notes: List&lt;VoxNote&gt;, selected: NotesNotebookFilter, onSelect: (NotesNotebookFilter) -&gt; Unit, onAddNotebook: () -&gt; Unit, onRenameNotebook: (NoteNotebook) -&gt; Unit, onDeleteNotebook: (NoteNotebook) -&gt; Unit, onDismiss: () -&gt; Unit, )</ID>
+    <ID>LongMethod:NotesCreator.kt$NotesCreator$fun create( context: Context, title: String?, body: String, preferredPackageName: String? = null, ): Result</ID>
+    <ID>LongMethod:NotesDrawerPanel.kt$@Composable fun NotesDrawerPanel( notes: List&lt;VoxNote&gt;, activeNoteId: Long?, notebookSubtitle: String, sort: NotesDrawerSort, query: String, onQueryChange: (String) -&gt; Unit, onToggleSort: () -&gt; Unit, onOpenNote: (VoxNote) -&gt; Unit, onDeleteNote: (VoxNote) -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:NotesDrawerPanel.kt$@Composable private fun NotesDrawerRow( note: VoxNote, active: Boolean, notebookFallback: String, onOpen: () -&gt; Unit, onDelete: () -&gt; Unit, )</ID>
+    <ID>LongMethod:NotesScreen.kt$@Composable private fun NotesTopBar( titleValue: TextFieldValue, onTitleChange: (TextFieldValue) -&gt; Unit, onOpenDrawer: () -&gt; Unit, onShare: () -&gt; Unit, overflowOpen: Boolean, onOverflowOpenChange: (Boolean) -&gt; Unit, preserveOriginal: Boolean, onTogglePreserve: () -&gt; Unit, onPrevParagraph: () -&gt; Unit, onNextParagraph: () -&gt; Unit, fragmentStatus: String, canShareOrDelete: Boolean, onDelete: () -&gt; Unit, wordCurrent: Int, wordTotal: Int, )</ID>
+    <ID>LongMethod:NotesScreen.kt$@OptIn( androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ) @Composable fun NotesScreen()</ID>
+    <ID>LongMethod:OnDeviceLlmSettingsScreen.kt$@Composable fun OnDeviceLlmSettingsScreen(modifier: Modifier = Modifier)</ID>
+    <ID>LongMethod:OnDeviceLlmSettingsScreen.kt$@Composable private fun CatalogModelRow( model: OnDeviceCatalogModel, isRu: Boolean, state: OnDeviceDownloadState, selected: Boolean, onDownload: () -&gt; Unit, onCancel: () -&gt; Unit, onSelect: () -&gt; Unit, onDelete: () -&gt; Unit, )</ID>
+    <ID>LongMethod:OnDeviceModelStore.kt$OnDeviceModelStore$suspend fun download( model: OnDeviceCatalogModel, urlOverride: String? = null, ): OnDeviceDownloadStartResult</ID>
+    <ID>LongMethod:PlanCompletedScreen.kt$@Composable fun PlanCompletedScreen( onBack: () -&gt; Unit, onOpenTask: (taskId: String) -&gt; Unit, )</ID>
+    <ID>LongMethod:PlanScreen.kt$@Composable fun PlanScreen( onBack: () -&gt; Unit, onOpenTask: (taskId: String) -&gt; Unit, onOpenCompleted: () -&gt; Unit, )</ID>
+    <ID>LongMethod:PlanTaskEditorScreen.kt$@Composable fun PlanTaskEditorScreen( taskId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:ScenarioBatchFactory.kt$ScenarioBatchFactory$fun create(app: VoxApp): ScenarioBatchSession</ID>
+    <ID>LongMethod:ScenarioBatchSession.kt$ScenarioBatchSession$private fun finish(run: Run)</ID>
+    <ID>LongMethod:ScenarioBatchSession.kt$ScenarioBatchSession$private suspend fun execute(run: Run)</ID>
+    <ID>LongMethod:ScenarioBatchSession.kt$ScenarioBatchSession$private suspend fun finalClockCheck(run: Run): List&lt;String&gt;</ID>
+    <ID>LongMethod:ScenarioBatchSummaryFormatter.kt$ScenarioBatchSummaryFormatter$fun format(summary: ScenarioBatchSummary, localeIsRu: Boolean = true): String</ID>
+    <ID>LongMethod:ScenarioDictation.kt$@Composable fun rememberScenarioDictation(): ScenarioDictation</ID>
+    <ID>LongMethod:ScenarioQueueBuilder.kt$ScenarioQueueBuilder$fun build( scenarios: List&lt;Scenario&gt;, selections: Map&lt;DefaultAppCategory, DefaultAppSelection?&gt;, orderedCategories: List&lt;DefaultAppCategory&gt; = DefaultAppCategoryGroup.orderedCategories, isInstalled: (String) -&gt; Boolean, isLaunchable: (String) -&gt; Boolean, perScenarioTimeoutMs: Long = 45_000L, categoryFilter: String? = null, scenarioIdFilter: String? = null, ): Result</ID>
+    <ID>LongMethod:ScenariosTabContent.kt$@Composable fun ScenariosTabContent( modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:ScenariosTabContent.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable private fun ScenarioEditSheet( scenario: Scenario, result: ScenarioResult?, localeIsRu: Boolean, categoryLabel: (DefaultAppCategory) -&gt; String, onDismiss: () -&gt; Unit, onSave: (String, String, String) -&gt; Unit, onRun: () -&gt; Unit, )</ID>
+    <ID>LongMethod:SelfCheckScreen.kt$@Composable fun SelfCheckScreen( modifier: Modifier = Modifier, onOpenDefaultApps: () -&gt; Unit = {}, )</ID>
+    <ID>LongMethod:SettingsHubScreen.kt$@Composable fun SettingsHubScreen( onOpenDestination: (String) -&gt; Unit, )</ID>
+    <ID>LongMethod:SetupScreen.kt$@Composable fun SetupScreen(modifier: Modifier = Modifier)</ID>
+    <ID>LongMethod:SetupScreen.kt$@Composable private fun PermissionCard( title: String, connected: Boolean, detail: String?, actionLabel: String, accentAction: Boolean, onAction: () -&gt; Unit, enabledWording: Boolean = false, footer: (@Composable () -&gt; Unit)? = null, )</ID>
+    <ID>LongMethod:SttEngineSettings.kt$@Composable internal fun SttEngineSettings( app: VoxApp, onChanged: () -&gt; Unit, )</ID>
+    <ID>LongMethod:SystemApisScreen.kt$@Composable fun SystemApisScreen( onOpenAppFunctions: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:TasksScreen.kt$@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class) @Composable fun TasksScreen()</ID>
+    <ID>LongMethod:TelegramResumeSendGuard.kt$TelegramResumeSendGuard$@Synchronized fun evaluateScreenCheck( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, packageName: String?, allowAskUser: Boolean = false, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), planTaskId: String? = null, ): ScreenCheckResult</ID>
+    <ID>LongMethod:VoxApp.kt$VoxApp$override fun onCreate()</ID>
+    <ID>LongMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen( noteId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:VoxNoteRow.kt$@Composable fun VoxNoteRow( note: VoxNote, onOpen: () -&gt; Unit, onShare: () -&gt; Unit, onDelete: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
+    <ID>LongMethod:VoxQuickAddSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxQuickAddSheet( visible: Boolean, onDismiss: () -&gt; Unit, primaryText: String, onPrimaryTextChange: (String) -&gt; Unit, placeholder: String, primaryFieldContentDescription: String, onSubmit: () -&gt; Unit, submitContentDescription: String, chips: List&lt;VoxQuickAddChip&gt;, modifier: Modifier = Modifier, errorText: String? = null, errorAnnounceSeq: Int = 0, secondaryContent: (@Composable () -&gt; Unit)? = null, )</ID>
+    <ID>LongMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet( taskId: Long, onDismiss: () -&gt; Unit, )</ID>
+    <ID>LongMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen( taskId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:VoxTaskRow.kt$@Composable fun VoxTaskRow( task: VoxTask, onOpen: () -&gt; Unit, onToggleComplete: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
+    <ID>LongParameterList:ActionMemoryStore.kt$ActionMemoryStore$( id: String, steps: List&lt;ActionRecipeStep&gt;, slots: List&lt;ActionRecipeSlot&gt;, intentKey: String, packageName: String, appLabel: String, appVersionCode: Long, title: String? = null, nowMs: Long = System.currentTimeMillis(), )</ID>
+    <ID>LongParameterList:AlarmClockPostLaunch.kt$AlarmClockPostLaunch$( hour: Int, minute: Int, locale: AgentLocale, a11yActive: Boolean, preferredClockPackage: String? = null, knownClockPackages: Set&lt;String&gt; = AlarmClockUiClassifier.knownClockPackages, readScreen: suspend () -&gt; ScreenRead, waitMs: Long = DEFAULT_WAIT_MS, pollMs: Long = DEFAULT_POLL_MS, launch: () -&gt; AlarmClockActions.Result, )</ID>
+    <ID>LongParameterList:AlarmClockPostLaunch.kt$AlarmClockPostLaunch$( kind: AlarmClockUiClassifier.Kind, a11yActive: Boolean, preferredClockPackage: String?, knownClockPackages: Set&lt;String&gt;, readScreen: suspend () -&gt; ScreenRead, waitMs: Long, pollMs: Long, format: ( AlarmClockUiClassifier.Outcome, String?, String?, Boolean, ) -&gt; String, )</ID>
+    <ID>LongParameterList:AlarmClockToolCopy.kt$AlarmClockToolCopy$( locale: AgentLocale, outcome: AlarmClockUiClassifier.Outcome, hour: Int, minute: Int, packageName: String?, screenJson: String?, a11yActive: Boolean, )</ID>
+    <ID>LongParameterList:AlarmClockToolCopy.kt$AlarmClockToolCopy$( locale: AgentLocale, outcome: AlarmClockUiClassifier.Outcome, lengthSeconds: Int, packageName: String?, screenJson: String?, a11yActive: Boolean, )</ID>
+    <ID>LongParameterList:AppCloser.kt$AppCloser$( first: P.Card, overview: RecentsSnapshot, pkg: String, label: String?, settleMs: Long, codes: MutableList&lt;String&gt;, )</ID>
+    <ID>LongParameterList:AppExplorerBatchSession.kt$AppExplorerBatchSession$( private val store: AppUiMapStore, private val scope: CoroutineScope, private val buildQueue: () -&gt; ExplorerBatchQueueBuilder.Result, private val openApp: (String) -&gt; AppLauncher.LaunchResult, private val goHome: () -&gt; Boolean, private val isA11yAlive: () -&gt; Boolean, private val driverFactory: (targetPackage: String) -&gt; ExplorerTreeDriver, private val setOverlay: (OverlayHighlightState) -&gt; Unit, private val hideOverlay: () -&gt; Unit, private val speak: (String) -&gt; Unit, private val returnToExplorerList: (banner: String) -&gt; Unit, private val writeSummaryFile: (ExplorerBatchSummary) -&gt; File?, private val versionCodeOf: (String) -&gt; Long = { 0L }, private val versionNameOf: (String) -&gt; String = { "" }, private val localeIsRu: () -&gt; Boolean = { Locale.getDefault().language.startsWith("ru", ignoreCase = true) }, private val launchDispatcher: CoroutineContext = Dispatchers.Main, private val exploreDispatcher: CoroutineContext = Dispatchers.IO, private val explorerConfig: () -&gt; ExplorerConfig = { ExplorerConfig() }, private val betweenAppDelayMs: Long = 600L, private val clockMs: () -&gt; Long = { System.currentTimeMillis() }, private val releaseSpeech: (afterMs: Long) -&gt; Unit = {}, private val summaryStore: ExplorerBatchSummaryStore? = null, private val mediaCleanup: MediaCleanupRunner? = null, )</ID>
+    <ID>LongParameterList:AppExplorerSession.kt$AppExplorerSession$( private val store: AppUiMapStore, private val scope: CoroutineScope, private val openApp: (String) -&gt; AppLauncher.LaunchResult, private val driverFactory: (targetPackage: String) -&gt; ExplorerTreeDriver, private val setOverlay: (OverlayHighlightState) -&gt; Unit, private val hideOverlay: () -&gt; Unit, private val speakCompletion: (String) -&gt; Unit, private val returnToExplorerList: (banner: String) -&gt; Unit, private val versionCodeOf: (String) -&gt; Long = { 0L }, private val versionNameOf: (String) -&gt; String = { "" }, private val localeIsRu: () -&gt; Boolean = { Locale.getDefault().language.startsWith("ru", ignoreCase = true) }, private val launchDispatcher: CoroutineContext = Dispatchers.Main, private val exploreDispatcher: CoroutineContext = Dispatchers.IO, private val explorerConfig: () -&gt; ExplorerConfig = { ExplorerConfig() }, private val mediaCleanup: MediaCleanupRunner? = null, )</ID>
+    <ID>LongParameterList:AppFunctionsJsonParams.kt$AppFunctionsJsonParams$( key: String, value: JsonElement, strings: MutableMap&lt;String, List&lt;String&gt;&gt;, longs: MutableMap&lt;String, List&lt;Long&gt;&gt;, doubles: MutableMap&lt;String, List&lt;Double&gt;&gt;, booleans: MutableMap&lt;String, List&lt;Boolean&gt;&gt;, )</ID>
+    <ID>LongParameterList:AppFunctionsJsonParams.kt$AppFunctionsJsonParams$( key: String, value: JsonPrimitive, strings: MutableMap&lt;String, List&lt;String&gt;&gt;, longs: MutableMap&lt;String, List&lt;Long&gt;&gt;, doubles: MutableMap&lt;String, List&lt;Double&gt;&gt;, booleans: MutableMap&lt;String, List&lt;Boolean&gt;&gt;, )</ID>
+    <ID>LongParameterList:BuiltinScenarioPacks.kt$BuiltinScenarioPacks$( id: String, categoryId: String, titleRu: String, titleEn: String, prompt: String, promptEn: String, steps: List&lt;ScenarioStep&gt;, verifierId: String? = null, mutating: Boolean = false, cleanupScenarioId: String? = null, createsArtifactLabel: String? = null, deletesArtifactLabel: String? = null, artifact: ScenarioArtifactKind? = null, requiresScenarioId: String? = null, cleanupOnly: Boolean = false, recipeQueryRu: String? = null, recipeQueryEn: String? = null, )</ID>
+    <ID>LongParameterList:DeviceProfileDetector.kt$DeviceProfileDetector$( manufacturer: String, brand: String, model: String, incremental: String, androidSdk: Int, props: Map&lt;String, String&gt;, appVersions: Map&lt;String, String&gt; = emptyMap(), androidRelease: String = "", recentsHost: String? = null, )</ID>
+    <ID>LongParameterList:MediaCleanupPolicy.kt$MediaCleanupPolicy$( hadOwnPlayback: Boolean, paused: Boolean?, appClosed: Boolean?, pipLeft: Boolean?, notification: MediaNotificationOutcome, codes: List&lt;String&gt;, closedVia: String = RecentsDismissPolicy.CLOSED_VIA_NONE, )</ID>
+    <ID>LongParameterList:MediaCleanupPolicy.kt$MediaCleanupPolicy$( isPip: Boolean, typeApplication: Boolean, width: Int, height: Int, screenW: Int, screenH: Int, )</ID>
+    <ID>LongParameterList:MediaCleanupRunner.kt$MediaCleanupRunner$( packageName: String, before: MediaCleanupSnapshot, ownSessions: List&lt;MediaSessionInfo&gt;, retries: Int, settleMs: Long, codes: MutableList&lt;String&gt;, )</ID>
+    <ID>LongParameterList:NavigationToolSupport.kt$NavigationToolSupport$( humanMessage: String, outcome: DeliveryOutcome, before: PreActionSnapshot, after: PreActionSnapshot, includeScreen: Boolean, ok: Boolean, extra: Map&lt;String, kotlinx.serialization.json.JsonElement&gt; = emptyMap(), )</ID>
+    <ID>LongParameterList:TelegramUiSendDecision.kt$TelegramUiSendDecision$( sendClickSucceeded: Boolean, chat: String?, text: String?, beforeMessageCount: Int, sendStartedAt: Instant?, planTaskId: String? = null, verifyConfirmed: (messageText: String, beforeCount: Int, started: Instant) -&gt; Boolean, )</ID>
+    <ID>LongParameterList:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, )</ID>
+    <ID>LongParameterList:VoxTasksAgentBridge.kt$VoxTasksAgentBridge$( taskIdOrTitle: String, title: String?, description: String?, project: String?, startTime: String?, endTime: String?, deadline: String?, isCompleted: Boolean?, )</ID>
+    <ID>LongParameterList:VoxTasksAgentBridge.kt$VoxTasksAgentBridge$( title: String, description: String?, project: String?, startTime: String?, endTime: String?, deadline: String?, )</ID>
+    <ID>NestedBlockDepth:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
+    <ID>NestedBlockDepth:ActionSlotParameterizer.kt$ActionSlotParameterizer$fun intentKeyToRegex(intentKey: String): Regex?</ID>
+    <ID>NestedBlockDepth:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>NestedBlockDepth:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
+    <ID>NestedBlockDepth:AndroidSelfCheckDeps.kt$AndroidSelfCheckDeps$override suspend fun probeSafeNavigation(): NavProbeResult</ID>
+    <ID>NestedBlockDepth:AppFunctionsXmlParser.kt$AppFunctionsXmlParser$fun parse(parser: XmlPullParser): List&lt;AppFunctionInfo&gt;</ID>
+    <ID>NestedBlockDepth:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun alarmCreate()</ID>
+    <ID>NestedBlockDepth:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun media()</ID>
+    <ID>NestedBlockDepth:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun openClockTab(tab: ClockTab)</ID>
+    <ID>NestedBlockDepth:BuiltinScenarioExecutor.kt$BuiltinScenarioExecutor.Run$suspend fun startYandexMusic(): ScenarioArtifact</ID>
+    <ID>NestedBlockDepth:GzipModelPackDownloader.kt$GzipModelPackDownloader$private fun download(file: GzipModelFile, to: File, onProgress: (Long) -&gt; Unit)</ID>
+    <ID>NestedBlockDepth:GzipModelPackDownloader.kt$GzipModelPackDownloader$private fun unpack(file: GzipModelFile, from: File, to: File)</ID>
+    <ID>NestedBlockDepth:OnDeviceModelFileDownloader.kt$OnDeviceModelFileDownloader$fun download( url: String, token: String, part: File, target: File, isCancelled: () -&gt; Boolean = { false }, mapHttpError: (Int) -&gt; String = { code -&gt; OnDeviceDownloadHttp.httpErrorMessage(code, isRu = false) }, onProgress: (Progress) -&gt; Unit = {}, registerCall: (Call) -&gt; Unit = {}, ): Result</ID>
+    <ID>NestedBlockDepth:PlanRepository.kt$PlanRepository$private fun bootstrapLocked()</ID>
+    <ID>NestedBlockDepth:ScenarioBatchSession.kt$ScenarioBatchSession$private suspend fun execute(run: Run)</ID>
+    <ID>NestedBlockDepth:ScenarioBatchSession.kt$ScenarioBatchSession$private suspend fun finalClockCheck(run: Run): List&lt;String&gt;</ID>
+  </CurrentIssues>
+</SmellBaseline>

@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement to Vox
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: What task is difficult today?
+      description: Describe your current steps and any accessibility barriers.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired behavior and acceptance criteria
+      description: How should this work with TalkBack? Which actions need confirmation?
+    validations:
+      required: true
