@@ -1,6 +1,7 @@
 package ru.vox.assistant.data.explorer
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,8 +16,9 @@ class AppUiMapStoreTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private fun store(): AppUiMapStore =
-        AppUiMapStore(File(tmp.root, AppUiMapStore.FILE_NAME))
+    private fun store(): AppUiMapStore = runBlocking {
+        AppUiMapStore(File(tmp.root, AppUiMapStore.FILE_NAME)).also { it.load() }
+    }
 
     private fun sample(
         pkg: String = "com.demo",
@@ -42,9 +44,9 @@ class AppUiMapStoreTest {
     )
 
     @Test
-    fun saveListOverwriteDelete() {
+    fun saveListOverwriteDelete() = runBlocking {
         val file = File(tmp.root, AppUiMapStore.FILE_NAME)
-        val first = AppUiMapStore(file)
+        val first = runBlocking { AppUiMapStore(file).also { it.load() } }
         first.upsert(sample())
         assertEquals(1, first.list().size)
 
@@ -53,7 +55,7 @@ class AppUiMapStoreTest {
         assertEquals(11L, first.findByPackage("com.demo")!!.appVersionCode)
         assertEquals("updated", first.findByPackage("com.demo")!!.promptSummary)
 
-        val reloaded = AppUiMapStore(file)
+        val reloaded = runBlocking { AppUiMapStore(file).also { it.load() } }
         assertNotNull(reloaded.findByPackage("com.demo"))
         assertEquals("1.1", reloaded.findByPackage("com.demo")!!.appVersionName)
 
@@ -63,7 +65,7 @@ class AppUiMapStoreTest {
     }
 
     @Test
-    fun versionInvalidation_blocksPromptInjection() {
+    fun versionInvalidation_blocksPromptInjection() = runBlocking {
         val store = store()
         store.upsert(sample(versionCode = 10L))
         assertEquals("APP UI MAP: Demo", store.promptSummaryFor("com.demo", 10L))

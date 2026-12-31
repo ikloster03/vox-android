@@ -3,6 +3,7 @@ package ru.vox.core.data.db
 import android.content.ContentValues
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,7 +33,11 @@ class VoxLocalDbUpgradeTest {
             put("created_at_ms", 1L)
             put("sort_order", 0)
         }
-        val projectId = writable.insertOrThrow(VoxLocalDbHelper.TABLE_TASK_PROJECTS, null, projectValues)
+        val projectId = writable.insertOrThrow(
+            VoxLocalDbHelper.TABLE_TASK_PROJECTS,
+            null,
+            projectValues,
+        )
         val taskValues = ContentValues().apply {
             put("title", "Отчёт")
             put("project_id", projectId)
@@ -64,15 +69,18 @@ class VoxLocalDbUpgradeTest {
 
         // Tasks intact.
         val tasksStore = SqliteVoxTasksStore(v2)
-        val tasks = tasksStore.listTasks()
+        val tasks = runBlocking { tasksStore.listTasks() }
         assertEquals(1, tasks.size)
         assertEquals("Отчёт", tasks[0].title)
         assertEquals("Работа", tasks[0].projectName)
 
         // Notes CRUD works on upgraded DB.
         val notesStore = SqliteVoxNotesStore(v2)
-        val notebook = notesStore.createNotebook("Идеи")
-        val note = notesStore.createNote("Черновик", content = "текст", notebookId = notebook.id)
+        val notebook = runBlocking { notesStore.createNotebook("Идеи") }
+        val note =
+            runBlocking {
+                notesStore.createNote("Черновик", content = "текст", notebookId = notebook.id)
+            }
         assertEquals("Черновик", note.title)
         assertEquals("Идеи", note.notebookName)
 
@@ -89,8 +97,8 @@ class VoxLocalDbUpgradeTest {
         val v2 = VoxLocalDbHelper(context, name = dbName, version = 2)
         val notesStore = SqliteVoxNotesStore(v2)
         val tasksStore = SqliteVoxTasksStore(v2)
-        tasksStore.createTask("Сохранить")
-        notesStore.createNote("Заметка", content = "ok")
+        runBlocking { tasksStore.createTask("Сохранить") }
+        runBlocking { notesStore.createNote("Заметка", content = "ok") }
         v2.readableDatabase.rawQuery(
             "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
             arrayOf(VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS),
@@ -103,18 +111,20 @@ class VoxLocalDbUpgradeTest {
         assertTableExists(db, VoxLocalDbHelper.TABLE_SCENARIO_PREFS)
         assertTableExists(db, VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS)
 
-        assertEquals(1, SqliteVoxTasksStore(v3).listTasks().size)
-        assertEquals(1, SqliteVoxNotesStore(v3).listNotes().size)
+        assertEquals(1, runBlocking { SqliteVoxTasksStore(v3).listTasks() }.size)
+        assertEquals(1, runBlocking { SqliteVoxNotesStore(v3).listNotes() }.size)
 
         val scenarios = SqliteScenarioStore(v3)
-        scenarios.setEnabled("clocks.alarm.create", false)
-        assertFalse(scenarios.isEnabled("clocks.alarm.create", defaultEnabled = true))
-        val custom = scenarios.createCustom(
-            categoryId = "clocks",
-            title = "Мой тест",
-            prompt = "Открой часы",
-        )
-        assertEquals("Мой тест", scenarios.getCustom(custom.id)?.title)
+        runBlocking {
+            scenarios.setEnabled("clocks.alarm.create", false)
+            assertFalse(scenarios.isEnabled("clocks.alarm.create", defaultEnabled = true))
+            val custom = scenarios.createCustom(
+                categoryId = "clocks",
+                title = "Мой тест",
+                prompt = "Открой часы",
+            )
+            assertEquals("Мой тест", scenarios.getCustom(custom.id)?.title)
+        }
 
         v3.close()
         context.deleteDatabase(dbName)
@@ -148,7 +158,7 @@ class VoxLocalDbUpgradeTest {
 
         val v3 = VoxLocalDbHelper(context, name = dbName, version = 3)
         val scenarios = SqliteScenarioStore(v3)
-        scenarios.setEnabled("clocks.worldclock.add_city", false)
+        runBlocking { scenarios.setEnabled("clocks.worldclock.add_city", false) }
         v3.close()
 
         val v4 = VoxLocalDbHelper(context, name = dbName, version = 4)

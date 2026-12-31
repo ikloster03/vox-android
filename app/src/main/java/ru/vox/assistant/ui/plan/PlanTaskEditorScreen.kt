@@ -29,24 +29,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
-import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.VoxNavigation
 
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
-fun PlanTaskEditorScreen(
-    taskId: String?,
-    onBack: () -> Unit,
-) {
+fun PlanTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val plan = remember { app.planRepository }
@@ -123,7 +118,9 @@ fun PlanTaskEditorScreen(
                 label = { Text(stringResource(R.string.plan_field_title)) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics { contentDescription = context.getString(R.string.plan_field_title) },
+                    .semantics {
+                        contentDescription = context.getString(R.string.plan_field_title)
+                    },
                 singleLine = true,
             )
             OutlinedTextField(
@@ -132,7 +129,9 @@ fun PlanTaskEditorScreen(
                 label = { Text(stringResource(R.string.plan_field_details)) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics { contentDescription = context.getString(R.string.plan_field_details) },
+                    .semantics {
+                        contentDescription = context.getString(R.string.plan_field_details)
+                    },
                 minLines = 4,
             )
             OutlinedTextField(
@@ -168,19 +167,17 @@ fun PlanTaskEditorScreen(
                     val note = fieldNote.trim().ifBlank { null }
                     mutationInFlight = true
                     scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            if (isCreate) {
-                                plan.add(title = title, details = details, scheduledNote = note)
-                            } else if (existing != null) {
-                                plan.edit(
-                                    id = existing.id,
-                                    title = title,
-                                    details = details,
-                                    scheduledNote = note,
-                                )
-                            } else {
-                                PlanMutationResult.NotFound
-                            }
+                        val result = if (isCreate) {
+                            plan.addAsync(title = title, details = details, scheduledNote = note)
+                        } else if (existing != null) {
+                            plan.editAsync(
+                                id = existing.id,
+                                title = title,
+                                details = details,
+                                scheduledNote = note,
+                            )
+                        } else {
+                            PlanMutationResult.NotFound
                         }
                         mutationInFlight = false
                         when (result) {
@@ -263,9 +260,7 @@ fun PlanTaskEditorScreen(
                 if (mutationInFlight) return@PlanDeleteConfirmDialog
                 mutationInFlight = true
                 scope.launch {
-                    val deleted = withContext(Dispatchers.IO) {
-                        transparency.deletePlanTaskFromUi(consent.id, consent)
-                    }
+                    val deleted = transparency.deletePlanTaskFromUiAsync(consent.id, consent)
                     mutationInFlight = false
                     pendingDelete = null
                     when (deleted) {

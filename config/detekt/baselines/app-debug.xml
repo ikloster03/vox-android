@@ -107,11 +107,11 @@
     <ID>CyclomaticComplexMethod:ScenariosTabContent.kt$@Composable fun ScenariosTabContent( modifier: Modifier = Modifier, )</ID>
     <ID>CyclomaticComplexMethod:SttEngineSettings.kt$@Composable internal fun SttEngineSettings( app: VoxApp, onChanged: () -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:TelegramResumeSendGuard.kt$TelegramResumeSendGuard$@Synchronized fun evaluateScreenCheck( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, packageName: String?, allowAskUser: Boolean = false, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), planTaskId: String? = null, ): ScreenCheckResult</ID>
-    <ID>CyclomaticComplexMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen( noteId: String?, onBack: () -&gt; Unit, )</ID>
-    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
-    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun read( noteIdOrTitle: String?, mode: String, paragraphIndex: Int?, endIndex: Int?, ): ToolResult</ID>
-    <ID>CyclomaticComplexMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet( taskId: Long, onDismiss: () -&gt; Unit, )</ID>
-    <ID>CyclomaticComplexMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen( taskId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen(noteId: String?, onBack: () -&gt; Unit)</ID>
+    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$suspend fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$suspend fun read( noteIdOrTitle: String?, mode: String, paragraphIndex: Int?, endIndex: Int?, ): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet(taskId: Long, onDismiss: () -&gt; Unit)</ID>
+    <ID>CyclomaticComplexMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen(taskId: String?, onBack: () -&gt; Unit)</ID>
     <ID>LargeClass:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator</ID>
     <ID>LargeClass:AgentSessionController.kt$AgentSessionController</ID>
     <ID>LargeClass:AssistRuntime.kt$DefaultAssistRuntimeHost : Host</ID>
@@ -209,12 +209,12 @@
     <ID>LongMethod:TasksScreen.kt$@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class) @Composable fun TasksScreen()</ID>
     <ID>LongMethod:TelegramResumeSendGuard.kt$TelegramResumeSendGuard$@Synchronized fun evaluateScreenCheck( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, packageName: String?, allowAskUser: Boolean = false, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), planTaskId: String? = null, ): ScreenCheckResult</ID>
     <ID>LongMethod:VoxApp.kt$VoxApp$override fun onCreate()</ID>
-    <ID>LongMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen( noteId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen(noteId: String?, onBack: () -&gt; Unit)</ID>
     <ID>LongMethod:VoxNoteRow.kt$@Composable fun VoxNoteRow( note: VoxNote, onOpen: () -&gt; Unit, onShare: () -&gt; Unit, onDelete: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
-    <ID>LongMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
+    <ID>LongMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$suspend fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
     <ID>LongMethod:VoxQuickAddSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxQuickAddSheet( visible: Boolean, onDismiss: () -&gt; Unit, primaryText: String, onPrimaryTextChange: (String) -&gt; Unit, placeholder: String, primaryFieldContentDescription: String, onSubmit: () -&gt; Unit, submitContentDescription: String, chips: List&lt;VoxQuickAddChip&gt;, modifier: Modifier = Modifier, errorText: String? = null, errorAnnounceSeq: Int = 0, secondaryContent: (@Composable () -&gt; Unit)? = null, )</ID>
-    <ID>LongMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet( taskId: Long, onDismiss: () -&gt; Unit, )</ID>
-    <ID>LongMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen( taskId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet(taskId: Long, onDismiss: () -&gt; Unit)</ID>
+    <ID>LongMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen(taskId: String?, onBack: () -&gt; Unit)</ID>
     <ID>LongMethod:VoxTaskRow.kt$@Composable fun VoxTaskRow( task: VoxTask, onOpen: () -&gt; Unit, onToggleComplete: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
     <ID>LongParameterList:ActionMemoryStore.kt$ActionMemoryStore$( id: String, steps: List&lt;ActionRecipeStep&gt;, slots: List&lt;ActionRecipeSlot&gt;, intentKey: String, packageName: String, appLabel: String, appVersionCode: Long, title: String? = null, nowMs: Long = System.currentTimeMillis(), )</ID>
     <ID>LongParameterList:AlarmClockPostLaunch.kt$AlarmClockPostLaunch$( hour: Int, minute: Int, locale: AgentLocale, a11yActive: Boolean, preferredClockPackage: String? = null, knownClockPackages: Set&lt;String&gt; = AlarmClockUiClassifier.knownClockPackages, readScreen: suspend () -&gt; ScreenRead, waitMs: Long = DEFAULT_WAIT_MS, pollMs: Long = DEFAULT_POLL_MS, launch: () -&gt; AlarmClockActions.Result, )</ID>

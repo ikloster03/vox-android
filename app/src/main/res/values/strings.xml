@@ -40,6 +40,11 @@
     <string name="plan_delete_stale">That task changed or is gone. Choose again.</string>
     <string name="plan_load_unrecoverable">Could not read the plan file. Damaged files were kept on disk. Saving a new task will move them aside and start a fresh plan.</string>
     <string name="plan_load_io_error">Could not read the plan right now. Try again in a moment. Existing files were left unchanged.</string>
+    <string name="plan_load_loading">Loading plan…</string>
+    <string name="plan_retry">Retry</string>
+    <string name="storage_loading">Loading…</string>
+    <string name="storage_load_error">Could not load data. Existing data was left unchanged.</string>
+    <string name="storage_retry">Retry</string>
     <string name="plan_restored_from_backup">Restored the plan from a backup after a damaged file.</string>
     <string name="plan_field_title">Title</string>
     <string name="plan_field_details">Description / instructions</string>

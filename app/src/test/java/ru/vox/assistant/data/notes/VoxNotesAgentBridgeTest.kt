@@ -1,5 +1,6 @@
 package ru.vox.assistant.data.notes
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,7 +12,7 @@ class VoxNotesAgentBridgeTest {
     private val bridge = VoxNotesAgentBridge(store)
 
     @Test
-    fun create_list_open_read_edit_roundTrip() {
+    fun create_list_open_read_edit_roundTrip() = runBlocking {
         val created = bridge.create("Встреча", "Абзац один.\n\nАбзац два.", "Работа", true)
         assertTrue(created is ToolResult.Ok)
 
@@ -39,7 +40,7 @@ class VoxNotesAgentBridgeTest {
     }
 
     @Test
-    fun notebooks_renameAndDelete() {
+    fun notebooks_renameAndDelete() = runBlocking {
         bridge.notebooks("create", "Дом", null)
         val renamed = bridge.notebooks("rename", "Дом", "Домашнее") as ToolResult.Ok
         assertTrue(renamed.output.contains("Домашнее"))
@@ -50,7 +51,7 @@ class VoxNotesAgentBridgeTest {
     }
 
     @Test
-    fun delete_note() {
+    fun delete_note() = runBlocking {
         bridge.create("Черновик", "x", null, false)
         val result = bridge.delete("Черновик")
         assertTrue(result is ToolResult.Ok)

@@ -10,197 +10,244 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.vox.core.data.db.VoxLocalDbHelper
+import ru.vox.core.data.storage.StorageDispatchers
+import ru.vox.core.data.storage.StorageLoadState
 
 class SqliteVoxTasksStore(
     private val helper: VoxLocalDbHelper,
+    private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : VoxTasksStore {
-    constructor(context: Context) : this(VoxLocalDbHelper(context))
+    constructor(
+        context: Context,
+        storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    ) : this(VoxLocalDbHelper(context), storageDispatchers)
 
     private val lock = ReentrantLock()
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Loading)
     private val _projects = MutableStateFlow<List<TaskProject>>(emptyList())
     private val _tasks = MutableStateFlow<List<VoxTask>>(emptyList())
+    override val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
     override val projects: StateFlow<List<TaskProject>> = _projects.asStateFlow()
     override val tasks: StateFlow<List<VoxTask>> = _tasks.asStateFlow()
 
-    init {
-        refresh()
-    }
-
-    fun refresh() = lock.withLock {
-        val db = helper.readableDatabase
-        _projects.value = queryProjects(db)
-        _tasks.value = queryAllTasks(db)
-    }
-
-    override fun listProjects(): List<TaskProject> = lock.withLock {
-        queryProjects(helper.readableDatabase)
-    }
-
-    override fun getProject(id: Long): TaskProject? = lock.withLock {
-        getProjectLocked(helper.readableDatabase, id)
-    }
-
-    override fun findProjectByName(name: String): TaskProject? = lock.withLock {
-        val key = name.trim()
-        if (key.isEmpty()) return null
-        findProjectByNameLocked(helper.readableDatabase, key)
-    }
-
-    override fun createProject(name: String): TaskProject = lock.withLock {
-        val trimmed = name.trim()
-        require(trimmed.isNotEmpty()) { "Project name must be non-empty" }
-        val db = helper.writableDatabase
-        findProjectByNameLocked(db, trimmed)?.let { return it }
-        val now = clock()
-        val sort = countProjects(db)
-        val values = ContentValues().apply {
-            put("name", trimmed)
-            put("created_at_ms", now)
-            put("sort_order", sort)
+    override suspend fun load() {
+        _loadState.value = StorageLoadState.Loading
+        try {
+            storageDispatchers.onIoSerialized {
+                lock.withLock {
+                    val db = helper.readableDatabase
+                    _projects.value = queryProjects(db)
+                    _tasks.value = queryAllTasks(db)
+                }
+            }
+            _loadState.value = StorageLoadState.Ready
+        } catch (t: Throwable) {
+            _loadState.value = StorageLoadState.Failed(
+                kind = t.javaClass.simpleName,
+                recoverable = true,
+            )
         }
-        val id = db.insertOrThrow(VoxLocalDbHelper.TABLE_TASK_PROJECTS, null, values)
-        val project = TaskProject(id, trimmed, now, sort)
-        publish(db)
-        project
     }
 
-    override fun renameProject(id: Long, newName: String): TaskProject? = lock.withLock {
-        val trimmed = newName.trim()
-        if (trimmed.isEmpty()) return null
-        val db = helper.writableDatabase
-        val conflict = findProjectByNameLocked(db, trimmed)
-        if (conflict != null && conflict.id != id) return null
-        val values = ContentValues().apply { put("name", trimmed) }
-        val updated = db.update(
-            VoxLocalDbHelper.TABLE_TASK_PROJECTS,
-            values,
-            "id=?",
-            arrayOf(id.toString()),
-        )
-        if (updated == 0) return null
-        publish(db)
-        getProjectLocked(db, id)
+    override suspend fun listProjects(): List<TaskProject> = storageDispatchers.onIo {
+        lock.withLock { queryProjects(helper.readableDatabase) }
     }
 
-    override fun deleteProject(id: Long): Boolean = lock.withLock {
-        val db = helper.writableDatabase
-        val deleted = db.delete(
-            VoxLocalDbHelper.TABLE_TASK_PROJECTS,
-            "id=?",
-            arrayOf(id.toString()),
-        )
-        if (deleted > 0) {
-            publish(db)
+    override suspend fun getProject(id: Long): TaskProject? = storageDispatchers.onIo {
+        lock.withLock { getProjectLocked(helper.readableDatabase, id) }
+    }
+
+    override suspend fun findProjectByName(name: String): TaskProject? = storageDispatchers.onIo {
+        lock.withLock {
+            val key = name.trim()
+            if (key.isEmpty()) return@withLock null
+            findProjectByNameLocked(helper.readableDatabase, key)
         }
-        deleted > 0
     }
 
-    override fun getOrCreateProject(name: String): TaskProject {
+    override suspend fun createProject(name: String): TaskProject =
+        storageDispatchers.onIoSerialized {
+            lock.withLock {
+                val trimmed = name.trim()
+                require(trimmed.isNotEmpty()) { "Project name must be non-empty" }
+                val db = helper.writableDatabase
+                findProjectByNameLocked(db, trimmed)?.let { return@withLock it }
+                val now = clock()
+                val sort = countProjects(db)
+                val values = ContentValues().apply {
+                    put("name", trimmed)
+                    put("created_at_ms", now)
+                    put("sort_order", sort)
+                }
+                val id = db.insertOrThrow(VoxLocalDbHelper.TABLE_TASK_PROJECTS, null, values)
+                val project = TaskProject(id, trimmed, now, sort)
+                publish(db)
+                project
+            }
+        }
+
+    override suspend fun renameProject(id: Long, newName: String): TaskProject? =
+        storageDispatchers.onIoSerialized {
+            lock.withLock {
+                val trimmed = newName.trim()
+                if (trimmed.isEmpty()) return@withLock null
+                val db = helper.writableDatabase
+                val conflict = findProjectByNameLocked(db, trimmed)
+                if (conflict != null && conflict.id != id) return@withLock null
+                val values = ContentValues().apply { put("name", trimmed) }
+                val updated = db.update(
+                    VoxLocalDbHelper.TABLE_TASK_PROJECTS,
+                    values,
+                    "id=?",
+                    arrayOf(id.toString()),
+                )
+                if (updated == 0) return@withLock null
+                publish(db)
+                getProjectLocked(db, id)
+            }
+        }
+
+    override suspend fun deleteProject(id: Long): Boolean = storageDispatchers.onIoSerialized {
+        lock.withLock {
+            val db = helper.writableDatabase
+            val deleted = db.delete(
+                VoxLocalDbHelper.TABLE_TASK_PROJECTS,
+                "id=?",
+                arrayOf(id.toString()),
+            )
+            if (deleted > 0) {
+                publish(db)
+            }
+            deleted > 0
+        }
+    }
+
+    override suspend fun getOrCreateProject(name: String): TaskProject {
         findProjectByName(name)?.let { return it }
         return createProject(name)
     }
 
-    override fun listTasks(filter: TaskListFilter): List<VoxTask> = lock.withLock {
-        queryAllTasks(helper.readableDatabase)
-            .filter { matches(it, filter) }
-            .sortedWith(
-                compareBy<VoxTask> { it.isCompleted }
-                    .thenBy { it.deadlineMs ?: Long.MAX_VALUE }
-                    .thenByDescending { it.updatedAtMs },
-            )
-    }
-
-    override fun getTask(id: Long): VoxTask? = lock.withLock {
-        getTaskLocked(helper.readableDatabase, id)
-    }
-
-    override fun findTaskByTitle(title: String, preferActive: Boolean): VoxTask? = lock.withLock {
-        val key = title.trim()
-        if (key.isEmpty()) return null
-        val all = queryAllTasks(helper.readableDatabase)
-        val exact = all.filter { it.title.equals(key, ignoreCase = true) }
-        val matches = exact.ifEmpty {
-            all.filter { it.title.contains(key, ignoreCase = true) }
+    override suspend fun listTasks(filter: TaskListFilter): List<VoxTask> =
+        storageDispatchers.onIo {
+            lock.withLock {
+                queryAllTasks(helper.readableDatabase)
+                    .filter { matches(it, filter) }
+                    .sortedWith(
+                        compareBy<VoxTask> { it.isCompleted }
+                            .thenBy { it.deadlineMs ?: Long.MAX_VALUE }
+                            .thenByDescending { it.updatedAtMs },
+                    )
+            }
         }
-        if (matches.isEmpty()) return null
-        if (preferActive) matches.firstOrNull { !it.isCompleted } ?: matches.first()
-        else matches.first()
+
+    override suspend fun getTask(id: Long): VoxTask? = storageDispatchers.onIo {
+        lock.withLock { getTaskLocked(helper.readableDatabase, id) }
     }
 
-    override fun createTask(
+    override suspend fun findTaskByTitle(title: String, preferActive: Boolean): VoxTask? =
+        storageDispatchers.onIo {
+            lock.withLock {
+                val key = title.trim()
+                if (key.isEmpty()) return@withLock null
+                val all = queryAllTasks(helper.readableDatabase)
+                val exact = all.filter { it.title.equals(key, ignoreCase = true) }
+                val matches = exact.ifEmpty {
+                    all.filter { it.title.contains(key, ignoreCase = true) }
+                }
+                if (matches.isEmpty()) return@withLock null
+                if (preferActive) {
+                    matches.firstOrNull { !it.isCompleted } ?: matches.first()
+                } else {
+                    matches.first()
+                }
+            }
+        }
+
+    override suspend fun createTask(
         title: String,
         description: String?,
         projectId: Long?,
         startTimeMs: Long?,
         endTimeMs: Long?,
         deadlineMs: Long?,
-    ): VoxTask = lock.withLock {
-        val trimmed = title.trim()
-        require(trimmed.isNotEmpty()) { "Task title must be non-empty" }
-        val db = helper.writableDatabase
-        val project = projectId?.let { getProjectLocked(db, it) }
-        val now = clock()
-        val values = ContentValues().apply {
-            put("title", trimmed)
-            put("description", description?.trim()?.takeIf { it.isNotEmpty() })
-            if (project != null) put("project_id", project.id) else putNull("project_id")
-            put("is_completed", 0)
-            putNullableLong("start_time_ms", startTimeMs)
-            putNullableLong("end_time_ms", endTimeMs)
-            putNullableLong("deadline_ms", deadlineMs)
-            put("created_at_ms", now)
-            put("updated_at_ms", now)
-            putNull("completed_at_ms")
+    ): VoxTask = storageDispatchers.onIoSerialized {
+        lock.withLock {
+            val trimmed = title.trim()
+            require(trimmed.isNotEmpty()) { "Task title must be non-empty" }
+            val db = helper.writableDatabase
+            val project = projectId?.let { getProjectLocked(db, it) }
+            val now = clock()
+            val values = ContentValues().apply {
+                put("title", trimmed)
+                put("description", description?.trim()?.takeIf { it.isNotEmpty() })
+                if (project != null) put("project_id", project.id) else putNull("project_id")
+                put("is_completed", 0)
+                putNullableLong("start_time_ms", startTimeMs)
+                putNullableLong("end_time_ms", endTimeMs)
+                putNullableLong("deadline_ms", deadlineMs)
+                put("created_at_ms", now)
+                put("updated_at_ms", now)
+                putNull("completed_at_ms")
+            }
+            val id = db.insertOrThrow(VoxLocalDbHelper.TABLE_TASKS, null, values)
+            publish(db)
+            getTaskLocked(db, id)!!
         }
-        val id = db.insertOrThrow(VoxLocalDbHelper.TABLE_TASKS, null, values)
-        publish(db)
-        getTaskLocked(db, id)!!
     }
 
-    override fun updateTask(id: Long, patch: TaskPatch): VoxTask? = lock.withLock {
-        val db = helper.writableDatabase
-        val current = getTaskLocked(db, id) ?: return null
-        val now = clock()
-        val values = ContentValues().apply {
-            put("updated_at_ms", now)
-            patch.title?.trim()?.takeIf { it.isNotEmpty() }?.let { put("title", it) }
-            patch.description?.let { opt ->
-                val v = opt.value?.trim()?.takeIf { it.isNotEmpty() }
-                if (v == null) putNull("description") else put("description", v)
-            }
-            patch.project?.let { opt ->
-                if (opt.projectId == null) putNull("project_id") else put("project_id", opt.projectId)
-            }
-            patch.startTimeMs?.let { putNullableLong("start_time_ms", it.value) }
-            patch.endTimeMs?.let { putNullableLong("end_time_ms", it.value) }
-            patch.deadlineMs?.let { putNullableLong("deadline_ms", it.value) }
-            patch.isCompleted?.let { completed ->
-                put("is_completed", if (completed) 1 else 0)
-                if (completed) {
-                    put("completed_at_ms", current.completedAtMs ?: now)
-                } else {
-                    putNull("completed_at_ms")
+    override suspend fun updateTask(id: Long, patch: TaskPatch): VoxTask? =
+        storageDispatchers.onIoSerialized {
+            lock.withLock {
+                val db = helper.writableDatabase
+                val current = getTaskLocked(db, id) ?: return@withLock null
+                val now = clock()
+                val values = ContentValues().apply {
+                    put("updated_at_ms", now)
+                    patch.title?.trim()?.takeIf { it.isNotEmpty() }?.let { put("title", it) }
+                    patch.description?.let { opt ->
+                        val v = opt.value?.trim()?.takeIf { it.isNotEmpty() }
+                        if (v == null) putNull("description") else put("description", v)
+                    }
+                    patch.project?.let { opt ->
+                        if (opt.projectId == null) {
+                            putNull("project_id")
+                        } else {
+                            put("project_id", opt.projectId)
+                        }
+                    }
+                    patch.startTimeMs?.let { putNullableLong("start_time_ms", it.value) }
+                    patch.endTimeMs?.let { putNullableLong("end_time_ms", it.value) }
+                    patch.deadlineMs?.let { putNullableLong("deadline_ms", it.value) }
+                    patch.isCompleted?.let { completed ->
+                        put("is_completed", if (completed) 1 else 0)
+                        if (completed) {
+                            put("completed_at_ms", current.completedAtMs ?: now)
+                        } else {
+                            putNull("completed_at_ms")
+                        }
+                    }
                 }
+                db.update(VoxLocalDbHelper.TABLE_TASKS, values, "id=?", arrayOf(id.toString()))
+                publish(db)
+                getTaskLocked(db, id)
             }
         }
-        db.update(VoxLocalDbHelper.TABLE_TASKS, values, "id=?", arrayOf(id.toString()))
-        publish(db)
-        getTaskLocked(db, id)
-    }
 
-    override fun setCompleted(id: Long, completed: Boolean): VoxTask? =
+    override suspend fun setCompleted(id: Long, completed: Boolean): VoxTask? =
         updateTask(id, TaskPatch(isCompleted = completed))
 
-    override fun deleteTask(id: Long): Boolean = lock.withLock {
-        val db = helper.writableDatabase
-        val deleted = db.delete(
-            VoxLocalDbHelper.TABLE_TASKS,
-            "id=?",
-            arrayOf(id.toString()),
-        )
-        if (deleted > 0) publish(db)
-        deleted > 0
+    override suspend fun deleteTask(id: Long): Boolean = storageDispatchers.onIoSerialized {
+        lock.withLock {
+            val db = helper.writableDatabase
+            val deleted = db.delete(
+                VoxLocalDbHelper.TABLE_TASKS,
+                "id=?",
+                arrayOf(id.toString()),
+            )
+            if (deleted > 0) publish(db)
+            deleted > 0
+        }
     }
 
     private fun publish(db: SQLiteDatabase) {
@@ -245,11 +292,10 @@ class SqliteVoxTasksStore(
         }
     }
 
-    private fun getProjectLocked(db: SQLiteDatabase, id: Long): TaskProject? =
-        db.rawQuery(
-            "SELECT * FROM ${VoxLocalDbHelper.TABLE_TASK_PROJECTS} WHERE id=?",
-            arrayOf(id.toString()),
-        ).use { c -> if (c.moveToFirst()) readProject(c) else null }
+    private fun getProjectLocked(db: SQLiteDatabase, id: Long): TaskProject? = db.rawQuery(
+        "SELECT * FROM ${VoxLocalDbHelper.TABLE_TASK_PROJECTS} WHERE id=?",
+        arrayOf(id.toString()),
+    ).use { c -> if (c.moveToFirst()) readProject(c) else null }
 
     private fun findProjectByNameLocked(db: SQLiteDatabase, name: String): TaskProject? =
         db.rawQuery(
