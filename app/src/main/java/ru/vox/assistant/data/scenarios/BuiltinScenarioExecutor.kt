@@ -17,9 +17,9 @@ import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.Check
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.ClockTab
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.RunState
 import ru.vox.core.data.notes.NotePatch
-import ru.vox.core.data.notes.SyncVoxNotesAccess
+import ru.vox.core.data.notes.VoxNotesStore
 import ru.vox.core.data.tasks.TaskPatch
-import ru.vox.core.data.tasks.SyncVoxTasksAccess
+import ru.vox.core.data.tasks.VoxTasksStore
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.ClickOcclusionPolicy
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
@@ -32,7 +32,7 @@ import ru.vox.core.data.scenarios.ScenarioLeftoverStore
 interface ScenarioRecipeSink {
     fun begin(query: String, packageName: String, appLabel: String)
     fun click(node: DistilledNode)
-    fun finish(success: Boolean)
+    suspend fun finish(success: Boolean)
 }
 
 /**
@@ -41,8 +41,8 @@ interface ScenarioRecipeSink {
  */
 class BuiltinScenarioExecutor(
     private val device: ScenarioDevice,
-    private val tasks: SyncVoxTasksAccess? = null,
-    private val notes: SyncVoxNotesAccess? = null,
+    private val tasks: VoxTasksStore? = null,
+    private val notes: VoxNotesStore? = null,
     private val recipes: ScenarioRecipeSink? = null,
     private val media: MediaCleanupDevice? = null,
     /** Production wiring passes the detected profile. */
@@ -2113,7 +2113,7 @@ class BuiltinScenarioExecutor(
 
         // ---- Vox tasks / notes ----
 
-        fun localItem(kind: ScenarioArtifactKind) {
+        suspend fun localItem(kind: ScenarioArtifactKind) {
             if (!VoxBuiltInApps.isVoxPackage(pkg)) unsupported("external_app")
             val store = localStore(kind) ?: unsupported("no_store")
             val label = BuiltinScenarioPacks.VOX_TEST_LABEL
@@ -2154,41 +2154,54 @@ class BuiltinScenarioExecutor(
             }
         }
 
-        fun requireLocal(store: LocalItems, a: ScenarioArtifact) {
-            val current = a.localId?.let(store::get)
-            val matches = if (current != null && current.first == a.label && current.second == a.createdAtMs) 1 else 0
+        suspend fun requireLocal(store: LocalItems, a: ScenarioArtifact) {
+            val current = a.localId?.let { store.get(it) }
+            val matches =
+                if (
+                    current != null &&
+                    current.first == a.label &&
+                    current.second == a.createdAtMs
+                ) {
+                    1
+                } else {
+                    0
+                }
             requireDeletable(a, matches)
         }
     }
 
     private interface LocalItems {
-        fun create(title: String): Pair<Long, Long>
-        fun get(id: Long): Pair<String, Long>?
-        fun rename(id: Long, title: String)
-        fun delete(id: Long)
+        suspend fun create(title: String): Pair<Long, Long>
+        suspend fun get(id: Long): Pair<String, Long>?
+        suspend fun rename(id: Long, title: String)
+        suspend fun delete(id: Long)
     }
 
     private fun localStore(kind: ScenarioArtifactKind): LocalItems? = when (kind) {
         ScenarioArtifactKind.TASK -> tasks?.let { s ->
             object : LocalItems {
-                override fun create(title: String) = s.createTask(title).let { it.id to it.createdAtMs }
-                override fun get(id: Long) = s.getTask(id)?.let { it.title to it.createdAtMs }
-                override fun rename(id: Long, title: String) {
+                override suspend fun create(title: String) =
+                    s.createTask(title).let { it.id to it.createdAtMs }
+                override suspend fun get(id: Long) =
+                    s.getTask(id)?.let { it.title to it.createdAtMs }
+                override suspend fun rename(id: Long, title: String) {
                     s.updateTask(id, TaskPatch(title = title))
                 }
-                override fun delete(id: Long) {
+                override suspend fun delete(id: Long) {
                     s.deleteTask(id)
                 }
             }
         }
         ScenarioArtifactKind.NOTE -> notes?.let { s ->
             object : LocalItems {
-                override fun create(title: String) = s.createNote(title, title).let { it.id to it.createdAtMs }
-                override fun get(id: Long) = s.getNote(id)?.let { it.title to it.createdAtMs }
-                override fun rename(id: Long, title: String) {
+                override suspend fun create(title: String) =
+                    s.createNote(title, title).let { it.id to it.createdAtMs }
+                override suspend fun get(id: Long) =
+                    s.getNote(id)?.let { it.title to it.createdAtMs }
+                override suspend fun rename(id: Long, title: String) {
                     s.updateNote(id, NotePatch(title = title))
                 }
-                override fun delete(id: Long) {
+                override suspend fun delete(id: Long) {
                     s.deleteNote(id)
                 }
             }
@@ -2215,7 +2228,10 @@ class BuiltinScenarioExecutor(
         )
         private const val MAX_STALE_ALARMS = 4
         private val AGENT_FALLBACK_IDS = setOf(
-            "calendar.open_today", "weather.read_temperature", "health.open_read", "blood_glucose.open_read",
+            "calendar.open_today",
+            "weather.read_temperature",
+            "health.open_read",
+            "blood_glucose.open_read",
         )
     }
 }

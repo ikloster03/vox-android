@@ -13,14 +13,19 @@ import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.suspendCancellableCoroutine
-import ru.vox.core.debug.VoxDebugLog
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import ru.vox.core.debug.VoxDebugLog
 
 /**
  * Working fallback STT using the platform [SpeechRecognizer]
@@ -59,8 +64,14 @@ class AndroidSpeechRecognizerSttEngine(
     private var rankedCandidates: List<RecognitionServiceSelector.ServiceCandidate> = emptyList()
     private val failedComponents = linkedSetOf<String>()
     private var candidatesLogged = false
+
     @Volatile
     private var listening: Boolean = false
+
+    /** Engine-owned retries — never block the main looper with runBlocking. */
+    private val engineJob = SupervisorJob()
+    private val engineScope = CoroutineScope(engineJob + Dispatchers.Default)
+    private var retryJob: Job? = null
 
     override val isListening: Boolean
         get() = listening
@@ -77,7 +88,11 @@ class AndroidSpeechRecognizerSttEngine(
             delay(RESTART_DELAY_MS - sinceDestroy)
         }
 
-        startListeningInternal(listener, retryCount = 0, sessionId = sessionGeneration.incrementAndGet())
+        startListeningInternal(
+            listener,
+            retryCount = 0,
+            sessionId = sessionGeneration.incrementAndGet(),
+        )
     }
 
     private suspend fun startListeningInternal(
@@ -92,12 +107,16 @@ class AndroidSpeechRecognizerSttEngine(
                     return@post
                 }
                 // Always hard-reset before create/start — never reuse a BUSY instance.
-                hardResetRecognizer(recordDestroyTime = false, reason = "before-start retry=$retryCount")
+                hardResetRecognizer(
+                    recordDestroyTime = false,
+                    reason = "before-start retry=$retryCount",
+                )
                 val speechRecognizer = createExternalRecognizer()
                 if (speechRecognizer == null) {
                     listening = false
                     audioFocusController.abandon()
-                    val msg = "Распознавание речи недоступно на этом устройстве (нет внешнего RecognitionService)"
+                    val msg = "Распознавание речи недоступно на этом устройстве " +
+                        "(нет внешнего RecognitionService)"
                     VoxDebugLog.e(TAG, msg)
                     listener.onError(msg)
                     if (cont.isActive) cont.resume(Unit)
@@ -117,7 +136,10 @@ class AndroidSpeechRecognizerSttEngine(
                 speechRecognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         if (sessionId != sessionGeneration.get()) {
-                            VoxDebugLog.d(TAG, "drop late result kind=onReadyForSpeech session=$sessionId")
+                            VoxDebugLog.d(
+                                TAG,
+                                "drop late result kind=onReadyForSpeech session=$sessionId",
+                            )
                             if (cont.isActive) cont.resume(Unit)
                             return
                         }
@@ -129,7 +151,10 @@ class AndroidSpeechRecognizerSttEngine(
 
                     override fun onBeginningOfSpeech() {
                         if (sessionId != sessionGeneration.get()) {
-                            VoxDebugLog.d(TAG, "drop late result kind=onBeginningOfSpeech session=$sessionId")
+                            VoxDebugLog.d(
+                                TAG,
+                                "drop late result kind=onBeginningOfSpeech session=$sessionId",
+                            )
                             return
                         }
                         beginningOfSpeech = true
@@ -144,7 +169,10 @@ class AndroidSpeechRecognizerSttEngine(
 
                     override fun onEndOfSpeech() {
                         if (sessionId != sessionGeneration.get()) {
-                            VoxDebugLog.d(TAG, "drop late result kind=onEndOfSpeech session=$sessionId")
+                            VoxDebugLog.d(
+                                TAG,
+                                "drop late result kind=onEndOfSpeech session=$sessionId",
+                            )
                             return
                         }
                         endOfSpeech = true
@@ -164,7 +192,8 @@ class AndroidSpeechRecognizerSttEngine(
                             TAG,
                             "onError code=$error message=$message component=$resolvedComponent " +
                                 "elapsedMs=$elapsed retryCount=$retryCount " +
-                                "ready=$readyForSpeech beginning=$beginningOfSpeech end=$endOfSpeech " +
+                                "ready=$readyForSpeech beginning=$beginningOfSpeech " +
+                                "end=$endOfSpeech " +
                                 rms.summary(),
                         )
 
@@ -181,7 +210,10 @@ class AndroidSpeechRecognizerSttEngine(
 
                         val current = resolvedComponent
                         if (current != null &&
-                            SttRetryPolicy.shouldRotateService(error, remainingAlternatives(current))
+                            SttRetryPolicy.shouldRotateService(
+                                error,
+                                remainingAlternatives(current),
+                            )
                         ) {
                             failedComponents.add(current)
                             audioFocusController.abandon()
@@ -238,7 +270,10 @@ class AndroidSpeechRecognizerSttEngine(
 
                     override fun onPartialResults(partialResults: Bundle?) {
                         if (sessionId != sessionGeneration.get()) {
-                            VoxDebugLog.d(TAG, "drop late result kind=onPartialResults session=$sessionId")
+                            VoxDebugLog.d(
+                                TAG,
+                                "drop late result kind=onPartialResults session=$sessionId",
+                            )
                             return
                         }
                         val text = partialResults
@@ -293,25 +328,15 @@ class AndroidSpeechRecognizerSttEngine(
         )
         mainHandler.postDelayed({
             if (sessionId != sessionGeneration.get()) return@postDelayed
-            Thread {
-                try {
-                    kotlinx.coroutines.runBlocking {
-                        if (sessionId != sessionGeneration.get()) return@runBlocking
-                        audioFocusController.requestExclusive()
-                        listening = true
-                        startListeningInternal(
-                            listener = listener,
-                            retryCount = retryCount + 1,
-                            sessionId = sessionId,
-                        )
-                    }
-                } catch (t: Throwable) {
-                    VoxDebugLog.e(TAG, "recoverable retry failed: ${t.message}")
-                    listening = false
-                    listener.onError(SpeechRecognizerErrors.toRussianMessage(errorCode))
-                    listener.onListeningStopped()
-                }
-            }.start()
+            launchRetry(sessionId, errorCode) {
+                audioFocusController.requestExclusive()
+                listening = true
+                startListeningInternal(
+                    listener = listener,
+                    retryCount = retryCount + 1,
+                    sessionId = sessionId,
+                )
+            }
         }, delayMs)
     }
 
@@ -329,33 +354,49 @@ class AndroidSpeechRecognizerSttEngine(
         )
         mainHandler.postDelayed({
             if (sessionId != sessionGeneration.get()) return@postDelayed
-            Thread {
-                try {
-                    kotlinx.coroutines.runBlocking {
-                        if (sessionId != sessionGeneration.get()) return@runBlocking
-                        audioFocusController.requestExclusive()
-                        listening = true
-                        // Reset same-service retry counter; this is a fresh service attempt.
-                        startListeningInternal(
-                            listener = listener,
-                            retryCount = 0,
-                            sessionId = sessionId,
-                        )
-                    }
-                } catch (t: Throwable) {
-                    VoxDebugLog.e(TAG, "service rotation failed: ${t.message}")
-                    listening = false
-                    listener.onError(SpeechRecognizerErrors.toRussianMessage(errorCode))
-                    listener.onListeningStopped()
-                }
-            }.start()
+            launchRetry(sessionId, errorCode) {
+                audioFocusController.requestExclusive()
+                listening = true
+                // Reset same-service retry counter; this is a fresh service attempt.
+                startListeningInternal(
+                    listener = listener,
+                    retryCount = 0,
+                    sessionId = sessionId,
+                )
+            }
         }, SttRetryPolicy.SERVICE_ROTATION_DELAY_MS)
+    }
+
+    /**
+     * Non-blocking retry path: generation check only — never [kotlinx.coroutines.runBlocking]
+     * on the main looper.
+     */
+    private fun launchRetry(sessionId: Int, errorCode: Int, block: suspend () -> Unit) {
+        retryJob?.cancel()
+        retryJob = engineScope.launch {
+            if (sessionId != sessionGeneration.get()) return@launch
+            try {
+                block()
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                VoxDebugLog.e(TAG, "retry failed error=$errorCode: ${t.message}")
+                listening = false
+                activeListener?.onError(SpeechRecognizerErrors.toRussianMessage(errorCode))
+                activeListener?.onListeningStopped()
+            }
+        }
+    }
+
+    private fun invalidateSessionRetries() {
+        sessionGeneration.incrementAndGet()
+        retryJob?.cancel()
+        retryJob = null
     }
 
     override fun stopListening() {
         mainHandler.post {
             // Invalidate session so late onResults/onPartialResults are dropped.
-            sessionGeneration.incrementAndGet()
+            invalidateSessionRetries()
             if (!listening && recognizer == null) {
                 VoxDebugLog.d(TAG, "stop reason=stopListening skipped (not listening)")
                 return@post
@@ -373,11 +414,12 @@ class AndroidSpeechRecognizerSttEngine(
 
     override fun destroy() {
         mainHandler.post {
-            sessionGeneration.incrementAndGet()
+            invalidateSessionRetries()
             listening = false
             hardResetRecognizer(recordDestroyTime = true, reason = "destroy")
             audioFocusController.abandon()
             activeListener = null
+            engineJob.cancel()
             VoxDebugLog.i(TAG, "destroy")
         }
     }
@@ -388,14 +430,14 @@ class AndroidSpeechRecognizerSttEngine(
      */
     override fun hardReset(reason: String) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            sessionGeneration.incrementAndGet()
+            invalidateSessionRetries()
             listening = false
             failedComponents.clear()
             hardResetRecognizer(recordDestroyTime = true, reason = reason)
             audioFocusController.abandon()
         } else {
             mainHandler.post {
-                sessionGeneration.incrementAndGet()
+                invalidateSessionRetries()
                 listening = false
                 failedComponents.clear()
                 hardResetRecognizer(recordDestroyTime = true, reason = reason)
@@ -429,13 +471,21 @@ class AndroidSpeechRecognizerSttEngine(
                     ComponentName(next.packageName, next.className),
                 )
             }.onFailure { t ->
-                VoxDebugLog.e(TAG, "createSpeechRecognizer failed for ${next.componentFlattened}: ${t.message}")
+                VoxDebugLog.e(
+                    TAG,
+                    "createSpeechRecognizer failed for ${next.componentFlattened}: ${t.message}",
+                )
             }.getOrNull()
             if (created != null) return created
             failedComponents.add(next.componentFlattened)
             // Try remaining ranked services once create fails.
             for (alt in rankedCandidates) {
-                if (failedComponents.any { it.equals(alt.componentFlattened, ignoreCase = true) }) continue
+                if (failedComponents.any {
+                        it.equals(alt.componentFlattened, ignoreCase = true)
+                    }
+                ) {
+                    continue
+                }
                 val altCreated = runCatching {
                     SpeechRecognizer.createSpeechRecognizer(
                         context,
@@ -444,7 +494,10 @@ class AndroidSpeechRecognizerSttEngine(
                 }.getOrNull()
                 if (altCreated != null) {
                     resolvedComponent = alt.componentFlattened
-                    VoxDebugLog.i(TAG, "resolved RecognitionService=${alt.componentFlattened} (create-fallback)")
+                    VoxDebugLog.i(
+                        TAG,
+                        "resolved RecognitionService=${alt.componentFlattened} (create-fallback)",
+                    )
                     return altCreated
                 }
                 failedComponents.add(alt.componentFlattened)
@@ -468,7 +521,10 @@ class AndroidSpeechRecognizerSttEngine(
 
         if (SpeechRecognizer.isRecognitionAvailable(context) && candidates.isEmpty()) {
             resolvedComponent = "default-unresolved"
-            VoxDebugLog.w(TAG, "no queryable RecognitionService; trying default createSpeechRecognizer")
+            VoxDebugLog.w(
+                TAG,
+                "no queryable RecognitionService; trying default createSpeechRecognizer",
+            )
             return runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()
         }
 
@@ -498,9 +554,13 @@ class AndroidSpeechRecognizerSttEngine(
         recognizer = null
         if (current != null) {
             runCatching { current.cancel() }
-                .onFailure { VoxDebugLog.w(TAG, "cancel failed during hardReset($reason): ${it.message}") }
+                .onFailure {
+                    VoxDebugLog.w(TAG, "cancel failed during hardReset($reason): ${it.message}")
+                }
             runCatching { current.destroy() }
-                .onFailure { VoxDebugLog.w(TAG, "destroy failed during hardReset($reason): ${it.message}") }
+                .onFailure {
+                    VoxDebugLog.w(TAG, "destroy failed during hardReset($reason): ${it.message}")
+                }
         }
         if (recordDestroyTime || had) {
             lastDestroyAtElapsed = SystemClock.elapsedRealtime()
@@ -543,7 +603,9 @@ class AndroidSpeechRecognizerSttEngine(
 
         fun summary(): String {
             if (samples == 0) return "rmsSamples=0"
-            return "rmsSamples=$samples rmsMin=${"%.1f".format(minDb)} rmsMax=${"%.1f".format(maxDb)}"
+            return "rmsSamples=$samples rmsMin=${"%.1f".format(
+                minDb,
+            )} rmsMax=${"%.1f".format(maxDb)}"
         }
     }
 
@@ -551,13 +613,18 @@ class AndroidSpeechRecognizerSttEngine(
         private const val TAG = "STT"
         const val RESTART_DELAY_MS = 150L
 
-        @Deprecated("Use SttRetryPolicy.RETRY_DELAY_MS_1", ReplaceWith("SttRetryPolicy.RETRY_DELAY_MS_1"))
+        @Deprecated(
+            "Use SttRetryPolicy.RETRY_DELAY_MS_1",
+            ReplaceWith("SttRetryPolicy.RETRY_DELAY_MS_1"),
+        )
         const val DISCONNECT_RETRY_DELAY_MS = SttRetryPolicy.RETRY_DELAY_MS_1
 
         @Deprecated("Recoverable errors retry regardless of window")
         const val DISCONNECT_RETRY_WINDOW_MS = 500L
 
-        fun queryRecognitionServices(context: Context): List<RecognitionServiceSelector.ServiceCandidate> {
+        fun queryRecognitionServices(
+            context: Context,
+        ): List<RecognitionServiceSelector.ServiceCandidate> {
             val pm = context.packageManager
             val intent = Intent(RecognitionService.SERVICE_INTERFACE)
             val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

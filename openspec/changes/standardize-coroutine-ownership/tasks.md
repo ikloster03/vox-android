@@ -2,15 +2,15 @@
 
 ## 1. Contract
 
-- [ ] 1.1 Capture the case where a screen rotates during an active automation. Verify that the session continues once and the old collector stops updating UI.
-- [ ] 1.2 Cover the case where a session closes before an STT result arrives. Verify that its jobs and audio resources are released and the result cannot affect the next session.
+- [x] 1.1 Capture the case where a screen rotates during an active automation. Verify that the session continues once and the old collector stops updating UI.
+- [x] 1.2 Cover the case where a session closes before an STT result arrives. Verify that its jobs and audio resources are released and the result cannot affect the next session.
 
 ## 2. Implementation
 
-- [ ] 2.1 Inject dispatcher providers and assign screen, service, session and application jobs to explicit owners.
-- [ ] 2.2 Propagate CancellationException and isolate durable commits from short-lived collectors.
+- [x] 2.1 Inject dispatcher providers and assign screen, service, session and application jobs to explicit owners.
+- [x] 2.2 Propagate CancellationException and isolate durable commits from short-lived collectors.
 
 ## 3. Acceptance
 
-- [ ] 3.1 Advance virtual time through cancellation, rotation and concurrent close events and assert no orphan child jobs.
-- [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+- [x] 3.1 Advance virtual time through cancellation, rotation and concurrent close events and assert no orphan child jobs.
+- [x] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.

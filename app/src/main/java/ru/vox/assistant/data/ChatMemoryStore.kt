@@ -92,18 +92,7 @@ class ChatMemoryStore(
         }
     }
 
-    /**
-     * Temporary blocking bridge for sync agent hooks (roadmap 11).
-     * Must not be called from the main looper.
-     */
-    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
-        lock.withLock {
-            ensureBootstrappedLocked()
-            block()
-        }
-    }
-
-    fun appendTurn(
+    suspend fun appendTurn(
         role: String,
         text: String,
         toolSummary: String? = null,
@@ -118,10 +107,13 @@ class ChatMemoryStore(
             toolsUsed = toolsUsed,
             timestamp = timestamp,
         )
-        onDiskBlocking {
-            val next = (_messages.value + turn).takeLast(MAX_STORED_TURNS)
-            _messages.value = next
-            persistHistory(next)
+        // Durable commit: isolate from short-lived collector cancellation.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            onDiskAsync {
+                val next = (_messages.value + turn).takeLast(MAX_STORED_TURNS)
+                _messages.value = next
+                persistHistory(next)
+            }
         }
         return turn
     }

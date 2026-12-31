@@ -1,6 +1,7 @@
 package ru.vox.assistant.ui.assistant
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,7 +33,7 @@ class PlanResumeReuseTest {
     }
 
     @Test
-    fun uiResume_reusesSameTaskId_noDuplicate() {
+    fun uiResume_reusesSameTaskId_noDuplicate() = runBlocking {
         coord.beginUserTask("Отправь погоду в Telegram")
         val id = repo.list().single().id
         coord.noteToolStep("get_weather", """{"city":"Москва"}""")
@@ -60,7 +61,7 @@ class PlanResumeReuseTest {
     }
 
     @Test
-    fun uiResume_twice_doesNotStackAnnotationsInDetails() {
+    fun uiResume_twice_doesNotStackAnnotationsInDetails() = runBlocking {
         val task = repo.add(
             title = "Погода",
             details = "Отправь погоду",
@@ -81,7 +82,7 @@ class PlanResumeReuseTest {
     }
 
     @Test
-    fun voiceResume_reusesSameTaskId() {
+    fun voiceResume_reusesSameTaskId() = runBlocking {
         val task = repo.add(
             title = "Заметка",
             details = "Создай заметку",
@@ -96,7 +97,7 @@ class PlanResumeReuseTest {
     }
 
     @Test
-    fun beginUserTask_withPlanTaskId_completesSameRow() {
+    fun beginUserTask_withPlanTaskId_completesSameRow() = runBlocking {
         val task = repo.add(
             title = "TG",
             details = "Отправь в Telegram",
@@ -109,7 +110,7 @@ class PlanResumeReuseTest {
     }
 
     @Test
-    fun deletePaused_removesTask() {
+    fun deletePaused_removesTask() = runBlocking {
         val task = repo.add(
             title = "A",
             details = "do A",
@@ -120,7 +121,7 @@ class PlanResumeReuseTest {
     }
 
     @Test
-    fun deleteInProgress_cancelsRunAndRemoves() {
+    fun deleteInProgress_cancelsRunAndRemoves() = runBlocking {
         coord.beginUserTask("Активная задача")
         val id = repo.list().single().id
         assertTrue(coord.tracker.isRunning())

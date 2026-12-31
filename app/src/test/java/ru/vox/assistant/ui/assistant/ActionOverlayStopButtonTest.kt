@@ -1,6 +1,7 @@
 package ru.vox.assistant.ui.assistant
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -39,11 +40,10 @@ class ActionOverlayStopButtonTest {
 
     @Test
     fun stopVisibility_onlyWhileRunning() {
-        fun showStop(state: ActionRunState): Boolean =
-            ActionStopOverlayPolicy.shouldShowStop(
-                highlightSessionVisible = state == ActionRunState.RUNNING,
-                suppressed = false,
-            )
+        fun showStop(state: ActionRunState): Boolean = ActionStopOverlayPolicy.shouldShowStop(
+            highlightSessionVisible = state == ActionRunState.RUNNING,
+            suppressed = false,
+        )
         assertTrue(showStop(ActionRunState.RUNNING))
         assertFalse(showStop(ActionRunState.PAUSED))
         assertFalse(showStop(ActionRunState.COMPLETED))
@@ -53,7 +53,7 @@ class ActionOverlayStopButtonTest {
     }
 
     @Test
-    fun cancelFromOverlayStop_marksCancelled_notPaused_andNoRetry() {
+    fun cancelFromOverlayStop_marksCancelled_notPaused_andNoRetry() = runBlocking {
         coord.beginUserTask("Отправь сообщение маме")
         assertTrue(coord.tracker.isRunning())
         val planId = coord.tracker.snapshot.value.planTaskId
@@ -79,7 +79,7 @@ class ActionOverlayStopButtonTest {
     }
 
     @Test
-    fun autoPause_stillUsesPaused_notCancelled() {
+    fun autoPause_stillUsesPaused_notCancelled() = runBlocking {
         coord.beginUserTask("Открой часы")
         val id = coord.tracker.snapshot.value.planTaskId!!
         coord.pauseFromUserIntervention()

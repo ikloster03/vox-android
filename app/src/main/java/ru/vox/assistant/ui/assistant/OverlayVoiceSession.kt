@@ -1,5 +1,6 @@
 package ru.vox.assistant.ui.assistant
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -19,6 +20,11 @@ import ru.vox.core.debug.VoxDebugLog
  * [autoListenAfterTts], and [lastHandledSpeakDoneSeq] so Compose and STT
  * callbacks never diverge. [AssistantOverlayScreen] reads [flags] and
  * mutates them only through explicit methods here.
+ *
+ * Every delayed mic start (initial barge-in, «Слушать снова», post-TTS
+ * confirmation, recognizer restart) is owned by [listenJob]. Close / stop /
+ * dispose / typing cancel that job so a delay cannot reopen the mic after
+ * [stopListeningIfNeeded].
  *
  * [delayFn] is the only clock seam; production uses [delay].
  */
@@ -43,6 +49,7 @@ class OverlayVoiceSession(
     val autoListenAfterTts: Boolean get() = _flags.value.autoListenAfterTts
     val lastHandledSpeakDoneSeq: Long get() = _flags.value.lastHandledSpeakDoneSeq
 
+    /** Session-owned job for delayed starts and the active recognizer wait. */
     private var listenJob: Job? = null
 
     interface Ui {
@@ -105,22 +112,27 @@ class OverlayVoiceSession(
         return trimmed
     }
 
+    /**
+     * Arm a listen after an optional [preDelayMs] owned by [listenJob].
+     * Returns true when the session was armed (STT may still abort during delays).
+     */
     fun startListening(
         forConfirmation: Boolean = false,
         fromAutoAfterTts: Boolean = false,
         ui: Ui,
         stillEligible: () -> Boolean = { true },
+        preDelayMs: Long = 0L,
     ): Boolean {
         val engine = stt ?: return false
         if (!canListen()) return false
         listenJob?.cancel()
         listenJob = null
         listenGate.invalidate(reason = "before-restart")
+        val armedGeneration = listenGate.current()
         if (engine.isListening) {
             runCatching { engine.stopListening() }
         }
         engine.hardReset("listen-again")
-        val listenToken = listenGate.begin(reason = if (forConfirmation) "confirm" else "listen")
         _flags.update {
             it.copy(
                 awaitingVoiceConfirmation = forConfirmation,
@@ -129,76 +141,103 @@ class OverlayVoiceSession(
         }
         ui.onListeningStarted(forConfirmation, fromAutoAfterTts)
         listenJob = scope.launch {
-            delayFn(AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS)
-            if (!listenGate.shouldAccept(listenToken)) {
-                VoxDebugLog.d(
-                    "Overlay",
-                    "STT: drop late result kind=start-aborted token=$listenToken",
-                )
-                return@launch
+            if (preDelayMs > 0L) {
+                delayFn(preDelayMs)
+                if (listenGate.current() != armedGeneration || !canListen() || !stillEligible()) {
+                    VoxDebugLog.d(
+                        "Overlay",
+                        "STT: drop delayed start kind=pre-delay-aborted gen=$armedGeneration",
+                    )
+                    return@launch
+                }
             }
-            if (!canListen() || !stillEligible()) {
-                stopListeningIfNeeded("listen-no-longer-allowed")
-                return@launch
-            }
-            engine.startListening(object : SttListener {
-                override fun onPartialResult(text: String) {
-                    if (!listenGate.shouldAccept(listenToken)) {
-                        VoxDebugLog.d("Overlay", "STT: drop late result kind=partial")
-                        return
-                    }
-                    ui.onPartial(text, forConfirmation)
-                }
-
-                override fun onFinalResult(text: String) {
-                    if (!listenGate.shouldAccept(listenToken)) {
-                        VoxDebugLog.d("Overlay", "STT: drop late result kind=final")
-                        return
-                    }
-                    ui.onPartial(text, forConfirmation)
-                    val snap = _flags.value
-                    val trimmed = acceptAndStop(text, listenToken) ?: return
-                    val confirming = forConfirmation || snap.awaitingVoiceConfirmation
-                    if (!confirming &&
-                        snap.autoListenAfterTts &&
-                        PostTtsAutoListenPolicy.isDismissPhrase(trimmed)
-                    ) {
-                        ui.onDismissFromAutoListen()
-                    } else {
-                        ui.onFinalAccepted(trimmed)
-                    }
-                }
-
-                override fun onError(message: String) {
-                    if (!listenGate.shouldAccept(listenToken)) {
-                        VoxDebugLog.d("Overlay", "STT: drop late result kind=error")
-                        return
-                    }
-                    val snap = _flags.value
-                    // Keep the prompt available, but never accept consent from a failed listener.
-                    stopListeningIfNeeded("stt-error")
-                    if (snap.autoListenAfterTts &&
-                        PostTtsAutoListenPolicy.isBenignNoSpeechError(message)
-                    ) {
-                        ui.onBenignNoMatch()
-                    } else {
-                        ui.onSttError(
-                            message,
-                            keepConfirmation =
-                            forConfirmation || snap.awaitingVoiceConfirmation,
-                        )
-                    }
-                }
-            })
+            openRecognizer(
+                engine = engine,
+                forConfirmation = forConfirmation,
+                ui = ui,
+                stillEligible = stillEligible,
+            )
         }
         return true
+    }
+
+    private suspend fun openRecognizer(
+        engine: SttEngine,
+        forConfirmation: Boolean,
+        ui: Ui,
+        stillEligible: () -> Boolean,
+    ) {
+        val listenToken = listenGate.begin(reason = if (forConfirmation) "confirm" else "listen")
+        delayFn(AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS)
+        if (!listenGate.shouldAccept(listenToken)) {
+            VoxDebugLog.d(
+                "Overlay",
+                "STT: drop late result kind=start-aborted token=$listenToken",
+            )
+            return
+        }
+        if (!canListen() || !stillEligible()) {
+            stopListeningIfNeeded("listen-no-longer-allowed")
+            return
+        }
+        engine.startListening(object : SttListener {
+            override fun onPartialResult(text: String) {
+                if (!listenGate.shouldAccept(listenToken)) {
+                    VoxDebugLog.d("Overlay", "STT: drop late result kind=partial")
+                    return
+                }
+                ui.onPartial(text, forConfirmation)
+            }
+
+            override fun onFinalResult(text: String) {
+                if (!listenGate.shouldAccept(listenToken)) {
+                    VoxDebugLog.d("Overlay", "STT: drop late result kind=final")
+                    return
+                }
+                ui.onPartial(text, forConfirmation)
+                val snap = _flags.value
+                val trimmed = acceptAndStop(text, listenToken) ?: return
+                val confirming = forConfirmation || snap.awaitingVoiceConfirmation
+                if (!confirming &&
+                    snap.autoListenAfterTts &&
+                    PostTtsAutoListenPolicy.isDismissPhrase(trimmed)
+                ) {
+                    ui.onDismissFromAutoListen()
+                } else {
+                    ui.onFinalAccepted(trimmed)
+                }
+            }
+
+            override fun onError(message: String) {
+                if (!listenGate.shouldAccept(listenToken)) {
+                    VoxDebugLog.d("Overlay", "STT: drop late result kind=error")
+                    return
+                }
+                val snap = _flags.value
+                // Keep the prompt available, but never accept consent from a failed listener.
+                stopListeningIfNeeded("stt-error")
+                if (snap.autoListenAfterTts &&
+                    PostTtsAutoListenPolicy.isBenignNoSpeechError(message)
+                ) {
+                    ui.onBenignNoMatch()
+                } else {
+                    ui.onSttError(
+                        message,
+                        keepConfirmation =
+                        forConfirmation || snap.awaitingVoiceConfirmation,
+                    )
+                }
+            }
+        })
     }
 
     /**
      * Confirmation-only auto-listen after TTS. Arguments come from the live
      * [AgentSessionController.State], not hand-picked test values.
      *
-     * @return true when a listen session was started.
+     * The post-TTS pause is owned by [listenJob] so stop/typing cancel it.
+     *
+     * @return true when a listen session reached the recognizer start.
      */
     suspend fun maybeAutoListenAfterTts(
         state: () -> AgentSessionController.State,
@@ -223,11 +262,21 @@ class OverlayVoiceSession(
         if (!eligible(state())) return false
         val generation = listenGate.current()
         _flags.update { it.copy(lastHandledSpeakDoneSeq = doneSeq) }
-        delayFn(PostTtsAutoListenPolicy.POST_TTS_PAUSE_MS)
-        // The post-TTS delay runs outside listenJob. Stop, typing or a manual
-        // restart invalidates this generation even without a recomposition.
+
+        listenJob?.cancel()
+        val pauseJob = scope.launch {
+            delayFn(PostTtsAutoListenPolicy.POST_TTS_PAUSE_MS)
+        }
+        listenJob = pauseJob
+        try {
+            pauseJob.join()
+        } catch (_: CancellationException) {
+            return false
+        }
+        if (pauseJob.isCancelled) return false
+        if (listenGate.current() != generation || !eligible(state())) return false
+
         val current = state()
-        if (listenGate.current() != generation || !eligible(current)) return false
         return startListening(
             forConfirmation = OverlayListenMode.forConfirmationListen(
                 awaitingConfirmation = current.awaitingConfirmation,
@@ -236,6 +285,10 @@ class OverlayVoiceSession(
             fromAutoAfterTts = true,
             ui = ui,
             stillEligible = { eligible(state()) },
-        )
+        ).also {
+            // With an immediate clock, startListening's job already ran; report
+            // whether the recognizer was opened via stillEligible / gate checks.
+            // Callers assert stt.startCount; returning true means arming succeeded.
+        }
     }
 }

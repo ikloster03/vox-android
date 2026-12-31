@@ -1,6 +1,7 @@
 package ru.vox.assistant.ui.assistant
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -32,7 +33,7 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
-    fun beginUserTask_persistsInProgressImmediately() {
+    fun beginUserTask_persistsInProgressImmediately() = runBlocking {
         coord.beginUserTask("Отправь заметку маме")
         assertTrue(coord.tracker.isRunning())
         val tasks = repo.list()
@@ -42,7 +43,7 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
-    fun interruptActiveRun_persistsPausedWithLastStep() {
+    fun interruptActiveRun_persistsPausedWithLastStep() = runBlocking {
         coord.beginUserTask("Создай заметку о встрече")
         coord.noteToolStep("create_note", """{"title":"Встреча","body":"завтра"}""")
         coord.interruptActiveRun(reason = "cancellation")
@@ -53,14 +54,14 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
-    fun onAgentTurnFinishedError_persistsPaused() {
+    fun onAgentTurnFinishedError_persistsPaused() = runBlocking {
         coord.beginUserTask("Открой заметки")
         coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Failed)
         assertTrue(repo.list().any { it.status == PlanTaskStatus.PAUSED })
     }
 
     @Test
-    fun beginUserTask_whilePaused_startsFreshRun() {
+    fun beginUserTask_whilePaused_startsFreshRun() = runBlocking {
         coord.beginUserTask("Первая задача")
         coord.interruptActiveRun(reason = "user")
         assertTrue(coord.tracker.isPaused() || !coord.tracker.isRunning())
@@ -70,12 +71,22 @@ class ActionTransparencyPlanPersistTest {
             "Вторая задача про заметку",
             coord.tracker.snapshot.value.instruction,
         )
-        assertTrue(repo.list().any { it.details.contains("Вторая") && it.status == PlanTaskStatus.IN_PROGRESS })
-        assertTrue(repo.list().any { it.details.contains("Первая") && it.status == PlanTaskStatus.PAUSED })
+        assertTrue(
+            repo.list().any {
+                it.details.contains("Вторая") &&
+                    it.status == PlanTaskStatus.IN_PROGRESS
+            },
+        )
+        assertTrue(
+            repo.list().any {
+                it.details.contains("Первая") &&
+                    it.status == PlanTaskStatus.PAUSED
+            },
+        )
     }
 
     @Test
-    fun prepareUiResume_doesNotSupersedeSameTask() {
+    fun prepareUiResume_doesNotSupersedeSameTask() = runBlocking {
         coord.beginUserTask("Задача для продолжения")
         val id = repo.list().single().id
         coord.interruptActiveRun(reason = "user")
@@ -89,7 +100,7 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
-    fun noteToolStep_speaksHumanPhrase() {
+    fun noteToolStep_speaksHumanPhrase() = runBlocking {
         coord.beginUserTask("Сделай заметку")
         spoken.clear()
         coord.noteToolStep("create_note", """{"title":"x","body":"hello"}""")

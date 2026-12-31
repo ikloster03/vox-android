@@ -405,47 +405,47 @@ class PlanRepository(
         }
     }
 
-    /** Exact id only. Use [lookup] for spoken labels. */
-    fun find(id: String): PlanTask? = onDisk {
-        if (blockedByUnreadableStoreLocked() != null) return@onDisk null
-        findIndexByIdLocked(id)?.let { _tasks.value[it] }
+    /** Exact id only. Use [lookup] for spoken labels. Memory after [load]. */
+    fun find(id: String): PlanTask? {
+        if (blockedByUnreadableStoreLocked() != null) return null
+        return findIndexByIdLocked(id)?.let { _tasks.value[it] }
     }
 
     /**
      * Read-only fuzzy resolution. Never mutates. Logs only kind + counts.
+     * Memory snapshot after [load] / suspend mutations — no blocking I/O.
      */
-    fun lookup(query: String, excludeFuzzyIds: Set<String> = emptySet()): PlanLookupResult =
-        onDisk {
-            val blocked = blockedByUnreadableStoreLocked()
-            if (blocked is PlanMutationResult.PersistFailed) {
-                return@onDisk PlanLookupResult.StoreUnreadable(blocked.kind)
-            }
-            val needle = query.trim()
-            if (needle.isEmpty()) return@onDisk PlanLookupResult.NotFound
-
-            val byId = _tasks.value.firstOrNull { it.id == needle }
-            if (byId != null) {
-                VoxDebugLog.i(TAG, "lookup kind=unique_id")
-                return@onDisk PlanLookupResult.Unique(byId)
-            }
-
-            // A selected row can disappear while Vox waits for the user's answer.
-            // Never reinterpret its UUID as text in some other task.
-            if (TASK_UUID.matches(needle)) return@onDisk PlanLookupResult.NotFound
-
-            val searchable = _tasks.value.filter { it.id !in excludeFuzzyIds }
-            resolveLevel(searchable.filter { it.title.equals(needle, ignoreCase = true) }, "title")
-                ?.let { return@onDisk it }
-
-            val partial = searchable.filter {
-                it.title.contains(needle, ignoreCase = true) ||
-                    it.details.contains(needle, ignoreCase = true)
-            }
-            return@onDisk resolveLevel(partial, "partial") ?: run {
-                VoxDebugLog.i(TAG, "lookup kind=not_found")
-                PlanLookupResult.NotFound
-            }
+    fun lookup(query: String, excludeFuzzyIds: Set<String> = emptySet()): PlanLookupResult {
+        val blocked = blockedByUnreadableStoreLocked()
+        if (blocked is PlanMutationResult.PersistFailed) {
+            return PlanLookupResult.StoreUnreadable(blocked.kind)
         }
+        val needle = query.trim()
+        if (needle.isEmpty()) return PlanLookupResult.NotFound
+
+        val byId = _tasks.value.firstOrNull { it.id == needle }
+        if (byId != null) {
+            VoxDebugLog.i(TAG, "lookup kind=unique_id")
+            return PlanLookupResult.Unique(byId)
+        }
+
+        // A selected row can disappear while Vox waits for the user's answer.
+        // Never reinterpret its UUID as text in some other task.
+        if (TASK_UUID.matches(needle)) return PlanLookupResult.NotFound
+
+        val searchable = _tasks.value.filter { it.id !in excludeFuzzyIds }
+        resolveLevel(searchable.filter { it.title.equals(needle, ignoreCase = true) }, "title")
+            ?.let { return it }
+
+        val partial = searchable.filter {
+            it.title.contains(needle, ignoreCase = true) ||
+                it.details.contains(needle, ignoreCase = true)
+        }
+        return resolveLevel(partial, "partial") ?: run {
+            VoxDebugLog.i(TAG, "lookup kind=not_found")
+            PlanLookupResult.NotFound
+        }
+    }
 
     /**
      * At each matching level, unfinished tasks win. Finished rows are used only
@@ -526,6 +526,62 @@ class PlanRepository(
         }
     }
 
+    suspend fun savePausedFromRunAsync(
+        instruction: String,
+        title: String?,
+        lastCompletedStep: String?,
+        existingTaskId: String? = null,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> {
+        if (!existingTaskId.isNullOrBlank()) {
+            when (
+                val edited = editAsync(
+                    id = existingTaskId,
+                    status = PlanTaskStatus.PAUSED,
+                    lastCompletedStep = lastCompletedStep,
+                    unconfirmedTelegramSends = unconfirmedTelegramSends,
+                    nowMs = nowMs,
+                )
+            ) {
+                is PlanMutationResult.Ok -> return edited
+                is PlanMutationResult.PersistFailed -> return edited
+                PlanMutationResult.Stale -> return PlanMutationResult.NotFound
+                PlanMutationResult.NotFound -> return PlanMutationResult.NotFound
+            }
+        }
+        return onDiskAsync {
+            blockedByUnreadableStoreLocked()?.let { return@onDiskAsync it }
+            val existing = _tasks.value.firstOrNull {
+                it.status == PlanTaskStatus.IN_PROGRESS &&
+                    it.details.equals(instruction.trim(), ignoreCase = true)
+            }
+            if (existing != null) {
+                return@onDiskAsync editLocked(
+                    id = existing.id,
+                    title = null,
+                    details = null,
+                    scheduledNote = null,
+                    status = PlanTaskStatus.PAUSED,
+                    lastCompletedStep = lastCompletedStep,
+                    clearLastStep = false,
+                    unconfirmedTelegramSends = unconfirmedTelegramSends,
+                    clearUnconfirmedTelegramSends = false,
+                    nowMs = nowMs,
+                )
+            }
+            addLocked(
+                title = title ?: deriveTitle(instruction),
+                details = instruction,
+                scheduledNote = null,
+                status = PlanTaskStatus.PAUSED,
+                lastCompletedStep = lastCompletedStep,
+                unconfirmedTelegramSends = unconfirmedTelegramSends.orEmpty(),
+                nowMs = nowMs,
+            )
+        }
+    }
+
     fun markInProgress(
         id: String,
         unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
@@ -541,11 +597,16 @@ class PlanRepository(
      * Ensure the durable snapshot is bootstrapped before reads/tools.
      * Safe to call while [PlanLoadHealth.Loading] or after [PlanLoadHealth.IoError].
      */
+    /** @deprecated Prefer [ensureLoadedAsync] from coroutine owners. */
     fun ensureLoaded() {
         onDisk { ensureBootstrappedLocked() }
     }
 
-    /** Retry a startup [PlanLoadHealth.IoError] (or unfinished Loading) without a mutation. */
+    suspend fun ensureLoadedAsync() {
+        onDiskAsync { ensureBootstrappedLocked() }
+    }
+
+    /** @deprecated Prefer [retryLoadAsync]. */
     fun retryLoadIfIoError() {
         onDisk { ensureBootstrappedLocked() }
     }
@@ -564,6 +625,16 @@ class PlanRepository(
         nowMs = nowMs,
     )
 
+    suspend fun markCompletedAsync(
+        id: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> = editAsync(
+        id = id,
+        status = PlanTaskStatus.COMPLETED,
+        clearUnconfirmedTelegramSends = true,
+        nowMs = nowMs,
+    )
+
     fun markCancelled(
         id: String,
         lastCompletedStep: String? = null,
@@ -573,6 +644,29 @@ class PlanRepository(
         status = PlanTaskStatus.CANCELLED,
         lastCompletedStep = lastCompletedStep,
         clearUnconfirmedTelegramSends = true,
+        nowMs = nowMs,
+    )
+
+    suspend fun markCancelledAsync(
+        id: String,
+        lastCompletedStep: String? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> = editAsync(
+        id = id,
+        status = PlanTaskStatus.CANCELLED,
+        lastCompletedStep = lastCompletedStep,
+        clearUnconfirmedTelegramSends = true,
+        nowMs = nowMs,
+    )
+
+    suspend fun markInProgressAsync(
+        id: String,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> = editAsync(
+        id = id,
+        status = PlanTaskStatus.IN_PROGRESS,
+        unconfirmedTelegramSends = unconfirmedTelegramSends,
         nowMs = nowMs,
     )
 
@@ -595,6 +689,17 @@ class PlanRepository(
             "- [${task.status}] ${task.title}: ${task.details}$step$note (id=${task.id})"
         }
     }
+
+    suspend fun setUnconfirmedTelegramSendsAsync(
+        id: String,
+        sends: List<UnconfirmedTelegramSend>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> = editAsync(
+        id = id,
+        unconfirmedTelegramSends = sends,
+        clearUnconfirmedTelegramSends = sends.isEmpty(),
+        nowMs = nowMs,
+    )
 
     private fun findIndexByIdLocked(id: String): Int? {
         val needle = id.trim()

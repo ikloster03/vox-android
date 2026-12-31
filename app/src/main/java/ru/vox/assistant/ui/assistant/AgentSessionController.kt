@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -82,12 +81,15 @@ class AgentSessionController(
 
     private val seq = AtomicLong(0L)
     private var agentJob: Job? = null
+
     @Volatile
     private var orchestrator: AgentOrchestrator? = null
     private var tts: TextToSpeech? = null
     private var ttsFallbackJob: Job? = null
+
     @Volatile
     private var ttsReady = false
+
     @Volatile
     private var suppressSpeakDone = false
 
@@ -95,9 +97,10 @@ class AgentSessionController(
     var actionTransparency: ActionTransparencyCoordinator? = null
 
     @Synchronized
-    private fun orchestrator(): AgentOrchestrator {
-        return orchestrator ?: host.createOrchestrator(appContext).also { orchestrator = it }
-    }
+    private fun orchestrator(): AgentOrchestrator =
+        orchestrator ?: host.createOrchestrator(appContext).also {
+            orchestrator = it
+        }
 
     /**
      * Short non-final step narration. Uses QUEUE_ADD so it does not aggressively
@@ -417,8 +420,13 @@ class AgentSessionController(
         val isPendingReply = orchestrator?.let { agent ->
             agent.hasPendingConfirmation() ||
                 agent.hasPendingClarification() ||
-                (agent.pendingStepContinuation() != null &&
-                    (StepBudgetPolicy.isContinueAffirmation(text) || StepBudgetPolicy.isDecline(text)))
+                (
+                    agent.pendingStepContinuation() != null &&
+                        (
+                            StepBudgetPolicy.isContinueAffirmation(text) ||
+                                StepBudgetPolicy.isDecline(text)
+                            )
+                    )
         } == true
         _state.value = _state.value.copy(
             busy = true,
@@ -435,7 +443,12 @@ class AgentSessionController(
             if (!isPendingReply) {
                 host.recordTurn(role = ChatMemoryStore.ROLE_USER, text = text)
                 recordedUserTurn = true
-                when (val begun = actionTransparency?.beginUserTask(text, planTaskId = planTaskId)) {
+                when (
+                    val begun = actionTransparency?.beginUserTask(
+                        text,
+                        planTaskId = planTaskId,
+                    )
+                ) {
                     is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked -> {
                         emitSpeak(begun.notice, UTTERANCE_ASSIST)
                         _state.value = _state.value.copy(
@@ -476,7 +489,9 @@ class AgentSessionController(
                     else -> Unit
                 }
                 if (planTaskId == null && orchestrator?.hasPendingClarification() == true) {
-                    actionTransparency?.activePlanTaskId()?.let { TelegramResumeSendGuard.noteUserText(text, it) }
+                    actionTransparency?.activePlanTaskId()?.let {
+                        TelegramResumeSendGuard.noteUserText(text, it)
+                    }
                 }
                 AssistRuntime.toggleFlapGuard.reset()
                 val resumeText = actionTransparency?.currentRunInstruction()
@@ -532,7 +547,9 @@ class AgentSessionController(
                                 awaitingConfirmation = false,
                                 confirmationSummary = null,
                                 responseText = rawReply,
-                                statusLine = appContext.getString(ru.vox.assistant.R.string.status_ok),
+                                statusLine = appContext.getString(
+                                    ru.vox.assistant.R.string.status_ok,
+                                ),
                                 completedSeq = seq.incrementAndGet(),
                                 lastTurnFailed = replayOutcome.reportsAsFailure,
                                 lastTurnTools = listOf("action_memory_replay"),
@@ -586,9 +603,12 @@ class AgentSessionController(
             currentCoroutineContext().ensureActive()
             if (result.awaitingClarification) {
                 val question = result.assistantText.orEmpty()
+                val stale = synchronized(this) { runner !== orchestrator }
+                if (stale) return
+                // Suspend Plan finish outside the synchronized critical section.
+                actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
                 synchronized(this) {
                     if (runner !== orchestrator) return
-                    actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
                     val spokenQuestion = PlanNoticeSpeech.noticeThenQuestion(
                         actionTransparency?.consumeUserNotice(),
                         question,
@@ -600,7 +620,9 @@ class AgentSessionController(
                         confirmationSummary = null,
                         awaitingClarification = true,
                         responseText = spokenQuestion,
-                        statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_clarification),
+                        statusLine = appContext.getString(
+                            ru.vox.assistant.R.string.status_need_clarification,
+                        ),
                         completedSeq = seq.incrementAndGet(),
                         lastTurnFailed = false,
                         lastTurnTools = result.toolsUsed,
@@ -615,18 +637,26 @@ class AgentSessionController(
                 val prompt = result.assistantText
                     ?.takeIf { it.isNotBlank() }
                     ?: buildString {
-                        append(appContext.getString(ru.vox.assistant.R.string.assist_confirm_prompt_prefix))
+                        append(
+                            appContext.getString(
+                                ru.vox.assistant.R.string.assist_confirm_prompt_prefix,
+                            ),
+                        )
                         append(
                             summary.ifBlank {
-                                appContext.getString(ru.vox.assistant.R.string.assist_confirm_prompt_fallback)
+                                appContext.getString(
+                                    ru.vox.assistant.R.string.assist_confirm_prompt_fallback,
+                                )
                             },
                         )
                         append(ru.vox.core.agent.AgentUserCopy.confirmHintSuffix(locale))
                     }
+                val stale = synchronized(this) { runner !== orchestrator }
+                if (stale) return
+                // NeedsInput: do not complete Plan / recipes / announce success.
+                actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
                 synchronized(this) {
                     if (runner !== orchestrator) return
-                    // NeedsInput: do not complete Plan / recipes / announce success.
-                    actionTransparency?.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
                     val spokenPrompt = PlanNoticeSpeech.noticeThenQuestion(
                         actionTransparency?.consumeUserNotice(),
                         prompt,
@@ -638,7 +668,9 @@ class AgentSessionController(
                         confirmationSummary = summary,
                         awaitingClarification = false,
                         responseText = summary,
-                        statusLine = appContext.getString(ru.vox.assistant.R.string.status_need_confirmation),
+                        statusLine = appContext.getString(
+                            ru.vox.assistant.R.string.status_need_confirmation,
+                        ),
                         completedSeq = seq.incrementAndGet(),
                         lastTurnFailed = false,
                         lastTurnTools = result.toolsUsed,
@@ -656,7 +688,9 @@ class AgentSessionController(
                     !handoff.suppressPostTurnTts &&
                     (!isPendingReply || resumePendingRun)
                 val uncertainSend = actionTransparency?.hasUnconfirmedTelegramSend() == true
-                val (rawReply, gatedCompleted) = if (uncertainSend && result.outcome == AgentTurnOutcome.Completed) {
+                val (rawReply, gatedCompleted) = if (uncertainSend &&
+                    result.outcome == AgentTurnOutcome.Completed
+                ) {
                     AssistRuntime.alarmContext.finishTask(null)
                     "Отправка в Telegram не подтверждена. Проверьте чат." to false
                 } else if (applyGoalGate) {
@@ -680,7 +714,8 @@ class AgentSessionController(
                     AgentTurnOutcome.Rejected,
                     AgentTurnOutcome.Failed,
                     AgentTurnOutcome.Stalled,
-                    AgentTurnOutcome.Exhausted -> base
+                    AgentTurnOutcome.Exhausted,
+                    -> base
                 }
                 // Keep full technical context in history for the next ReAct turn / debugging;
                 // speak and show a short human summary without ScreenFailureContext dumps.
@@ -706,7 +741,10 @@ class AgentSessionController(
                 if (handoff.suppressPostTurnTts && effectiveOutcome is AgentTurnOutcome.Completed) {
                     // Dialer owns audio — stop step TTS and never start post-turn speak.
                     stopSpeaking()
-                    VoxDebugLog.i(TAG, "voice-call handoff — skip TTS, complete plan, dismiss overlay")
+                    VoxDebugLog.i(
+                        TAG,
+                        "voice-call handoff — skip TTS, complete plan, dismiss overlay",
+                    )
                 } else {
                     emitSpeak(spokenWithNotice, UTTERANCE_ASSIST)
                 }
@@ -773,7 +811,7 @@ class AgentSessionController(
      * Closes an interrupted user turn in [ChatMemoryStore] so orphaned commands
      * are not treated as open requests on the next seedHistory().
      */
-    private fun recordCancelledAssistantMarker() {
+    private suspend fun recordCancelledAssistantMarker() {
         val locale = ru.vox.assistant.i18n.VoxLocale.agentLocale(appContext)
         host.recordTurn(
             role = ChatMemoryStore.ROLE_ASSISTANT,

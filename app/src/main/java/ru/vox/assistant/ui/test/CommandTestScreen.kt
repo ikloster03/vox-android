@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import android.provider.Settings.Secure
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,12 +31,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
 import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
@@ -45,36 +47,33 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.appfunctions.AppFunctionsAgentSupport
 import ru.vox.assistant.appfunctions.AppFunctionsCatalog
 import ru.vox.assistant.appfunctions.AppFunctionsStatus
-import ru.vox.assistant.i18n.VoxLocale
+import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
+import ru.vox.assistant.data.defaultapps.DefaultAppCategory
+import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.assistant.data.models.TinyAsrModelPack
+import ru.vox.assistant.data.systemapi.SystemApiKind
+import ru.vox.assistant.data.systemapi.SystemApiStatusResolver
+import ru.vox.assistant.data.systemapi.SystemApiToolGate
+import ru.vox.assistant.device.AppLauncher
+import ru.vox.assistant.device.CalendarRepository
+import ru.vox.assistant.device.CallLogRepository
+import ru.vox.assistant.device.ContactCaller
+import ru.vox.assistant.device.ContactsRepository
+import ru.vox.assistant.device.MediaVolumeController
+import ru.vox.assistant.device.NotesCreator
+import ru.vox.assistant.device.SmsRepository
+import ru.vox.assistant.device.TelegramCaller
+import ru.vox.assistant.device.WeatherProvider
+import ru.vox.assistant.diagnostics.MemoryContextDump
+import ru.vox.assistant.i18n.VoxLocale
+import ru.vox.assistant.mcp.McpToolBridge
+import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
-import ru.vox.assistant.data.ChatMemoryStore
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import ru.vox.assistant.data.models.SttEngineResolver
-import ru.vox.assistant.data.models.TinyAsrModelPack
-import ru.vox.assistant.data.defaultapps.DefaultAppCategory
-import ru.vox.assistant.device.AppLauncher
-import ru.vox.assistant.device.ContactCaller
-import ru.vox.assistant.device.NotesCreator
-import ru.vox.assistant.device.TelegramCaller
-import ru.vox.assistant.device.WeatherProvider
-import ru.vox.assistant.diagnostics.MemoryContextDump
-import ru.vox.assistant.data.systemapi.SystemApiKind
-import ru.vox.assistant.data.systemapi.SystemApiStatusResolver
-import ru.vox.assistant.data.systemapi.SystemApiToolGate
-import ru.vox.assistant.device.CalendarRepository
-import ru.vox.assistant.device.CallLogRepository
-import ru.vox.assistant.device.ContactsRepository
-import ru.vox.assistant.device.MediaVolumeController
-import ru.vox.assistant.device.SmsRepository
-import ru.vox.assistant.mcp.McpToolBridge
-import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
@@ -128,8 +127,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         logPreview = VoxDebugLog.formatLines()
     }
 
-    fun transparency() =
-        AssistRuntime.actionTransparency ?: app.actionTransparency
+    fun transparency() = AssistRuntime.actionTransparency ?: app.actionTransparency
 
     fun buildOrchestrator(): AgentOrchestrator {
         val config = app.settingsStore.loadConfig()
@@ -150,7 +148,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 coord.noteToolStep(
                     toolName = BuiltinTools.OPEN_APP,
                     argsJson = """{"package":"$query","display":"${preLabel ?: spokenName}"}""",
-                    spokenOverride = ru.vox.core.agent.ActionStepSpeechFormatter.openApp(spokenName),
+                    spokenOverride = ru.vox.core.agent.ActionStepSpeechFormatter.openApp(
+                        spokenName,
+                    ),
                 )
                 val result = AppLauncher.open(context, query)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
@@ -169,7 +169,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
                     )
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
-                val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
+                val node = Regex(
+                    "\"node\"\\s*:\\s*(\\d+)",
+                ).find(args)?.groupValues?.get(1)?.toIntOrNull()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
                 val nodes = service.currentDistilledNodes()
                 val matchedNode = node?.let { id -> nodes.firstOrNull { it.id == id } }
@@ -180,13 +182,22 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 }
                 if (guardedAction != null) {
                     val gate = TelegramRecipientGate.beforeTypeOrSend(
-                        nodes, service.lastSnapshotPackage(), emptyList(), matchedNode, guardedAction,
+                        nodes,
+                        service.lastSnapshotPackage(),
+                        emptyList(),
+                        matchedNode,
+                        guardedAction,
                     )
                     if (!gate.allowed) {
-                        return@defaultRegistry ToolResult.Err(gate.abortMessage ?: TelegramAdapter.MSG_RECIPIENT_REQUIRED)
+                        return@defaultRegistry ToolResult.Err(
+                            gate.abortMessage ?: TelegramAdapter.MSG_RECIPIENT_REQUIRED,
+                        )
                     }
                 }
-                if (action in setOf("click", "tap", "tap_node") && node != null && matchedNode == null) {
+                if (action in setOf("click", "tap", "tap_node") &&
+                    node != null &&
+                    matchedNode == null
+                ) {
                     return@defaultRegistry ToolResult.Err(
                         "node $node not found — call read_screen again",
                     )
@@ -214,7 +225,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         if (service.performSemanticClick(id)) {
                             ToolResult.Ok(
                                 spoken
-                                    ?: ru.vox.core.agent.ActionStepSpeechFormatter.clickElement(nodeLabel),
+                                    ?: ru.vox.core.agent.ActionStepSpeechFormatter.clickElement(
+                                        nodeLabel,
+                                    ),
                             )
                         } else {
                             ToolResult.Err("click failed")
@@ -373,8 +386,11 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 ToolResult.Ok("Запомнил: ${fact.text}")
             },
             forgetFact = { query ->
-                if (memory.forgetFact(query)) ToolResult.Ok("Забыл факт: $query")
-                else ToolResult.Err("Факт не найден: $query")
+                if (memory.forgetFact(query)) {
+                    ToolResult.Ok("Забыл факт: $query")
+                } else {
+                    ToolResult.Err("Факт не найден: $query")
+                }
             },
             createNote = { title, body ->
                 coord.noteToolStep(
@@ -400,7 +416,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 AssistRuntime.actionTransparency?.addPlanTask(title, details, note)
                     ?: run {
                         when (
-                            val task = app.planRepository.add(title, details, note)
+                            val task = app.planRepository.addAsync(title, details, note)
                         ) {
                             is ru.vox.assistant.data.PlanMutationResult.Ok ->
                                 ToolResult.Ok("Добавил задачу в план: ${task.value.title}")
@@ -524,7 +540,11 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         )
         val mcpExecutor = McpToolExecutor(app.mcpServerStore)
         val mcpTools = McpToolBridge.buildTools(app.mcpServerStore.list(), mcpExecutor.invoker)
-        val merged = SystemApiTools.mergeRegistry(registry, systemApiTools, appFunctionTools + mcpTools)
+        val merged = SystemApiTools.mergeRegistry(
+            registry,
+            systemApiTools,
+            appFunctionTools + mcpTools,
+        )
         return AgentOrchestrator(
             llm = llm,
             registry = merged,
@@ -655,7 +675,10 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     VoxAccessibilityService.instance != null,
                 accessibilityServiceActive = VoxAccessibilityService.instance != null,
                 micPermissionGranted = hasMicPermission(context),
-                sttProvider = SttEngineResolver.diagnosticsStt(app.modelPreferences, app.modelStorage),
+                sttProvider = SttEngineResolver.diagnosticsStt(
+                    app.modelPreferences,
+                    app.modelStorage,
+                ),
                 downloadedSttModels = TinyAsrModelPack.downloadedSttCount(app.modelStorage),
                 llmProvider = "${config.kind}/${config.model}",
                 onDeviceLlm = DiagnosticReport.OnDeviceLlmStatus(
@@ -833,7 +856,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     enabled = !busy,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics { contentDescription = "Записать и выполнить голосовую команду" },
+                        .semantics {
+                            contentDescription = "Записать и выполнить голосовую команду"
+                        },
                 ) {
                     Text(stringResource(R.string.test_run_voice))
                 }
@@ -986,11 +1011,16 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 if (logsExpanded) {
                     val previewText = remember(logPreview) {
                         val lines = logPreview.lines()
-                        if (lines.size <= 80) logPreview
-                        else lines.takeLast(80).joinToString("\n")
+                        if (lines.size <= 80) {
+                            logPreview
+                        } else {
+                            lines.takeLast(80).joinToString("\n")
+                        }
                     }
                     Text(
-                        text = previewText.ifBlank { stringResource(R.string.test_debug_logs_empty) },
+                        text = previewText.ifBlank {
+                            stringResource(R.string.test_debug_logs_empty)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -1017,7 +1047,10 @@ private fun isAccessibilityEnabled(context: Context): Boolean {
 }
 
 private fun isAccessibilityListedInSettings(context: Context): Boolean {
-    val enabled = Secure.getString(context.contentResolver, Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+    val enabled = Secure.getString(
+        context.contentResolver,
+        Secure.ENABLED_ACCESSIBILITY_SERVICES,
+    ).orEmpty()
     return enabled.contains(context.packageName, ignoreCase = true) &&
         enabled.contains("VoxAccessibilityService", ignoreCase = true)
 }

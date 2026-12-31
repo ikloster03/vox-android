@@ -250,7 +250,7 @@ class AssistantSafetyLateSttE2eTest {
         override fun seedHistory(): MutableList<ChatMessage> =
             chat.recentMessagesForLlm(ChatMemoryStore.DEFAULT_CONTEXT_WINDOW).toMutableList()
 
-        override fun recordTurn(
+        override suspend fun recordTurn(
             role: String,
             text: String,
             toolSummary: String?,

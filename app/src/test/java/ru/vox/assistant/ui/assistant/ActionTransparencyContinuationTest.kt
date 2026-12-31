@@ -1,6 +1,7 @@
 package ru.vox.assistant.ui.assistant
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,7 +31,7 @@ class ActionTransparencyContinuationTest {
     }
 
     @Test
-    fun exhaustedThenCompletedWithoutRearm_mustNotStayTheBug() {
+    fun exhaustedThenCompletedWithoutRearm_mustNotStayTheBug() = runBlocking {
         coord.beginUserTask("Длинная задача")
         val id = repo.list().single().id
         coord.onAgentTurnFinished(AgentTurnOutcome.Exhausted)
@@ -45,7 +46,7 @@ class ActionTransparencyContinuationTest {
     }
 
     @Test
-    fun declineContinuation_leavesPaused() {
+    fun declineContinuation_leavesPaused() = runBlocking {
         coord.beginUserTask("Длинная задача")
         val id = repo.list().single().id
         coord.onAgentTurnFinished(AgentTurnOutcome.Exhausted)
@@ -54,7 +55,7 @@ class ActionTransparencyContinuationTest {
     }
 
     @Test
-    fun unrelatedNewRequest_doesNotTouchPausedEntry() {
+    fun unrelatedNewRequest_doesNotTouchPausedEntry() = runBlocking {
         coord.beginUserTask("Первая задача")
         val firstId = repo.list().single().id
         coord.onAgentTurnFinished(AgentTurnOutcome.Exhausted)
@@ -65,7 +66,7 @@ class ActionTransparencyContinuationTest {
     }
 
     @Test
-    fun confirmationAfterPause_rearmThenCompleted() {
+    fun confirmationAfterPause_rearmThenCompleted() = runBlocking {
         coord.beginUserTask("Удали факт")
         val id = repo.list().single().id
         coord.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)

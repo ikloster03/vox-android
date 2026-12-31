@@ -19,7 +19,7 @@ class SqliteScenarioLeftoverStore(
 
     private val lock = ReentrantLock()
 
-    override fun list(packageName: String, kind: String): List<String> = onDisk {
+    override suspend fun list(packageName: String, kind: String): List<String> = onDisk {
         helper.readableDatabase.query(
             VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS,
             arrayOf("label"),
@@ -33,23 +33,24 @@ class SqliteScenarioLeftoverStore(
         }
     }
 
-    override fun put(packageName: String, kind: String, label: String, createdAtMs: Long) = onDisk {
-        val values = ContentValues().apply {
-            put("kind", kind)
-            put("package_name", packageName.trim())
-            put("label", label.trim())
-            put("created_at_ms", createdAtMs)
+    override suspend fun put(packageName: String, kind: String, label: String, createdAtMs: Long) =
+        onDisk {
+            val values = ContentValues().apply {
+                put("kind", kind)
+                put("package_name", packageName.trim())
+                put("label", label.trim())
+                put("created_at_ms", createdAtMs)
+            }
+            helper.writableDatabase.insertWithOnConflict(
+                VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            Unit
         }
-        helper.writableDatabase.insertWithOnConflict(
-            VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS,
-            null,
-            values,
-            SQLiteDatabase.CONFLICT_REPLACE,
-        )
-        Unit
-    }
 
-    override fun remove(packageName: String, kind: String, label: String) = onDisk {
+    override suspend fun remove(packageName: String, kind: String, label: String) = onDisk {
         helper.writableDatabase.delete(
             VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS,
             "package_name=? COLLATE NOCASE AND kind=? AND label=?",
@@ -58,8 +59,7 @@ class SqliteScenarioLeftoverStore(
         Unit
     }
 
-    /** Temporary blocking bridge for BuiltinScenarioExecutor (roadmap 11). */
-    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
+    private suspend fun <T> onDisk(block: () -> T): T = storageDispatchers.onIo {
         lock.withLock { block() }
     }
 }

@@ -31,13 +31,13 @@
     <ID>ComplexCondition:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$norm(n.cls).contains("numberpicker") || viewId(n).let { it.contains("hour") || it.contains("minute") || it.contains("second") }</ID>
     <ID>ComplexCondition:SetupScreen.kt$!detail.isNullOrBlank() &amp;&amp; !detail.equals(status, ignoreCase = true) &amp;&amp; detail != statusOk &amp;&amp; detail != statusMissing</ID>
     <ID>ComplexCondition:SetupStatus.kt$SetupStatus$!detail.isNullOrBlank() &amp;&amp; !detail.equals(status, ignoreCase = true) &amp;&amp; detail != done &amp;&amp; detail != missing</ID>
-    <ID>CyclomaticComplexMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
+    <ID>CyclomaticComplexMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$suspend fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
     <ID>CyclomaticComplexMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun onUiAction( action: String, node: ScreenDistiller.DistilledNode?, textArg: String?, success: Boolean, )</ID>
     <ID>CyclomaticComplexMethod:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
-    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun beginUserTask(instruction: String, planTaskId: String? = null): BeginUserTaskResult</ID>
-    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
-    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun rearmCurrentRun(): BeginUserTaskResult</ID>
-    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun beginUserTask( instruction: String, planTaskId: String? = null, ): BeginUserTaskResult</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun rearmCurrentRun(): BeginUserTaskResult</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
     <ID>CyclomaticComplexMethod:AgentSessionController.kt$AgentSessionController$private fun emitSpeak(text: String, utteranceId: String)</ID>
     <ID>CyclomaticComplexMethod:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
     <ID>CyclomaticComplexMethod:AppCloser.kt$AppCloser$fun close(packageName: String, appLabel: String? = null, settleMs: Long = 700L): Outcome</ID>
@@ -119,12 +119,12 @@
     <ID>LargeClass:ScenarioBatchSession.kt$ScenarioBatchSession</ID>
     <ID>LargeClass:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers</ID>
     <ID>LongMethod:ActionRecipeDetailScreen.kt$@Composable fun ActionRecipeDetailScreen( recipeId: String?, onBack: () -&gt; Unit, )</ID>
-    <ID>LongMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
+    <ID>LongMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$suspend fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
     <ID>LongMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun onUiAction( action: String, node: ScreenDistiller.DistilledNode?, textArg: String?, success: Boolean, )</ID>
     <ID>LongMethod:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
-    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun beginUserTask(instruction: String, planTaskId: String? = null): BeginUserTaskResult</ID>
-    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
-    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun beginUserTask( instruction: String, planTaskId: String? = null, ): BeginUserTaskResult</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
     <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$private fun persistPaused(snapshot: ActionRunSnapshot, reason: String)</ID>
     <ID>LongMethod:AgentSessionController.kt$AgentSessionController$private fun emitSpeak(text: String, utteranceId: String)</ID>
     <ID>LongMethod:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
@@ -238,7 +238,7 @@
     <ID>LongParameterList:VoxTasksAgentBridge.kt$VoxTasksAgentBridge$( title: String, description: String?, project: String?, startTime: String?, endTime: String?, deadline: String?, )</ID>
     <ID>NestedBlockDepth:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
     <ID>NestedBlockDepth:ActionSlotParameterizer.kt$ActionSlotParameterizer$fun intentKeyToRegex(intentKey: String): Regex?</ID>
-    <ID>NestedBlockDepth:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>NestedBlockDepth:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
     <ID>NestedBlockDepth:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
     <ID>NestedBlockDepth:AndroidSelfCheckDeps.kt$AndroidSelfCheckDeps$override suspend fun probeSafeNavigation(): NavProbeResult</ID>
     <ID>NestedBlockDepth:AppFunctionsXmlParser.kt$AppFunctionsXmlParser$fun parse(parser: XmlPullParser): List&lt;AppFunctionInfo&gt;</ID>

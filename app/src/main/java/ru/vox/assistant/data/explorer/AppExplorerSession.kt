@@ -191,7 +191,7 @@ class AppExplorerSession(
                     )
                 }
                 engineRef.compareAndSet(engine, null)
-                saved = store.upsertBlocking(AppUiMap.fromDraft(draft))
+                saved = store.upsert(AppUiMap.fromDraft(draft))
                 VoxDebugLog.i(
                     TAG,
                     "explore done pkg=$pkg status=${saved.status} screens=${saved.screens.size} " +

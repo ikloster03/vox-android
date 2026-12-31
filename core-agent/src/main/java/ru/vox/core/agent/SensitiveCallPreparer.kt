@@ -6,7 +6,11 @@ package ru.vox.core.agent
  * concrete id + displayed summary instead of a raw spoken label.
  */
 fun interface SensitiveCallPreparer {
-    fun prepare(toolName: String, arguments: String, defaultSummary: String): SensitiveCallPrep
+    suspend fun prepare(
+        toolName: String,
+        arguments: String,
+        defaultSummary: String,
+    ): SensitiveCallPrep
 }
 
 sealed class SensitiveCallPrep {
@@ -14,10 +18,7 @@ sealed class SensitiveCallPrep {
     data object Passthrough : SensitiveCallPrep()
 
     /** Rewrite pending args/summary before publishing confirmation. */
-    data class Ready(
-        val arguments: String,
-        val summary: String,
-    ) : SensitiveCallPrep()
+    data class Ready(val arguments: String, val summary: String) : SensitiveCallPrep()
 
     /** Ask the user to choose; do not publish a pending confirmation. */
     data class Clarify(

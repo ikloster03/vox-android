@@ -83,17 +83,31 @@ class LateVideoBatchOwnershipTest {
 
         override suspend fun read(): ScenarioScreen {
             syncFromMedia()
-            return ScenarioScreen(foreground, if (foreground == "org.videolan.vlc") nodes() else emptyList())
+            return ScenarioScreen(
+                foreground,
+                if (foreground ==
+                    "org.videolan.vlc"
+                ) {
+                    nodes()
+                } else {
+                    emptyList()
+                },
+            )
         }
 
-        override suspend fun click(node: DistilledNode, packageName: String, selfOnly: Boolean): Boolean {
+        override suspend fun click(
+            node: DistilledNode,
+            packageName: String,
+            selfOnly: Boolean,
+        ): Boolean {
             val label = node.text ?: node.desc.orEmpty()
             when {
                 label == "Видео" -> mode = "video"
                 node.viewId == "video_item" || label == "clip.mp4" -> {
                     if (allowStart) startPlaying() else mode = "video"
                 }
-                label.equals("Пауза", true) || label.equals("Pause", true) ||
+                label.equals("Пауза", true) ||
+                    label.equals("Pause", true) ||
                     node.viewId == "play_pause" -> {
                     pauseClicks++
                     stopPlaying()
@@ -105,11 +119,16 @@ class LateVideoBatchOwnershipTest {
 
         override suspend fun longClick(node: DistilledNode, packageName: String) = false
         override suspend fun setText(node: DistilledNode, packageName: String, text: String) = false
-        override suspend fun stepPicker(node: DistilledNode, packageName: String, forward: Boolean) = false
+        override suspend fun stepPicker(
+            node: DistilledNode,
+            packageName: String,
+            forward: Boolean,
+        ) = false
         override suspend fun scroll(packageName: String, down: Boolean) = false
         override suspend fun back() = true
         override suspend fun settle(ms: Long, ticking: Boolean) = Unit
-        override suspend fun setAlarm(packageName: String, hour: Int, minute: Int, label: String) = false
+        override suspend fun setAlarm(packageName: String, hour: Int, minute: Int, label: String) =
+            false
         override suspend fun setTimer(packageName: String, seconds: Int, label: String) = false
         override suspend fun openUrl(packageName: String, url: String) = false
         override fun nowMs() = 0L
@@ -117,18 +136,78 @@ class LateVideoBatchOwnershipTest {
 
         private fun nodes(): List<DistilledNode> {
             val nav = listOf(
-                DistilledNode(90, text = "Видео", clickable = true, selected = mode != "home", left = 0, top = 2400, right = 300, bottom = 2500),
-                DistilledNode(91, text = "Аудио", clickable = true, left = 300, top = 2400, right = 600, bottom = 2500),
+                DistilledNode(
+                    90,
+                    text = "Видео",
+                    clickable = true,
+                    selected = mode != "home",
+                    left = 0,
+                    top = 2400,
+                    right = 300,
+                    bottom = 2500,
+                ),
+                DistilledNode(
+                    91,
+                    text = "Аудио",
+                    clickable = true,
+                    left = 300,
+                    top = 2400,
+                    right = 600,
+                    bottom = 2500,
+                ),
             )
             return when {
                 playing -> listOf(
-                    DistilledNode(2, desc = "Пауза", clickable = true, viewId = "play_pause", left = 400, top = 2000, right = 600, bottom = 2200),
-                    DistilledNode(3, desc = "Следующий", clickable = true, left = 700, top = 2000, right = 900, bottom = 2200),
+                    DistilledNode(
+                        2,
+                        desc = "Пауза",
+                        clickable = true,
+                        viewId = "play_pause",
+                        left = 400,
+                        top = 2000,
+                        right = 600,
+                        bottom = 2200,
+                    ),
+                    DistilledNode(
+                        3,
+                        desc = "Следующий",
+                        clickable = true,
+                        left = 700,
+                        top = 2000,
+                        right = 900,
+                        bottom = 2200,
+                    ),
                 ) + nav
                 mode == "video" || mode == "paused" -> listOf(
-                    DistilledNode(1, text = "clip.mp4", clickable = true, viewId = "video_item", left = 0, top = 400, right = 1000, bottom = 600),
-                    DistilledNode(2, desc = "Воспроизвести", clickable = true, viewId = "play", left = 400, top = 2000, right = 600, bottom = 2200),
-                    DistilledNode(3, desc = "Следующий", clickable = true, left = 700, top = 2000, right = 900, bottom = 2200),
+                    DistilledNode(
+                        1,
+                        text = "clip.mp4",
+                        clickable = true,
+                        viewId = "video_item",
+                        left = 0,
+                        top = 400,
+                        right = 1000,
+                        bottom = 600,
+                    ),
+                    DistilledNode(
+                        2,
+                        desc = "Воспроизвести",
+                        clickable = true,
+                        viewId = "play",
+                        left = 400,
+                        top = 2000,
+                        right = 600,
+                        bottom = 2200,
+                    ),
+                    DistilledNode(
+                        3,
+                        desc = "Следующий",
+                        clickable = true,
+                        left = 700,
+                        top = 2000,
+                        right = 900,
+                        bottom = 2200,
+                    ),
                 ) + nav
                 else -> nav
             }
@@ -139,7 +218,10 @@ class LateVideoBatchOwnershipTest {
         scope: kotlinx.coroutines.test.TestScope,
         items: List<ScenarioQueueBuilder.QueueItem>,
         media: FakeMediaCleanupDevice,
-        execute: suspend (ScenarioQueueBuilder.QueueItem, ScenarioBatchSession.RunContext) -> ScenarioResult,
+        execute: suspend (
+            ScenarioQueueBuilder.QueueItem,
+            ScenarioBatchSession.RunContext,
+        ) -> ScenarioResult,
     ): ScenarioBatchSession {
         val dispatcher = UnconfinedTestDispatcher(scope.testScheduler)
         return ScenarioBatchSession(
@@ -185,7 +267,10 @@ class LateVideoBatchOwnershipTest {
             results[0].error == "media_not_playing" || results[0].error == "playback_undetected",
         )
         val next = results.first { it.scenarioId == "local_video.notification_controls" }
-        assertFalse("late owned playback must not skip as already_in_use", next.error == "already_in_use")
+        assertFalse(
+            "late owned playback must not skip as already_in_use",
+            next.error == "already_in_use",
+        )
         val pausesAfter = device.pauseClicks + media.a11yPauses + media.pausedSessions.size
         assertTrue("late VLC playback must be paused", pausesAfter > pausesBeforeNext)
     }
@@ -241,15 +326,28 @@ class LateVideoBatchOwnershipTest {
         val session = session(this, queue, media) { q, ctx ->
             if (q.packageName == "com.android.chrome") {
                 ownsAfterClose = ctx.batchOwnsMediaPackage(vlc)
-                ScenarioResult(q.scenario.id, q.categoryId, q.packageName, q.appLabel, ScenarioRunStatus.PASSED)
+                ScenarioResult(
+                    q.scenario.id,
+                    q.categoryId,
+                    q.packageName,
+                    q.appLabel,
+                    ScenarioRunStatus.PASSED,
+                )
             } else {
                 executor.execute(q, ctx)
             }
         }
         assertTrue(session.start())
         advanceUntilIdle()
-        val first = session.state.value.results.first { it.scenarioId == "local_video.play_pause_next" }
-        assertEquals("first VLC scenario must actually start media: ${first.error}", ScenarioRunStatus.PASSED, first.status)
+        val first = session.state.value.results.first {
+            it.scenarioId ==
+                "local_video.play_pause_next"
+        }
+        assertEquals(
+            "first VLC scenario must actually start media: ${first.error}",
+            ScenarioRunStatus.PASSED,
+            first.status,
+        )
         assertEquals("yes", first.appClosed)
         assertEquals(
             "yes",
@@ -276,15 +374,28 @@ class LateVideoBatchOwnershipTest {
         val session = session(this, queue, media) { q, ctx ->
             if (q.packageName == "com.android.chrome") {
                 ownsAfterClose = ctx.batchOwnsMediaPackage(vlc)
-                ScenarioResult(q.scenario.id, q.categoryId, q.packageName, q.appLabel, ScenarioRunStatus.PASSED)
+                ScenarioResult(
+                    q.scenario.id,
+                    q.categoryId,
+                    q.packageName,
+                    q.appLabel,
+                    ScenarioRunStatus.PASSED,
+                )
             } else {
                 executor.execute(q, ctx)
             }
         }
         assertTrue(session.start())
         advanceUntilIdle()
-        val first = session.state.value.results.first { it.scenarioId == "local_video.play_pause_next" }
-        assertEquals("first VLC scenario must actually start media: ${first.error}", ScenarioRunStatus.PASSED, first.status)
+        val first = session.state.value.results.first {
+            it.scenarioId ==
+                "local_video.play_pause_next"
+        }
+        assertEquals(
+            "first VLC scenario must actually start media: ${first.error}",
+            ScenarioRunStatus.PASSED,
+            first.status,
+        )
         assertEquals("no", first.appClosed)
         assertEquals(true, ownsAfterClose)
     }

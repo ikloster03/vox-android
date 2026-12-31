@@ -3,8 +3,6 @@ package ru.vox.assistant
 import android.app.Application
 import android.os.StrictMode
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import ru.vox.assistant.data.ActionMemoryStore
 import ru.vox.assistant.data.AutoFactExtractor
@@ -125,7 +123,8 @@ class VoxApp : Application() {
         storageDispatchers = StorageDispatchers(
             warnOnMainThread = BuildConfig.DEBUG,
         )
-        applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // Application owner: process-level jobs (agent, stores, explorer, scenarios).
+        applicationScope = storageDispatchers.newApplicationScope()
         languagePreferences = LanguagePreferences(this)
         AppLocaleController.applyPreference(languagePreferences.load())
         settingsStore = SecureSettingsStore(this)

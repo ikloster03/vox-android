@@ -51,8 +51,8 @@ class SqliteScenarioStore(
         }
     }
 
-    /** Blocking disk re-read — background only (e.g. cold bootstrap). */
-    fun refresh() = onDiskBlocking {
+    /** Suspend disk re-read after a failed/cold state. */
+    suspend fun refresh() = onDiskAsync {
         refreshLocked()
         if (_loadState.value !is StorageLoadState.Failed) {
             _loadState.value = StorageLoadState.Ready
@@ -63,13 +63,10 @@ class SqliteScenarioStore(
         enablePrefs()[scenarioId] ?: defaultEnabled
 
     /**
-     * In-memory snapshot after [load] / mutations. Cold callers bootstrap once via
-     * [ensureBootstrappedBlocking] (agent/scenario workers only — not Compose Main).
+     * In-memory snapshot after [load] / suspend mutations. Callers must wait for
+     * [load] (VoxApp.startLocalStoreLoads) — no blocking cold bootstrap.
      */
-    override fun enablePrefs(): Map<String, Boolean> {
-        ensureBootstrappedBlocking()
-        return _prefs.value
-    }
+    override fun enablePrefs(): Map<String, Boolean> = _prefs.value
 
     override suspend fun setEnabled(scenarioId: String, enabled: Boolean) = onDiskAsync {
         val trimmed = scenarioId.trim()
@@ -88,23 +85,10 @@ class SqliteScenarioStore(
         publish(db)
     }
 
-    override fun listCustom(): List<CustomScenarioRow> {
-        ensureBootstrappedBlocking()
-        return _customs.value
-    }
+    override fun listCustom(): List<CustomScenarioRow> = _customs.value
 
-    override fun getCustom(id: String): CustomScenarioRow? {
-        ensureBootstrappedBlocking()
-        return _customs.value.firstOrNull { it.id == id }
-    }
-
-    private fun ensureBootstrappedBlocking() {
-        if (_loadState.value is StorageLoadState.Ready) return
-        onDiskBlocking {
-            refreshLocked()
-            _loadState.value = StorageLoadState.Ready
-        }
-    }
+    override fun getCustom(id: String): CustomScenarioRow? =
+        _customs.value.firstOrNull { it.id == id }
 
     override suspend fun createCustom(
         categoryId: String,
@@ -185,10 +169,6 @@ class SqliteScenarioStore(
     }
 
     private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
-        lock.withLock { block() }
-    }
-
-    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
         lock.withLock { block() }
     }
 

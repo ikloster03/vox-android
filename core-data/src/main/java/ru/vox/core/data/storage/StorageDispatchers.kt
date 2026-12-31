@@ -2,29 +2,33 @@ package ru.vox.core.data.storage
 
 import android.os.Looper
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Minimal injectable I/O dispatcher for local storage (roadmap 10/24).
+ * Shared injectable dispatcher provider (roadmap 10 → 11).
  *
- * Roadmap 11 may widen this into shared session/app coroutine owners; keep the
- * surface small so those scopes can wrap the same [io] dispatcher.
+ * Owns the I/O hop used by local storage and exposes [main] / [default] so
+ * screen, service, session and application jobs share one provider instead of
+ * parallel dispatcher bags. Prefer [onIo] / [onIoSerialized] from coroutines.
  *
  * Nested [blockingIo] / [onIo] on the same thread runs inline so store helpers
  * that re-enter while holding a [java.util.concurrent.locks.ReentrantLock]
  * cannot deadlock the limited [Dispatchers.IO] pool.
  *
- * [blockingIo] / [blockingIoSerialized] are temporary bridges for non-suspend
- * agent coordinators (roadmap 11). Prefer [onIo] / [onIoSerialized] from
- * coroutines. When [warnOnMainThread] is true, bridges log loudly if invoked
- * on the main looper (disk then runs on [io], but the main thread still waits).
+ * [blockingIo] / [blockingIoSerialized] remain only for call sites that truly
+ * cannot become suspend — keep the debug main-thread guard enabled in DEBUG.
  */
 class StorageDispatchers(
     val io: CoroutineDispatcher = Dispatchers.IO,
+    val main: CoroutineDispatcher = Dispatchers.Main.immediate,
+    val default: CoroutineDispatcher = Dispatchers.Default,
     private val isMainThread: () -> Boolean = {
         Looper.getMainLooper()?.thread === Thread.currentThread()
     },
@@ -39,10 +43,23 @@ class StorageDispatchers(
     private val ioDepth = ThreadLocal<Int>()
     private val serializedDepth = ThreadLocal<Int>()
 
+    /** Process-level owner: SupervisorJob so one failure does not cancel siblings. */
+    fun newApplicationScope(parent: Job? = null): CoroutineScope =
+        CoroutineScope((parent ?: SupervisorJob()) + io)
+
+    /** Child supervisor for a single overlay / voice session. */
+    fun newSessionJob(parent: Job? = null): Job = SupervisorJob(parent)
+
+    fun newSessionScope(parent: Job? = null): CoroutineScope =
+        CoroutineScope(newSessionJob(parent) + main)
+
     private fun depthOf(local: ThreadLocal<Int>): Int = local.get() ?: 0
 
     suspend fun <T> onIo(block: () -> T): T {
         if (depthOf(ioDepth) > 0) return block()
+        // Already off Main (appScope IO / Unconfined tests): run inline so we do not
+        // suspend structured workers that previously relied on blocking bridges.
+        if (!isMainThread()) return enterIo(block)
         return withContext(io) { enterIo(block) }
     }
 
@@ -52,6 +69,11 @@ class StorageDispatchers(
         if (depthOf(ioDepth) > 0) {
             return writeMutex.withLock { enterSerialized(block) }
         }
+        if (!isMainThread()) {
+            return writeMutex.withLock {
+                enterIo { enterSerialized(block) }
+            }
+        }
         return withContext(io) {
             writeMutex.withLock {
                 enterIo { enterSerialized(block) }
@@ -60,14 +82,14 @@ class StorageDispatchers(
     }
 
     /**
-     * Bridge for call sites that are not yet suspend (agent coordinators).
+     * Bridge for call sites that are not yet suspend.
      * Disk work runs on [io]; the caller may wait, but not perform the I/O itself.
      *
      * Uses an outer [runBlocking] event loop plus [withContext] hop so we never
      * park a [Dispatchers.IO] worker inside nested `runBlocking(io)` (pool deadlock).
      * Re-entrant calls already on the I/O path run [block] inline.
      *
-     * Temporary until roadmap 11 owns session scopes — never call from Main UI.
+     * Prefer suspend [onIo]. Never call from Main UI.
      */
     fun <T> blockingIo(block: () -> T): T {
         warnIfMain("blockingIo")
@@ -93,7 +115,7 @@ class StorageDispatchers(
         }
     }
 
-    /** Shared guard for [SyncVoxNotesAccess] / [SyncVoxTasksAccess] facades. */
+    /** Shared guard for leftover sync facades that cannot become suspend yet. */
     fun warnIfMain(api: String) {
         if (!warnOnMainThread) return
         if (!isMainThread()) return
