@@ -7,10 +7,10 @@ supersedes: null
 superseded_by: null
 fitness_checks:
   - id: DetektComplexityRatchet
-    status: planned
+    status: active
     source: openspec/changes/add-kotlin-quality-baselines (PR #90)
   - id: KtlintFormatGate
-    status: planned
+    status: active
     source: openspec/changes/add-kotlin-quality-baselines (PR #90)
   - id: KonsistLayerDependencyDirection
     status: active
@@ -29,7 +29,7 @@ Compose UI is the presentation toolkit. There is **no** widespread
 `androidx.lifecycle.ViewModel` usage today: session and overlay state live in
 `AssistRuntime`, `AgentSessionController`, `ActionTransparencyCoordinator`, and
 screen-local Compose state. Large orchestration classes already exist; style
-ratchets arrive in PR #90.
+ratchets are enabled by PR #90.
 
 ## Decision
 
@@ -44,7 +44,7 @@ ratchets arrive in PR #90.
    status, Telegram goal verify stay in policy/controllers with tests
    ([ADR-0001](adr-0001-feature-ownership.md)).
 4. New presentation code must not grow unbounded branching; complexity ratchet
-   (PR #90) will block new hotspots once active.
+   (PR #90) blocks new hotspots.
 
 ## Alternatives
 
@@ -56,13 +56,13 @@ ratchets arrive in PR #90.
 
 - Reviewers expect intent → state → effect shape on new UI work.
 - CURRENT controllers are accepted legacy holders documented here, not hidden.
-- Planned `DetektComplexityRatchet` / `KtlintFormatGate` protect new UI code
-  quality without rewriting history in this PR.
+- Active `DetektComplexityRatchet` / `KtlintFormatGate` protect new UI code
+  quality without rewriting history (baselined legacy findings).
 
 ## Fitness check
 
 | Check | Status | Verifies |
 |-------|--------|----------|
-| `DetektComplexityRatchet` | Planned (not yet active) | New complex methods blocked |
-| `KtlintFormatGate` | Planned (not yet active) | Formatting on touched files |
+| `DetektComplexityRatchet` | Active | New complex methods blocked |
+| `KtlintFormatGate` | Active | Formatting on touched files |
 | `KonsistLayerDependencyDirection` | **Active** | UI depends inward only |

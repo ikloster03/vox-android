@@ -13,7 +13,7 @@ fitness_checks:
     status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: DetektComplexityRatchet
-    status: planned
+    status: active
     source: openspec/changes/add-kotlin-quality-baselines (PR #90)
 ---
 
@@ -76,4 +76,4 @@ Product invariants remain domain rules, not documentation-only:
 |-------|--------|----------|
 | `KonsistNoDomainImportsAndroid` | **Active** (INACTIVE until domain exists) | Domain purity |
 | `KonsistLayerDependencyDirection` | **Active** | Context boundaries |
-| `DetektComplexityRatchet` | Planned (not yet active) | Policies stay small |
+| `DetektComplexityRatchet` | Active | Policies stay small |

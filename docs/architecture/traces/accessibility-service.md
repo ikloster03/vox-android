@@ -65,5 +65,5 @@ Transitions:
 | `GradleForbiddenModuleEdges` | **Active** (PR #89) |
 | `GradleNoModuleCycles` | **Active** (PR #89) |
 | `KonsistNoDomainImportsAndroid` | **Active** (PR #89; INACTIVE until domain exists) |
-| `DetektComplexityRatchet` | Planned (PR #90) — service file is large |
+| `DetektComplexityRatchet` | Active (PR #90) — service file is large; new complexity blocked |
 | Device Verification Checklist / unit a11y tests | Active product gates (unchanged) |

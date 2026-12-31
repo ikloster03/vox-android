@@ -81,6 +81,51 @@ jobs:
             **/build/reports/lint-results-debug.*
           if-no-files-found: warn
 
+  # --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
+  # Keep separate from architecture-fitness (PR #89) job wiring.
+  kotlin-quality:
+    name: Kotlin quality ratchet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Detekt complexity + ktlint format (baselined ratchet)
+        run: ./gradlew kotlinQualityCheck --continue --stacktrace
+
+      - name: Fixture proofs (legacy / new complexity / format / Compose / fix)
+        run: |
+          ./gradlew writeQualityCliClasspaths --stacktrace
+          python3 -B scripts/test_quality_fixture_failures.py
+          python3 scripts/test_kotlin_quality_ratchet.py
+
+      - name: Upload Detekt SARIF / HTML reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotlin-quality-detekt-reports
+          path: |
+            **/build/reports/detekt/**
+          if-no-files-found: warn
+
+      - name: Upload ktlint SARIF / checkstyle reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotlin-quality-ktlint-reports
+          path: |
+            **/build/reports/ktlint/**
+          if-no-files-found: warn
+
   build-check:
     name: Build Check
     runs-on: ubuntu-latest

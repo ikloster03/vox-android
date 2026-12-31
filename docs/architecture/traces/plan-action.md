@@ -66,5 +66,5 @@ Transitions:
 |-------|--------|
 | `KonsistLayerDependencyDirection` | **Active** (PR #89) |
 | `KonsistNoDataImportsPresentation` | **Active** (PR #89) — Plan path must not grow new data→ui edges |
-| `DetektComplexityRatchet` | Planned (PR #90) — coordinators already large |
+| `DetektComplexityRatchet` | Active (PR #90) — coordinators already large; new complexity blocked |
 | Release E2E / unit Plan tests | Active product gates (unchanged) |
