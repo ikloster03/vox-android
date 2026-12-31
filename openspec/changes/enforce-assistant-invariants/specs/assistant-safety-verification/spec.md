@@ -13,8 +13,8 @@ Rule → test inventory: [`RULE_TEST_MAP.md`](../../RULE_TEST_MAP.md). Device Ta
 Vox SHALL expose deterministic regression checks for consent, recipient identity, execution status and microphone shutdown with separate TalkBack evidence.
 
 #### Scenario: A cancelled command is followed by a late recognition callback
-- **WHEN** a cancelled command is followed by a late recognition callback
-- **THEN** the suite detects any tool invocation, microphone restart or completed Plan entry
+- **WHEN** a cancelled or closed confirmation is followed by a late recognition callback on the production overlay STT path
+- **THEN** the suite detects any tool invocation, microphone restart, extra LLM turn or completed Plan entry
 
 #### Scenario: The recipient switches after lookup or the composer clears without proof
 - **WHEN** the recipient switches after lookup or the composer clears without proof

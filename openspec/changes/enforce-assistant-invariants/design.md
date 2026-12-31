@@ -13,7 +13,7 @@ MicLifecyclePolicyTest and ReleaseE2eSmokeTest exercise different parts of safet
 ## Decisions
 
 1. Document rule → JVM test map in `RULE_TEST_MAP.md` and reference it from the delta spec.
-2. Extend `ReleaseE2eSmokeTest` with compositions using controlled clocks, fake tools and recorded node trees; drive callbacks explicitly (no sleeps); assert tool invocation counts plus spoken/persisted outcomes.
+2. Extend releasee2e with compositions using controlled clocks, fake tools and recorded node trees; drive callbacks explicitly (no sleeps); assert tool invocation counts plus spoken/persisted outcomes. Cancelled+late STT is driven through `OverlayVoiceSession`, the overlay STT → gate → session seam extracted because `AssistantOverlayScreen` is a Composable.
 3. Keep TalkBack focus and overlay visibility on the physical-device checklist (`DEVICE_CHECKLIST.md`) with safe `Vox тест …` data only.
 4. Prove each new case fails on a deliberately incorrect fake outcome; record command + failing output in the PR (do not commit the broken variant).
 

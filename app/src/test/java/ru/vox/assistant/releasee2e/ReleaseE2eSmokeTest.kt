@@ -1,7 +1,6 @@
 package ru.vox.assistant.releasee2e
 
 import android.speech.SpeechRecognizer
-import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
@@ -11,15 +10,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import ru.vox.assistant.data.PlanRepository
-import ru.vox.assistant.data.PlanTaskStatus
-import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.PostTtsAutoListenPolicy
 import ru.vox.assistant.ui.assistant.SttListenGate
 import ru.vox.assistant.ui.assistant.TelegramResumeSendGuard
@@ -65,9 +58,6 @@ import ru.vox.feature.a11y.TelegramSendClickPolicy
  * Run: `./gradlew releaseE2eSmokeTest`
  */
 class ReleaseE2eSmokeTest {
-
-    @get:Rule
-    val tmp = TemporaryFolder()
 
     private val zone: ZoneId = ZoneId.of("Europe/Moscow")
     private val tgPkg = TelegramAdapter.TELEGRAM_PACKAGE
@@ -888,76 +878,8 @@ class ReleaseE2eSmokeTest {
     // Controlled clocks, fake tools, recorded node trees; no Thread.sleep.
     // -------------------------------------------------------------------------
 
-    @Test
-    fun assistantSafety_cancelledThenLateStt_noToolNoMicNoCompletedPlan() = runBlocking {
-        val deletes = AtomicInteger(0)
-        val planFile = File(tmp.root, PlanRepository.FILE_NAME)
-        val repo = PlanRepository(planFile)
-        val coord = ActionTransparencyCoordinator(
-            planRepository = repo,
-            speakStep = {},
-            cancelAgent = {},
-        )
-        coord.beginUserTask("Удали задачу Vox тест удаление")
-
-        val registry = BuiltinTools.defaultRegistry(
-            deletePlanTask = { _, _, _ ->
-                deletes.incrementAndGet()
-                ToolResult.Ok("deleted")
-            },
-        )
-        val llm = ScriptedLlm(
-            LlmResult.Success(
-                LlmResponse(
-                    message = ChatMessage(
-                        role = "assistant",
-                        toolCalls = listOf(
-                            toolCall(
-                                "d1",
-                                BuiltinTools.DELETE_PLAN_TASK,
-                                """{"id_or_title":"Vox тест удаление"}""",
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        )
-        val orch = AgentOrchestrator(llm, registry)
-        val gate = SttListenGate()
-        val listenToken = gate.begin(reason = "confirmation")
-
-        val pending = orch.handleUserText("удали задачу Vox тест удаление")
-        assertTrue(pending.awaitingConfirmation)
-        assertEquals(AgentTurnOutcome.NeedsInput, pending.outcome)
-        assertEquals(0, deletes.get())
-
-        // Explicit refuse — tool must not run; Plan must not complete.
-        val refused = orch.handleUserText("отмена")
-        assertEquals(AgentTurnOutcome.Rejected, refused.outcome)
-        assertEquals(0, deletes.get())
-        coord.onAgentTurnFinished(refused.outcome)
-        assertTrue(repo.list().none { it.status == PlanTaskStatus.COMPLETED })
-
-        // Mic must not auto-restart after a final (non-confirmation) reply.
-        assertFalse(
-            PostTtsAutoListenPolicy.shouldAutoListen(
-                textMode = false,
-                busy = false,
-                speakDoneSeq = 1L,
-                expectedSpeakSeq = 1L,
-                awaitingConfirmation = false,
-            ),
-        )
-
-        // Phrase resolved → invalidate listen generation; late STT is dropped.
-        gate.invalidate(reason = "phrase-accepted")
-        assertNull(gate.acceptInput("подтверждаю", voiceToken = listenToken))
-        assertFalse(gate.shouldAccept(listenToken))
-        assertEquals(0, deletes.get())
-        // Refusal is resolved by ConfirmationGuard — no extra LLM / tool turn.
-        assertEquals(1, llm.completionCount)
-        assertTrue(repo.list().none { it.status == PlanTaskStatus.COMPLETED })
-    }
+    // Cancelled + late STT is covered by AssistantSafetyLateSttE2eTest, which
+    // drives OverlayVoiceSession → SttListenGate → AgentSessionController.
 
     @Test
     fun assistantSafety_recipientSwitchOrUnclearedComposer_rejectsUnverifiedAndBlocksBlindResend() {
