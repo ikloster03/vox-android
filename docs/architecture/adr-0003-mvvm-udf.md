@@ -13,7 +13,7 @@ fitness_checks:
     status: planned
     source: openspec/changes/add-kotlin-quality-baselines (PR #90)
   - id: KonsistLayerDependencyDirection
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
 ---
 
@@ -65,4 +65,4 @@ ratchets arrive in PR #90.
 |-------|--------|----------|
 | `DetektComplexityRatchet` | Planned (not yet active) | New complex methods blocked |
 | `KtlintFormatGate` | Planned (not yet active) | Formatting on touched files |
-| `KonsistLayerDependencyDirection` | Planned (not yet active) | UI depends inward only |
+| `KonsistLayerDependencyDirection` | **Active** | UI depends inward only |

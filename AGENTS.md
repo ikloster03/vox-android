@@ -104,7 +104,8 @@ See README / `openspec/project.md`: `:app`, `:core-data`, other `:core-*`, `:fea
 Versioned ADRs and the CURRENT vs TARGET dependency index live under
 [`docs/architecture/`](docs/architecture/README.md). Read them before placing new
 execution policy or changing module boundaries. Local/CI review:
-`./scripts/check-architecture-adrs.sh`.
+`./scripts/check-architecture-adrs.sh`. Dependency fitness (Konsist + module graph):
+`./scripts/check-architecture-fitness.sh`.
 
 ## Cursor rules
 

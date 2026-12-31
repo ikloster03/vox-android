@@ -7,7 +7,7 @@ Three app data files import presentation classes. Gradle cannot enforce package 
 ## Goals / Non-Goals
 
 - Goal — Reject new forbidden production dependencies and report the source, target and violated boundary in pull request checks.
-- Scope — preserve unrelated Vox behavior and existing user data. This proposal authorizes no implementation or release.
+- Scope — preserve unrelated Vox behavior and existing user data. Implementation authorized by the owner for OpenSpec apply on PR #89.
 
 ## Decisions
 

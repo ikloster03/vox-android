@@ -1,0 +1,3 @@
+# Synthetic cycle fixture for GradleNoModuleCycles
+:core-a -> :core-b
+:core-b -> :core-a
