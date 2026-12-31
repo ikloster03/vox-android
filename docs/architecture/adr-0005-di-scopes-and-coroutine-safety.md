@@ -10,7 +10,7 @@ fitness_checks:
     status: active
     source: openspec/changes/add-kotlin-quality-baselines (PR #90)
   - id: KonsistLayerDependencyDirection
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: ArchitectureAdrReview
     status: active
@@ -74,5 +74,5 @@ coroutine launches or wrong scopes.
 | Check | Status | Verifies |
 |-------|--------|----------|
 | `DetektComplexityRatchet` | Active | Composition/orchestrators do not grow unchecked |
-| `KonsistLayerDependencyDirection` | Planned (not yet active) | Wiring stays at outer layers |
+| `KonsistLayerDependencyDirection` | **Active** | Wiring stays at outer layers |
 | `ArchitectureAdrReview` | Active | Decision remains discoverable |

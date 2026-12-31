@@ -16,7 +16,7 @@ status derivation, mic lifecycle, goal verification):
 |----------|--------------|--------|
 | Domain owner | Pure Kotlin policy object next to the feature that owns the invariant (often under `app/.../ui/assistant` or `feature-a11y`), documented in [ADR-0001](adr-0001-feature-ownership.md) and [ADR-0004](adr-0004-tactical-ddd.md) | Same owner, but policy lives in a feature/domain package that presentation and data both depend on — not in `data` importing `ui` |
 | Allowed dependency direction | Production code may depend downward in the CURRENT graph below; `data` → `ui` is a known debt, not an allowed new pattern | presentation → application/domain ← data/adapters. The inner layer owns the ports |
-| Intended fitness check | Manual review + Release E2E / unit regression for the invariant | Planned Konsist / Gradle checks named below (**not yet active**) |
+| Intended fitness check | Manual review + Release E2E / unit regression for the invariant | Active Konsist / Gradle checks named below (`./scripts/check-architecture-fitness.sh`) |
 
 Standing product invariants (unchanged by this documentation work):
 
@@ -30,12 +30,12 @@ Standing product invariants (unchanged by this documentation work):
 
 | Check id | Kind | Status | Source |
 |----------|------|--------|--------|
-| `ArchitectureAdrReview` | Script `scripts/check-architecture-adrs.sh` | **Active** | this change |
-| `KonsistNoDataImportsPresentation` | Konsist | Planned (not yet active) | `add-architecture-fitness-tests` / PR #89 |
-| `KonsistNoDomainImportsAndroid` | Konsist | Planned (not yet active) | PR #89 |
-| `KonsistLayerDependencyDirection` | Konsist | Planned (not yet active) | PR #89 |
-| `GradleForbiddenModuleEdges` | Gradle project graph | Planned (not yet active) | PR #89 |
-| `GradleNoModuleCycles` | Gradle project graph | Planned (not yet active) | PR #89 |
+| `ArchitectureAdrReview` | Script `scripts/check-architecture-adrs.sh` | **Active** | ADR docs change |
+| `KonsistNoDataImportsPresentation` | Konsist | **Active** (3 reviewed baseline pairs) | `add-architecture-fitness-tests` / PR #89 |
+| `KonsistNoDomainImportsAndroid` | Konsist | **INACTIVE** until domain sources are present | PR #89 |
+| `KonsistLayerDependencyDirection` | Konsist | **Active** | PR #89 |
+| `GradleForbiddenModuleEdges` | Gradle project graph | **Active** | PR #89 |
+| `GradleNoModuleCycles` | Gradle project graph | **Active** | PR #89 |
 | `DetektComplexityRatchet` | Detekt | **Active** (`./gradlew kotlinQualityCheck`) | `add-kotlin-quality-baselines` / PR #90 |
 | `DetektBaselineInventory` | Detekt baseline | **Active** (`config/detekt/baselines/*-debug.xml`) | PR #90 |
 | `KtlintFormatGate` | ktlint | **Active** (`./gradlew kotlinQualityCheck`) | PR #90 |
@@ -77,9 +77,9 @@ Three production files under `app/.../data` import presentation classes:
 | `data/actionmemory/AndroidActionRecipeDeviceGateway.kt` | `ui.assistant.ActionTransparencyCoordinator` |
 | `data/explorer/AppExplorerSession.kt` | `ui.navigation.VoxNavigation` |
 
-Gradle cannot forbid these edges inside one module. Planned check:
-`KonsistNoDataImportsPresentation` (PR #89, not yet active). New code must not
-add further `data` → `ui` imports.
+Gradle cannot forbid these edges inside one module. Active check:
+`KonsistNoDataImportsPresentation` (PR #89) baselines exactly these three pairs.
+New code must not add further `data` → `ui` imports.
 
 There is **no** `:core-domain` module and **no** androidx `ViewModel` usage today.
 Assistant state is held by `AssistRuntime`, `AgentSessionController`, and Compose
@@ -143,17 +143,27 @@ Commands and expected diagnostics:
 
 # Deliberate failing fixture — must exit non-zero and print diagnostics
 ./scripts/check-architecture-adrs.sh docs/architecture/fixtures/invalid
+
+# Dependency fitness (Konsist + Gradle module graph) — must exit 0
+./scripts/check-architecture-fitness.sh
+# equivalent: ./gradlew checkArchitectureFitness
 ```
 
-Expected failing diagnostics (substring match):
+Expected failing diagnostics for ADR review (substring match):
 
 - `missing required front-matter field: status`
 - `invalid status`
 - `broken relative link`
 
-CI job: `Architecture ADR review` in `.github/workflows/ci.yml`.
+Expected failing diagnostics for dependency fitness fixtures: see
+[fixtures/fitness/README.md](fixtures/fitness/README.md)
+(`new forbidden data→ui import`, `obsolete baseline entry`, `cycle:`,
+`source=:feature-a11y target=:app`, domain `INACTIVE` / `domain imports Android`).
 
-The gate checks inline relative file links in the index, traces and decisions.
+CI jobs: `Architecture ADR review` and `Architecture fitness` in
+`.github/workflows/ci.yml`.
+
+The ADR gate checks inline relative file links in the index, traces and decisions.
 Every ADR needs a unique ID and a direct link from this index. When replacing
 a decision, keep both links in the index, mark the old record Superseded,
 set its `superseded_by` to the new ID and set `supersedes` on the replacement
@@ -162,3 +172,4 @@ The example pair has its own history, separate from the live decisions.
 
 Run the CI regression tests with `python3 scripts/test_check_architecture_adrs.py`.
 They include the invalid fixtures, conflicting metadata and cycles.
+Fitness fixture regressions live in `:architecture-fitness` unit tests.

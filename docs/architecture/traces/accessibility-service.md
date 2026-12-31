@@ -62,8 +62,8 @@ Transitions:
 
 | Check | Status |
 |-------|--------|
-| `GradleForbiddenModuleEdges` | Planned (PR #89, not yet active) |
-| `GradleNoModuleCycles` | Planned (PR #89, not yet active) |
-| `KonsistNoDomainImportsAndroid` | Planned (PR #89) — when automation policies live in domain |
+| `GradleForbiddenModuleEdges` | **Active** (PR #89) |
+| `GradleNoModuleCycles` | **Active** (PR #89) |
+| `KonsistNoDomainImportsAndroid` | **Active** (PR #89; INACTIVE until domain exists) |
 | `DetektComplexityRatchet` | Active (PR #90) — service file is large; new complexity blocked |
 | Device Verification Checklist / unit a11y tests | Active product gates (unchanged) |
