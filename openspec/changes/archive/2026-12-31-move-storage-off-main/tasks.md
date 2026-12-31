@@ -14,6 +14,8 @@
 
 - [ ] 3.1 Exercise Notes, Tasks and Plan with slow and failing storage and inspect debug StrictMode during cold startup and editing.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+  - [x] 3.2a lintDebug / testDebugUnitTest / assembleDebug (PR #92 CI green on merge head)
+  - [ ] 3.2b releaseE2eSmokeTest ×2 + device / StrictMode checks — owner/device
 
 ## 4. Review follow-up
 

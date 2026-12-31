@@ -14,6 +14,8 @@
 
 - [x] 3.1 Advance virtual time through cancellation, rotation and concurrent close events and assert no orphan child jobs.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+  - [x] 3.2a lintDebug / testDebugUnitTest / assembleDebug (PR #93 CI green on merge head)
+  - [ ] 3.2b releaseE2eSmokeTest ×2 + device checks for STT/overlay surfaces — owner/device
 
 ## 4. Integration with storage changes
 
