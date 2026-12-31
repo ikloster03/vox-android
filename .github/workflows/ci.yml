@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -43,6 +45,19 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Verify release smoke determinism when the suite changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- app/src/test/java/ru/vox/assistant/releasee2e/; then
+            exit 0
+          fi
+          # Five stability runs and two final checks. Fail on the first failure.
+          for pass in 1 2 3 4 5 6 7; do
+            echo "Release E2E smoke run $pass/7"
+            ./gradlew :app:releaseE2eSmokeTest --no-build-cache --stacktrace
+          done
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,6 +66,8 @@ jobs:
           path: |
             **/build/test-results/testDebugUnitTest/*.xml
             **/build/reports/tests/testDebugUnitTest/**
+            app/build/test-results/releaseE2eSmokeTest/*.xml
+            app/build/reports/tests/releaseE2eSmokeTest/**
           if-no-files-found: warn
 
   android-lint:
