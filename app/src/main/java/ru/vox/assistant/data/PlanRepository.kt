@@ -5,9 +5,16 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -96,16 +103,35 @@ class PlanRepository(
     @Volatile
     private var staleBackupNeedsCleanup: Boolean = false
 
-    /** Explicit startup / reload. Never replaces a prior snapshot with empty on I/O failure. */
-    suspend fun load() {
-        _loadHealth.value = PlanLoadHealth.Loading
-        storageDispatchers.onIo {
-            lock.withLock { bootstrapLocked() }
-        }
+    /** A first mutation may have completed startup before the deferred loader runs. */
+    suspend fun load() = onDiskAsync { ensureBootstrappedLocked() }
+
+    private class Callback(val owner: PlanRepository) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<Callback>
     }
 
-    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIoSerialized {
-        lock.withLock { block() }
+    private val callbackLock = Any()
+
+    @Volatile
+    private var lastCallback: Job? = null
+
+    /** Register before dispatch so a quick resume cannot overtake the queued pause. */
+    internal fun persistFromCallback(scope: CoroutineScope, block: suspend () -> Unit): Job {
+        val job = synchronized(callbackLock) {
+            val previous = lastCallback
+            scope.launch(Callback(this), start = CoroutineStart.LAZY) {
+                previous?.join()
+                block()
+            }.also { lastCallback = it }
+        }
+        job.start()
+        return job
+    }
+
+    private suspend fun <T> onDiskAsync(block: () -> T): T {
+        // A callback already waits for its predecessor. Never join itself or its successor.
+        if (coroutineContext[Callback]?.owner !== this) lastCallback?.join()
+        return storageDispatchers.onIoSerialized { lock.withLock(block) }
     }
 
     /**

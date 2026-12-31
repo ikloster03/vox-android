@@ -39,26 +39,25 @@ class AppUiMapStore(
     private val _maps = MutableStateFlow<List<AppUiMap>>(emptyList())
     val maps: StateFlow<List<AppUiMap>> = _maps.asStateFlow()
 
-    suspend fun load() {
-        _loadState.value = StorageLoadState.Loading
+    suspend fun load() = storageDispatchers.onIo {
+        lock.withLock {
+            _loadState.value = StorageLoadState.Loading
+            readLocked()
+        }
+    }
+
+    private fun readLocked() {
         try {
-            storageDispatchers.onIo {
-                lock.withLock { _maps.value = loadFromDisk() }
-            }
+            _maps.value = loadFromDisk()
             _loadState.value = StorageLoadState.Ready
-        } catch (t: Throwable) {
-            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
+        } catch (failure: Exception) {
+            _loadState.value = StorageLoadState.Failed(failure.javaClass.simpleName)
         }
     }
 
     private fun ensureBootstrappedLocked() {
-        if (_loadState.value is StorageLoadState.Ready) return
-        try {
-            _maps.value = loadFromDisk()
-            _loadState.value = StorageLoadState.Ready
-        } catch (t: Throwable) {
-            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
-        }
+        if (_loadState.value !is StorageLoadState.Ready) readLocked()
+        check(_loadState.value is StorageLoadState.Ready) { "Cannot modify an unreadable store" }
     }
 
     private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
@@ -149,11 +148,7 @@ class AppUiMapStore(
 
     private fun loadFromDisk(): List<AppUiMap> {
         if (!file.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString<AppUiMapFile>(file.readText()).maps
-        }.onFailure {
-            VoxDebugLog.e(TAG, "failed to load app ui maps: ${it.message}")
-        }.getOrDefault(emptyList())
+        return json.decodeFromString<AppUiMapFile>(file.readText()).maps
     }
 
     private fun persist(maps: List<AppUiMap>) {

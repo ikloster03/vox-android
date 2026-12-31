@@ -52,6 +52,7 @@ import ru.vox.assistant.data.explorer.ExplorerBatchQueueBuilder
 import ru.vox.assistant.data.explorer.ExplorerBatchStatus
 import ru.vox.assistant.data.explorer.ExplorerBatchSummary
 import ru.vox.assistant.data.explorer.ExplorerStepBudgetStore
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.components.CompactActionIconButton
 import ru.vox.assistant.ui.components.CompactDeleteIconButton
 import ru.vox.assistant.ui.components.CompactListRow
@@ -73,6 +74,7 @@ fun AppExplorerListScreen(
     val context = LocalContext.current
     val app = remember { context.applicationContext as VoxApp }
     val store = remember { app.appUiMapStore }
+    if (!storageReady(store.loadState, store::load)) return
     val scope = rememberCoroutineScope()
     val session = remember { app.appExplorerSession }
     val batchSession = remember { app.appExplorerBatchSession }

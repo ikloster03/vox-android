@@ -28,6 +28,11 @@ class ScenarioRegistry(
         return merged
     }
 
+    /**
+     * Merged snapshot. Empty until [refresh] after store [SqliteScenarioStore.load]
+     * (or a memory-store refresh). Compose must call [refresh] off Main after load —
+     * a cold [refresh] can hit the blocking store bootstrap.
+     */
     fun listAll(): List<Scenario> = _scenarios.value.ifEmpty { refresh() }
 
     fun listByCategory(categoryId: String): List<Scenario> =

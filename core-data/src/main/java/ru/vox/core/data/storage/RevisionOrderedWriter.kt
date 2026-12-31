@@ -1,6 +1,7 @@
 package ru.vox.core.data.storage
 
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -19,6 +20,7 @@ class RevisionOrderedWriter<T>(
     private val scope: CoroutineScope,
     private val dispatchers: StorageDispatchers,
     private val debounceMs: Long = 450L,
+    private val onFailure: ((Long, Exception) -> Unit)? = null,
     private val commit: suspend (T) -> Unit,
 ) {
     private val revision = AtomicLong(0L)
@@ -43,36 +45,40 @@ class RevisionOrderedWriter<T>(
         debounceJob?.cancel()
         debounceJob = scope.launch(dispatchers.io) {
             delay(debounceMs)
-            writeMutex.withLock {
-                if (rev < lastWritten.get()) return@withLock
-                commit(payload)
-                lastWritten.set(rev)
-            }
-            if (rev == revision.get()) {
-                onCommitted?.invoke(rev)
-            }
+            launchCommit(rev, payload, onCommitted)
         }
         return rev
     }
 
-    /** Flush the latest payload immediately (still revision-ordered). */
+    /** Flush without letting the next keystroke cancel a write that already started. */
     fun submitNow(payload: T, onCommitted: ((revision: Long) -> Unit)? = null): Long {
         val rev = revision.incrementAndGet()
         debounceJob?.cancel()
-        debounceJob = scope.launch(dispatchers.io) {
-            writeMutex.withLock {
-                if (rev < lastWritten.get()) return@withLock
-                commit(payload)
-                lastWritten.set(rev)
-            }
-            if (rev == revision.get()) {
-                onCommitted?.invoke(rev)
-            }
-        }
+        launchCommit(rev, payload, onCommitted)
         return rev
     }
 
+    private fun launchCommit(rev: Long, payload: T, onCommitted: ((Long) -> Unit)?) {
+        scope.launch(dispatchers.io) {
+            try {
+                writeMutex.withLock {
+                    if (rev != revision.get()) return@launch
+                    commit(payload)
+                    lastWritten.set(rev)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val handler = onFailure ?: throw failure
+                handler(rev, failure)
+                return@launch
+            }
+            if (rev == revision.get()) onCommitted?.invoke(rev)
+        }
+    }
+
     fun cancel() {
+        revision.incrementAndGet()
         debounceJob?.cancel()
         debounceJob = null
     }

@@ -40,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
@@ -80,6 +82,7 @@ import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.audio.SttListener
+import ru.vox.core.data.storage.runCatchingExceptCancel
 import ru.vox.core.debug.DiagnosticReport
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.TelegramAdapter
@@ -770,8 +773,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         if (busy || input.isBlank()) return@Button
                         busy = true
                         scope.launch {
-                            output = runCatching {
-                                runTrackedCommand(input)
+                            output = runCatchingExceptCancel {
+                                withContext(Dispatchers.IO) { runTrackedCommand(input) }
                             }.getOrElse { "Ошибка: ${it.message}" }
                             refreshLogPreview()
                             busy = false
@@ -835,8 +838,10 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                                     sttPending = false
                                     input = text
                                     scope.launch {
-                                        output = runCatching {
-                                            "voice: $text\n" + runTrackedCommand(text)
+                                        output = runCatchingExceptCancel {
+                                            "voice: $text\n" + withContext(Dispatchers.IO) {
+                                                runTrackedCommand(text)
+                                            }
                                         }.getOrElse { "Ошибка: ${it.message}" }
                                         refreshLogPreview()
                                         busy = false

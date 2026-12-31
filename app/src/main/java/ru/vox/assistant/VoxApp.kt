@@ -44,6 +44,7 @@ import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.assistant.OverlayStopDispatcher
 import ru.vox.core.data.db.VoxLocalDbHelper
+import ru.vox.core.data.notes.NoteAutosave
 import ru.vox.core.data.notes.SqliteVoxNotesStore
 import ru.vox.core.data.notes.VoxNotesStore
 import ru.vox.core.data.scenarios.SqliteScenarioStore
@@ -81,6 +82,8 @@ class VoxApp : Application() {
         private set
     lateinit var voxTasksAgentBridge: VoxTasksAgentBridge
         private set
+    val noteAutosave by lazy { NoteAutosave(voxNotesStore, applicationScope, storageDispatchers) }
+
     lateinit var voxNotesStore: VoxNotesStore
         private set
     lateinit var voxNotesAgentBridge: VoxNotesAgentBridge

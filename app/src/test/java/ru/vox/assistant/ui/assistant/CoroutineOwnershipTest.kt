@@ -172,6 +172,32 @@ class CoroutineOwnershipTest {
         scope.cancel()
     }
 
+    @Test
+    fun cancelledCollectorDoesNotLeavePostTtsDelayOrContinue() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val stt = CapturingStt()
+        val session = OverlayVoiceSession(scope = scope, stt = stt)
+        val prompt = AgentSessionController.State(
+            awaitingConfirmation = true,
+            speakSeq = 1L,
+            speakDoneSeq = 1L,
+        )
+        var returned = false
+        val collector = launch {
+            session.maybeAutoListenAfterTts({ prompt }, textMode = false, ui = CountingUi())
+            returned = true
+        }
+        runCurrent()
+        assertTrue(scope.coroutineContext[Job]!!.children.any { it.isActive })
+        collector.cancel()
+        runCurrent()
+        assertFalse(returned)
+        assertTrue(scope.coroutineContext[Job]!!.children.none { it.isActive })
+        advanceUntilIdle()
+        assertEquals(0, stt.startCount)
+        scope.cancel()
+    }
+
     private class CountingUi : OverlayVoiceSession.Ui {
         var finalAccepted = 0
         override fun onPartial(text: String, forConfirmation: Boolean) = Unit

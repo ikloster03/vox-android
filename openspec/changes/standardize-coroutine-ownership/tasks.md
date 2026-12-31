@@ -13,4 +13,9 @@
 ## 3. Acceptance
 
 - [x] 3.1 Advance virtual time through cancellation, rotation and concurrent close events and assert no orphan child jobs.
-- [x] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+- [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+
+## 4. Integration with storage changes
+
+- [x] 4.1 Serialize deferred Plan transitions with later suspend mutations. Retain the delayed startup and damaged-file regression tests.
+- [x] 4.2 Cover collector cancellation during post-TTS delay. Cancel retry timers with their recognizer session.

@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
 import ru.vox.feature.a11y.VoxAccessibilityService
@@ -44,6 +45,7 @@ fun AppExplorerDetailScreen(
     val context = LocalContext.current
     val app = remember { context.applicationContext as VoxApp }
     val store = remember { app.appUiMapStore }
+    if (!storageReady(store.loadState, store::load)) return
     val scope = rememberCoroutineScope()
     val session = remember { app.appExplorerSession }
     val maps by store.maps.collectAsState()

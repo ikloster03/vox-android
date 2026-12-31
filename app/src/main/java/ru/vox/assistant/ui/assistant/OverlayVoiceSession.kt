@@ -1,6 +1,5 @@
 package ru.vox.assistant.ui.assistant
 
-import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -270,8 +269,9 @@ class OverlayVoiceSession(
         listenJob = pauseJob
         try {
             pauseJob.join()
-        } catch (_: CancellationException) {
-            return false
+        } finally {
+            // The caller can be cancelled independently of the session scope.
+            if (!pauseJob.isCompleted) pauseJob.cancel()
         }
         if (pauseJob.isCancelled) return false
         if (listenGate.current() != generation || !eligible(state())) return false

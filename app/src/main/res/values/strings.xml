@@ -44,6 +44,7 @@
     <string name="plan_retry">Retry</string>
     <string name="storage_loading">Loading…</string>
     <string name="storage_load_error">Could not load data. Existing data was left unchanged.</string>
+    <string name="notes_save_error">Could not save this note. Retry to save your changes.</string>
     <string name="storage_retry">Retry</string>
     <string name="plan_restored_from_backup">Restored the plan from a backup after a damaged file.</string>
     <string name="plan_field_title">Title</string>

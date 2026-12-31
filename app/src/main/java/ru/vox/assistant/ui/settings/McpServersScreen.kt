@@ -28,6 +28,7 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.mcp.McpServerMeta
 import ru.vox.assistant.mcp.McpStatus
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.components.CompactDeleteIconButton
 import ru.vox.assistant.ui.components.CompactListRow
 import ru.vox.assistant.ui.components.VoxAbovePillFab
@@ -39,6 +40,7 @@ import ru.vox.assistant.ui.navigation.VoxNavigation
 fun McpServersScreen(onOpenServer: (String) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val store = (context.applicationContext as VoxApp).mcpServerStore
+    if (!storageReady(store.loadState, store::load)) return
     val scope = rememberCoroutineScope()
     val servers by store.servers.collectAsState()
     var pendingDelete by remember { mutableStateOf<McpServerMeta?>(null) }

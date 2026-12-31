@@ -36,9 +36,7 @@ class SqliteVoxTasksStore(
         try {
             storageDispatchers.onIoSerialized {
                 lock.withLock {
-                    val db = helper.readableDatabase
-                    _projects.value = queryProjects(db)
-                    _tasks.value = queryAllTasks(db)
+                    publish(helper.readableDatabase)
                 }
             }
             _loadState.value = StorageLoadState.Ready
@@ -251,8 +249,10 @@ class SqliteVoxTasksStore(
     }
 
     private fun publish(db: SQLiteDatabase) {
-        _projects.value = queryProjects(db)
-        _tasks.value = queryAllTasks(db)
+        val projects = queryProjects(db)
+        val tasks = queryAllTasks(db)
+        _projects.value = projects
+        _tasks.value = tasks
     }
 
     private fun queryProjects(db: SQLiteDatabase): List<TaskProject> {

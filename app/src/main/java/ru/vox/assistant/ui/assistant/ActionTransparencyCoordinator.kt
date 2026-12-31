@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -1311,7 +1310,7 @@ class ActionTransparencyCoordinator(
      * teardown cannot abort the commit after Stop already updated UX.
      */
     private fun scheduleDurablePlanWrite(planId: String, epoch: Long, block: suspend () -> Unit) {
-        val job = appScope.launch {
+        val job = planRepository.persistFromCallback(appScope) {
             withContext(NonCancellable) {
                 val latest = writeEpochByPlanId[planId]?.get() ?: epoch
                 if (epoch != latest) {

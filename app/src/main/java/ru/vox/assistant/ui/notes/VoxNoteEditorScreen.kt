@@ -293,18 +293,20 @@ fun VoxNoteEditorScreen(noteId: String?, onBack: () -> Unit) {
             if (!isCreate && existing != null) {
                 OutlinedButton(
                     onClick = {
-                        shareNoteAsTxt(
-                            context,
-                            existing.copy(
-                                title = fieldTitle.ifBlank { existing.title },
-                                content = fieldContent,
-                                notebookId = fieldNotebookId,
-                                notebookName = fieldNotebookId?.let { id ->
-                                    notebooks.firstOrNull { it.id == id }?.name
-                                },
-                                preserveOriginalText = fieldPreserve,
-                            ),
-                        )
+                        scope.launch {
+                            shareNoteAsTxt(
+                                context,
+                                existing.copy(
+                                    title = fieldTitle.ifBlank { existing.title },
+                                    content = fieldContent,
+                                    notebookId = fieldNotebookId,
+                                    notebookName = fieldNotebookId?.let { id ->
+                                        notebooks.firstOrNull { it.id == id }?.name
+                                    },
+                                    preserveOriginalText = fieldPreserve,
+                                ),
+                            )
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()

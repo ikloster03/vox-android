@@ -35,12 +35,18 @@ import ru.vox.assistant.data.ActionRecipe
 import ru.vox.assistant.data.MemoryFact
 import ru.vox.assistant.data.MemoryFactCategory
 import ru.vox.assistant.data.MemoryFactSource
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.components.VoxQuickAddChip
 import ru.vox.assistant.ui.components.VoxQuickAddLogic
 import ru.vox.assistant.ui.components.VoxQuickAddSheet
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
+
+@Composable
+private fun memoryReady(app: VoxApp): Boolean =
+    storageReady(app.chatMemoryStore.loadState, app.chatMemoryStore::load) &&
+        storageReady(app.actionMemoryStore.loadState, app.actionMemoryStore::load)
 
 @Composable
 fun MemoryScreen(
@@ -52,6 +58,7 @@ fun MemoryScreen(
     val app = context.applicationContext as VoxApp
     val memory = remember { app.chatMemoryStore }
     val actions = remember { app.actionMemoryStore }
+    if (!memoryReady(app)) return
     val scope = rememberCoroutineScope()
     val facts by memory.facts.collectAsState()
     val recipes by actions.recipes.collectAsState()
@@ -79,11 +86,7 @@ fun MemoryScreen(
                     start = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
                     end = VoxCompactListStyle.SCREEN_HORIZONTAL_DP.dp,
                     top = 8.dp,
-                    bottom = if (subsection == MemorySubsection.FACTS) {
-                        VoxCompactListStyle.LIST_FAB_CLEARANCE_DP.dp
-                    } else {
-                        VoxCompactListStyle.SCREEN_TOP_DP.dp
-                    },
+                    bottom = listBottomPadding(subsection),
                 ),
                 verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
             ) {
@@ -335,3 +338,10 @@ internal fun ActionDeleteConfirmDialog(
         },
     )
 }
+
+private fun listBottomPadding(subsection: MemorySubsection) =
+    if (subsection == MemorySubsection.FACTS) {
+        VoxCompactListStyle.LIST_FAB_CLEARANCE_DP.dp
+    } else {
+        VoxCompactListStyle.SCREEN_TOP_DP.dp
+    }

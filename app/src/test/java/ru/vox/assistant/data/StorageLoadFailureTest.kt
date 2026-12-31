@@ -2,13 +2,15 @@ package ru.vox.assistant.data
 
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import ru.vox.core.data.storage.StorageLoadState
+import ru.vox.core.data.storage.StorageDispatchers
 
 /**
  * 1.2 — Plan / task load fails at startup: retry is exposed and an empty
@@ -49,36 +51,47 @@ class StorageLoadFailureTest {
     }
 
     @Test
-    fun taskLoadFailure_keepsPublishedSnapshot_andRetryClearsFailed() = runBlocking {
-        val published = mutableListOf("Seeded")
-        var loadState: StorageLoadState = StorageLoadState.Loading
-
-        suspend fun load(fail: Boolean) {
-            loadState = StorageLoadState.Loading
-            try {
-                if (fail) throw IOException("boom")
-                if (published.isEmpty()) published += "Seeded"
-                loadState = StorageLoadState.Ready
-            } catch (t: Throwable) {
-                // Keep published snapshot — never empty-replace on failure.
-                loadState = StorageLoadState.Failed(
-                    kind = t.javaClass.simpleName,
-                    recoverable = true,
-                )
-            }
+    fun callbackDoesNotBlockCallerAndCannotOvertakeResume() = runBlocking {
+        val caller = Thread.currentThread()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val plan = PlanRepository(
+            File(tmp.root, PlanRepository.FILE_NAME),
+            storageDispatchers = StorageDispatchers(isMainThread = {
+                Thread.currentThread() ===
+                    caller
+            }),
+        )
+        val id = plan.addAsync(
+            "Live",
+            "running",
+            status = PlanTaskStatus.IN_PROGRESS,
+        ).requireOk().id
+        plan.persistFromCallback(
+            kotlinx.coroutines.CoroutineScope(
+                coroutineContext + kotlinx.coroutines.Dispatchers.IO,
+            ),
+        ) {
+            check(Thread.currentThread() !== caller)
+            started.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            plan.editAsync(id = id, status = PlanTaskStatus.PAUSED).requireOk()
         }
+        try {
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            assertEquals(PlanTaskStatus.IN_PROGRESS, plan.list().single().status)
+        } finally {
+            release.countDown()
+        }
+        plan.editAsync(id = id, status = PlanTaskStatus.IN_PROGRESS).requireOk()
+        assertEquals(PlanTaskStatus.IN_PROGRESS, plan.list().single().status)
+    }
 
-        load(fail = false)
-        assertEquals(StorageLoadState.Ready, loadState)
-        assertEquals(listOf("Seeded"), published)
-
-        load(fail = true)
-        val failed = loadState as StorageLoadState.Failed
-        assertTrue(failed.recoverable)
-        assertEquals(listOf("Seeded"), published)
-
-        load(fail = false)
-        assertEquals(StorageLoadState.Ready, loadState)
-        assertEquals(listOf("Seeded"), published)
+    @Test
+    fun delayedStartupDoesNotPauseAnAlreadyRunningTask() = runBlocking {
+        val plan = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
+        val task = plan.addAsync("Live", "running", status = PlanTaskStatus.IN_PROGRESS).requireOk()
+        plan.load()
+        assertEquals(PlanTaskStatus.IN_PROGRESS, plan.find(task.id)?.status)
     }
 }

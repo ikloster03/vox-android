@@ -172,15 +172,13 @@ class SqliteScenarioStore(
         lock.withLock { block() }
     }
 
-    private fun refreshLocked() {
-        val db = helper.readableDatabase
-        _prefs.value = queryPrefs(db)
-        _customs.value = queryCustoms(db)
-    }
+    private fun refreshLocked() = publish(helper.readableDatabase)
 
     private fun publish(db: SQLiteDatabase) {
-        _prefs.value = queryPrefs(db)
-        _customs.value = queryCustoms(db)
+        val prefs = queryPrefs(db)
+        val customs = queryCustoms(db)
+        _prefs.value = prefs
+        _customs.value = customs
     }
 
     private fun queryPrefs(db: SQLiteDatabase): Map<String, Boolean> {

@@ -36,9 +36,7 @@ class SqliteVoxNotesStore(
         try {
             storageDispatchers.onIoSerialized {
                 lock.withLock {
-                    val db = helper.readableDatabase
-                    _notebooks.value = queryNotebooks(db)
-                    _notes.value = queryAllNotes(db)
+                    publish(helper.readableDatabase)
                 }
             }
             _loadState.value = StorageLoadState.Ready
@@ -270,8 +268,10 @@ class SqliteVoxNotesStore(
         }
 
     private fun publish(db: SQLiteDatabase) {
-        _notebooks.value = queryNotebooks(db)
-        _notes.value = queryAllNotes(db)
+        val notebooks = queryNotebooks(db)
+        val notes = queryAllNotes(db)
+        _notebooks.value = notebooks
+        _notes.value = notes
     }
 
     private fun queryNotebooks(db: SQLiteDatabase): List<NoteNotebook> {
