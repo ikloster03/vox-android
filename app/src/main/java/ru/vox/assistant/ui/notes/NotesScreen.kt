@@ -49,7 +49,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -94,8 +93,11 @@ fun NotesScreen() {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val store = remember { app.voxNotesStore }
-    val initialSelection by produceState<Pair<NotesLastOpenedStore, Long?>?>(null, app) {
-        value = withContext(Dispatchers.IO) {
+    var initialSelection by remember(app) {
+        mutableStateOf<Pair<NotesLastOpenedStore, Long?>?>(null)
+    }
+    LaunchedEffect(app) {
+        initialSelection = withContext(Dispatchers.IO) {
             val preferences = NotesLastOpenedStore(app)
             preferences to preferences.getLastOpenedNoteId()
         }
