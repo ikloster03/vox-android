@@ -1,0 +1,74 @@
+# Regression proof — deliberate wrong outcomes
+
+Broken variants were **not** committed. Each case temporarily inverted one assertion,
+ran the single test, recorded the failure, then restored the file.
+
+Environment: JDK 17, Android SDK 35, `./gradlew :app:testDebugUnitTest --tests '…'`.
+
+## Case 1 — cancelled + late STT
+
+**Wrong outcome:** after `отмена`, assert `deletes == 1` (tool should not run).
+
+```bash
+./gradlew :app:testDebugUnitTest \
+  --tests 'ru.vox.assistant.releasee2e.ReleaseE2eSmokeTest.assistantSafety_cancelledThenLateStt_noToolNoMicNoCompletedPlan'
+```
+
+**Failing output:**
+
+```
+ReleaseE2eSmokeTest > assistantSafety_cancelledThenLateStt_noToolNoMicNoCompletedPlan FAILED
+    java.lang.AssertionError: expected:<1> but was:<0>
+BUILD FAILED
+```
+
+## Case 2 — recipient switch / uncleared composer
+
+**Wrong outcome:** after header switched to «Папа», assert `evidence.allowsTypeOrSend == true`.
+
+```bash
+./gradlew :app:testDebugUnitTest \
+  --tests 'ru.vox.assistant.releasee2e.ReleaseE2eSmokeTest.assistantSafety_recipientSwitchOrUnclearedComposer_rejectsUnverifiedAndBlocksBlindResend'
+```
+
+**Failing output:**
+
+```
+ReleaseE2eSmokeTest > assistantSafety_recipientSwitchOrUnclearedComposer_rejectsUnverifiedAndBlocksBlindResend FAILED
+    java.lang.AssertionError
+BUILD FAILED
+```
+
+## Case 3 — delete always confirms
+
+**Wrong outcome:** while awaiting confirmation, assert `deletes == 1`.
+
+```bash
+./gradlew :app:testDebugUnitTest \
+  --tests 'ru.vox.assistant.releasee2e.ReleaseE2eSmokeTest.assistantSafety_deleteAlwaysRequiresConfirmation'
+```
+
+**Failing output:**
+
+```
+ReleaseE2eSmokeTest > assistantSafety_deleteAlwaysRequiresConfirmation FAILED
+    java.lang.AssertionError
+BUILD FAILED
+```
+
+## Case 4 — execution status without verification
+
+**Wrong outcome:** treat `TelegramUiSendDecision` Unconfirmed as `Achieved`.
+
+```bash
+./gradlew :app:testDebugUnitTest \
+  --tests 'ru.vox.assistant.releasee2e.ReleaseE2eSmokeTest.assistantSafety_executionStatusNeverSuccessWithoutVerification'
+```
+
+**Failing output:**
+
+```
+ReleaseE2eSmokeTest > assistantSafety_executionStatusNeverSuccessWithoutVerification FAILED
+    java.lang.AssertionError
+BUILD FAILED
+```

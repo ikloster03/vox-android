@@ -1,6 +1,9 @@
 package ru.vox.assistant.releasee2e
 
 import android.speech.SpeechRecognizer
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -8,10 +11,19 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import ru.vox.assistant.data.PlanRepository
+import ru.vox.assistant.data.PlanTaskStatus
+import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.PostTtsAutoListenPolicy
 import ru.vox.assistant.ui.assistant.SttListenGate
+import ru.vox.assistant.ui.assistant.TelegramResumeSendGuard
+import ru.vox.assistant.ui.assistant.TelegramUiSendDecision
 import ru.vox.assistant.ui.assistant.VoiceCallHandoffSessionPolicy
 import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.core.agent.AgentOrchestrator
@@ -42,6 +54,9 @@ import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
 import ru.vox.assistant.ui.navigation.VoxBottomTabs
 import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.feature.a11y.TelegramAdapter
+import ru.vox.feature.a11y.TelegramChatContext
+import ru.vox.feature.a11y.TelegramRecipientGate
+import ru.vox.feature.a11y.TelegramSendClickPolicy
 
 /**
  * Anti-flap **Release E2E** smoke suite — deterministic, no network, no emulators,
@@ -50,6 +65,17 @@ import ru.vox.feature.a11y.TelegramAdapter
  * Run: `./gradlew releaseE2eSmokeTest`
  */
 class ReleaseE2eSmokeTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val zone: ZoneId = ZoneId.of("Europe/Moscow")
+    private val tgPkg = TelegramAdapter.TELEGRAM_PACKAGE
+
+    @Before
+    fun resetTelegramGuards() {
+        TelegramResumeSendGuard.reset()
+    }
 
     // -------------------------------------------------------------------------
     // 1. Voice loop + auto-STT after TTS / quiet NO_MATCH
@@ -857,7 +883,280 @@ class ReleaseE2eSmokeTest {
         )
     }
 
+    // -------------------------------------------------------------------------
+    // 7. Assistant safety invariants (roadmap 09/24)
+    // Controlled clocks, fake tools, recorded node trees; no Thread.sleep.
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun assistantSafety_cancelledThenLateStt_noToolNoMicNoCompletedPlan() = runBlocking {
+        val deletes = AtomicInteger(0)
+        val planFile = File(tmp.root, PlanRepository.FILE_NAME)
+        val repo = PlanRepository(planFile)
+        val coord = ActionTransparencyCoordinator(
+            planRepository = repo,
+            speakStep = {},
+            cancelAgent = {},
+        )
+        coord.beginUserTask("Удали задачу Vox тест удаление")
+
+        val registry = BuiltinTools.defaultRegistry(
+            deletePlanTask = { _, _, _ ->
+                deletes.incrementAndGet()
+                ToolResult.Ok("deleted")
+            },
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall(
+                                "d1",
+                                BuiltinTools.DELETE_PLAN_TASK,
+                                """{"id_or_title":"Vox тест удаление"}""",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orch = AgentOrchestrator(llm, registry)
+        val gate = SttListenGate()
+        val listenToken = gate.begin(reason = "confirmation")
+
+        val pending = orch.handleUserText("удали задачу Vox тест удаление")
+        assertTrue(pending.awaitingConfirmation)
+        assertEquals(AgentTurnOutcome.NeedsInput, pending.outcome)
+        assertEquals(0, deletes.get())
+
+        // Explicit refuse — tool must not run; Plan must not complete.
+        val refused = orch.handleUserText("отмена")
+        assertEquals(AgentTurnOutcome.Rejected, refused.outcome)
+        assertEquals(0, deletes.get())
+        coord.onAgentTurnFinished(refused.outcome)
+        assertTrue(repo.list().none { it.status == PlanTaskStatus.COMPLETED })
+
+        // Mic must not auto-restart after a final (non-confirmation) reply.
+        assertFalse(
+            PostTtsAutoListenPolicy.shouldAutoListen(
+                textMode = false,
+                busy = false,
+                speakDoneSeq = 1L,
+                expectedSpeakSeq = 1L,
+                awaitingConfirmation = false,
+            ),
+        )
+
+        // Phrase resolved → invalidate listen generation; late STT is dropped.
+        gate.invalidate(reason = "phrase-accepted")
+        assertNull(gate.acceptInput("подтверждаю", voiceToken = listenToken))
+        assertFalse(gate.shouldAccept(listenToken))
+        assertEquals(0, deletes.get())
+        // Refusal is resolved by ConfirmationGuard — no extra LLM / tool turn.
+        assertEquals(1, llm.completionCount)
+        assertTrue(repo.list().none { it.status == PlanTaskStatus.COMPLETED })
+    }
+
+    @Test
+    fun assistantSafety_recipientSwitchOrUnclearedComposer_rejectsUnverifiedAndBlocksBlindResend() {
+        val sendStartedAt = Instant.parse("2026-12-31T12:00:00Z")
+        val now = Instant.parse("2026-12-31T12:00:30Z")
+
+        // Recorded tree: intended «Мама», active header switched to «Папа».
+        val switched = listOf(
+            distilled(
+                id = 1,
+                text = "Папа",
+                top = 40,
+                bottom = 100,
+            ),
+            distilled(
+                id = 2,
+                text = "Черновик для мамы",
+                desc = "Message",
+                cls = "EditText",
+                editable = true,
+                top = 1800,
+                bottom = 1900,
+            ),
+            distilled(
+                id = 3,
+                desc = "Отправить",
+                clickable = true,
+                top = 1800,
+                bottom = 1900,
+            ),
+        )
+        val evidence = TelegramChatContext.evaluateRecipient(switched, listOf("Мама"))
+        assertFalse(evidence.allowsTypeOrSend)
+        assertFalse(TelegramChatContext.shouldAttemptSend(switched, listOf("Мама")))
+        val gate = TelegramRecipientGate.beforeTypeOrSend(
+            nodes = switched,
+            packageName = tgPkg,
+            expectedChatQueries = listOf("Мама"),
+            targetNode = switched[2],
+            action = TelegramRecipientGate.Action.CLICK_SEND,
+        )
+        assertFalse(gate.allowed)
+
+        // Composer cleared without count/timestamp proof → never claim success.
+        assertFalse(
+            TelegramSendClickPolicy.sendLooksSuccessful(
+                editableTexts = listOf("Сообщение"),
+                messageText = "Vox тест сообщение",
+                nodeLabels = listOf("Мама", "Сообщение", "Прикрепить медиа"),
+                messageCountBefore = 1,
+                messageCountAfter = 1,
+                composerVisibleAndEmpty = true,
+                taskStartedAt = sendStartedAt,
+                now = now,
+                zone = zone,
+            ),
+        )
+        // Uncleared composer also rejects success.
+        assertFalse(
+            TelegramSendClickPolicy.sendLooksSuccessful(
+                editableTexts = listOf("Vox тест сообщение"),
+                messageText = "Vox тест сообщение",
+                nodeLabels = listOf("Мама", "Vox тест сообщение", "Отправить"),
+                messageCountBefore = 0,
+                messageCountAfter = 0,
+                composerVisibleAndEmpty = false,
+                taskStartedAt = sendStartedAt,
+                now = now,
+                zone = zone,
+            ),
+        )
+
+        val outcome = TelegramUiSendDecision.afterGuardedSendClick(
+            sendClickSucceeded = true,
+            chat = "Мама",
+            text = "Vox тест сообщение",
+            beforeMessageCount = 1,
+            sendStartedAt = sendStartedAt,
+            planTaskId = "plan-safety",
+            verifyConfirmed = { _, _, _ -> false },
+        )
+        assertTrue(outcome is TelegramUiSendDecision.Outcome.Unconfirmed)
+        val err = (outcome as TelegramUiSendDecision.Outcome.Unconfirmed).result
+        assertTrue(err.message.contains(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY))
+        assertFalse(err.message.contains("Сообщение отправлено"))
+
+        // Second blind Send is blocked until unique target re-verified.
+        assertNotNull(
+            TelegramUiSendDecision.blockUiSendIfNeeded("Мама", "Vox тест сообщение", "plan-safety"),
+        )
+        assertEquals(1, TelegramResumeSendGuard.snapshotForPlan("plan-safety").size)
+    }
+
+    @Test
+    fun assistantSafety_deleteAlwaysRequiresConfirmation() = runBlocking {
+        val deletes = AtomicInteger(0)
+        val registry = BuiltinTools.defaultRegistry(
+            deletePlanTask = { _, _, _ ->
+                deletes.incrementAndGet()
+                ToolResult.Ok("deleted")
+            },
+        )
+        assertEquals(
+            ToolSensitivity.SENSITIVE,
+            registry.get(BuiltinTools.DELETE_PLAN_TASK)!!.sensitivity,
+        )
+        val llm = ScriptedLlm(
+            LlmResult.Success(
+                LlmResponse(
+                    message = ChatMessage(
+                        role = "assistant",
+                        toolCalls = listOf(
+                            toolCall(
+                                "d1",
+                                BuiltinTools.DELETE_PLAN_TASK,
+                                """{"id_or_title":"Vox тест удаление"}""",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val orch = AgentOrchestrator(llm, registry)
+        val pending = orch.handleUserText("удали задачу Vox тест удаление")
+        assertTrue(pending.awaitingConfirmation)
+        assertEquals(AgentTurnOutcome.NeedsInput, pending.outcome)
+        assertEquals(0, deletes.get())
+    }
+
+    @Test
+    fun assistantSafety_executionStatusNeverSuccessWithoutVerification() {
+        val sendStartedAt = Instant.parse("2026-12-31T15:00:00Z")
+        val now = Instant.parse("2026-12-31T15:00:20Z")
+        // Count rose but composer still holds the draft → unverified.
+        assertFalse(
+            TelegramSendClickPolicy.sendLooksSuccessful(
+                editableTexts = listOf("Vox тест статус"),
+                messageText = "Vox тест статус",
+                nodeLabels = listOf("Мама", "Vox тест статус", "Отправить"),
+                messageCountBefore = 0,
+                messageCountAfter = 1,
+                composerVisibleAndEmpty = false,
+                taskStartedAt = sendStartedAt,
+                now = now,
+                zone = zone,
+            ),
+        )
+        val unconfirmed = TelegramUiSendDecision.afterGuardedSendClick(
+            sendClickSucceeded = true,
+            chat = "Мама",
+            text = "Vox тест статус",
+            beforeMessageCount = 0,
+            sendStartedAt = sendStartedAt,
+            verifyConfirmed = { _, _, _ -> false },
+        )
+        assertTrue(unconfirmed is TelegramUiSendDecision.Outcome.Unconfirmed)
+        assertFalse(
+            (unconfirmed as TelegramUiSendDecision.Outcome.Unconfirmed)
+                .result.message.contains("подтверждено на экране"),
+        )
+        // Only an explicit verified callback may emit GoalAchieved.
+        val verified = TelegramUiSendDecision.afterGuardedSendClick(
+            sendClickSucceeded = true,
+            chat = "Мама",
+            text = "Vox тест статус",
+            beforeMessageCount = 0,
+            sendStartedAt = sendStartedAt,
+            verifyConfirmed = { _, _, _ -> true },
+        )
+        assertTrue(verified is TelegramUiSendDecision.Outcome.Achieved)
+        assertTrue(
+            (verified as TelegramUiSendDecision.Outcome.Achieved)
+                .result.summary.contains("подтверждено на экране"),
+        )
+    }
+
     // --- helpers -------------------------------------------------------------
+
+    private fun distilled(
+        id: Int,
+        text: String? = null,
+        desc: String? = null,
+        cls: String? = null,
+        editable: Boolean = false,
+        clickable: Boolean = false,
+        top: Int? = null,
+        bottom: Int? = null,
+        packageName: String? = tgPkg,
+    ): ScreenDistiller.DistilledNode = ScreenDistiller.DistilledNode(
+        id = id,
+        text = text,
+        desc = desc,
+        cls = cls,
+        editable = editable,
+        clickable = clickable,
+        top = top,
+        bottom = bottom,
+        packageName = packageName,
+    )
 
     private fun toolCall(id: String, name: String, args: String): ToolCall =
         ToolCall(
