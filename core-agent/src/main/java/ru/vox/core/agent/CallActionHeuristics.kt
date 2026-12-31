@@ -354,6 +354,26 @@ object CallActionHeuristics {
      * (open_app / create_note / call_* / send_telegram_message / ui_action /
      * weather / time / set_alarm / set_timer).
      */
+    /**
+     * Downgrade-only: a device-action request that is still missing a slot, and
+     * the model asked a question instead of acting. Never used to create success.
+     */
+    fun looksLikeMissingSlotClarification(userText: String, assistantText: String): Boolean {
+        val reply = assistantText.trim()
+        if (!reply.endsWith("?")) return false
+        if (looksLikeTimeRequest(userText) || looksLikeWeatherRequest(userText)) return false
+        val lower = userText.lowercase().trim()
+        if (lower.isEmpty()) return false
+        val sendLike = messageRequestMarkers.any { lower.contains(it) } ||
+            looksLikeTelegramMessageRequest(userText)
+        if (!sendLike) return false
+        val stripped = (messageRequestMarkers + telegramMarkers + listOf("в", "to", "the")).fold(lower) { acc, marker ->
+            acc.replace(marker, " ")
+        }.replace(Regex("\\s+"), " ").trim()
+        // «напиши сообщение» / «напиши в телеграм» — recipient or text still missing.
+        return stripped.isEmpty() || stripped == "сообщение" || stripped == "message"
+    }
+
     fun looksLikeDeviceActionRequest(userText: String): Boolean =
         looksLikeDirectCallRequest(userText) ||
             looksLikeTelegramCallRequest(userText) ||

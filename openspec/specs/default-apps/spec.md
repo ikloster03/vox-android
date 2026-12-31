@@ -7,7 +7,7 @@ Vox default-app categories and Settings UI so the agent opens the user’s prefe
 ## Requirements
 
 ### Requirement: Vox default app categories
-The system SHALL persist a per-category Vox default app (independent of Android system defaults) for messenger, SMS, mail, calls/contacts, calendar, tasks, notes, maps, clocks, local/streaming music and video, audiobooks, health, blood glucose, and weather. Each category MAY be a concrete installed app or unset («ask every time»). Stored category ids SHALL stay backward compatible.
+The system SHALL persist a per-category Vox default app (independent of Android system defaults) for messenger, SMS, mail, calls/contacts, browser, calendar, tasks, notes, maps, clocks, local/streaming music and video, audiobooks, health, blood glucose, and weather. Each category MAY be a concrete installed app or unset («ask every time»). Stored category ids SHALL stay backward compatible.
 
 #### Scenario: Persist messenger default
 - **WHEN** the user selects Telegram as the Vox messenger default
@@ -31,14 +31,14 @@ The system SHALL persist a per-category Vox default app (independent of Android 
 
 #### Scenario: Legacy ids still load
 - **WHEN** storage already contains selections for the original eight category ids
-- **THEN** those selections continue to load after the nine new categories are added
+- **THEN** those selections continue to load after browser and the nine media/health categories are present
 
 #### Scenario: Category coverage includes media and health
 - **WHEN** the Settings default-apps screen is opened
-- **THEN** categories include local/streaming music and video, SMS, audiobooks, health, blood glucose, and weather in addition to the original communication and planning set
+- **THEN** categories include browser, local/streaming music and video, SMS, audiobooks, health, blood glucose, and weather in addition to the original communication and planning set
 
 ### Requirement: Installed apps catalog
-The system SHALL list launchable installed apps (MAIN/LAUNCHER), sorted by label, with known suitable packages ranked into «Подходящие» ahead of the full list. Ranking SHALL use known packages, relevant intent handlers, and soft label/package heuristics. Search SHALL filter by label (and package). Android 11+ package visibility SHALL be declared via `<queries>`.
+The system SHALL list launchable installed apps (MAIN/LAUNCHER), sorted by label, with known suitable packages ranked into «Подходящие» ahead of the full list. Ranking SHALL use known packages, relevant intent handlers (including browser `ACTION_VIEW` + `CATEGORY_BROWSABLE` + `https` with `MATCH_ALL` when appropriate), and soft label/package heuristics. Search SHALL filter by label (and package). Android 11+ package visibility SHALL be declared via `<queries>`.
 
 #### Scenario: Recommended messengers
 - **WHEN** Telegram and WhatsApp are installed
@@ -86,14 +86,22 @@ The system SHALL list launchable installed apps (MAIN/LAUNCHER), sorted by label
 
 #### Scenario: Queries cover messaging media and alarms
 - **WHEN** the app is installed on Android 11+
-- **THEN** `<queries>` includes launcher plus relevant intents such as `mailto:`, `sms:`/`smsto:`, `tel:`, `ACTION_SEND`, calendar, `SET_ALARM`/`SET_TIMER`, and `ACTION_VIEW` for `audio/*` and `video/*`
+- **THEN** `<queries>` includes launcher plus relevant intents such as `mailto:`, `sms:`/`smsto:`, `tel:`, `ACTION_SEND`, calendar, `SET_ALARM`/`SET_TIMER`, `ACTION_VIEW` for `audio/*` and `video/*`, and `ACTION_VIEW` + `CATEGORY_BROWSABLE` + `https`
+
+#### Scenario: Recommended browsers include Chrome Vivaldi and Yandex
+- **WHEN** Chrome, Vivaldi, and Yandex Browser are installed
+- **THEN** they appear in the browser «Подходящие» list before unrelated apps
+
+#### Scenario: Browser intent handlers ranked
+- **WHEN** an installed app handles `ACTION_VIEW` + `CATEGORY_BROWSABLE` + `https`
+- **THEN** it can appear in the browser «Подходящие» list even if absent from the known-package list
 
 ### Requirement: Default apps settings UI grouping
-The default-apps settings screen SHALL present the seventeen categories in four titled sections — «Связь», «Планирование и работа», «Медиа», «Здоровье и полезное» — using the existing compact Vox settings chrome (`MaterialTheme.colorScheme`, row title+subtitle ≤ 2 lines, TalkBack touch target ≥ 48.dp).
+The default-apps settings screen SHALL present the categories in four titled sections — «Связь», «Планирование и работа», «Медиа», «Здоровье и полезное» — using the existing compact Vox settings chrome (`MaterialTheme.colorScheme`, row title+subtitle ≤ 2 lines, TalkBack touch target ≥ 48.dp). Communication SHALL include Browser after Calls and contacts.
 
 #### Scenario: Communication section order
 - **WHEN** the user opens «Приложения по умолчанию»
-- **THEN** «Связь» lists Messenger, SMS, Mail, Calls and contacts
+- **THEN** «Связь» lists Messenger, SMS, Mail, Calls and contacts, and Browser
 
 #### Scenario: Media section lists five media categories
 - **WHEN** the user opens «Приложения по умолчанию»
@@ -109,3 +117,59 @@ The default-apps settings screen SHALL present the seventeen categories in four 
 #### Scenario: Fitbit recommended for health
 - **WHEN** `com.fitbit.FitbitMobile` is installed
 - **THEN** it appears in recommended apps for the health and fitness category
+
+### Requirement: Browser default app category
+The system SHALL persist a Vox default browser under category id `browser` (`DefaultAppCategory.BROWSER`), independent of the Android system default browser. The category SHALL appear in Settings → «Приложения по умолчанию» under the Communication («Связь») section with localized labels «Браузер» (RU) and «Browser» (EN). Unset SHALL mean ask / system default; an uninstalled stored package SHALL be treated as unset.
+
+#### Scenario: Persist Chrome as browser default
+- **WHEN** the user selects Google Chrome as the Vox browser default
+- **THEN** `DefaultAppsStore` stores category id `browser` with that package and label and exposes it via `StateFlow`
+
+#### Scenario: Clear browser selection
+- **WHEN** the user chooses «Не выбрано (спрашивать)» for browser
+- **THEN** that category has no packaged default
+
+#### Scenario: Browser row in Communication section
+- **WHEN** the user opens «Приложения по умолчанию»
+- **THEN** «Связь» lists Messenger, SMS, Mail, Calls and contacts, and Browser
+
+#### Scenario: Browser legacy ids still load
+- **WHEN** storage already contains selections for the previous seventeen category ids
+- **THEN** those selections continue to load after `browser` is added
+
+### Requirement: Built-in Vox is the default Tasks app
+The system SHALL treat Vox (`ru.vox.assistant`, built-in offline Tasks) as the default selection for `DefaultAppCategory.TASKS` out of the box when the user has not chosen another package. The Settings «Приложения по умолчанию» picker SHALL still allow selecting another installed task manager. Clearing or unsetting TASKS SHALL restore the Vox soft default (not an empty «ask every time» state for this category).
+
+#### Scenario: Fresh install uses Vox for Tasks
+- **WHEN** no TASKS package has been stored yet
+- **THEN** `DefaultAppsStore.get(TASKS)` / resolve / prompt entries expose `ru.vox.assistant` as the Tasks default
+
+#### Scenario: User overrides to SingularityApp
+- **WHEN** the user selects `com.singularityapp` as the Tasks default
+- **THEN** that package is persisted and used instead of Vox until changed again
+
+#### Scenario: Known packages rank Vox first for Tasks
+- **WHEN** the Tasks picker builds «Подходящие»
+- **THEN** `ru.vox.assistant` appears among recommended packages for TASKS
+
+### Requirement: Built-in Vox is the default Notes app
+The system SHALL treat Vox (`ru.vox.assistant`, built-in offline Notes) as the default selection for `DefaultAppCategory.NOTES` out of the box when the user has not chosen another package. The Settings «Приложения по умолчанию» picker SHALL still allow selecting another installed notes app. Clearing or unsetting NOTES SHALL restore the Vox soft default (not an empty «ask every time» state for this category).
+
+#### Scenario: Fresh install uses Vox for Notes
+- **WHEN** no NOTES package has been stored yet
+- **THEN** `DefaultAppsStore.get(NOTES)` / resolve / prompt entries expose `ru.vox.assistant` as the Notes default
+
+#### Scenario: User overrides to Evernote
+- **WHEN** the user selects `com.evernote` as the Notes default
+- **THEN** that package is persisted and used instead of Vox until changed again
+
+#### Scenario: Known packages rank Vox first for Notes
+- **WHEN** the Notes picker builds «Подходящие»
+- **THEN** `ru.vox.assistant` appears among recommended packages for NOTES
+
+### Requirement: Self-Check can evaluate default-app assignment readiness
+`DefaultAppsStore` resolution (including soft defaults and installed-package checks) SHALL be usable by Self-Check to compute assigned / missing / uninstalled category id lists without exposing app labels or other PII in Self-Check notes.
+
+#### Scenario: Uninstalled package treated as gap
+- **WHEN** a stored messenger package is no longer installed
+- **THEN** Self-Check lists `messenger` under `uninstalled` (and not as a successful assignment)

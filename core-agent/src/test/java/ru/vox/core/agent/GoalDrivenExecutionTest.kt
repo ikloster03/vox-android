@@ -93,6 +93,7 @@ class GoalDrivenExecutionTest {
         val result = orch.handleUserText("сделай длинную задачу")
         assertTrue(result.stepBudgetExhausted)
         assertFalse(result.recordActionMemory)
+        assertEquals(AgentTurnOutcome.Exhausted, result.outcome)
         assertNotNull(result.pendingContinuation)
         assertTrue(
             result.assistantText!!.contains("Продолжить") ||
@@ -152,6 +153,7 @@ class GoalDrivenExecutionTest {
         val result = orch.handleUserText("нажми отправить")
         assertTrue(result.stalled)
         assertFalse(result.recordActionMemory)
+        assertEquals(AgentTurnOutcome.Stalled, result.outcome)
         assertTrue(
             result.assistantText!!.contains("не достигнута", ignoreCase = true) ||
                 result.assistantText!!.contains("NOT completed", ignoreCase = true),

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.util.Locale
+import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
@@ -77,6 +78,7 @@ object ScenarioBatchFactory {
                         busy = st.busy,
                         completedSeq = st.completedSeq,
                         awaitingConfirmation = st.awaitingConfirmation,
+                        awaitingClarification = st.awaitingClarification,
                         confirmationSummary = st.confirmationSummary,
                         responseText = st.responseText,
                         failed = st.lastTurnFailed,
@@ -142,6 +144,8 @@ object ScenarioBatchFactory {
             localeIsRu = locale,
             mediaCleanup = mediaRunner,
             deviceProfile = romProfile,
+            voxVersion = BuildConfig.VERSION_NAME,
+            voxVersionCode = BuildConfig.VERSION_CODE,
         )
     }
 

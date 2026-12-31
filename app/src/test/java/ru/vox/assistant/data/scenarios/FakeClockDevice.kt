@@ -55,11 +55,23 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
     /** Selection delete throws away the delete control (forces disable fallback). */
     var blockSelectionDelete = false
     var duplicateOnDelete = false
+    /** First opens land in selection mode (leftover from prior cleanup). */
+    var openInSelection = false
+    /** Reads before this many settle calls omit the tab strip (pre-layout). */
+    var tabsHiddenUntilSettles = 0
+    var settleCount = 0
+    /** After stop, stopwatch keeps a lone reset control (UNKNOWN). */
+    var stopwatchUnknownAfterStop = false
 
     private fun subtitle(a: Alarm) = if (a.label.isEmpty()) "Однократно" else "Однократно | ${a.label}"
 
     override suspend fun launch(packageName: String): Boolean {
         foreground = packageName
+        if (packageName == pkg && openInSelection && selectedAlarmLabel == null) {
+            selectedAlarmLabel = alarms.firstOrNull()?.label ?: "Работа"
+            selectedAlarmMinutes = alarms.firstOrNull()?.minutes
+            openInSelection = false
+        }
         return true
     }
 
@@ -169,7 +181,11 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
                             add(text = timerMinutes.toString(), cls = "NumberPicker", viewId = "minute", l = 400, t = 500, r = 700)
                             add(text = "0", cls = "NumberPicker", viewId = "second", l = 800, t = 500, r = 1100)
                         }
-                        if (tab == "Таймер" && state == "running" && timerHidden) {
+                        if (tab == "Секундомер" && stopwatchUnknownAfterStop && state == "idle") {
+                            // Orphan reset + non-zero readout → UNKNOWN (must never pass).
+                            add(text = "00:12.34", t = 400, r = 400)
+                            add(desc = "Сброс", clickable = true, t = 2100)
+                        } else if (tab == "Таймер" && state == "running" && timerHidden) {
                             add(desc = "Старт", clickable = true, t = 2000)
                         } else if (tab == "Таймер" && state == "running" && timerUnlabeledRunning) {
                             val tick = "5:%02d".format(59 - (timerTick % 60))
@@ -183,7 +199,10 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
                             val secs = if (state == "idle") 0 else timerTick % 60
                             add(text = "00:%02d.00".format(secs), t = 400, r = 400)
                             add(cls = "ImageView", clickable = true, l = 500, t = 1900, r = 700, b = 2100)
-                        } else {
+                        } else if (tab == "Секундомер" && state == "idle" && !stopwatchUnknownAfterStop) {
+                            add(text = "00:00.00", t = 400, r = 400)
+                            add(desc = "Старт", clickable = true, t = 2000)
+                        } else if (!(tab == "Секундомер" && stopwatchUnknownAfterStop && state == "idle")) {
                             add(desc = if (state == "running") "Пауза" else "Старт", clickable = true, t = 2000)
                         }
                         if (state == "paused") {
@@ -195,8 +214,10 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
                 if (tab == "Будильник") {
                     add(desc = "+", cls = "FloatingActionButton", clickable = true, l = 1000, t = 2000, r = 1150)
                 }
-                tabs.forEachIndexed { i, name ->
-                    add(text = name, clickable = true, selected = name == tab, l = i * 300, t = 2500, r = i * 300 + 300)
+                if (settleCount >= tabsHiddenUntilSettles) {
+                    tabs.forEachIndexed { i, name ->
+                        add(text = name, clickable = true, selected = name == tab, l = i * 300, t = 2500, r = i * 300 + 300)
+                    }
                 }
             }
         }
@@ -386,6 +407,7 @@ class FakeClockDevice(val pkg: String = "com.android.deskclock") : ScenarioDevic
     }
 
     override suspend fun settle(ms: Long, ticking: Boolean) {
+        settleCount++
         if (timer == "running" || stopwatch == "running") timerTick++
     }
 

@@ -54,6 +54,8 @@ class ScenarioBatchSession(
     private val resolveCleanup: (String) -> ScenarioDefinition? = BuiltinScenarioPacks::byId,
     private val mediaCleanup: MediaCleanupRunner? = null,
     private val deviceProfile: DeviceRomProfile = DeviceRomProfile.EMPTY,
+    private val voxVersion: String? = null,
+    private val voxVersionCode: Int? = null,
 ) {
     data class State(
         val running: Boolean = false,
@@ -82,8 +84,24 @@ class ScenarioBatchSession(
         val askUser: suspend (String) -> Boolean = { false },
         /** Artifact kinds whose deletion the user confirmed for this batch. */
         val confirmedKinds: Set<ScenarioArtifactKind> = emptySet(),
+        /**
+         * Packages whose media this batch started (or attempted). Survives artifact
+         * removal after cleanup PASSED so a late-started player is not foreign.
+         */
+        private val ownedMediaPackages: MutableSet<String> = mutableSetOf(),
     ) {
         val cleanLeftovers: Boolean get() = confirmedKinds.isNotEmpty()
+
+        fun claimMediaPackage(packageName: String) {
+            if (packageName.isNotBlank()) ownedMediaPackages += packageName.lowercase()
+        }
+
+        fun batchOwnsMediaPackage(packageName: String): Boolean =
+            packageName.lowercase() in ownedMediaPackages
+
+        fun releaseMediaPackage(packageName: String) {
+            ownedMediaPackages.remove(packageName.lowercase())
+        }
     }
 
     private class PendingCleanup(
@@ -114,8 +132,12 @@ class ScenarioBatchSession(
         @Volatile var lastMediaCleanup: MediaCleanupReport? = null
         /** Result indexes whose package has not been closed yet. */
         val openApps = mutableListOf<Int>()
+        // Window tracking also sees players that were already running before this batch.
+        val protectedMediaPackages = mutableSetOf<String>()
         var appsLeftOpen: List<String> = emptyList()
         var clockLeftovers: List<String> = emptyList()
+        /** Sticky media ownership across scenarios in this batch (survives artifact clear). */
+        val ownedMediaPackages: MutableSet<String> = mutableSetOf()
     }
 
     private val lock = Any()
@@ -310,10 +332,12 @@ class ScenarioBatchSession(
             localeIsRu = run.localeIsRu,
             askUser = { summary -> askUser(run, summary) },
             confirmedKinds = run.confirmedKinds,
+            ownedMediaPackages = run.ownedMediaPackages,
         )
         prerequisiteSkip(run, item)?.let { return it }
+        var scenarioError: String? = null
         val result = try {
-            guardedRun(run, item, ctx, scenarioTimeoutMs)
+            guardedRun(run, item, ctx, scenarioTimeoutMs).also { scenarioError = it.error }
         } finally {
             // Media cleanup always runs for the tested package (any category),
             // except Clock — its ongoing notification must not be treated as media.
@@ -323,7 +347,13 @@ class ScenarioBatchSession(
                 val quick = run.stopStatus != null
                 val alreadyControls = item.scenario.id.endsWith(".notification_controls")
                 val clockPkg = isClockPackage(pkg) || item.categoryId == "clocks"
+                if (!clockPkg && scenarioError == "already_in_use") {
+                    run.protectedMediaPackages += pkg.lowercase()
+                }
                 val report = runCatching {
+                    if (pkg.lowercase() in run.protectedMediaPackages) {
+                        return@runCatching MediaCleanupReport.skipped("foreign_playback")
+                    }
                     runner.cleanup(
                         pkg,
                         before,
@@ -481,6 +511,7 @@ class ScenarioBatchSession(
         for ((pkg, indexes) in groups) {
             if (!final && run.pending.any { it.owner.packageName.equals(pkg, ignoreCase = true) }) continue
             run.openApps.removeAll(indexes.toSet())
+            if (pkg in run.protectedMediaPackages) continue
             val owner = run.results[indexes.first()]
             val report = if (VoxBuiltInApps.isVoxPackage(owner.packageName)) {
                 MediaCleanupReport.skipped(RecentsDismissPolicy.REASON_VOX_SKIPPED)
@@ -509,12 +540,32 @@ class ScenarioBatchSession(
                 run.results[i] = r.copy(
                     appClosed = report.appClosed.wire,
                     closedVia = report.closedVia,
-                    cleanupDetail = (closeDetail + earlier).distinct().joinToString(",").take(120),
+                    cleanupDetail = ScenarioBatchSummaryFormatter.clipDetail(
+                        (closeDetail + earlier).distinct().joinToString(","),
+                    ),
                     mediaCleanupFailed = r.mediaCleanupFailed || report.failed,
                 )
             }
+            maybeReleaseMediaOwnership(run, pkg)
         }
         update { it.copy(results = run.results.toList()) }
+    }
+
+    /**
+     * Drop sticky media ownership only after pause and close are both positively
+     * confirmed. Unknown pause/close keeps ownership for the late-start case.
+     */
+    private fun maybeReleaseMediaOwnership(run: Run, pkg: String) {
+        if (pkg.isBlank()) return
+        val rows = run.results.filter { it.packageName.equals(pkg, ignoreCase = true) }
+        if (rows.isEmpty()) return
+        val closed = rows.all { it.appClosed == MediaTriState.YES.wire }
+        val paused = rows.all {
+            it.mediaPaused == MediaTriState.YES.wire || it.mediaPaused == MediaTriState.NA.wire
+        }
+        if (closed && paused) {
+            run.ownedMediaPackages.remove(pkg.lowercase())
+        }
     }
 
     private suspend fun cleanupFinishedGroups(run: Run, index: Int) {
@@ -535,7 +586,10 @@ class ScenarioBatchSession(
             return
         }
         if (run.cleanupAborted || !isA11yAlive()) {
-            setCleanup(run, pending, ScenarioCleanupStatus.SKIPPED, pending.kind.wire)
+            setCleanup(
+                run, pending, ScenarioCleanupStatus.SKIPPED, pending.kind.wire,
+                if (run.cleanupAborted) "cleanup_aborted" else "a11y_dead",
+            )
             return
         }
         run.cleaning = true
@@ -546,6 +600,7 @@ class ScenarioBatchSession(
             isStopRequested = { run.cleanupAborted },
             localeIsRu = run.localeIsRu,
             isCleanup = true,
+            ownedMediaPackages = run.ownedMediaPackages,
         )
         val result = try {
             guardedRun(run, item, ctx, cleanupTimeoutMs)
@@ -564,12 +619,14 @@ class ScenarioBatchSession(
         }
         if (status == ScenarioCleanupStatus.PASSED) {
             run.artifacts.remove(pending.owner.packageName, pending.kind)
-            setCleanup(run, pending, status, null)
+            setCleanup(run, pending, status, null, null)
         } else {
             val wire = result.leftover?.takeIf { it.isNotBlank() }
                 ?: result.error?.takeIf { it in ALARM_LEFTOVER_WIRES }
                 ?: pending.kind.wire
-            setCleanup(run, pending, status, wire)
+            val reason = result.error?.takeIf { it.isNotBlank() }
+                ?: result.verifierDetail?.takeIf { it.isNotBlank() }
+            setCleanup(run, pending, status, wire, reason)
         }
     }
 
@@ -578,9 +635,19 @@ class ScenarioBatchSession(
         pending: PendingCleanup,
         status: ScenarioCleanupStatus,
         leftover: String?,
+        reason: String? = null,
     ) {
         val owner = run.results[pending.resultIndex]
-        run.results[pending.resultIndex] = owner.copy(cleanupStatus = status, leftover = leftover)
+        val detail = listOfNotNull(
+            owner.cleanupDetail,
+            reason?.takeIf { it.isNotBlank() }?.let { "cleanup_reason=$it" },
+        ).filter { it.isNotBlank() }.distinct().joinToString(",").ifBlank { null }
+            ?.let { ScenarioBatchSummaryFormatter.clipDetail(it) }
+        run.results[pending.resultIndex] = owner.copy(
+            cleanupStatus = status,
+            leftover = leftover,
+            cleanupDetail = detail,
+        )
         update { it.copy(results = run.results.toList()) }
     }
 
@@ -603,6 +670,8 @@ class ScenarioBatchSession(
             deviceProfile = deviceProfile.wire,
             appsLeftOpen = run.appsLeftOpen,
             clockLeftovers = run.clockLeftovers,
+            voxVersion = voxVersion,
+            voxVersionCode = voxVersionCode,
         )
         val file = try {
             writeSummaryFile(summary)
@@ -685,7 +754,9 @@ class ScenarioBatchSession(
             packages.putIfAbsent(pkg, r.appLabel)
         }
         for (pkg in seen) packages.putIfAbsent(pkg, null)
-        packages.keys.removeAll { VoxBuiltInApps.isVoxPackage(it) }
+        packages.keys.removeAll {
+            VoxBuiltInApps.isVoxPackage(it) || it.lowercase() in run.protectedMediaPackages
+        }
         run.cleaning = true
         val left = try {
             runner.sweep(packages)
@@ -753,6 +824,7 @@ class ScenarioBatchSession(
                         isStopRequested = { run.cleanupAborted },
                         localeIsRu = run.localeIsRu,
                         isCleanup = true,
+                        ownedMediaPackages = run.ownedMediaPackages,
                     )
                     val result = guardedRun(run, item, ctx, cleanupTimeoutMs)
                     if (result.status == ScenarioRunStatus.PASSED) {

@@ -4,6 +4,7 @@ import ru.vox.assistant.data.ActionMemoryStore
 import ru.vox.assistant.data.ActionRecipe
 import ru.vox.assistant.data.ActionRecipeStep
 import ru.vox.core.debug.VoxDebugLog
+import ru.vox.feature.a11y.TelegramRecipientGate
 
 /**
  * Locally replays an [ActionRecipe] without sending screen trees to the LLM.
@@ -37,6 +38,8 @@ class ActionRecipeReplayer(
         slotValues: Map<String, String>,
         nowMs: Long = System.currentTimeMillis(),
         userQueryHint: String? = null,
+        // A stored selector or the currently visible chat cannot authorize a recipient.
+        expectedTelegramChatQueries: List<String> = emptyList(),
     ): Outcome {
         VoxDebugLog.i(LOG_TAG, "replay id=${recipe.id} steps=${recipe.steps.size}")
         val completed = mutableListOf<ActionRecipeStep>()
@@ -187,13 +190,6 @@ class ActionRecipeReplayer(
                             clicked && after == toggleGoal
                         }
                     } else when (step.actionType.lowercase()) {
-                        "click" -> device.performClick(
-                            matched.id,
-                            matched.left,
-                            matched.top,
-                            matched.right,
-                            matched.bottom,
-                        )
                         "set_text" -> {
                             val text = resolveTextArg(step, slotValues)
                             if (text == null) {
@@ -205,7 +201,50 @@ class ActionRecipeReplayer(
                                     nowMs,
                                 )
                             }
+                            val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
+                            val gate = TelegramRecipientGate.beforeTypeOrSend(
+                                nodes = liveNodes,
+                                packageName = pkg,
+                                expectedChatQueries = expectedTelegramChatQueries,
+                                targetNode = matched,
+                                action = TelegramRecipientGate.Action.SET_TEXT,
+                            )
+                            if (!gate.allowed) {
+                                return fallback(
+                                    recipe,
+                                    completed,
+                                    "telegram_recipient_unverified",
+                                    step.ordinal,
+                                    nowMs,
+                                )
+                            }
                             device.performSetText(matched.id, text)
+                        }
+                        "click" -> {
+                            val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
+                            val sendGate = TelegramRecipientGate.beforeTypeOrSend(
+                                nodes = liveNodes,
+                                packageName = pkg,
+                                expectedChatQueries = expectedTelegramChatQueries,
+                                targetNode = matched,
+                                action = TelegramRecipientGate.Action.CLICK_SEND,
+                            )
+                            if (!sendGate.allowed) {
+                                return fallback(
+                                    recipe,
+                                    completed,
+                                    "telegram_recipient_unverified",
+                                    step.ordinal,
+                                    nowMs,
+                                )
+                            }
+                            device.performClick(
+                                matched.id,
+                                matched.left,
+                                matched.top,
+                                matched.right,
+                                matched.bottom,
+                            )
                         }
                         "scroll" -> device.performScroll(matched.id)
                         else -> false

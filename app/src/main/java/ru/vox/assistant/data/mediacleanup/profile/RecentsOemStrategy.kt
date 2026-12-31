@@ -103,11 +103,16 @@ class HyperOsRecentsStrategy(override val tier: ScenarioStrategyTier) : RecentsO
 /** Launcher labels seen for packages whose Recents card was not found. */
 object HyperOsAppAliases {
     fun forPackage(packageName: String): List<String> = when (packageName.lowercase(Locale.ROOT)) {
-        "com.android.contacts", "com.google.android.contacts" -> listOf(
-            "Контакты", "Телефон", "Contacts", "Phone", "People",
+        "com.android.contacts", "com.google.android.contacts",
+        "com.miui.contacts", "com.xiaomi.contacts" -> listOf(
+            "Контакты", "Телефон", "Phone", "Contacts", "People",
             "Телефонная книга", "Address Book", "Журнал", "Call history",
+            "Вызовы", "Calls", "Dialer",
         )
-        "com.android.dialer", "com.google.android.dialer" -> listOf("Телефон", "Phone", "Вызовы", "Calls")
+        "com.android.dialer", "com.google.android.dialer",
+        "com.android.server.telecom" -> listOf(
+            "Телефон", "Phone", "Контакты", "Contacts", "Вызовы", "Calls", "Dialer",
+        )
         "ru.yandex.music" -> listOf("Яндекс Музыка", "Музыка", "Yandex Music", "Music")
         "ru.yandex.yandexmaps" -> listOf("Яндекс Карты", "Карты", "Yandex Maps", "Maps")
         "org.videolan.vlc", "org.videolan.vlc.debug" -> listOf("VLC", "VLC for Android")
