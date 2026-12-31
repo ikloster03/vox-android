@@ -32,7 +32,7 @@ Standing product invariants (unchanged by this documentation work):
 |----------|------|--------|--------|
 | `ArchitectureAdrReview` | Script `scripts/check-architecture-adrs.sh` | **Active** | ADR docs change |
 | `KonsistNoDataImportsPresentation` | Konsist | **Active** (3 reviewed baseline pairs) | `add-architecture-fitness-tests` / PR #89 |
-| `KonsistNoDomainImportsAndroid` | Konsist | **Active** (explicitly INACTIVE until domain exists) | PR #89 |
+| `KonsistNoDomainImportsAndroid` | Konsist | **INACTIVE** until domain sources are present | PR #89 |
 | `KonsistLayerDependencyDirection` | Konsist | **Active** | PR #89 |
 | `GradleForbiddenModuleEdges` | Gradle project graph | **Active** | PR #89 |
 | `GradleNoModuleCycles` | Gradle project graph | **Active** | PR #89 |

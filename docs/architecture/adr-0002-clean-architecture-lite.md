@@ -63,7 +63,7 @@ Adopt **Clean Architecture Lite**:
 
 - ADRs and OpenSpec speak of CURRENT vs TARGET explicitly.
 - Refactors that extract domain move policy first, Gradle modules second.
-- Planned checks: `KonsistLayerDependencyDirection`,
+- Dependency checks include `KonsistLayerDependencyDirection`,
   `KonsistNoDomainImportsAndroid`, `GradleForbiddenModuleEdges`,
   `GradleNoModuleCycles` (active via `./scripts/check-architecture-fitness.sh`).
 
