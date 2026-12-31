@@ -671,6 +671,7 @@ private fun ScenarioResultDetails(result: ScenarioResult, localeIsRu: Boolean) {
         result.verifierDetail?.let { add(stringResource(R.string.settings_scenarios_verifier, it)) }
         result.error?.takeIf { it != result.verifierDetail }?.let {
             add(stringResource(R.string.settings_scenarios_reason, it))
+            ScenarioBatchCopy.reasonHint(it, localeIsRu)?.let { hint -> add(hint) }
         }
         when (result.cleanupStatus) {
             ScenarioCleanupStatus.PASSED -> add(stringResource(R.string.settings_scenarios_cleanup_ok))

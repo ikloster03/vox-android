@@ -103,3 +103,12 @@ Loading `action_memory.json` MUST disable (or drop) recipes with `{recipient}:di
 #### Scenario: Legacy ambiguous toggle recipe disabled
 - **WHEN** a click step has ambiguous toggle selectors, empty `rowContext`, and old schema
 - **THEN** after load the recipe is disabled until re-learned
+
+### Requirement: Idempotent Toggle Replay
+ActionMemory SHALL record `set_toggle` steps with their desired state and row
+context, and replay SHALL skip the click when the switch already has that state.
+Legacy alarm toggle clicks SHALL honor the goal parsed from the current request.
+
+#### Scenario: Replayed toggle already in desired state
+- **WHEN** a recipe step disables the `16:30` alarm and that switch is already off
+- **THEN** replay performs no click and the step succeeds

@@ -6,13 +6,6 @@ Root Chat/Settings navigation, floating pill chrome, and nested Settings hub des
 
 ## Requirements
 
-### Requirement: Two-tab root bottom navigation
-The app SHALL expose exactly two root bottom-navigation destinations: **Chat** («Чат») and **Settings** («Настройки»).
-
-#### Scenario: Root tabs are Chat and Settings only
-- **WHEN** the user is on a root destination (Chat or Settings hub)
-- **THEN** the floating bottom pill is visible and contains exactly two tabs labeled «Чат» and «Настройки»
-
 ### Requirement: Telegram-style floating pill chrome
 The bottom bar SHALL render as a floating pill above the system navigation insets, with soft shadow and a thin translucent border. The selected tab SHALL use a subtle oval surface tint and a Telegram-blue accent for icon and label; the unselected tab SHALL use a transparent background with clear contrasting icon and label. Screen content on root tabs MUST NOT be obscured by the pill.
 
@@ -39,11 +32,11 @@ The Settings root screen SHALL be a hub listing four navigation rows — **Permi
 - **THEN** they see navigation rows for Permissions, Models, LLM, and Test
 
 ### Requirement: Permissions holds former setup controls
-The former Setup / permissions content (default assistant, accessibility, microphone, contacts, phone, HyperOS/battery hints, version line, and related actions) SHALL live entirely on the Permissions screen with no loss of controls.
+The former Setup / permissions content (default assistant, accessibility, microphone, contacts, phone, HyperOS/battery hints, and related actions) SHALL live entirely on the Permissions screen with no loss of controls. The app version line MUST NOT appear on Permissions.
 
 #### Scenario: Permissions keeps former setup controls
 - **WHEN** the user opens Permissions from Settings
-- **THEN** all former Setup permission/status rows and actions are available on that screen
+- **THEN** all former Setup permission/status rows and actions are available and the app version footer is not shown on that screen
 
 ### Requirement: Nested screens hide the pill and support Back
 On nested Settings destinations (Permissions, Models, LLM, Test) the floating bottom pill SHALL be hidden. Each nested screen SHALL show a top app bar with the screen title and a Back action that returns to the Settings hub. The system Back gesture/button SHALL likewise return to the Settings hub.
@@ -154,19 +147,19 @@ The Permissions screen top SHALL show a compact connected/required summary plus 
 - **THEN** the summary announces connected and required counts for TalkBack
 
 ### Requirement: Nested Plan and Memory destinations
-The app SHALL expose nested destinations under Plan and Memory: Plan completed list, Plan task create/edit, and Memory fact create/edit. These destinations MUST NOT appear as root bottom-bar tabs. The floating bottom pill MUST stay hidden on all nested Plan/Memory routes (same policy as nested Settings). System Back and toolbar Back MUST pop to the parent Plan or Memory root (or Completed when editing from there).
+Plan and Memory (plus Plan completed, Plan task editor, Memory fact/action editors) SHALL be nested under Assistant — not root tabs. The floating pill MUST stay hidden on all of them. Back from Plan/Memory returns to Assistant/Chat; editor Back pops to the parent Plan/Memory (or Completed).
 
 #### Scenario: Nested plan routes hide the pill
-- **WHEN** the user is on Plan completed or a Plan task editor
+- **WHEN** the user is on Plan, Plan completed, or a Plan task editor
 - **THEN** the floating pill is hidden whether or not the IME is visible
 
 #### Scenario: Nested memory routes hide the pill
-- **WHEN** the user is on a Memory fact editor
+- **WHEN** the user is on Memory or a Memory fact/action editor
 - **THEN** the floating pill is hidden whether or not the IME is visible
 
 #### Scenario: Root tabs unchanged
 - **WHEN** the app starts on the main graph
-- **THEN** root tabs remain exactly Chat, Plan, Memory, Settings
+- **THEN** root tabs remain exactly Assistant (`chat`) and Settings
 
 ### Requirement: Default apps settings navigation
 The Settings hub SHALL include a compact destination «Приложения по умолчанию». Nested screens for the category list and per-category app picker SHALL use Back navigation, hide the floating bottom pill, keep touch targets ≥48.dp, and expose TalkBack semantics (`contentDescription`, `Role.Button`, selected state where applicable). Rows SHALL stay compact (≤2 lines) using shared compact list / settings chrome patterns and `MaterialTheme.colorScheme` only.
@@ -218,3 +211,69 @@ Root tab content bottom inset MUST reserve floating-pill height, outer bottom pa
 #### Scenario: Open keyboard drops pill reservation
 - **WHEN** the IME becomes visible on a root tab
 - **THEN** the floating pill is hidden and content bottom padding no longer reserves the pill gap
+
+### Requirement: Settings hub shows app version footer
+The Settings hub SHALL show the app version at the very bottom of the scrollable content in the existing format `Vox v{versionName} ({versionCode})`, using `MaterialTheme.colorScheme` only, with a TalkBack-friendly `contentDescription`, and with bottom clearance so the line is not obscured by the floating pill.
+
+#### Scenario: Version visible at bottom of Settings
+- **WHEN** the user opens the Settings hub and scrolls to the end
+- **THEN** they see the version line and TalkBack can announce the app version
+
+#### Scenario: Version cleared of the floating pill
+- **WHEN** the Settings hub is shown with the IME closed
+- **THEN** the version line sits above the floating pill via existing bottom content padding / clearance
+
+### Requirement: Assistant overflow opens Plan and Memory
+Opening «Память» / «Memory» or «Планирование» / «Plan» from the Assistant overflow menu SHALL navigate to the existing Memory or Plan screens as nested destinations (pill hidden, Back to Assistant).
+
+#### Scenario: Overflow Memory navigation
+- **WHEN** the user chooses Memory from the Assistant overflow menu
+- **THEN** the Memory screen opens with Back returning to Assistant/Chat
+
+#### Scenario: Overflow Plan navigation
+- **WHEN** the user chooses Plan from the Assistant overflow menu
+- **THEN** the Plan screen opens with Back returning to Assistant/Chat and completed-tasks navigation from Plan still works
+
+### Requirement: Back from Plan or Memory to Assistant
+System Back and toolbar Back on the Plan or Memory root screens SHALL return to the Assistant Chat screen.
+
+#### Scenario: Toolbar Back from Plan
+- **WHEN** the user activates TopAppBar Back on Plan
+- **THEN** navigation returns to Assistant/Chat
+
+#### Scenario: Toolbar Back from Memory
+- **WHEN** the user activates TopAppBar Back on Memory
+- **THEN** navigation returns to Assistant/Chat
+
+### Requirement: Four-tab root bottom navigation with Notes
+The app SHALL expose exactly four root bottom-navigation destinations: **Assistant** («Ассистент», route `chat`), **Tasks** («Задачи», route `tasks`), **Notes** («Заметки», route `notes`), and **Settings** («Настройки»). Plan and Memory remain nested under Assistant.
+
+#### Scenario: Root tabs are Assistant, Tasks, Notes, and Settings
+- **WHEN** the user is on a root destination (Assistant, Tasks, Notes, or Settings hub)
+- **THEN** the floating bottom pill is visible and contains exactly four tabs labeled «Ассистент», «Задачи», «Заметки», and «Настройки» (EN: Assistant, Tasks, Notes, Settings)
+
+#### Scenario: Notes editor hides the pill
+- **WHEN** the user opens a note editor from the Notes tab
+- **THEN** the floating bottom pill is hidden and Back returns to the Notes list
+
+### Requirement: Notes Pure Writer root keeps floating pill
+The Notes root destination (`notes`) SHALL host the Pure Writer distraction-free editor as the primary surface while the four-tab floating bottom pill remains visible (Assistant · Tasks · Notes · Settings). Floating editor chrome (notebook pill and new-note `+`) SHALL clear the pill via above-pill padding and SHALL tuck or hide when the IME is open (same IME hide policy as other root tabs). Nested `vox_note/{noteId}` MAY remain for deep links; when used, it continues to hide the floating pill.
+
+#### Scenario: Notes root shows four-tab pill
+- **WHEN** the user is on the Notes root tab with the IME closed
+- **THEN** the floating bottom pill is visible with exactly four tabs and the Pure Writer editor is shown
+
+#### Scenario: Nested note route still hides pill
+- **WHEN** navigation is on `vox_note/{noteId}`
+- **THEN** the floating bottom pill is hidden
+
+### Requirement: Self-Check nested Settings destination
+The Settings hub SHALL include a navigation row for Self-Check («Режим проверки» / «Self-Check») as a nested settings destination (route `self_check`), listed next to App Explorer. Activating the row SHALL open the Self-Check screen; Back SHALL return to the Settings hub. The floating bottom pill SHALL be hidden on this nested route.
+
+#### Scenario: Hub lists Self-Check beside App Explorer
+- **WHEN** the user opens the Settings hub
+- **THEN** they see a Self-Check row with title and short subtitle, and tapping it navigates to `self_check`
+
+#### Scenario: Nested Self-Check hides pill
+- **WHEN** the user is on the Self-Check screen
+- **THEN** `isNestedSettingsRoute` is true and the floating bottom pill is hidden

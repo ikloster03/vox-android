@@ -1,0 +1,100 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:ActionHighlightOverlay.kt$ActionHighlightOverlay.HighlightView$ENABLE_AGSL_EDGE &amp;&amp; Build.VERSION.SDK_INT &gt;= 33 &amp;&amp; !edgeRuntimeFailed &amp;&amp; canvas.isHardwareAccelerated</ID>
+    <ID>ComplexCondition:ActionHighlightOverlay.kt$ActionHighlightOverlay.HighlightView$state.left != null &amp;&amp; state.top != null &amp;&amp; state.right != null &amp;&amp; state.bottom != null &amp;&amp; state.right &gt; state.left &amp;&amp; state.bottom &gt; state.top</ID>
+    <ID>ComplexCondition:ActionHighlightOverlay.kt$ActionHighlightOverlay.HighlightView$w &gt; 0 &amp;&amp; h &gt; 0 &amp;&amp; animating &amp;&amp; !suppressed</ID>
+    <ID>ComplexCondition:AlarmGoalParser.kt$AlarmGoalParser$before == "не" || before.endsWith(" не") || before.endsWith("don't") || before.endsWith("do not")</ID>
+    <ID>ComplexCondition:AlarmGoalTurnGate.kt$AlarmGoalTurnGate$!result.passed &amp;&amp; result.found &amp;&amp; result.checked != null &amp;&amp; !result.ambiguous &amp;&amp; !device.shouldAbort()</ID>
+    <ID>ComplexCondition:AppExplorerEngine.kt$AppExplorerEngine$belongsToTarget(driver.currentSnapshot().packageName) &amp;&amp; screenSignature(driver.currentSnapshot()) != currentSig &amp;&amp; unwind &lt; 6 &amp;&amp; depth &gt; 0</ID>
+    <ID>ComplexCondition:AppExplorerEngine.kt$AppExplorerEngine$queue.isNotEmpty() &amp;&amp; budgetLeft() &amp;&amp; screens.size &lt; config.maxScreens &amp;&amp; !cancelled.get() &amp;&amp; !timedOut()</ID>
+    <ID>ComplexCondition:ClickOcclusionPolicy.kt$ClickOcclusionPolicy$cls.contains("tabview") || cls.contains("bottomnavigationitem") || cls.contains("navigationbaritem") || cls.endsWith("tab")</ID>
+    <ID>ComplexCondition:ClickOcclusionPolicy.kt$ClickOcclusionPolicy$viewId == "fab" || viewId.startsWith("fab_") || viewId.endsWith("_fab") || viewId.contains("add_alarm") || viewId.contains("alarm_add") || viewId == "add_button" || viewId == "add_btn"</ID>
+    <ID>ComplexCondition:ClickOcclusionPolicy.kt$ClickOcclusionPolicy$viewId.contains("navigation_bar_item") || viewId.startsWith("tab_") || viewId.endsWith("_tab") || viewId == "tab"</ID>
+    <ID>ComplexCondition:ScreenDistiller.kt$ScreenDistiller.NodeSnapshot$isClickable || isEditable || isScrollable || isCheckable</ID>
+    <ID>ComplexCondition:ScreenSettleWaiter.kt$ScreenSettleWaiter$current != null &amp;&amp; last != null &amp;&amp; current.treeFingerprint == last.treeFingerprint &amp;&amp; packagesEqual(current.packageName, last.packageName)</ID>
+    <ID>ComplexCondition:ScrollTargetPolicy.kt$ScrollTargetPolicy$candidate.height &gt;= candidate.width &amp;&amp; (candidate.actions.forward || candidate.actions.backward || (!candidate.actions.hasHorizontal &amp;&amp; !candidate.actions.hasVertical))</ID>
+    <ID>ComplexCondition:ScrollTargetPolicy.kt$ScrollTargetPolicy$candidate.scrollable &amp;&amp; candidate.width &gt; 0 &amp;&amp; candidate.height &gt; 0 &amp;&amp; candidate.width &gt;= candidate.height * 4 &amp;&amp; candidate.height &lt;= 200</ID>
+    <ID>ComplexCondition:ScrollTargetPolicy.kt$ScrollTargetPolicy$rows != null &amp;&amp; cols != null &amp;&amp; cols &gt; rows &amp;&amp; rows &lt;= 1</ID>
+    <ID>ComplexCondition:TelegramChatContext.kt$TelegramChatContext$a.left == null || a.top == null || a.right == null || a.bottom == null</ID>
+    <ID>ComplexCondition:TelegramChatContext.kt$TelegramChatContext$b.left == null || b.top == null || b.right == null || b.bottom == null</ID>
+    <ID>ComplexCondition:TelegramRecipientGate.kt$TelegramRecipientGate$targetNode == null || nodes.none { it == targetNode } || (!packageName.isNullOrBlank() &amp;&amp; !isTelegramPackage(packageName))</ID>
+    <ID>ComplexCondition:TelegramSendButtonFinder.kt$TelegramSendButtonFinder$h == "send" || h.startsWith("send ") || h.startsWith("send_") || h.startsWith("sendmessage")</ID>
+    <ID>ComplexCondition:TelegramSendButtonFinder.kt$TelegramSendButtonFinder$h.contains("send message") || h.contains("send_message") || h.contains("chat_send") || h.contains("btn_send") || h.endsWith("_send") || h.endsWith("/send")</ID>
+    <ID>ComplexCondition:ToggleSetPolicy.kt$ToggleSetPolicy$sw != null &amp;&amp; (timeOf(sw) ?: timeOf(byId)) == time &amp;&amp; (rowSubtitle.isNullOrBlank() || sw in togglesForTime(nodes, time, rowSubtitle))</ID>
+    <ID>ComplexCondition:VoxAccessibilityService.kt$VoxAccessibilityService$b.left == target.left &amp;&amp; b.top == target.top &amp;&amp; b.right == target.right &amp;&amp; b.bottom == target.bottom &amp;&amp; node.viewIdResourceName?.substringAfterLast('/') == target.viewId &amp;&amp; node.text?.toString()?.take(120) == target.text &amp;&amp; recentsDesc(node) == target.desc</ID>
+    <ID>ComplexCondition:VoxAccessibilityService.kt$VoxAccessibilityService$fallbackLeft != null &amp;&amp; fallbackTop != null &amp;&amp; fallbackRight != null &amp;&amp; fallbackBottom != null &amp;&amp; SemanticClickHelper.isValidTapBounds( fallbackLeft, fallbackTop, fallbackRight, fallbackBottom, )</ID>
+    <ID>ComplexCondition:VoxAccessibilityService.kt$VoxAccessibilityService$startX &lt; 0 || startY &lt; 0 || endX &lt; 0 || endY &lt; 0</ID>
+    <ID>CyclomaticComplexMethod:ActionHighlightOverlay.kt$ActionHighlightOverlay.HighlightView$private fun drawFrame(canvas: Canvas)</ID>
+    <ID>CyclomaticComplexMethod:ActionHighlightOverlay.kt$ActionHighlightOverlay.HighlightView$private fun updateGeometry(w: Int, h: Int)</ID>
+    <ID>CyclomaticComplexMethod:AlarmGoalParser.kt$AlarmGoalParser$fun extractAllTimes(text: String): List&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:AlarmGoalVerifier.kt$AlarmGoalVerifier$fun verify( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, goal: Goal, localeRu: Boolean = true, ): Verification</ID>
+    <ID>CyclomaticComplexMethod:AppExplorerEngine.kt$AppExplorerEngine$fun explore( packageName: String, appLabel: String, appVersionCode: Long, appVersionName: String, onProgress: (ExplorerProgress) -&gt; Unit = {}, ): AppUiMapDraft</ID>
+    <ID>CyclomaticComplexMethod:ClickOcclusionPolicy.kt$ClickOcclusionPolicy$fun looksLikeFab(node: ScreenDistiller.DistilledNode): Boolean</ID>
+    <ID>CyclomaticComplexMethod:ClickOcclusionPolicy.kt$ClickOcclusionPolicy$fun shouldRefuse( target: ScreenDistiller.DistilledNode?, allNodes: List&lt;ScreenDistiller.DistilledNode&gt;, occludingWindows: List&lt;Bounds&gt; = emptyList(), visibleToUser: Boolean = true, ): Refusal?</ID>
+    <ID>CyclomaticComplexMethod:ExplorerActionGuard.kt$ExplorerActionGuard$fun evaluateTap(element: ElementProbe, targetPackage: String? = null): Decision</ID>
+    <ID>CyclomaticComplexMethod:ExplorerStatusClassifier.kt$ExplorerStatusClassifier$fun classify(input: Input): Outcome</ID>
+    <ID>CyclomaticComplexMethod:NodeRematchPolicy.kt$NodeRematchPolicy$fun findBestMatch( liveNodes: List&lt;ScreenDistiller.DistilledNode&gt;, target: ScreenDistiller.DistilledNode, ): ScreenDistiller.DistilledNode?</ID>
+    <ID>CyclomaticComplexMethod:ScenarioNodeRematch.kt$ScenarioNodeRematch$private fun stable(a: ScreenDistiller.DistilledNode, b: ScreenDistiller.DistilledNode): Boolean</ID>
+    <ID>CyclomaticComplexMethod:ScreenSettleWaiter.kt$ScreenSettleWaiter$suspend fun waitUntilSettled( mode: ScreenSettleMode, shouldAbort: () -&gt; Boolean = { false }, readSignature: suspend () -&gt; ScreenSignature?, delayMs: suspend (Long) -&gt; Unit = { delay(it) }, nowMs: () -&gt; Long = { System.currentTimeMillis() }, policy: ScreenSettlePolicy = ScreenSettlePolicy.forMode(mode), ): SettleWaitResult</ID>
+    <ID>CyclomaticComplexMethod:ScrollTargetPolicy.kt$ScrollTargetPolicy$fun isHorizontalPagerOrStrip(candidate: Candidate): Boolean</ID>
+    <ID>CyclomaticComplexMethod:ScrollTargetPolicy.kt$ScrollTargetPolicy$fun isVerticallyScrollableCandidate(candidate: Candidate): Boolean</ID>
+    <ID>CyclomaticComplexMethod:TelegramAdapter.kt$TelegramAdapter$private suspend fun composeAndSend( service: VoxAccessibilityService, chat: String, body: String, swapped: Boolean, ): Result</ID>
+    <ID>CyclomaticComplexMethod:TelegramAdapter.kt$TelegramAdapter$private suspend fun typeMessageAndSend( service: VoxAccessibilityService, chat: String, body: String, chatQueries: List&lt;String&gt; = TelegramSendPlanner.chatSearchQueries(chat), ): Result</ID>
+    <ID>CyclomaticComplexMethod:TelegramAdapter.kt$TelegramAdapter$suspend fun sendMessage(chatQuery: String, text: String): Result</ID>
+    <ID>CyclomaticComplexMethod:TelegramSendClickPolicy.kt$TelegramSendClickPolicy$private fun categoryForSheetLabel(label: String): String?</ID>
+    <ID>CyclomaticComplexMethod:ToggleSetPolicy.kt$ToggleSetPolicy$fun resolveTarget( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, nodeId: Int?, selector: UiNodeSelector?, rowTime: String?, rowSubtitle: String?, ): Resolution</ID>
+    <ID>CyclomaticComplexMethod:ToggleSetPolicy.kt$ToggleSetPolicy$fun switchInSameRow( anchor: ScreenDistiller.DistilledNode, nodes: List&lt;ScreenDistiller.DistilledNode&gt;, ): ScreenDistiller.DistilledNode?</ID>
+    <ID>CyclomaticComplexMethod:ToggleSetPolicy.kt$ToggleSetPolicy$fun verify( before: Boolean?, after: Boolean?, desired: Boolean, clicked: Boolean, localeRu: Boolean = true, blocked: Boolean = false, ): Result</ID>
+    <ID>CyclomaticComplexMethod:UiActionArgsParser.kt$UiActionArgsParser$fun parseSelector( nested: JsonObject?, flat: JsonObject?, promoteTopLevelText: Boolean = true, ): UiNodeSelector?</ID>
+    <ID>CyclomaticComplexMethod:UiNodeSelector.kt$UiNodeSelectorMatcher$fun matches(node: ScreenDistiller.DistilledNode, selector: UiNodeSelector): Boolean</ID>
+    <ID>CyclomaticComplexMethod:VoxAccessibilityService.kt$VoxAccessibilityService$fun occludingWindowBounds(): List&lt;ClickOcclusionPolicy.Bounds&gt;</ID>
+    <ID>CyclomaticComplexMethod:VoxAccessibilityService.kt$VoxAccessibilityService$fun performScenarioAction( expected: ScreenDistiller.DistilledNode, targetPackage: String, action: ScenarioNodeAction, text: String = "", ): Boolean</ID>
+    <ID>CyclomaticComplexMethod:VoxAccessibilityService.kt$VoxAccessibilityService$fun recentsSnapshot(defaultHome: String? = null): RecentsSnapshot</ID>
+    <ID>CyclomaticComplexMethod:VoxAccessibilityService.kt$VoxAccessibilityService$fun visionWindowPackages(): List&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:VoxAccessibilityService.kt$VoxAccessibilityService$private fun clickWithFallbacks( start: AccessibilityNodeInfo, allowGestureFallback: Boolean = true, highlightLabel: String? = null, allowParentWalk: Boolean = true, ): Boolean</ID>
+    <ID>CyclomaticComplexMethod:VoxAccessibilityService.kt$VoxAccessibilityService$private fun preferredRootSelection(targetPackage: String? = null): RootSelection?</ID>
+    <ID>LargeClass:AppExplorerEngine.kt$AppExplorerEngine</ID>
+    <ID>LargeClass:TelegramAdapter.kt$TelegramAdapter</ID>
+    <ID>LargeClass:VoxAccessibilityService.kt$VoxAccessibilityService : AccessibilityService</ID>
+    <ID>LongMethod:ActionHighlightOverlay.kt$ActionHighlightOverlay$fun attach()</ID>
+    <ID>LongMethod:ActionHighlightOverlay.kt$ActionHighlightOverlay.HighlightView$private fun drawLabel(canvas: Canvas, now: Long, masterAlpha: Float): Boolean</ID>
+    <ID>LongMethod:ActionHighlightOverlay.kt$ActionHighlightOverlay.HighlightView$private fun updateGeometry(w: Int, h: Int)</ID>
+    <ID>LongMethod:ActionStopOverlay.kt$ActionStopOverlay$private fun ensureAttachedLocked()</ID>
+    <ID>LongMethod:AppExplorerEngine.kt$AppExplorerEngine$fun explore( packageName: String, appLabel: String, appVersionCode: Long, appVersionName: String, onProgress: (ExplorerProgress) -&gt; Unit = {}, ): AppUiMapDraft</ID>
+    <ID>LongMethod:AppExplorerEngine.kt$AppExplorerEngine$fun recoverToTarget( exitLabel: String?, allowBack: Boolean, ): Boolean</ID>
+    <ID>LongMethod:ExplorerUiSettle.kt$ExplorerUiSettle$fun waitUntilSettled( minMs: Long = 300L, maxMs: Long = 2_500L, quietMs: Long = 400L, pollMs: Long = 50L, readFingerprint: () -&gt; String?, sleepMs: (Long) -&gt; Unit = { ms -&gt; Thread.sleep(ms) }, nowMs: () -&gt; Long = { System.currentTimeMillis() }, shouldAbort: () -&gt; Boolean = { false }, ): Result</ID>
+    <ID>LongMethod:ScreenSettleWaiter.kt$ScreenSettleWaiter$suspend fun waitUntilSettled( mode: ScreenSettleMode, shouldAbort: () -&gt; Boolean = { false }, readSignature: suspend () -&gt; ScreenSignature?, delayMs: suspend (Long) -&gt; Unit = { delay(it) }, nowMs: () -&gt; Long = { System.currentTimeMillis() }, policy: ScreenSettlePolicy = ScreenSettlePolicy.forMode(mode), ): SettleWaitResult</ID>
+    <ID>LongMethod:ScrollTargetPolicy.kt$ScrollTargetPolicy$suspend fun scrollWithTabGuard( direction: Direction, excludedIds: MutableSet&lt;Int&gt; = mutableSetOf(), maxRetries: Int = MAX_TAB_REVERT_RETRIES, readNodes: suspend () -&gt; List&lt;ScreenDistiller.DistilledNode&gt;, scrollNode: suspend (nodeId: Int, down: Boolean) -&gt; Pair&lt;Boolean, ScrollMethod?&gt;, clickNode: suspend (nodeId: Int) -&gt; Boolean, settle: suspend () -&gt; Unit = {}, log: (String) -&gt; Unit = {}, ): GuardedScrollResult</ID>
+    <ID>LongMethod:ScrollUntilTextPolicy.kt$ScrollUntilTextPolicy$suspend fun scrollUntil( selector: UiNodeSelector, maxScrolls: Int = DEFAULT_MAX_SCROLLS, scrollBackward: Boolean = false, shouldAbort: () -&gt; Boolean = { false }, read: suspend () -&gt; ScrollUntilSnapshot, scrollOnce: suspend (backward: Boolean) -&gt; Boolean, settleAfterScroll: suspend () -&gt; Unit = {}, ): ScrollUntilResult</ID>
+    <ID>LongMethod:TelegramAdapter.kt$TelegramAdapter$private suspend fun composeAndSend( service: VoxAccessibilityService, chat: String, body: String, swapped: Boolean, ): Result</ID>
+    <ID>LongMethod:TelegramAdapter.kt$TelegramAdapter$private suspend fun openUniqueChatRow( service: VoxAccessibilityService, queries: List&lt;String&gt;, excludeEditable: Boolean, excludeNodeId: Int? = null, ): TelegramChatContext.RecipientEvidence</ID>
+    <ID>LongMethod:TelegramAdapter.kt$TelegramAdapter$private suspend fun typeMessageAndSend( service: VoxAccessibilityService, chat: String, body: String, chatQueries: List&lt;String&gt; = TelegramSendPlanner.chatSearchQueries(chat), ): Result</ID>
+    <ID>LongMethod:TelegramAdapter.kt$TelegramAdapter$suspend fun sendMessage(chatQuery: String, text: String): Result</ID>
+    <ID>LongMethod:TelegramChatContext.kt$TelegramChatContext$private fun evaluateOpenChat( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, lowered: List&lt;String&gt;, composer: ScreenDistiller.DistilledNode, ): RecipientEvidence</ID>
+    <ID>LongMethod:VoxAccessibilityService.kt$VoxAccessibilityService$fun performScenarioAction( expected: ScreenDistiller.DistilledNode, targetPackage: String, action: ScenarioNodeAction, text: String = "", ): Boolean</ID>
+    <ID>LongMethod:VoxAccessibilityService.kt$VoxAccessibilityService$fun performVerticalScroll(nodeId: Int, down: Boolean): VerticalScrollResult</ID>
+    <ID>LongMethod:VoxAccessibilityService.kt$VoxAccessibilityService$private fun clickWithFallbacks( start: AccessibilityNodeInfo, allowGestureFallback: Boolean = true, highlightLabel: String? = null, allowParentWalk: Boolean = true, ): Boolean</ID>
+    <ID>LongMethod:VoxAccessibilityService.kt$VoxAccessibilityService$private fun preferredRootSelection(targetPackage: String? = null): RootSelection?</ID>
+    <ID>LongParameterList:ActionHighlightOverlay.kt$ActionHighlightOverlay.Api33$( shader: Shader, w: Float, h: Float, radii: FloatArray, pRadii: FloatArray, edgeStart: FloatArray, arcStart: FloatArray, perimeter: Float, span: Float, density: Float, )</ID>
+    <ID>LongParameterList:ActionOverlayGeometry.kt$ActionOverlayGeometry$( aL: Float, aT: Float, aR: Float, aB: Float, bL: Float, bT: Float, bR: Float, bB: Float, pad: Float, )</ID>
+    <ID>LongParameterList:ActionOverlayGeometry.kt$ActionOverlayGeometry$( pill: PillLayout, targetLeft: Float, targetTop: Float, targetRight: Float, targetBottom: Float, density: Float, )</ID>
+    <ID>LongParameterList:ActionOverlayGeometry.kt$ActionOverlayGeometry$( screenW: Float, screenH: Float, pillWidth: Float, density: Float, insetTop: Float, insetBottom: Float, )</ID>
+    <ID>LongParameterList:NodeRematchPolicy.kt$NodeRematchPolicy$( liveSpoken: String?, liveContentDescription: String?, liveClassSimple: String?, liveViewIdSimple: String?, liveClickable: Boolean, liveEditable: Boolean, liveLeft: Int, liveTop: Int, liveRight: Int, liveBottom: Int, target: ScreenDistiller.DistilledNode, liveRow: String? = null, )</ID>
+    <ID>LongParameterList:NodeRematchPolicy.kt$NodeRematchPolicy$( liveSpoken: String?, liveContentDescription: String?, liveClassSimple: String?, liveViewIdSimple: String?, liveClickable: Boolean, liveEditable: Boolean, target: ScreenDistiller.DistilledNode, )</ID>
+    <ID>LongParameterList:PostActionScreenPayload.kt$PostActionScreenPayload$( message: String, outcome: DeliveryOutcome, matched: Boolean, scrollsPerformed: Int, matchedNodeId: Int?, windowChanged: Boolean, appChanged: Boolean, screenJson: String?, aborted: Boolean = false, endOfList: Boolean = false, )</ID>
+    <ID>LongParameterList:SecureScreenshotCapturer.kt$SecureScreenshotCapturer$( service: AccessibilityService, enabled: Boolean, callsThisTurn: Int, nodes: List&lt;VisionSecurityGuard.NodeProbe&gt;, windowPackages: List&lt;String&gt;, localeIsRu: Boolean, )</ID>
+    <ID>LongParameterList:ToggleSetPolicy.kt$ToggleSetPolicy$( target: ScreenDistiller.DistilledNode, desired: Boolean, guard: ToggleFlapGuard, read: suspend () -&gt; List&lt;ScreenDistiller.DistilledNode&gt;, click: suspend (ScreenDistiller.DistilledNode) -&gt; Boolean, settle: suspend () -&gt; Unit, localeRu: Boolean = true, allowRecoveryFlip: Boolean = false, log: (String) -&gt; Unit = {}, )</ID>
+    <ID>LongParameterList:VoxAccessibilityService.kt$VoxAccessibilityService$( left: Int, top: Int, right: Int, bottom: Int, packageName: String?, label: String, )</ID>
+    <ID>NestedBlockDepth:AppExplorerEngine.kt$AppExplorerEngine$fun explore( packageName: String, appLabel: String, appVersionCode: Long, appVersionName: String, onProgress: (ExplorerProgress) -&gt; Unit = {}, ): AppUiMapDraft</ID>
+    <ID>NestedBlockDepth:ExplorerUiSettle.kt$ExplorerUiSettle$fun waitForStableTargetSnapshot( timeoutMs: Long = 5_000L, quietMs: Long = 600L, pollMs: Long = 100L, isTargetForeground: (ExplorerScreenSnapshot) -&gt; Boolean, isNonEmpty: (ExplorerScreenSnapshot) -&gt; Boolean = { it.nodes.isNotEmpty() }, readSnapshot: () -&gt; ExplorerScreenSnapshot, sleepMs: (Long) -&gt; Unit = { ms -&gt; Thread.sleep(ms) }, nowMs: () -&gt; Long = { System.currentTimeMillis() }, shouldAbort: () -&gt; Boolean = { false }, ): Result</ID>
+    <ID>NestedBlockDepth:VoxAccessibilityService.kt$VoxAccessibilityService$fun clickControlCenterNode(expected: ScreenDistiller.DistilledNode): Boolean</ID>
+    <ID>NestedBlockDepth:VoxAccessibilityService.kt$VoxAccessibilityService$fun clickWindowNode(expected: ScreenDistiller.DistilledNode, packageName: String): Boolean</ID>
+    <ID>NestedBlockDepth:VoxAccessibilityService.kt$VoxAccessibilityService$fun performRecentsAction(target: RecentsNode, actionId: Int): Boolean</ID>
+    <ID>NestedBlockDepth:VoxAccessibilityService.kt$VoxAccessibilityService$fun performScenarioAction( expected: ScreenDistiller.DistilledNode, targetPackage: String, action: ScenarioNodeAction, text: String = "", ): Boolean</ID>
+    <ID>NestedBlockDepth:VoxAccessibilityService.kt$VoxAccessibilityService$fun visionNodeProbes(): List&lt;VisionSecurityGuard.NodeProbe&gt;</ID>
+    <ID>NestedBlockDepth:VoxAccessibilityService.kt$VoxAccessibilityService$fun visionWindowPackages(): List&lt;String&gt;</ID>
+    <ID>NestedBlockDepth:VoxAccessibilityService.kt$VoxAccessibilityService$private fun preferredRootSelection(targetPackage: String? = null): RootSelection?</ID>
+  </CurrentIssues>
+</SmellBaseline>
