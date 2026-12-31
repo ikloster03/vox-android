@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.vox.assistant.data.AutoFactExtractor
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.actionmemory.ActionRecipeFallbackPrompt
@@ -81,6 +83,10 @@ class AgentSessionController(
 
     private val seq = AtomicLong(0L)
     private var agentJob: Job? = null
+
+    // Cancellation returns before provider cleanup and the durable chat marker finish.
+    // A replacement may queue immediately, but must not share the old turn's state.
+    private val turnMutex = Mutex()
 
     @Volatile
     private var orchestrator: AgentOrchestrator? = null
@@ -249,7 +255,7 @@ class AgentSessionController(
             return
         }
         agentJob = appScope.launch {
-            runTurn(trimmed, planTaskId = planTaskId)
+            turnMutex.withLock { runTurn(trimmed, planTaskId = planTaskId) }
         }
     }
 
