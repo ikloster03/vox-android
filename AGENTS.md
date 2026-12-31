@@ -102,3 +102,7 @@ See README / `openspec/project.md`: `:app`, `:core-*`, `:feature-voice-assistant
 ## Cursor rules
 
 Project rules live under `.cursor/rules/` (OpenSpec + CodeGraph + commits). Keep them in sync with this file.
+
+## Independent model review
+
+For any LLM-generated code, follow [CONTRIBUTING.md](CONTRIBUTING.md) and require a different model family to complete the [review checklist](docs/llm-review.md) on the final diff before merge.

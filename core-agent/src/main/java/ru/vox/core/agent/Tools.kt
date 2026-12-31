@@ -29,6 +29,36 @@ sealed class ToolResult {
     data class Ok(val output: String) : ToolResult()
     data class Err(val message: String) : ToolResult()
     data class NeedsConfirmation(val summary: String) : ToolResult()
+    /** Missing user input — not a yes/no confirmation and not a failure. */
+    /**
+     * @param question Spoken / shown to the user (no raw ids).
+     * @param agentHint Optional machine hint for tool history so the model can
+     *   pass a chosen id without reading it aloud.
+     */
+    data class NeedsClarification(
+        val question: String,
+        val agentHint: String? = null,
+        /** Ordered ids for in-session choice. Never spoken or stored in chat. */
+        val choiceIds: List<String> = emptyList(),
+        /** Parallel titles for matching free-text replies (never spoken as ids). */
+        val choiceTitles: List<String> = emptyList(),
+        /** Parallel details snippets for free-text matching. */
+        val choiceDetails: List<String> = emptyList(),
+        /** Parallel spoken status labels for free-text matching. */
+        val choiceStatuses: List<String> = emptyList(),
+    ) : ToolResult()
+
+    /**
+     * Structured app-layer proof that a prior goal identity succeeded
+     * (e.g. Telegram Send after the #84 recipient gate + post-click verify).
+     * Clears the matching [TurnFailureLedger] handoff/unconfirmed entry —
+     * never inferred from user-visible phrase matching alone.
+     */
+    data class GoalAchieved(
+        val identityTool: String,
+        val identityArgsJson: String,
+        val summary: String,
+    ) : ToolResult()
 }
 
 object BuiltinTools {
@@ -137,9 +167,10 @@ object BuiltinTools {
             { idOrTitle, title, details, note ->
                 ToolResult.Ok("Обновил задачу $idOrTitle")
             },
-        deletePlanTask: suspend (String) -> ToolResult = { idOrTitle ->
-            ToolResult.Ok("Удалил задачу: $idOrTitle")
-        },
+        deletePlanTask: suspend (String, String?, String?) -> ToolResult =
+            { idOrTitle, _, _ ->
+                ToolResult.Ok("Удалил задачу: $idOrTitle")
+            },
         pauseCurrentTask: suspend () -> ToolResult = {
             ToolResult.Ok("Поставил текущую задачу на паузу.")
         },
@@ -1014,12 +1045,16 @@ object BuiltinTools {
                     )
                 },
                 execute = { args, _ ->
-                    val idOrTitle = Args.string(args, "id_or_title")
-                        ?: Args.string(args, "id")
+                    val idOrTitle = Args.string(args, "id")
+                        ?: Args.string(args, "id_or_title")
                         ?: Args.string(args, "title")
                         ?: Args.string(args, "query")
                         ?: return@AgentTool ToolResult.Err("Нужен id_or_title")
-                    deletePlanTask(idOrTitle)
+                    deletePlanTask(
+                        idOrTitle,
+                        Args.string(args, "confirmed_title"),
+                        Args.string(args, "confirmed_details"),
+                    )
                 },
             ),
             AgentTool(

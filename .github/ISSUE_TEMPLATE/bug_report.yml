@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a reproducible Vox problem
+body:
+  - type: markdown
+    attributes:
+      value: Use SECURITY.md for vulnerabilities. Remove keys, contacts, messages and screen data.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Vox version, device, Android, ROM and TalkBack state
+      description: Include STT engine and provider if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps, expected behavior and actual result
+      description: Include frequency and any workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostic excerpt

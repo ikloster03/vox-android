@@ -71,7 +71,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.core.agent.VoiceConfirmationMatcher
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttListener
 import ru.vox.core.debug.VoxDebugLog
@@ -163,11 +162,11 @@ fun AssistantOverlayScreen(
     }
     stopMediaRef[0] = { bargeIn -> stopOverlayMedia(bargeIn) }
 
-    fun submitToAgent(text: String) {
+    fun submitToAgent(text: String, voiceToken: Int? = null) {
+        val trimmed = listenGate.acceptInput(text, voiceToken) ?: return
+        awaitingVoiceConfirmation = false
         // Mic off as soon as the phrase is accepted — never listen during/after the turn.
         stopListeningIfNeeded(reason = "phrase-accepted")
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
         userPhrase = trimmed
         phase = AssistUiPhase.Executing
         statusLine = context.getString(R.string.assist_executing)
@@ -183,7 +182,12 @@ fun AssistantOverlayScreen(
     }
 
     // Mirror application-scoped agent state into overlay UI (mic starts after TTS — see below).
-    LaunchedEffect(agentState.completedSeq, agentState.busy, agentState.awaitingConfirmation) {
+    LaunchedEffect(
+        agentState.completedSeq,
+        agentState.busy,
+        agentState.awaitingConfirmation,
+        agentState.awaitingClarification,
+    ) {
         if (agentState.busy) {
             autoListenAfterTts = false
             phase = AssistUiPhase.Executing
@@ -200,6 +204,15 @@ fun AssistantOverlayScreen(
             statusLine = OverlaySessionController.confirmationStatusHeader(
                 context.getString(R.string.assist_confirm_title),
             )
+            return@LaunchedEffect
+        }
+        if (agentState.awaitingClarification) {
+            awaitingVoiceConfirmation = false
+            phase = AssistUiPhase.Response
+            responseText = agentState.responseText
+            statusLine = agentState.statusLine.ifBlank {
+                context.getString(R.string.status_need_clarification)
+            }
             return@LaunchedEffect
         }
         if (agentState.completedSeq > 0L && agentState.responseText.isNotBlank()) {
@@ -227,6 +240,7 @@ fun AssistantOverlayScreen(
         agentState.speakSeq,
         agentState.interruptedSpeakSeq,
         agentState.awaitingConfirmation,
+        agentState.awaitingClarification,
         textMode,
         agentState.busy,
     ) {
@@ -240,6 +254,7 @@ fun AssistantOverlayScreen(
                 expectedSpeakSeq = agentState.speakSeq,
                 interruptedSpeakSeq = agentState.interruptedSpeakSeq,
                 awaitingConfirmation = agentState.awaitingConfirmation,
+                awaitingClarification = agentState.awaitingClarification,
             )
         ) {
             return@LaunchedEffect
@@ -254,11 +269,18 @@ fun AssistantOverlayScreen(
                 expectedSpeakSeq = agentState.speakSeq,
                 interruptedSpeakSeq = agentState.interruptedSpeakSeq,
                 awaitingConfirmation = agentState.awaitingConfirmation,
+                awaitingClarification = agentState.awaitingClarification,
             )
         ) {
             return@LaunchedEffect
         }
-        startListeningRef[0](true, true)
+        startListeningRef[0](
+            OverlayListenMode.forConfirmationListen(
+                awaitingConfirmation = agentState.awaitingConfirmation,
+                awaitingClarification = agentState.awaitingClarification,
+            ),
+            true,
+        )
     }
 
     fun startListening(forConfirmation: Boolean = false, fromAutoAfterTts: Boolean = false) {
@@ -336,30 +358,14 @@ fun AssistantOverlayScreen(
                     }
                     partial = text
                     val trimmed = text.trim()
-                    if (forConfirmation || awaitingVoiceConfirmation) {
-                        when (VoiceConfirmationMatcher.match(trimmed)) {
-                            VoiceConfirmationMatcher.Result.CONFIRM -> {
-                                awaitingVoiceConfirmation = false
-                                autoListenAfterTts = false
-                                submitToAgent(context.getString(R.string.assist_confirm_token))
-                            }
-                            VoiceConfirmationMatcher.Result.CANCEL -> {
-                                awaitingVoiceConfirmation = false
-                                autoListenAfterTts = false
-                                submitToAgent(context.getString(R.string.assist_cancel_token))
-                            }
-                            VoiceConfirmationMatcher.Result.UNKNOWN -> {
-                                statusLine = context.getString(R.string.assist_confirm_again)
-                                // Re-prompt via app TTS by re-submitting is wrong; just re-listen.
-                                startListeningRef[0](true, true)
-                            }
-                        }
-                    } else if (autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)) {
+                    if (!forConfirmation && !awaitingVoiceConfirmation &&
+                        autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)
+                    ) {
                         autoListenAfterTts = false
                         onDismiss()
                     } else {
                         autoListenAfterTts = false
-                        submitToAgent(trimmed)
+                        submitToAgent(trimmed, listenToken)
                     }
                 }
 
