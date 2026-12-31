@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Api
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Language
@@ -123,6 +124,14 @@ fun SettingsHubScreen(
             badgeColor = scheme.primaryContainer,
             badgeContentColor = scheme.onPrimaryContainer,
             subtitleOverride = explorerSubtitle,
+        ),
+        SettingsHubItem(
+            route = VoxNavigation.SELF_CHECK,
+            titleRes = R.string.settings_self_check,
+            subtitleRes = R.string.settings_self_check_hint,
+            icon = Icons.AutoMirrored.Rounded.FactCheck,
+            badgeColor = scheme.secondaryContainer,
+            badgeContentColor = scheme.onSecondaryContainer,
         ),
         SettingsHubItem(
             route = VoxNavigation.LANGUAGE,

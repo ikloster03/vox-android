@@ -97,5 +97,23 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # libvox_tinyasr.so is a committed prebuilt (rebuild: scripts/build-tinyasr-ndk.sh).
+      - name: Verify TinyASR native library checksum
+        working-directory: core-audio-stt/src/main/jniLibs/arm64-v8a
+        run: sha256sum -c "$GITHUB_WORKSPACE/native/tinyasr/libvox_tinyasr.so.sha256"
+
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+  architecture-adr-review:
+    name: Architecture ADR review
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate ADR front-matter and relative links
+        run: ./scripts/check-architecture-adrs.sh
+
+      - name: Test ADR validation and negative fixtures
+        run: python3 scripts/test_check_architecture_adrs.py

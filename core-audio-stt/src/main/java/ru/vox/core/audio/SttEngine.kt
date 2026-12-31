@@ -15,6 +15,9 @@ interface SttEngine {
     fun stopListening()
 
     fun destroy()
+
+    /** Optional hard reset before listen-again; default no-op for engines that recreate per start. */
+    fun hardReset(reason: String = "explicit") {}
 }
 
 interface SttListener {

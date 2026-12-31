@@ -26,10 +26,22 @@ object ExplorerCompletionCopy {
             } else {
                 "Exploration of \"$name\" complete: found $screenCount screens"
             }
-            status == ExplorationStatus.PARTIAL -> if (localeIsRu) {
-                "Исследование «$name» частично завершено: найдено $screenCount экранов"
+            status == ExplorationStatus.BUDGET_REACHED ||
+                @Suppress("DEPRECATION")
+                status == ExplorationStatus.PARTIAL -> if (localeIsRu) {
+                "Исследование «$name» достигло лимита шагов: найдено $screenCount экранов"
             } else {
-                "Exploration of \"$name\" partially finished: found $screenCount screens"
+                "Exploration of \"$name\" reached step budget: found $screenCount screens"
+            }
+            status == ExplorationStatus.LOST_APP -> if (localeIsRu) {
+                "Исследование «$name» прервано: приложение потеряно"
+            } else {
+                "Exploration of \"$name\" stopped: app lost"
+            }
+            status == ExplorationStatus.NOTHING_TO_EXPLORE -> if (localeIsRu) {
+                "Исследование «$name»: нечего исследовать"
+            } else {
+                "Exploration of \"$name\": nothing to explore"
             }
             else -> if (localeIsRu) {
                 "Исследование «$name» не удалось"
@@ -58,10 +70,22 @@ object ExplorerCompletionCopy {
             } else {
                 "Exploration of $name is complete, found $screenCount screens"
             }
-            status == ExplorationStatus.PARTIAL -> if (localeIsRu) {
-                "Исследование приложения $name частично завершено, найдено $screenCount экранов"
+            status == ExplorationStatus.BUDGET_REACHED ||
+                @Suppress("DEPRECATION")
+                status == ExplorationStatus.PARTIAL -> if (localeIsRu) {
+                "Исследование приложения $name достигло лимита шагов, найдено $screenCount экранов"
             } else {
-                "Exploration of $name partially finished, found $screenCount screens"
+                "Exploration of $name reached the step budget, found $screenCount screens"
+            }
+            status == ExplorationStatus.LOST_APP -> if (localeIsRu) {
+                "Исследование приложения $name прервано, приложение потеряно"
+            } else {
+                "Exploration of $name stopped, app lost"
+            }
+            status == ExplorationStatus.NOTHING_TO_EXPLORE -> if (localeIsRu) {
+                "В приложении $name нечего исследовать"
+            } else {
+                "Nothing to explore in $name"
             }
             else -> if (localeIsRu) {
                 "Исследование приложения $name не удалось"

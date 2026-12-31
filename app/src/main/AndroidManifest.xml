@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Normal permission: required by AlarmClock.ACTION_SET_ALARM / ACTION_SET_TIMER. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Normal permission: post-scenario/explorer Recents cleanup. -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <!-- AppFunctions (Android 16+). Signature/role permission: app must work without it. -->
     <uses-permission android:name="android.permission.EXECUTE_APP_FUNCTIONS" />
 
@@ -48,6 +50,10 @@
         <package android:name="org.telegram.messenger.web" />
         <package android:name="org.thunderdog.challegram" />
         <package android:name="com.miui.weather2" />
+        <!-- Device/ROM profile: versions of the Recents host and SystemUI. -->
+        <package android:name="com.miui.home" />
+        <package android:name="com.android.systemui" />
+        <package android:name="miui.systemui.plugin" />
         <package android:name="com.google.android.apps.weather" />
         <package android:name="ru.yandex.weatherplugin" />
         <intent>
@@ -160,5 +166,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Enables MediaSessionManager.getActiveSessions for media cleanup / shade tests. -->
+        <service
+            android:name=".data.mediacleanup.VoxMediaNotificationListener"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

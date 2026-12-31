@@ -272,23 +272,31 @@ class ScreenDistillerTest {
     }
 
     @Test
-    fun largestScrollableNodeIdPrefersBiggestArea() {
+    fun largestScrollableNodeIdPrefersInnermostVerticalList() {
         val nodes = listOf(
             ScreenDistiller.DistilledNode(
                 id = 1,
-                scrollable = true,
-                left = 0,
-                top = 0,
-                right = 100,
-                bottom = 100,
-            ),
-            ScreenDistiller.DistilledNode(
-                id = 2,
+                cls = "ViewPager2",
                 scrollable = true,
                 left = 0,
                 top = 0,
                 right = 800,
                 bottom = 1200,
+                canScrollLeft = true,
+                canScrollRight = true,
+            ),
+            ScreenDistiller.DistilledNode(
+                id = 2,
+                cls = "RecyclerView",
+                scrollable = true,
+                left = 0,
+                top = 100,
+                right = 800,
+                bottom = 1100,
+                collectionRows = 6,
+                collectionCols = 1,
+                canScrollDown = true,
+                canScrollUp = true,
             ),
             ScreenDistiller.DistilledNode(
                 id = 3,

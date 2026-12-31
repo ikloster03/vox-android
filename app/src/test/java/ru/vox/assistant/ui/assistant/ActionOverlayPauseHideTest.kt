@@ -53,11 +53,11 @@ class ActionOverlayPauseHideTest {
     @Test
     fun complete_andFail_endInIdleForOverlayHide() {
         coord.beginUserTask("Задача")
-        coord.onAgentTurnFinished(success = true)
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Completed)
         assertEquals(ActionRunState.IDLE, coord.tracker.snapshot.value.state)
 
         coord.beginUserTask("Другая")
-        coord.onAgentTurnFinished(success = false)
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Failed)
         assertTrue(
             coord.tracker.snapshot.value.state == ActionRunState.IDLE ||
                 coord.tracker.snapshot.value.state == ActionRunState.PAUSED ||
@@ -73,6 +73,7 @@ class ActionOverlayPauseHideTest {
         assertFalse(visibleFor(ActionRunState.IDLE))
         assertFalse(visibleFor(ActionRunState.COMPLETED))
         assertFalse(visibleFor(ActionRunState.FAILED))
+        assertFalse(visibleFor(ActionRunState.CANCELLED))
     }
 
     @Test
@@ -80,8 +81,8 @@ class ActionOverlayPauseHideTest {
         coord.beginUserTask("Позвони моей жене")
         coord.noteToolStep("call_contact", """{"name":"Жена"}""")
         assertTrue(coord.tracker.isRunning())
-        // Session handoff path: markCompleted=true after successful call_contact.
-        coord.onAgentTurnFinished(success = true)
+        // Session handoff path: Completed after successful call_contact.
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Completed)
         assertFalse(coord.tracker.isRunning())
         assertEquals(ActionRunState.IDLE, coord.tracker.snapshot.value.state)
         assertTrue(

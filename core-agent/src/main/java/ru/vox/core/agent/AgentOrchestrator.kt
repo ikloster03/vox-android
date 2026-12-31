@@ -2,12 +2,17 @@ package ru.vox.core.agent
 
 import java.time.ZonedDateTime
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
 import ru.vox.core.llm.LlmRequest
 import ru.vox.core.llm.LlmResult
 import ru.vox.core.llm.ToolCall
+import ru.vox.core.llm.ToolFunctionCall
 
 /**
  * ReAct agent loop: LLM → tool calls → tool results → LLM … → natural language answer.
@@ -34,11 +39,24 @@ class AgentOrchestrator(
      * foreground / target package. Return null to omit.
      */
     private val appUiMapPromptProvider: () -> String? = { null },
+    /** Optional session context such as the alarm set by the previous task. */
+    private val sessionContextPromptProvider: () -> String? = { null },
+    /**
+     * Resolves sensitive tool targets before confirmation is published
+     * (e.g. Plan delete → exact id + displayed summary).
+     */
+    private val sensitiveCallPreparer: SensitiveCallPreparer = SensitiveCallPreparer { _, _, _ ->
+        SensitiveCallPrep.Passthrough
+    },
 ) {
     private val agentLocale: AgentLocale get() = agentLocaleProvider()
     private val progressTracker = TaskProgressTracker()
     private val stallDetector = StallDetector()
+    private val failureLedger = TurnFailureLedger()
     private var pendingContinuation: StepBudgetContinuation? = null
+    @Volatile
+    private var pendingClarification: PendingClarification? = null
+    private var clarificationSourceText: String? = null
     private var activeStepBudget: Int = maxReactSteps
     private var stepsConsumedInRun: Int = 0
     private var visionCallsThisTurn: Int = 0
@@ -46,13 +64,28 @@ class AgentOrchestrator(
     /** Exposed for tests / session diagnostics. */
     fun pendingStepContinuation(): StepBudgetContinuation? = pendingContinuation
 
+    fun hasPendingConfirmation(): Boolean = confirmationGuard.pending != null
+
+    fun hasPendingClarification(): Boolean = pendingClarification != null
+
     fun progressState(): TaskProgressTracker.State = progressTracker.current()
+
+    /** Drops a pending confirmation or step-budget continuation. */
+    fun clearPending() {
+        confirmationGuard.clear()
+        pendingContinuation = null
+        pendingClarification = null
+        clarificationSourceText = null
+        failureLedger.clear()
+    }
 
     data class TurnResult(
         val assistantText: String?,
         val toolOutputs: List<String> = emptyList(),
         val awaitingConfirmation: Boolean = false,
         val confirmationSummary: String? = null,
+        /** True when the turn is waiting for missing user information (not yes/no). */
+        val awaitingClarification: Boolean = false,
         val error: String? = null,
         val toolSummary: String? = null,
         val toolsUsed: List<String> = emptyList(),
@@ -67,6 +100,11 @@ class AgentOrchestrator(
         val stepBudgetExhausted: Boolean = false,
         val stalled: Boolean = false,
         val pendingContinuation: StepBudgetContinuation? = null,
+        /**
+         * Authoritative turn result for Plan, overlay, TTS completion and recipes.
+         * Required — never default to [AgentTurnOutcome.Completed].
+         */
+        val outcome: AgentTurnOutcome,
     )
 
     suspend fun handleUserText(
@@ -76,33 +114,107 @@ class AgentOrchestrator(
     ): TurnResult {
         // If a sensitive tool is pending, treat utterance as confirmation/cancel.
         confirmationGuard.pending?.let { pending ->
-            return when (confirmationGuard.onUserUtterance(userText)) {
+            return when (confirmationGuard.resolveAndConsume(pending, userText)) {
                 ConfirmationGuard.Decision.ALLOW -> {
-                    val action = confirmationGuard.consumePending() ?: pending
-                    val tool = registry.get(action.toolName)
+                    val tool = registry.get(pending.toolName)
                         ?: return TurnResult(
                             assistantText = null,
                             error = AgentUserCopy.unknownTool(agentLocale),
+                            recordActionMemory = false,
+                            outcome = AgentTurnOutcome.Failed,
                         )
                     val result = tool.execute(
-                        action.arguments,
+                        pending.arguments,
                         ToolContext(screenJson = screenJson),
                     )
-                    TurnResult(
-                        assistantText = formatConfirmedToolResult(result),
-                        toolOutputs = listOf(result.toLog()),
-                        toolSummary = "${action.toolName}: ${result.toLog()}",
-                        toolsUsed = listOf(action.toolName),
-                    )
+                    failureLedger.record(pending.toolName, result, pending.arguments)
+                    val confirmed = confirmedToolTurnResult(pending.toolName, result)
+                    if (confirmed.awaitingClarification && result is ToolResult.NeedsClarification) {
+                        rememberClarification(
+                            userText = pending.arguments,
+                            question = result.question,
+                            toolName = pending.toolName,
+                            toolArguments = pending.arguments,
+                            toolCallId = null,
+                            choiceIds = result.choiceIds,
+                        )
+                    }
+                    confirmed
                 }
                 ConfirmationGuard.Decision.DENY -> TurnResult(
                     assistantText = AgentUserCopy.cancelled(agentLocale),
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.Rejected,
                 )
                 ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> TurnResult(
-                    assistantText = AgentUserCopy.sayConfirmOrCancel(agentLocale),
+                    assistantText = AgentUserCopy.confirmationPrompt(agentLocale, pending.summary),
                     awaitingConfirmation = true,
                     confirmationSummary = pending.summary,
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.NeedsInput,
                 )
+            }
+        }
+
+        val heldClarification = pendingClarification
+        var answeringClarification = heldClarification != null
+        var clarificationToInject: PendingClarification? = null
+        pendingClarification = null
+        clarificationSourceText = heldClarification?.originalUserText ?: userText
+
+        if (heldClarification != null) {
+            if (ClarificationChoiceMatcher.isWholePhraseCancel(userText)) {
+                clarificationSourceText = null
+                return TurnResult(
+                    assistantText = AgentUserCopy.cancelled(agentLocale),
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.Rejected,
+                )
+            }
+            val shown = heldClarification.shownCount.coerceAtMost(heldClarification.choices.size)
+            val byIndex = ClarificationChoiceMatcher.parseIndex(userText, shown)
+            if (byIndex != null && heldClarification.toolName != null) {
+                return applyChosenClarification(
+                    pending = heldClarification,
+                    chosenId = heldClarification.choices[byIndex - 1].id,
+                    choiceUtterance = userText,
+                    screenJson = screenJson,
+                    history = history,
+                )
+            }
+            when (
+                val offered = ClarificationChoiceMatcher.matchOffered(
+                    userText,
+                    heldClarification.choices,
+                )
+            ) {
+                is ClarificationOfferMatch.Unique -> {
+                    if (heldClarification.toolName != null) {
+                        return applyChosenClarification(
+                            pending = heldClarification,
+                            chosenId = offered.id,
+                            choiceUtterance = userText,
+                            screenJson = screenJson,
+                            history = history,
+                        )
+                    }
+                }
+                ClarificationOfferMatch.Ambiguous -> return repeatChoice(heldClarification)
+                ClarificationOfferMatch.None -> Unit
+            }
+            val hasPlanChoices = heldClarification.choices.isNotEmpty()
+            if (hasPlanChoices &&
+                ClarificationChoiceMatcher.looksUnrelatedNewRequest(userText)
+            ) {
+                answeringClarification = false
+                clarificationSourceText = userText
+            } else {
+                answeringClarification = true
+                clarificationSourceText = heldClarification.originalUserText
+                if (hasPlanChoices) {
+                    return resolvePlanReply(heldClarification, userText, screenJson, history)
+                }
+                clarificationToInject = heldClarification
             }
         }
 
@@ -150,6 +262,7 @@ class AgentOrchestrator(
                     return TurnResult(
                         assistantText = reply,
                         recordActionMemory = false,
+                        outcome = AgentTurnOutcome.Rejected,
                     )
                 }
                 else -> {
@@ -157,16 +270,61 @@ class AgentOrchestrator(
                     pendingContinuation = null
                     progressTracker.clear()
                     stallDetector.reset()
+                    failureLedger.clear()
                 }
             }
         }
 
+        if (!answeringClarification) {
+            failureLedger.clear()
+        }
+
         sanitizeHistoryMetaTags(history)
         ensureSystemPrompt(history)
+        clarificationToInject?.let { injectClarificationContext(history, it) }
         history.add(ChatMessage(role = "user", content = userText))
         VoxDebugLog.i(TAG, "handleUserText len=${userText.length} llm=${llm.id}")
 
+        // Pure time/date questions: answer locally — never wait on cloud/MediaPipe.
+        if (CallActionHeuristics.looksLikeTimeRequest(userText)) {
+            return answerTimeLocally(history, screenJson)
+        }
+
         return runReactLoop(userText, screenJson, history)
+    }
+
+    private suspend fun answerTimeLocally(
+        history: MutableList<ChatMessage>,
+        screenJson: String?,
+    ): TurnResult {
+        val tool = registry.get(BuiltinTools.GET_CURRENT_TIME)
+        val result = try {
+            tool?.execute("{}", ToolContext(screenJson = screenJson))
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            VoxDebugLog.w(TAG, "get_current_time failed: ${t.message}")
+            null
+        }
+        val text = when (result) {
+            is ToolResult.Ok -> result.output
+            is ToolResult.Err -> result.message
+            is ToolResult.GoalAchieved -> result.summary
+            else -> CurrentTimeFormatter.formatForTool(clock())
+        }
+        history.add(ChatMessage(role = "assistant", content = text))
+        VoxDebugLog.i(TAG, "time fast-path local answer len=${text.length}")
+        // Successful local answer: Plan/ActionStep must COMPLETE. ActionMemory still
+        // skips recipe persistence when there are no UI steps (success=true path).
+        val failed = result is ToolResult.Err
+        return TurnResult(
+            assistantText = text,
+            toolOutputs = listOf(text),
+            toolsUsed = listOf(BuiltinTools.GET_CURRENT_TIME),
+            recordActionMemory = false,
+            error = if (failed) text else null,
+            outcome = if (failed) AgentTurnOutcome.Failed else AgentTurnOutcome.Completed,
+        )
     }
 
     /** Drop legacy / hallucinated meta tags from any role content before LLM sees them. */
@@ -224,8 +382,10 @@ class AgentOrchestrator(
                         assistantText = null,
                         toolOutputs = allOutputs,
                         error = llmResult.message,
-                        toolSummary = summarizeTools(allOutputs),
+                        toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                         toolsUsed = toolsUsed.toList(),
+                        recordActionMemory = false,
+                        outcome = AgentTurnOutcome.Failed,
                     )
                 }
                 is LlmResult.Success -> {
@@ -238,8 +398,15 @@ class AgentOrchestrator(
                     if (toolCalls.isEmpty()) {
                         val hadMetaTags = message.content
                             ?.let { AssistantMetaTags.containsMetaTags(it) } == true
-                        val rawText = sanitizedMessage.content?.takeIf { it.isNotBlank() }
-                            ?: fallbackFromTools(allOutputs)
+                        val llmContent = sanitizedMessage.content?.takeIf { it.isNotBlank() }
+                        val rawText = when {
+                            llmContent == null -> fallbackFromTools(allOutputs)
+                            looksLikeRawJsonDump(llmContent) ||
+                                PseudoToolNarration.containsToolResultJson(llmContent) ->
+                                PseudoToolNarration.humanizeToolOutput(llmContent, agentLocale)
+                                    .ifBlank { fallbackFromTools(allOutputs) }
+                            else -> llmContent
+                        }
                         val text = rawText?.let { AssistantMetaTags.strip(it) }?.takeIf { it.isNotBlank() }
                             ?: rawText
                         // Never accept fake [tools_used:…] or action narration without tools.
@@ -304,8 +471,10 @@ class AgentOrchestrator(
                                 assistantText = null,
                                 toolOutputs = allOutputs,
                                 error = AgentUserCopy.noToolCalled(agentLocale),
-                                toolSummary = summarizeTools(allOutputs),
+                                toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                                 toolsUsed = toolsUsed.toList(),
+                                recordActionMemory = false,
+                                outcome = AgentTurnOutcome.Failed,
                             )
                         }
                         // False «нет доступа к экрану» while Accessibility is on — one nudge.
@@ -353,11 +522,43 @@ class AgentOrchestrator(
                         }
                         progressTracker.clear()
                         pendingContinuation = null
+                        val stripped = text?.let { AssistantMetaTags.strip(it) }
+                        if (
+                            stripped != null &&
+                            toolsUsed.isEmpty() &&
+                            allOutputs.isEmpty() &&
+                            CallActionHeuristics.looksLikeMissingSlotClarification(userText, stripped)
+                        ) {
+                            rememberClarification(
+                                userText = clarificationSourceText ?: userText,
+                                question = stripped,
+                                toolName = null,
+                                toolArguments = null,
+                                toolCallId = null,
+                                choiceIds = emptyList(),
+                            )
+                            return TurnResult(
+                                assistantText = stripped,
+                                toolOutputs = allOutputs,
+                                toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
+                                toolsUsed = toolsUsed.toList(),
+                                awaitingClarification = true,
+                                recordActionMemory = false,
+                                outcome = AgentTurnOutcome.NeedsInput,
+                            )
+                        }
+                        val finalOutcome = if (failureLedger.hasUnresolved()) {
+                            AgentTurnOutcome.Failed
+                        } else {
+                            AgentTurnOutcome.Completed
+                        }
                         return TurnResult(
-                            assistantText = text?.let { AssistantMetaTags.strip(it) },
+                            assistantText = stripped,
                             toolOutputs = allOutputs,
-                            toolSummary = summarizeTools(allOutputs),
+                            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                             toolsUsed = toolsUsed.toList(),
+                            recordActionMemory = finalOutcome.allowsRecipePersist,
+                            outcome = finalOutcome,
                         )
                     }
 
@@ -369,17 +570,21 @@ class AgentOrchestrator(
                     if (step.stalled) {
                         return step.copy(
                             toolOutputs = allOutputs,
-                            toolSummary = summarizeTools(allOutputs),
+                            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                             toolsUsed = toolsUsed.toList(),
                             recordActionMemory = false,
                             stalled = true,
+                            outcome = AgentTurnOutcome.Stalled,
                         )
                     }
-                    if (step.awaitingConfirmation) {
+                    if (step.awaitingConfirmation || step.awaitingClarification) {
                         return step.copy(
                             toolOutputs = allOutputs,
-                            toolSummary = summarizeTools(allOutputs),
+                            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                             toolsUsed = toolsUsed.toList(),
+                            recordActionMemory = false,
+                            awaitingClarification = step.awaitingClarification,
+                            outcome = AgentTurnOutcome.NeedsInput,
                         )
                     }
                     if (step.voiceCallHandoff) {
@@ -389,13 +594,15 @@ class AgentOrchestrator(
                             assistantText = step.assistantText
                                 ?: fallbackFromTools(allOutputs),
                             toolOutputs = allOutputs,
-                            toolSummary = summarizeTools(allOutputs),
+                            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
                             toolsUsed = toolsUsed.toList(),
                             voiceCallHandoff = true,
+                            outcome = AgentTurnOutcome.Completed,
                         )
                     }
                     // Continue loop so the LLM can turn tool results into a natural answer.
                     // Do NOT return raw tool JSON to the user here.
+                    // Failures stay in [failureLedger] until the same action succeeds.
                 }
             }
         }
@@ -412,11 +619,12 @@ class AgentOrchestrator(
         return TurnResult(
             assistantText = ask,
             toolOutputs = allOutputs,
-            toolSummary = summarizeTools(allOutputs),
+            toolSummary = summarizeTools(allOutputs, toolsUsed.toList()),
             toolsUsed = toolsUsed.toList(),
             recordActionMemory = false,
             stepBudgetExhausted = true,
             pendingContinuation = cont,
+            outcome = AgentTurnOutcome.Exhausted,
         )
     }
 
@@ -429,11 +637,12 @@ class AgentOrchestrator(
         val outputs = mutableListOf<String>()
         val used = mutableListOf<String>()
 
-        for (call in toolCalls) {
+        for ((index, call) in toolCalls.withIndex()) {
             val tool = registry.get(call.function.name)
             if (tool == null) {
                 val msg = "Unknown tool: ${call.function.name}"
                 outputs += msg
+                failureLedger.recordUnknownTool(call.function.name)
                 history.add(
                     ChatMessage(
                         role = "tool",
@@ -445,24 +654,116 @@ class AgentOrchestrator(
                 continue
             }
 
-            val summary = ToolCallFormatter.describeForUser(tool.name, call.function.arguments)
-            when (confirmationGuard.beforeExecute(tool, call.function.arguments, summary)) {
-                ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
-                    return TurnResult(
-                        assistantText = ToolCallFormatter.confirmationPrompt(
+            val defaultSummary =
+                ToolCallFormatter.describeForUser(tool.name, call.function.arguments)
+            var effectiveArgs = call.function.arguments
+            var summary = defaultSummary
+            if (tool.sensitivity == ToolSensitivity.SENSITIVE ||
+                (tool.name == VoxTasksTools.PROJECTS && VoxTasksTools.isProjectsDelete(call.function.arguments)) ||
+                (tool.name == VoxNotesTools.NOTEBOOKS && VoxNotesTools.isNotebooksDelete(call.function.arguments))
+            ) {
+                when (
+                    val prep = sensitiveCallPreparer.prepare(
+                        tool.name,
+                        call.function.arguments,
+                        defaultSummary,
+                    )
+                ) {
+                    SensitiveCallPrep.Passthrough -> Unit
+                    is SensitiveCallPrep.Ready -> {
+                        effectiveArgs = prep.arguments
+                        summary = prep.summary
+                    }
+                    is SensitiveCallPrep.Clarify -> {
+                        val logged = clarificationLog(
+                            ToolResult.NeedsClarification(
+                                prep.question,
+                                prep.agentHint,
+                                prep.choiceIds,
+                                prep.choiceTitles,
+                                prep.choiceDetails,
+                                prep.choiceStatuses,
+                            ),
                             tool.name,
+                        )
+                        outputs += logged
+                        used += tool.name
+                        history.add(
+                            ChatMessage(
+                                role = "tool",
+                                toolCallId = call.id,
+                                name = tool.name,
+                                content = logged,
+                            ),
+                        )
+                        skipRemainingToolCalls(toolCalls, index, history, "clarification")
+                        rememberClarification(
+                            userText = clarificationSourceText ?: userText.orEmpty(),
+                            question = prep.question,
+                            toolName = tool.name,
+                            toolArguments = call.function.arguments,
+                            toolCallId = call.id,
+                            choiceIds = prep.choiceIds,
+                            choiceTitles = prep.choiceTitles,
+                            choiceDetails = prep.choiceDetails,
+                            choiceStatuses = prep.choiceStatuses,
+                        )
+                        return TurnResult(
+                            assistantText = prep.question,
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            awaitingClarification = true,
+                            recordActionMemory = false,
+                            outcome = AgentTurnOutcome.NeedsInput,
+                        )
+                    }
+                    is SensitiveCallPrep.Fail -> {
+                        val logged = "error: ${prep.message}"
+                        outputs += logged
+                        used += tool.name
+                        failureLedger.record(
+                            tool.name,
+                            ToolResult.Err(prep.message),
                             call.function.arguments,
-                        ),
+                        )
+                        history.add(
+                            ChatMessage(
+                                role = "tool",
+                                toolCallId = call.id,
+                                name = tool.name,
+                                content = logged,
+                            ),
+                        )
+                        skipRemainingToolCalls(toolCalls, index, history, "failed")
+                        return TurnResult(
+                            assistantText = AgentUserCopy.errorWith(agentLocale, prep.message),
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            error = prep.message,
+                            recordActionMemory = false,
+                            outcome = AgentTurnOutcome.Failed,
+                        )
+                    }
+                }
+            }
+            when (confirmationGuard.beforeExecute(tool, effectiveArgs, summary)) {
+                ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
+                    skipRemainingToolCalls(toolCalls, index, history, "confirmation")
+                    return TurnResult(
+                        assistantText = AgentUserCopy.confirmationPrompt(agentLocale, summary),
                         toolOutputs = outputs,
                         awaitingConfirmation = true,
                         confirmationSummary = summary,
                         toolsUsed = used.toList(),
+                        recordActionMemory = false,
+                        outcome = AgentTurnOutcome.NeedsInput,
                     )
                 }
                 ConfirmationGuard.Decision.DENY -> {
                     val denied = "Denied: $summary"
                     outputs += denied
                     used += tool.name
+                    failureLedger.recordDenied(tool.name, effectiveArgs)
                     history.add(
                         ChatMessage(
                             role = "tool",
@@ -475,7 +776,7 @@ class AgentOrchestrator(
                 ConfirmationGuard.Decision.ALLOW -> {
                     val result = try {
                         if (tool.name == BuiltinTools.UPDATE_PROGRESS) {
-                            applyUpdateProgress(call.function.arguments)
+                            applyUpdateProgress(effectiveArgs)
                         } else {
                             val latestRead = latestReadScreenFromHistory(history) ?: screenJson
                             val extras = buildMap {
@@ -494,7 +795,7 @@ class AgentOrchestrator(
                                 )
                             }
                             tool.execute(
-                                call.function.arguments,
+                                effectiveArgs,
                                 ToolContext(screenJson = screenJson, extras = extras),
                             )
                         }
@@ -504,10 +805,55 @@ class AgentOrchestrator(
                     if (tool.name == BuiltinTools.ANALYZE_SCREEN_VISION) {
                         visionCallsThisTurn += 1
                     }
-                    val logged = sanitizeVisionToolLog(tool.name, result.toLog())
-                    VoxDebugLog.i(TAG, "tool ${tool.name} → ${logged.take(200)}")
+                    val logged = sanitizeVisionToolLog(
+                        tool.name,
+                        if (result is ToolResult.NeedsClarification) {
+                            clarificationLog(result, tool.name)
+                        } else {
+                            result.toLog()
+                        },
+                    )
+                    VoxDebugLog.i(TAG, toolLogLine(tool.name, result, logged))
                     outputs += logged
                     used += tool.name
+                    val screenForIdentity =
+                        latestReadScreenFromHistory(history) ?: screenJson
+                    failureLedger.record(
+                        tool.name,
+                        result,
+                        call.function.arguments,
+                        screenJson = screenForIdentity,
+                    )
+                    if (result is ToolResult.NeedsClarification) {
+                        history.add(
+                            ChatMessage(
+                                role = "tool",
+                                toolCallId = call.id,
+                                name = tool.name,
+                                content = logged,
+                            ),
+                        )
+                        skipRemainingToolCalls(toolCalls, index, history, "clarification")
+                        rememberClarification(
+                            userText = clarificationSourceText ?: userText.orEmpty(),
+                            question = result.question,
+                            toolName = tool.name,
+                            toolArguments = call.function.arguments,
+                            toolCallId = call.id,
+                            choiceIds = result.choiceIds,
+                            choiceTitles = result.choiceTitles,
+                            choiceDetails = result.choiceDetails,
+                            choiceStatuses = result.choiceStatuses,
+                        )
+                        return TurnResult(
+                            assistantText = result.question,
+                            toolOutputs = outputs,
+                            toolsUsed = used.toList(),
+                            awaitingClarification = true,
+                            recordActionMemory = false,
+                            outcome = AgentTurnOutcome.NeedsInput,
+                        )
+                    }
                     history.add(
                         ChatMessage(
                             role = "tool",
@@ -516,8 +862,8 @@ class AgentOrchestrator(
                             content = logged,
                         ),
                     )
-                    if (tool.name == BuiltinTools.READ_SCREEN) {
-                        ScreenHistoryCompactor.compactStaleReadScreens(history)
+                    if (tool.name in SCREEN_HISTORY_TOOLS) {
+                        ScreenHistoryCompactor.compactStaleScreens(history)
                     }
                     val stall = observeStall(tool.name, call.function.arguments, result, logged)
                     if (stall != null) {
@@ -538,6 +884,7 @@ class AgentOrchestrator(
                             toolsUsed = used.toList(),
                             recordActionMemory = false,
                             stalled = true,
+                            outcome = AgentTurnOutcome.Stalled,
                         )
                     }
                     if (CallContactHandoffPolicy.isTerminalSuccess(tool.name, result)) {
@@ -550,18 +897,93 @@ class AgentOrchestrator(
                             assistantText = confirmation,
                             toolOutputs = outputs,
                             toolsUsed = used.toList(),
-                            voiceCallHandoff = true,
+                            voiceCallHandoff = !failureLedger.hasUnresolved(),
+                            outcome = if (failureLedger.hasUnresolved()) {
+                                AgentTurnOutcome.Failed
+                            } else {
+                                AgentTurnOutcome.Completed
+                            },
                         )
                     }
                 }
             }
         }
 
+        // Intermediate tool batch — outcome is finalized by runReactLoop.
         return TurnResult(
             assistantText = null,
             toolOutputs = outputs,
             toolsUsed = used.toList(),
+            outcome = AgentTurnOutcome.NeedsInput,
         )
+    }
+
+    private fun confirmedToolTurnResult(toolName: String, result: ToolResult): TurnResult {
+        val logged = result.toLog()
+        val text = formatConfirmedToolResult(result)
+        return when (result) {
+            is ToolResult.Ok -> {
+                val incomplete = CallActionHeuristics.toolOutputNeedsFollowup(result.output)
+                val handoff = CallContactHandoffPolicy.isTerminalSuccess(toolName, result)
+                val unresolved = incomplete || failureLedger.hasUnresolved()
+                TurnResult(
+                    assistantText = text,
+                    toolOutputs = listOf(logged),
+                    toolSummary = planSafeSummary(toolName, result, logged),
+                    toolsUsed = listOf(toolName),
+                    voiceCallHandoff = handoff && !unresolved,
+                    recordActionMemory = !unresolved,
+                    outcome = if (unresolved) {
+                        AgentTurnOutcome.Failed
+                    } else {
+                        AgentTurnOutcome.Completed
+                    },
+                )
+            }
+            is ToolResult.GoalAchieved -> {
+                val unresolved = failureLedger.hasUnresolved()
+                TurnResult(
+                    assistantText = text,
+                    toolOutputs = listOf(logged),
+                    toolSummary = planSafeSummary(toolName, result, logged),
+                    toolsUsed = listOf(toolName),
+                    recordActionMemory = !unresolved,
+                    outcome = if (unresolved) {
+                        AgentTurnOutcome.Failed
+                    } else {
+                        AgentTurnOutcome.Completed
+                    },
+                )
+            }
+            is ToolResult.Err -> TurnResult(
+                assistantText = text,
+                toolOutputs = listOf(logged),
+                toolSummary = planSafeSummary(toolName, result, logged),
+                toolsUsed = listOf(toolName),
+                error = result.message,
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.Failed,
+            )
+            is ToolResult.NeedsConfirmation -> TurnResult(
+                assistantText = text,
+                toolOutputs = listOf(logged),
+                toolSummary = planSafeSummary(toolName, result, logged),
+                toolsUsed = listOf(toolName),
+                awaitingConfirmation = true,
+                confirmationSummary = result.summary,
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.NeedsInput,
+            )
+            is ToolResult.NeedsClarification -> TurnResult(
+                assistantText = result.question,
+                toolOutputs = listOf(logged),
+                toolSummary = planSafeSummary(toolName, result, logged),
+                toolsUsed = listOf(toolName),
+                awaitingClarification = true,
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.NeedsInput,
+            )
+        }
     }
 
     private fun applyUpdateProgress(argsJson: String): ToolResult {
@@ -597,9 +1019,18 @@ class AgentOrchestrator(
         val isError = result is ToolResult.Err || logged.startsWith("error:")
         val fingerprint = when (toolName) {
             BuiltinTools.READ_SCREEN -> StallDetector.fingerprint(logged)
-            BuiltinTools.UI_ACTION -> {
-                // Prefer live post-action snapshot when available.
-                StallDetector.fingerprint(screenSnapshotProvider() ?: screenJsonFallback(logged))
+            BuiltinTools.UI_ACTION,
+            BuiltinTools.WAIT_FOR,
+            BuiltinTools.OPEN_APP,
+            BuiltinTools.OPEN_URL,
+            -> {
+                // Prefer embedded settled screen from the tool payload, then live snapshot.
+                val embedded = ScreenHistoryCompactor.extractScreenPayload(logged, toolName)
+                StallDetector.fingerprint(
+                    embedded
+                        ?: screenSnapshotProvider()
+                        ?: screenJsonFallback(logged),
+                )
             }
             else -> StallDetector.fingerprint(screenSnapshotProvider())
         }
@@ -619,11 +1050,14 @@ class AgentOrchestrator(
     private fun latestReadScreenFromHistory(history: List<ChatMessage>): String? {
         for (i in history.indices.reversed()) {
             val msg = history[i]
-            if (msg.role == "tool" && msg.name == BuiltinTools.READ_SCREEN) {
-                val content = msg.content ?: continue
-                if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(content)) continue
-                return content
-            }
+            if (msg.role != "tool") continue
+            val name = msg.name ?: continue
+            if (name !in SCREEN_HISTORY_TOOLS) continue
+            val content = msg.content ?: continue
+            if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(content)) continue
+            val screen = ScreenHistoryCompactor.extractScreenPayload(content, name) ?: continue
+            if (ScreenHistoryCompactor.isAlreadyStalePlaceholder(screen)) continue
+            return screen
         }
         return null
     }
@@ -660,7 +1094,10 @@ class AgentOrchestrator(
 
     private fun ensureSystemPrompt(history: MutableList<ChatMessage>) {
         val prompt = buildSystemPrompt()
-        val idx = history.indexOfFirst { it.role == "system" }
+        val idx = history.indexOfFirst {
+            it.role == "system" &&
+                it.content?.startsWith(CLARIFICATION_CONTEXT_PREFIX) != true
+        }
         if (idx < 0) {
             history.add(0, ChatMessage(role = "system", content = prompt))
         } else {
@@ -702,6 +1139,10 @@ class AgentOrchestrator(
                 append("\n\n")
                 append(appUiMapBlock)
             }
+            sessionContextPromptProvider()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                append("\n\n")
+                append(it)
+            }
             append("\n\n")
             append(AgentUserCopy.memoryHeader(locale))
             append("\n")
@@ -713,17 +1154,20 @@ class AgentOrchestrator(
         if (outputs.isEmpty()) return null
         // Prefer short human-readable tool outputs; avoid dumping large JSON trees
         // and never surface raw «click 27» / step-TTS / `error: …` glue to the user.
+        // Humanize BEFORE dropping JSON dumps so post-action `message` fields survive.
         val readable = outputs
-            .filterNot { looksLikeRawJsonDump(it) }
             .filterNot { PseudoToolNarration.isTechnicalToolNoise(it) }
             .map { PseudoToolNarration.humanizeToolOutput(it, agentLocale) }
+            .map { it.trim() }
             .filter { it.isNotBlank() }
+            .filterNot { looksLikeRawJsonDump(it) }
         if (readable.isEmpty()) return AgentUserCopy.done(agentLocale)
         val joined = readable.joinToString("\n")
         return if (
             PseudoToolNarration.looksLikePseudoExecution(joined) ||
             PseudoToolNarration.looksLikeRawStepDump(joined) ||
-            looksLikeMultiStepToolNarration(readable)
+            looksLikeMultiStepToolNarration(readable) ||
+            PseudoToolNarration.containsToolResultJson(joined)
         ) {
             PseudoToolNarration.humanSummary(joined, agentLocale)
         } else {
@@ -738,21 +1182,25 @@ class AgentOrchestrator(
             PseudoToolNarration.looksLikeRawStepDump(line) ||
                 Regex("""(?i)^(?:Открыто|Opened)\s*:""").containsMatchIn(line) ||
                 Regex(
-                    """(?i)^(?:Прокручиваю|Scrolling|Нажимаю|Tapping|Ввожу|Entering|Возвращаюсь|Going)""",
+                    """(?i)^(?:Прокручиваю|Scrolling|Нажимаю|Tapping|Ввожу|Entering|Возвращаюсь|Going|Включаю|Выключаю|Turning)""",
                 ).containsMatchIn(line)
         }
         return stepish >= 2
     }
 
-    private fun looksLikeRawJsonDump(text: String): Boolean {
-        val trimmed = text.trim()
-        return (trimmed.startsWith("[") || trimmed.startsWith("{")) &&
-            trimmed.length > 120 &&
-            trimmed.contains("\"cls\"")
-    }
+    private fun looksLikeRawJsonDump(text: String): Boolean =
+        PseudoToolNarration.looksLikeRawJsonDump(text)
 
-    private fun summarizeTools(outputs: List<String>): String? {
+    private fun summarizeTools(
+        outputs: List<String>,
+        toolsUsed: List<String> = emptyList(),
+    ): String? {
         if (outputs.isEmpty()) return null
+        if (toolsUsed.any { it in PLAN_LOOKUP_TOOLS }) {
+            return toolsUsed.filter { it in PLAN_LOOKUP_TOOLS }
+                .joinToString("; ") { "$it kind=plan" }
+                .take(240)
+        }
         return outputs.joinToString("; ") { it.take(80) }.take(240)
     }
 
@@ -760,6 +1208,305 @@ class AgentOrchestrator(
         is ToolResult.Ok -> output
         is ToolResult.Err -> "error: $message"
         is ToolResult.NeedsConfirmation -> "needs_confirmation: $summary"
+        is ToolResult.NeedsClarification -> clarificationLog(this)
+        is ToolResult.GoalAchieved -> summary
+    }
+
+    private fun clarificationLog(
+        result: ToolResult.NeedsClarification,
+        toolName: String? = null,
+    ): String {
+        if (toolName in PLAN_LOOKUP_TOOLS || result.choiceIds.isNotEmpty()) {
+            return "needs_clarification kind=plan count=${result.choiceIds.size}"
+        }
+        return "needs_clarification"
+    }
+
+    private fun planSafeSummary(toolName: String, result: ToolResult, logged: String): String {
+        if (toolName !in PLAN_LOOKUP_TOOLS) return "$toolName: $logged"
+        val kind = when (result) {
+            is ToolResult.NeedsClarification -> "clarify"
+            is ToolResult.Err -> "err"
+            is ToolResult.Ok -> "ok"
+            else -> "result"
+        }
+        val count = (result as? ToolResult.NeedsClarification)?.choiceIds?.size ?: 0
+        return "$toolName kind=$kind count=$count"
+    }
+
+    private fun toolLogLine(toolName: String, result: ToolResult, logged: String): String {
+        if (toolName in PLAN_LOOKUP_TOOLS) {
+            val kind = when (result) {
+                is ToolResult.NeedsClarification -> "clarify"
+                is ToolResult.Err -> "err"
+                is ToolResult.Ok -> "ok"
+                else -> result::class.simpleName ?: "result"
+            }
+            val count = (result as? ToolResult.NeedsClarification)?.choiceIds?.size ?: 0
+            return "tool $toolName → kind=$kind count=$count"
+        }
+        return "tool $toolName → ${logged.take(200)}"
+    }
+
+    private fun rememberClarification(
+        userText: String,
+        question: String,
+        toolName: String?,
+        toolArguments: String?,
+        toolCallId: String?,
+        choiceIds: List<String>,
+        choiceTitles: List<String> = emptyList(),
+        choiceDetails: List<String> = emptyList(),
+        choiceStatuses: List<String> = emptyList(),
+    ) {
+        val choices = choiceIds.mapIndexed { index, id ->
+            ClarificationChoiceOption(
+                id = id,
+                title = choiceTitles.getOrNull(index).orEmpty(),
+                details = choiceDetails.getOrNull(index).orEmpty(),
+                statusLabel = choiceStatuses.getOrNull(index).orEmpty(),
+            )
+        }
+        pendingClarification = PendingClarification(
+            originalUserText = userText,
+            question = question,
+            toolName = toolName,
+            toolArguments = toolArguments,
+            toolCallId = toolCallId,
+            choices = choices,
+            shownCount = choices.size,
+        )
+    }
+
+    private fun injectClarificationContext(
+        history: MutableList<ChatMessage>,
+        pending: PendingClarification,
+    ) {
+        // Keep as a separate system message so refreshSystemPrompt never overwrites
+        // the main prompt or drops ids / original tool arguments.
+        history.removeAll {
+            it.role == "system" && it.content?.startsWith(CLARIFICATION_CONTEXT_PREFIX) == true
+        }
+        val args = pending.toolArguments
+        val tool = pending.toolName
+        val offered = pending.choices.mapIndexed { i, option ->
+            buildString {
+                append("${i + 1}=${option.id}")
+                if (option.title.isNotEmpty()) append(" title=\"${option.title}\"")
+                if (option.details.isNotEmpty()) append(" details=\"${option.details}\"")
+                if (option.statusLabel.isNotEmpty()) append(" status=${option.statusLabel}")
+            }
+        }.joinToString("; ")
+        val body = buildString {
+            append(CLARIFICATION_CONTEXT_PREFIX)
+            append("The user is answering a pending clarification. ")
+            append("Original request: ${pending.originalUserText}. ")
+            append("Clarification question: ${pending.question}. ")
+            if (!tool.isNullOrBlank()) append("Pending tool: $tool. ")
+            if (!args.isNullOrBlank()) {
+                append("Keep the original tool arguments, including any new title or details: $args. ")
+            }
+            if (offered.isNotBlank()) {
+                append("Ordered choice ids for this reply only (never speak them): $offered. ")
+                append("Suggest exactly one pending tool call with id_or_title set to an offered id. ")
+                append("If the reply is ambiguous, ask again without calling tools. ")
+            }
+            append("A delete choice must still ask for explicit confirmation.")
+        }
+        history.add(ChatMessage(role = "system", content = body))
+    }
+
+    private fun repeatChoice(pending: PendingClarification): TurnResult {
+        pendingClarification = pending
+        clarificationSourceText = pending.originalUserText
+        return TurnResult(
+            assistantText = pending.question,
+            awaitingClarification = true,
+            recordActionMemory = false,
+            outcome = AgentTurnOutcome.NeedsInput,
+        )
+    }
+
+    /** The model may suggest a shown id. It cannot change the pending operation or its payload. */
+    private suspend fun resolvePlanReply(
+        pending: PendingClarification,
+        reply: String,
+        screenJson: String?,
+        history: MutableList<ChatMessage>,
+    ): TurnResult {
+        val prompt = history.toMutableList()
+        sanitizeHistoryMetaTags(prompt)
+        ensureSystemPrompt(prompt)
+        injectClarificationContext(prompt, pending)
+        prompt.add(ChatMessage(role = "user", content = reply))
+        val response = llm.complete(
+            LlmRequest(
+                messages = prompt,
+                tools = BuiltinTools.toLlmDefinitions(registry).filter { it.function.name == pending.toolName },
+            ),
+        )
+        val choice = (response as? LlmResult.Success)?.response?.message?.toolCalls
+            ?.singleOrNull()?.function ?: return repeatChoice(pending)
+        if (choice.name != pending.toolName) return repeatChoice(pending)
+        val targets = listOfNotNull(
+            Args.string(choice.arguments, "id"),
+            Args.string(choice.arguments, "id_or_title"),
+        ).distinct()
+        val id = targets.singleOrNull() ?: return repeatChoice(pending)
+        if (pending.choices.take(pending.shownCount).none { it.id == id }) return repeatChoice(pending)
+        return applyChosenClarification(pending, id, reply, screenJson, history)
+    }
+
+    private suspend fun applyChosenClarification(
+        pending: PendingClarification,
+        chosenId: String,
+        choiceUtterance: String,
+        screenJson: String?,
+        history: MutableList<ChatMessage>,
+    ): TurnResult {
+        val toolName = pending.toolName
+            ?: return TurnResult(
+                assistantText = AgentUserCopy.unknownTool(agentLocale),
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.Failed,
+            )
+        val rewritten = rewritePlanTarget(pending.toolArguments.orEmpty(), chosenId)
+        clarificationSourceText = pending.originalUserText
+        // Keep earlier unresolved failures from the same user request; judge this
+        // call by its own typed result below.
+        sanitizeHistoryMetaTags(history)
+        ensureSystemPrompt(history)
+        history.add(ChatMessage(role = "user", content = choiceUtterance))
+        val call = ToolCall(
+            id = pending.toolCallId ?: "choice",
+            function = ToolFunctionCall(name = toolName, arguments = rewritten),
+        )
+        history.add(
+            ChatMessage(
+                role = "assistant",
+                content = null,
+                toolCalls = listOf(call),
+            ),
+        )
+        val step = executeToolCalls(listOf(call), screenJson, history, pending.originalUserText)
+        if (step.awaitingConfirmation || step.awaitingClarification) {
+            return step.copy(
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.NeedsInput,
+            )
+        }
+        if (step.stalled) {
+            return step.copy(
+                recordActionMemory = false,
+                outcome = AgentTurnOutcome.Stalled,
+            )
+        }
+        val thisCallResult = typedResultFromChoiceStep(toolName, rewritten, step)
+        when (thisCallResult) {
+            is ToolResult.Err -> {
+                return TurnResult(
+                    assistantText = AgentUserCopy.errorWith(agentLocale, thisCallResult.message),
+                    toolOutputs = step.toolOutputs,
+                    toolsUsed = step.toolsUsed,
+                    error = thisCallResult.message,
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.Failed,
+                )
+            }
+            is ToolResult.NeedsConfirmation, is ToolResult.NeedsClarification -> {
+                return step.copy(
+                    recordActionMemory = false,
+                    outcome = AgentTurnOutcome.NeedsInput,
+                )
+            }
+            is ToolResult.Ok, is ToolResult.GoalAchieved -> {
+                history.add(
+                    ChatMessage(
+                        role = "system",
+                        content = "The clarifying tool finished for the chosen id. " +
+                            "Any later tools skipped due to clarification were not executed — " +
+                            "re-issue them if the original request still needs them.",
+                    ),
+                )
+                // Edit and resume both continue ReAct; earlier ledger failures stay.
+                return runReactLoop(
+                    userText = pending.originalUserText,
+                    screenJson = screenJson,
+                    history = history,
+                    clearProgress = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Prefer the typed outcome of **this** chosen tool call over string stripping.
+     * Judge only [TurnFailureLedger.actionKey] for [rewrittenArgs] — an earlier
+     * unresolved failure of the same tool on another target must not mark this
+     * call as failed (that earlier key stays in the ledger for the turn outcome).
+     */
+    private fun typedResultFromChoiceStep(
+        toolName: String,
+        rewrittenArgs: String,
+        step: TurnResult,
+    ): ToolResult {
+        step.error?.let { return ToolResult.Err(it) }
+        val key = TurnFailureLedger.actionKey(toolName, rewrittenArgs)
+        val detail = failureLedger.snapshot()[key]
+        if (detail != null &&
+            (detail.startsWith("err:") ||
+                detail.startsWith("denied:") ||
+                detail.startsWith("handoff:") ||
+                detail.startsWith("unconfirmed:"))
+        ) {
+            val message = detail.substringAfter(':', missingDelimiterValue = detail).trim()
+            return ToolResult.Err(message.ifEmpty { "ошибка" })
+        }
+        val okOutput = step.toolOutputs.lastOrNull()
+            ?.takeIf { !it.startsWith("error:") && !it.startsWith("needs_") }
+        return if (okOutput != null) {
+            ToolResult.Ok(okOutput)
+        } else {
+            ToolResult.Err(unresolvedFailureDetail() ?: "ошибка")
+        }
+    }
+
+    private fun unresolvedFailureDetail(): String? {
+        val detail = failureLedger.snapshot().values.lastOrNull() ?: return null
+        return detail.substringAfter(':', missingDelimiterValue = detail).trim()
+            .takeIf { it.isNotEmpty() }
+    }
+
+    private fun rewritePlanTarget(arguments: String, chosenId: String): String {
+        val parsed = runCatching {
+            Json.parseToJsonElement(arguments.ifBlank { "{}" }).jsonObject
+        }.getOrNull()
+        return buildJsonObject {
+            parsed?.forEach { (key, value) ->
+                if (key != "id_or_title" && key != "id") put(key, value)
+            }
+            put("id_or_title", chosenId)
+            put("id", chosenId)
+        }.toString()
+    }
+
+    private fun skipRemainingToolCalls(
+        toolCalls: List<ToolCall>,
+        currentIndex: Int,
+        history: MutableList<ChatMessage>,
+        reason: String,
+    ) {
+        for (i in (currentIndex + 1) until toolCalls.size) {
+            val call = toolCalls[i]
+            history.add(
+                ChatMessage(
+                    role = "tool",
+                    toolCallId = call.id,
+                    name = call.function.name,
+                    content = "skipped: $reason",
+                ),
+            )
+        }
     }
 
     private fun formatConfirmedToolResult(result: ToolResult): String = when (result) {
@@ -773,11 +1520,30 @@ class AgentOrchestrator(
         }
         is ToolResult.Err -> AgentUserCopy.errorWith(agentLocale, result.message)
         is ToolResult.NeedsConfirmation -> result.summary
+        is ToolResult.NeedsClarification -> result.question
+        is ToolResult.GoalAchieved -> AgentUserCopy.doneWith(agentLocale, result.summary)
     }
 
     companion object {
         private const val TAG = "Agent"
         const val DEFAULT_MAX_REACT_STEPS = 100
+
+        private val SCREEN_HISTORY_TOOLS = setOf(
+            BuiltinTools.READ_SCREEN,
+            BuiltinTools.UI_ACTION,
+            BuiltinTools.WAIT_FOR,
+            BuiltinTools.OPEN_APP,
+            BuiltinTools.OPEN_URL,
+        )
+
+        private val PLAN_LOOKUP_TOOLS = setOf(
+            BuiltinTools.LIST_PLAN_TASKS,
+            BuiltinTools.EDIT_PLAN_TASK,
+            BuiltinTools.DELETE_PLAN_TASK,
+            BuiltinTools.RESUME_PLAN_TASK,
+        )
+
+        private const val CLARIFICATION_CONTEXT_PREFIX = "[vox_pending_clarification] "
 
         const val DEFAULT_SYSTEM_PROMPT =
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
@@ -795,9 +1561,19 @@ class AgentOrchestrator(
                 "send_telegram_message, read_screen, ui_action и т. д.) И инструмент не подтвердил завершение. " +
                 "Без реального tool call действие на устройстве НЕ выполняется. " +
                 "Если инструмент пишет, что действие ещё не завершено / нужно продолжить через экран — " +
-                "НЕ рапортуй успех: продолжай read_screen / ui_action или честно скажи о неудаче. " +
+                "НЕ рапортуй успех: продолжай по screen из ответа / read_screen / ui_action " +
+                "или честно скажи о неудаче. " +
+                "НАВИГАЦИЯ UI: ui_action / open_app / open_url уже возвращают settled screen, " +
+                "outcome (sent|not_sent|unknown), window_changed и app_changed — " +
+                "НЕ вызывай сразу read_screen, если этот screen уже отвечает на вопрос. " +
+                "Для загрузки/диалогов/запуска приложений предпочитай wait_for " +
+                "(текст/selector/package_name), а не слепые клики и циклы read_screen. " +
+                "Когда node_id может сдвинуться — используй selector " +
+                "(text / text_contains / content_desc / resource_id). " +
+                "В длинных списках — ui_action scroll_until_text / scroll_until. " +
                 "Если инструмент или ui_action сообщает о неожиданном окне, блокирующем диалоге " +
-                "или даёт «Контекст экрана» после неудачи — сначала оцени экран (read_screen), " +
+                "или даёт «Контекст экрана» после неудачи — сначала оцени экран " +
+                "(screen из ответа или read_screen), " +
                 "попробуй закрыть окно (ui_action navigate_back или клик «Закрыть»/«Отмена»/«Назад») " +
                 "либо перезапустить приложение (open_app), и только после неудачной попытки " +
                 "сообщай пользователю об ошибке. " +
@@ -845,21 +1621,26 @@ class AgentOrchestrator(
                 "если задан дефолт «браузер», URL откроется в нём без переспроса. " +
                 "«Открой браузер» без URL при дефолте «браузер» — open_app его packageName. " +
                 "Явно названный браузер («в Chrome», «в Firefox», «в Яндекс.Браузере») важнее дефолта. " +
-                "Будильник: «поставь будильник на 16:30» — ОБЯЗАТЕЛЬНО set_alarm " +
-                "(hour 0–23, minute 0–59, опционально message); это надёжнее open_app + кликов. " +
+                "Будильник: «поставь будильник на 16:30» — если в списке Часов уже есть однократный " +
+                "16:30, включи его через ui_action set_toggle/ensure_checked checked=true " +
+                "(row_time=16:30); иначе set_alarm (hour 0–23, minute 0–59) или FAB «+». " +
                 "После set_alarm НИКОГДА не говори «будильник поставлен», пока сохранение не подтверждено. " +
                 "Если set_alarm вернул status=UI_CONFIRMATION_REQUIRED (например «Новый будильник» на Xiaomi/MIUI/HyperOS) — " +
                 "ОБЯЗАТЕЛЬНО нажми подтверждение (✓ / Сохранить / ОК / Готово) через ui_action, " +
                 "затем read_screen и убедись, что нужное время есть в списке будильников и переключатель включён " +
                 "(прокрути список при необходимости). Если подтвердить/найти не удалось — честно скажи, на каком шаге остановились. " +
-                "СПИСКИ (будильники, настройки, задачи, сообщения): перед кликом по Switch/кнопке с повторяющейся " +
-                "меткой («Включено»/«Выключено»/«Будильник»/On/Off/Удалить/…) ОБЯЗАТЕЛЬНО сверь поле row и координаты top..bottom, " +
-                "чтобы нажать элемент НУЖНОЙ строки (например row с «16:30», а не «12:00»). " +
+                "«Отмени будильник» / «отмени этот» = ВЫКЛЮЧИТЬ переключатель (set_toggle checked=false), " +
+                "НЕ удалять; «этот» — будильник предыдущей задачи. Удаление всегда требует подтверждения. " +
+                "СПИСКИ (будильники, настройки, задачи, сообщения): для Switch/SlidingButton используй " +
+                "set_toggle/ensure_checked с нужным checked — не кликай Switch вслепую (он переключает туда-сюда). " +
+                "Перед действием ОБЯЗАТЕЛЬНО сверь поле row и координаты top..bottom " +
+                "(например row с «16:30», а не «12:00»); не цели в нижние вкладки/FAB. " +
                 "НИКОГДА не переключай и не подтверждай строку, чей row НЕ совпадает с точной целью запроса пользователя. " +
                 "Перед подтверждением необратимого попапа («Отключен насовсем» / Disable permanently) убедись, " +
                 "что он относится к запрошенному пункту; если не уверен — Back/Cancel и снова read_screen. " +
-                "После клика снова read_screen и проверь, что изменилось состояние именно этой строки. " +
-                "ui_action scroll / scroll_up / scroll_down можно без node — выберется крупнейший scrollable-контейнер. " +
+                "После set_toggle проверь verified=true и checked нужной строки; иначе честно скажи «есть, но выключен». " +
+                "ui_action scroll / scroll_up / scroll_down можно без node — выберется вертикальный " +
+                "список/скролл (не горизонтальный pager/вкладки). " +
                 "Таймер: «поставь таймер на 5 минут» — ОБЯЗАТЕЛЬНО set_timer (length_seconds). " +
                 "Те же правила проверки: при UI_CONFIRMATION_REQUIRED нажми Старт/✓, затем read_screen; " +
                 "не рапортуй «таймер поставлен» без проверки. " +

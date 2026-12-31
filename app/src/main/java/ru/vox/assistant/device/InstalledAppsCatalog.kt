@@ -116,7 +116,7 @@ class InstalledAppsCatalog(
                     Intent(Intent.ACTION_SENDTO).apply { data = Uri.parse("smsto:") },
                 )
                 DefaultAppCategory.BROWSER -> listOf(
-                    Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).apply {
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://google.com")).apply {
                         addCategory(Intent.CATEGORY_BROWSABLE)
                     },
                 )

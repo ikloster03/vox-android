@@ -11,7 +11,7 @@ class TelegramChatContextTest {
     @Test
     fun alreadyInTargetChatWhenTitleAndMessageFieldPresent() {
         val nodes = listOf(
-            node(1, text = "Избранное", clickable = false, editable = false),
+            node(1, text = "Избранное", viewId = "action_bar_title", editable = false),
             node(2, text = "Сообщение", desc = "Message", cls = "EditText", editable = true),
             node(3, desc = "Отправить", clickable = true),
         )
@@ -24,7 +24,7 @@ class TelegramChatContextTest {
     @Test
     fun savedMessagesAliasMatchesEnglishTitle() {
         val nodes = listOf(
-            node(1, text = "Saved Messages", editable = false),
+            node(1, text = "Saved Messages", viewId = "action_bar_title", editable = false),
             node(2, desc = "Message", cls = "EditText", editable = true),
         )
         val queries = TelegramSendPlanner.chatSearchQueries("Избранное")

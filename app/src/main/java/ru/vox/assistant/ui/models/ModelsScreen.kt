@@ -92,7 +92,7 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
 
     LaunchedEffect(Unit) {
         // If user previously selected Whisper/GigaAM, snap back to working Android STT.
-        activeStt = SttEngineResolver.resolveActiveSttModelId(prefs)
+        activeStt = SttEngineResolver.resolveActiveSttModelId(prefs, storage)
         manager.refreshStates()
         freeBytes = storage.freeBytes()
         usedBytes = storage.usedByVoxModelsBytes()
@@ -190,6 +190,8 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
             )
         }
 
+        SttEngineSettings(app = app, onChanged = ::refreshStorage)
+
         SettingsGroupCard {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -272,7 +274,7 @@ fun ModelsScreen(modifier: Modifier = Modifier) {
 
         ModelGroupSection(
             title = stringResource(R.string.models_group_stt),
-            models = ModelCatalog.sttModels(),
+            models = ModelCatalog.sttModels().filterNot { it.id in STT_ENGINE_CHOICES },
             states = states,
             activeId = activeStt,
             customUrlExpanded = customUrlExpanded,

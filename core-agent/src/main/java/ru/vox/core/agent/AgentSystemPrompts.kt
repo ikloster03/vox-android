@@ -28,9 +28,19 @@ object AgentSystemPrompts {
             "send_telegram_message, read_screen, ui_action, etc.) AND the tool confirmed completion. " +
             "Without a real tool call, the device action does NOT happen. " +
             "If a tool says the action is incomplete / needs on-screen continuation — " +
-            "do NOT report success: continue with read_screen / ui_action or honestly say it failed. " +
+            "do NOT report success: continue from the returned screen / read_screen / ui_action " +
+            "or honestly say it failed. " +
+            "UI NAVIGATION: ui_action / open_app / open_url already return a settled screen, " +
+            "outcome (sent|not_sent|unknown), window_changed, and app_changed — " +
+            "do NOT call read_screen immediately when that screen already answers the need. " +
+            "For loading screens, dialogs, or app launches prefer wait_for " +
+            "(text/selector/package_name) instead of blind clicks or read_screen loops. " +
+            "When node_id may shift, use selector " +
+            "(text / text_contains / content_desc / resource_id). " +
+            "In long lists use ui_action scroll_until_text / scroll_until. " +
             "If a tool or ui_action reports an unexpected window, blocking dialog, " +
-            "or gives “Screen context” after a failure — first assess the screen (read_screen), " +
+            "or gives “Screen context” after a failure — first assess the screen " +
+            "(returned screen or read_screen), " +
             "try to dismiss the window (ui_action navigate_back or tap Close/Cancel/Back) " +
             "or relaunch the app (open_app), and only after a failed attempt " +
             "tell the user about the error. " +
@@ -78,21 +88,26 @@ object AgentSystemPrompts {
             "if a “browser” default is set, the URL opens there without asking. " +
             "“Open the browser” without a URL and with a “browser” default — open_app that packageName. " +
             "An explicitly named browser (“in Chrome”, “in Firefox”, “in Yandex Browser”) overrides the default. " +
-            "Alarm: “set an alarm for 4:30 PM” — you MUST call set_alarm " +
-            "(hour 0–23, minute 0–59, optional message); this is more reliable than open_app + clicks. " +
+            "Alarm: “set an alarm for 4:30 PM” — if Clock already has a matching one-off 16:30, " +
+            "enable it with ui_action set_toggle/ensure_checked checked=true (row_time=16:30); " +
+            "otherwise set_alarm (hour 0–23, minute 0–59) or the FAB “+”. " +
             "After set_alarm NEVER say the alarm is set until save is confirmed. " +
             "If set_alarm returns status=UI_CONFIRMATION_REQUIRED (e.g. “New alarm” on Xiaomi/MIUI/HyperOS) — " +
             "you MUST tap the confirm control (✓ / Save / OK / Done) via ui_action, " +
             "then read_screen and verify the requested time is in the alarms list and enabled " +
             "(scroll the list if needed). If confirm/find fails — honestly say where you stopped. " +
-            "LISTS (alarms, settings, tasks, messages): before tapping a Switch/button with a repeated " +
-            "label (On/Off/Включено/Выключено/Будильник/Delete/…) you MUST match the row field and top..bottom bounds " +
-            "so you tap the control in the INTENDED row (e.g. row with “16:30”, not “12:00”). " +
+            "“Cancel this alarm” / “turn off the alarm” = set_toggle checked=false (never delete); " +
+            "“this alarm” means the one from the previous task. Deleting always requires confirmation. " +
+            "LISTS (alarms, settings, tasks, messages): for Switch/SlidingButton use " +
+            "set_toggle/ensure_checked with the desired checked — never blind-click a Switch (it flips). " +
+            "Before acting you MUST match the row field and top..bottom bounds " +
+            "(e.g. row with “16:30”, not “12:00”); never target bottom tabs/FAB. " +
             "NEVER toggle or confirm a row whose row does not match the exact target from the user request. " +
             "Before confirming a destructive sheet (“Disable permanently” / «Отключен насовсем»), verify it " +
             "belongs to the requested item; if unsure, press Back/Cancel and read_screen again. " +
-            "After the tap, read_screen again and verify that exact row changed state. " +
-            "ui_action scroll / scroll_up / scroll_down may omit node — the largest scrollable container is used. " +
+            "After set_toggle require verified=true for that row; otherwise honestly say it exists but is off. " +
+            "ui_action scroll / scroll_up / scroll_down may omit node — a vertical list/scroll " +
+            "container is used (not a horizontal pager/tab strip). " +
             "Timer: “set a timer for 5 minutes” — you MUST call set_timer (length_seconds). " +
             "Same verification rules: on UI_CONFIRMATION_REQUIRED tap Start/✓, then read_screen; " +
             "do not claim the timer is set without checking. " +

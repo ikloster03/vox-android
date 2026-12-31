@@ -29,6 +29,36 @@ sealed class ToolResult {
     data class Ok(val output: String) : ToolResult()
     data class Err(val message: String) : ToolResult()
     data class NeedsConfirmation(val summary: String) : ToolResult()
+    /** Missing user input — not a yes/no confirmation and not a failure. */
+    /**
+     * @param question Spoken / shown to the user (no raw ids).
+     * @param agentHint Optional machine hint for tool history so the model can
+     *   pass a chosen id without reading it aloud.
+     */
+    data class NeedsClarification(
+        val question: String,
+        val agentHint: String? = null,
+        /** Ordered ids for in-session choice. Never spoken or stored in chat. */
+        val choiceIds: List<String> = emptyList(),
+        /** Parallel titles for matching free-text replies (never spoken as ids). */
+        val choiceTitles: List<String> = emptyList(),
+        /** Parallel details snippets for free-text matching. */
+        val choiceDetails: List<String> = emptyList(),
+        /** Parallel spoken status labels for free-text matching. */
+        val choiceStatuses: List<String> = emptyList(),
+    ) : ToolResult()
+
+    /**
+     * Structured app-layer proof that a prior goal identity succeeded
+     * (e.g. Telegram Send after the #84 recipient gate + post-click verify).
+     * Clears the matching [TurnFailureLedger] handoff/unconfirmed entry —
+     * never inferred from user-visible phrase matching alone.
+     */
+    data class GoalAchieved(
+        val identityTool: String,
+        val identityArgsJson: String,
+        val summary: String,
+    ) : ToolResult()
 }
 
 object BuiltinTools {
@@ -47,6 +77,7 @@ object BuiltinTools {
     const val CREATE_NOTE = "create_note"
     const val COMPOSE_EMAIL = "compose_email"
     const val OPEN_URL = "open_url"
+    const val WAIT_FOR = "wait_for"
     const val UPDATE_PROGRESS = "update_progress"
     const val ANALYZE_SCREEN_VISION = "analyze_screen_vision"
     const val LIST_PLAN_TASKS = "list_plan_tasks"
@@ -113,6 +144,9 @@ object BuiltinTools {
         openUrl: suspend (String) -> ToolResult = { url ->
             ToolResult.Ok("Открыл URL: $url")
         },
+        waitFor: suspend (String) -> ToolResult = { args ->
+            ToolResult.Ok("wait_for: $args")
+        },
         updateProgress: suspend (String) -> ToolResult = { args ->
             ToolResult.Ok("progress updated: $args")
         },
@@ -133,9 +167,10 @@ object BuiltinTools {
             { idOrTitle, title, details, note ->
                 ToolResult.Ok("Обновил задачу $idOrTitle")
             },
-        deletePlanTask: suspend (String) -> ToolResult = { idOrTitle ->
-            ToolResult.Ok("Удалил задачу: $idOrTitle")
-        },
+        deletePlanTask: suspend (String, String?, String?) -> ToolResult =
+            { idOrTitle, _, _ ->
+                ToolResult.Ok("Удалил задачу: $idOrTitle")
+            },
         pauseCurrentTask: suspend () -> ToolResult = {
             ToolResult.Ok("Поставил текущую задачу на паузу.")
         },
@@ -222,15 +257,26 @@ object BuiltinTools {
             AgentTool(
                 name = UI_ACTION,
                 description = "Выполнить семантическое действие на элементе экрана " +
-                    "(click/tap/set_text/scroll/scroll_up/scroll_down/navigate_back). " +
-                    "Для scroll / scroll_up / scroll_down параметр node опционален: " +
-                    "если не указан, выбирается крупнейший scrollable-контейнер на экране. " +
-                    "Для click/tap можно передать экранные координаты x,y (пиксели) " +
-                    "из analyze_screen_vision — тогда node не нужен. " +
-                    "navigate_back (или back) — системная кнопка «Назад» (закрыть диалог/модальное окно). " +
-                    "Если инструмент или send_telegram_message сообщает о неожиданном окне — " +
-                    "сначала read_screen, затем navigate_back / клик «Закрыть»/«Отмена», " +
-                    "при необходимости open_app, и только потом сообщай пользователю об ошибке.",
+                    "(click/tap/set_text/set_toggle/ensure_checked/scroll/scroll_up/scroll_down/" +
+                    "scroll_until_text/navigate_back). " +
+                    "Цель: node/node_id ИЛИ selector (text/text_contains/content_desc/resource_id/" +
+                    "class_name/clickable_only/index) — предпочтительнее selector, когда id может сдвинуться. " +
+                    "Для Switch/SlidingButton/CompoundButton в списках (будильники) — ОБЯЗАТЕЛЬНО " +
+                    "set_toggle / ensure_checked с checked=true|false (или desired=on|off): " +
+                    "читает состояние до клика, кликает только если нужно, возвращает " +
+                    "before/after/desired/verified. Можно row_time=HH:mm (+ row_subtitle). " +
+                    "НЕ кликай Switch вслепую — это переключает туда-сюда. " +
+                    "Для scroll* без цели — вертикальный scrollable-список " +
+                    "(не горизонтальный pager/вкладки). " +
+                    "scroll_until_text / scroll_until — скролл до текста/selector (direction down|up, " +
+                    "max_scrolls 1..10, default 5). " +
+                    "click/tap: можно x,y из vision без node. " +
+                    "settle: normal (default) | fast | none — после действия ждёт стабилизации UI. " +
+                    "Ответ уже содержит outcome (sent|not_sent|unknown), window_changed, app_changed " +
+                    "и settled screen — НЕ вызывай сразу read_screen, если screen уже отвечает на вопрос. " +
+                    "navigate_back (back) — системная «Назад». " +
+                    "При неожиданном окне: оцени screen из ответа / read_screen, затем navigate_back / " +
+                    "Закрыть, при необходимости open_app.",
                 sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")
@@ -239,17 +285,86 @@ object BuiltinTools {
                             put("type", "string")
                             put(
                                 "description",
-                                "click | tap | set_text | scroll | scroll_up | scroll_down | " +
-                                    "navigate_back (alias: back)",
+                                "click | tap | set_text | set_toggle | ensure_checked | " +
+                                    "scroll | scroll_up | scroll_down | " +
+                                    "scroll_until_text | scroll_until | navigate_back (alias: back)",
                             )
                         }
                         putJsonObject("node") {
                             put("type", "integer")
                             put(
                                 "description",
-                                "Distilled node id. Optional for scroll* — largest scrollable used. " +
-                                    "Optional for click/tap when x,y are provided.",
+                                "Distilled node id. Optional for scroll* — vertical list target used. " +
+                                    "Optional for click/tap when selector or x,y are provided.",
                             )
+                        }
+                        putJsonObject("node_id") {
+                            put("type", "integer")
+                            put("description", "Alias for node.")
+                        }
+                        putJsonObject("selector") {
+                            put("type", "object")
+                            put(
+                                "description",
+                                "Semantic node selector (preferred when node ids may shift).",
+                            )
+                            putJsonObject("properties") {
+                                putJsonObject("text") {
+                                    put("type", "string")
+                                    put("description", "Exact text match (case-insensitive).")
+                                }
+                                putJsonObject("text_contains") {
+                                    put("type", "string")
+                                    put("description", "Substring text match (case-insensitive).")
+                                }
+                                putJsonObject("content_desc") {
+                                    put("type", "string")
+                                    put("description", "Exact or substring contentDescription match.")
+                                }
+                                putJsonObject("resource_id") {
+                                    put("type", "string")
+                                    put(
+                                        "description",
+                                        "Exact or suffix resource id (e.g. send_btn or id/send_btn).",
+                                    )
+                                }
+                                putJsonObject("class_name") {
+                                    put("type", "string")
+                                    put("description", "Exact or simple class suffix (e.g. Button).")
+                                }
+                                putJsonObject("clickable_only") {
+                                    put("type", "boolean")
+                                    put("description", "If true, only clickable nodes match.")
+                                }
+                                putJsonObject("index") {
+                                    put("type", "integer")
+                                    put("description", "0-based index among matches (default 0).")
+                                }
+                            }
+                        }
+                        putJsonObject("text_contains") {
+                            put("type", "string")
+                            put("description", "Flat alias for selector.text_contains.")
+                        }
+                        putJsonObject("content_desc") {
+                            put("type", "string")
+                            put("description", "Flat alias for selector.content_desc.")
+                        }
+                        putJsonObject("resource_id") {
+                            put("type", "string")
+                            put("description", "Flat alias for selector.resource_id.")
+                        }
+                        putJsonObject("class_name") {
+                            put("type", "string")
+                            put("description", "Flat alias for selector.class_name.")
+                        }
+                        putJsonObject("clickable_only") {
+                            put("type", "boolean")
+                            put("description", "Flat alias for selector.clickable_only.")
+                        }
+                        putJsonObject("index") {
+                            put("type", "integer")
+                            put("description", "Flat alias for selector.index.")
                         }
                         putJsonObject("x") {
                             put("type", "integer")
@@ -269,11 +384,58 @@ object BuiltinTools {
                             put("type", "string")
                             put(
                                 "description",
-                                "Optional scroll direction: down|up|forward|backward",
+                                "Scroll / scroll_until direction: down|up|forward|backward",
+                            )
+                        }
+                        putJsonObject("max_scrolls") {
+                            put("type", "integer")
+                            put(
+                                "description",
+                                "For scroll_until_text: max scroll steps (default 5, clamped 1..10).",
+                            )
+                        }
+                        putJsonObject("settle") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Post-action settle: normal (default) | fast | none",
                             )
                         }
                         putJsonObject("text") {
                             put("type", "string")
+                            put(
+                                "description",
+                                "For set_text: typed string. For scroll_until_text: target text. " +
+                                    "For set_toggle: optional HH:mm row time alias.",
+                            )
+                        }
+                        putJsonObject("checked") {
+                            put("type", "boolean")
+                            put(
+                                "description",
+                                "Desired switch state for set_toggle / ensure_checked (true=ON).",
+                            )
+                        }
+                        putJsonObject("desired") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Alias for checked: on|off|true|false|вкл|выкл.",
+                            )
+                        }
+                        putJsonObject("row_time") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "HH:mm of the alarm/list row whose switch to set.",
+                            )
+                        }
+                        putJsonObject("row_subtitle") {
+                            put("type", "string")
+                            put(
+                                "description",
+                                "Optional subtitle hint to disambiguate duplicate times.",
+                            )
                         }
                     }
                     put("required", kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive("action"))))
@@ -407,6 +569,8 @@ object BuiltinTools {
                     "Для «поставь будильник на 16:30» / «set alarm for 4:30 PM» — " +
                     "сразу вызови set_alarm. hour = час 0–23, minute = минуты 0–59, " +
                     "message — опциональная подпись. Надёжнее, чем open_app + клики по экрану. " +
+                    "Если на экране уже есть однократный будильник на это время, он будет включён без дубликата. " +
+                    "Для включения/выключения существующего будильника используй ui_action set_toggle. " +
                     "Результат может быть status=UI_CONFIRMATION_REQUIRED — тогда будильник ещё НЕ сохранён: " +
                     "нажми ✓/Сохранить/ОК и проверь список через read_screen.",
                 sensitivity = ToolSensitivity.SAFE,
@@ -657,7 +821,7 @@ object BuiltinTools {
                     "Если в «Приложения по умолчанию в Vox» задан браузер — URL откроется в нём " +
                     "без переспроса; явное имя браузера («в Chrome», «в Firefox») важнее дефолта. " +
                     "«Открой браузер» без URL — open_app с packageName дефолтного браузера. " +
-                    "url — полный адрес или домен (например https://example.com или example.com).",
+                    "url — полный адрес или домен (например https://google.com или google.com).",
                 sensitivity = ToolSensitivity.SAFE,
                 parameters = buildJsonObject {
                     put("type", "object")
@@ -684,6 +848,51 @@ object BuiltinTools {
                         ?: return@AgentTool ToolResult.Err("Нужен url")
                     openUrl(url)
                 },
+            ),
+            AgentTool(
+                name = WAIT_FOR,
+                description = "Подождать появления текста/элемента или foreground-пакета " +
+                    "(loading, диалог, запуск приложения). " +
+                    "Параметры: package_name и/или text / text_contains / content_desc / resource_id; " +
+                    "timeout_ms (default 5000, clamp 500..10000). " +
+                    "Поллинг ~200–250мс; сразу выходит при match / timeout / pause. " +
+                    "Предпочтительнее слепых кликов и циклов read_screen. " +
+                    "Возвращает matched, elapsed_ms, package_name, matched_node_id?, screen.",
+                sensitivity = ToolSensitivity.SAFE,
+                parameters = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("package_name") {
+                            put("type", "string")
+                            put("description", "Wait until this package is foreground.")
+                        }
+                        putJsonObject("text") {
+                            put("type", "string")
+                            put("description", "Exact text match (case-insensitive).")
+                        }
+                        putJsonObject("text_contains") {
+                            put("type", "string")
+                            put("description", "Substring text match (case-insensitive).")
+                        }
+                        putJsonObject("content_desc") {
+                            put("type", "string")
+                            put("description", "Match contentDescription.")
+                        }
+                        putJsonObject("resource_id") {
+                            put("type", "string")
+                            put("description", "Exact or suffix resource id.")
+                        }
+                        putJsonObject("timeout_ms") {
+                            put("type", "integer")
+                            put("description", "Timeout in ms (default 5000, clamped 500..10000).")
+                        }
+                        putJsonObject("selector") {
+                            put("type", "object")
+                            put("description", "Optional nested selector object.")
+                        }
+                    }
+                },
+                execute = { args, _ -> waitFor(args) },
             ),
             AgentTool(
                 name = UPDATE_PROGRESS,
@@ -836,12 +1045,16 @@ object BuiltinTools {
                     )
                 },
                 execute = { args, _ ->
-                    val idOrTitle = Args.string(args, "id_or_title")
-                        ?: Args.string(args, "id")
+                    val idOrTitle = Args.string(args, "id")
+                        ?: Args.string(args, "id_or_title")
                         ?: Args.string(args, "title")
                         ?: Args.string(args, "query")
                         ?: return@AgentTool ToolResult.Err("Нужен id_or_title")
-                    deletePlanTask(idOrTitle)
+                    deletePlanTask(
+                        idOrTitle,
+                        Args.string(args, "confirmed_title"),
+                        Args.string(args, "confirmed_details"),
+                    )
                 },
             ),
             AgentTool(

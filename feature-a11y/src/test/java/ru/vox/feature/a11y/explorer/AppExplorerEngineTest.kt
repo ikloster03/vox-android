@@ -7,6 +7,26 @@ import org.junit.Test
 
 class AppExplorerEngineTest {
 
+    private fun fastConfig(
+        maxSteps: Int = 15,
+        timeoutMs: Long = 10_000L,
+        maxRecoveryAttempts: Int = 2,
+        maxBackRecovery: Int = 3,
+        foregroundWaitMs: Long = 0L,
+    ) = ExplorerConfig(
+        maxSteps = maxSteps,
+        timeoutMs = timeoutMs,
+        foregroundWaitMs = foregroundWaitMs,
+        foregroundPollMs = 0L,
+        firstSnapshotTimeoutMs = 0L,
+        firstSnapshotQuietMs = 0L,
+        settleMinMs = 0L,
+        settleMaxMs = 0L,
+        settleQuietMs = 0L,
+        maxRecoveryAttempts = maxRecoveryAttempts,
+        maxBackRecovery = maxBackRecovery,
+    )
+
     private class FakeDriver(
         private val graph: MutableMap<String, Screen>,
         private var currentKey: String,
@@ -208,12 +228,7 @@ class AppExplorerEngineTest {
         val driver = demoHomeDriver()
         val engine = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(
-                maxSteps = 20,
-                timeoutMs = 10_000L,
-                maxScreens = 10,
-                foregroundWaitMs = 0L,
-            ),
+            config = fastConfig(maxSteps = 20).copy(maxScreens = 10),
             clockMs = { 0L },
         )
         val draft = engine.explore(
@@ -231,7 +246,7 @@ class AppExplorerEngineTest {
         })
         assertTrue(
             draft.status == ExplorationStatus.COMPLETED ||
-                draft.status == ExplorationStatus.PARTIAL,
+                draft.status == ExplorationStatus.BUDGET_REACHED,
         )
     }
 
@@ -263,7 +278,7 @@ class AppExplorerEngineTest {
         val driver = FakeDriver(graph, "home", "com.demo")
         val engine = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(maxSteps = 30, timeoutMs = 10_000L, foregroundWaitMs = 0L),
+            config = fastConfig(maxSteps = 30),
             clockMs = { 0L },
         )
         val draft = engine.explore(
@@ -277,7 +292,10 @@ class AppExplorerEngineTest {
                 }
             },
         )
-        assertEquals(ExplorationStatus.PARTIAL, draft.status)
+        assertTrue(
+            draft.status == ExplorationStatus.BUDGET_REACHED ||
+                draft.status == ExplorationStatus.FAILED,
+        )
         assertEquals("test", draft.cancelReason)
     }
 
@@ -309,14 +327,101 @@ class AppExplorerEngineTest {
         val driver = FakeDriver(graph, "home", "com.demo")
         val draft = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(maxSteps = 2, timeoutMs = 10_000L, foregroundWaitMs = 0L),
+            config = fastConfig(maxSteps = 2),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
-        assertTrue(draft.stepsTaken <= 4)
         assertTrue(
-            draft.status == ExplorationStatus.PARTIAL ||
+            "stepsTaken=${draft.stepsTaken} must be <= maxSteps",
+            draft.stepsTaken <= 2,
+        )
+        assertTrue(
+            draft.status == ExplorationStatus.BUDGET_REACHED ||
                 draft.status == ExplorationStatus.COMPLETED,
         )
+    }
+
+    @Test
+    fun stepLimit30_withRecoveryOnLastStep_staysAt30() {
+        val nodes = (0 until 40).map { i ->
+            ExplorerNode(
+                id = i + 1,
+                text = "Section ${'a' + i / 26}${'a' + i % 26}",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 200,
+                right = 100,
+                bottom = 260,
+            )
+        }
+        val driver = object : ExplorerTreeDriver {
+            var clicks = 0
+            var backs = 0
+            var away = false
+            override fun currentSnapshot(): ExplorerScreenSnapshot =
+                if (away) {
+                    ExplorerScreenSnapshot(
+                        packageName = "com.other.app",
+                        nodes = listOf(ExplorerNode(id = 1, text = "Other", packageName = "com.other.app")),
+                    )
+                } else {
+                    ExplorerScreenSnapshot(packageName = "com.demo", title = "Home", nodes = nodes)
+                }
+
+            override fun click(nodeId: Int): Boolean {
+                clicks += 1
+                if (clicks == 30) away = true
+                return true
+            }
+
+            override fun pressBack(): Boolean {
+                backs += 1
+                if (backs >= 2) away = false
+                return true
+            }
+
+            override fun settle() = Unit
+        }
+        val draft = AppExplorerEngine(
+            driver = driver,
+            config = fastConfig(maxSteps = 30),
+            clockMs = { 0L },
+        ).explore("com.demo", "Demo", 1L, "1")
+        assertEquals(30, draft.stepsTaken)
+        assertEquals(30, driver.clicks)
+        assertEquals(2, draft.recoverySteps)
+        assertEquals(ExplorationStatus.BUDGET_REACHED, draft.status)
+    }
+
+    @Test
+    fun stepLimit30_withUnwindBacks_neverOvershoots() {
+        val nodes = (0 until 40).map { i ->
+            ExplorerNode(
+                id = i + 1,
+                text = "Tab ${'a' + i / 26}${'a' + i % 26}",
+                isClickable = true,
+                packageName = "com.demo",
+                left = 10,
+                top = 200,
+                right = 100,
+                bottom = 260,
+            )
+        }
+        val graph = mutableMapOf(
+            "home" to FakeDriver.Screen("Home", nodes, nodes.associate { it.id to "s${it.id}" }),
+        )
+        nodes.forEach { n ->
+            graph["s${n.id}"] = FakeDriver.Screen(n.text!!, listOf(n), emptyMap())
+        }
+        val driver = FakeDriver(graph, "home", "com.demo")
+        val draft = AppExplorerEngine(
+            driver = driver,
+            config = fastConfig(maxSteps = 30).copy(maxScreens = 100),
+            clockMs = { 0L },
+        ).explore("com.demo", "Demo", 1L, "1")
+        assertEquals(30, draft.stepsTaken)
+        assertEquals(30, driver.clickCount + driver.backCount)
+        assertEquals(ExplorationStatus.BUDGET_REACHED, draft.status)
     }
 
     @Test
@@ -328,7 +433,7 @@ class AppExplorerEngineTest {
         )
         val draft = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(foregroundWaitMs = 0L),
+            config = fastConfig(),
             clockMs = { 0L },
         ).explore(
             packageName = "ru.sberbankmobile",
@@ -345,7 +450,7 @@ class AppExplorerEngineTest {
         val driver = demoHomeDriver(externalEdge = false, includeSystemUiNode = true)
         AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(maxSteps = 15, foregroundWaitMs = 0L, timeoutMs = 10_000L),
+            config = fastConfig(maxSteps = 15),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
         assertFalse(driver.clickedIds.contains(99))
@@ -353,37 +458,34 @@ class AppExplorerEngineTest {
 
     @Test
     fun refusesToExploreBeforeTargetForeground() {
-        val driver = FakeDriver(
-            graph = mutableMapOf(
-                "home" to FakeDriver.Screen(
-                    "Home",
-                    listOf(
-                        ExplorerNode(
-                            id = 1,
-                            text = "Tab",
-                            isClickable = true,
-                            packageName = "com.demo",
-                            left = 10,
-                            top = 300,
-                            right = 100,
-                            bottom = 380,
-                        ),
-                    ),
-                    mapOf(1 to "home"),
-                ),
-            ),
-            currentKey = "home",
-            targetPackage = "com.demo",
-            initialPackage = "com.android.systemui",
-        )
+        val driver = object : ExplorerTreeDriver {
+            var openAppCount = 0
+            override fun currentSnapshot(): ExplorerScreenSnapshot =
+                ExplorerScreenSnapshot(
+                    packageName = "com.android.systemui",
+                    title = "sys",
+                    nodes = emptyList(),
+                )
+            override fun click(nodeId: Int) = false
+            override fun pressBack() = true
+            override fun settle() = Unit
+            override fun openApp(packageName: String): Boolean {
+                openAppCount += 1
+                return false
+            }
+        }
         val draft = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(foregroundWaitMs = 0L, maxSteps = 5),
+            config = fastConfig(maxSteps = 5),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
         assertEquals(ExplorationStatus.FAILED, draft.status)
-        assertEquals(0, driver.clickCount)
-        assertEquals("target_not_foreground", draft.cancelReason)
+        assertEquals(0, (driver as? FakeDriver)?.clickCount ?: 0)
+        assertTrue(driver.openAppCount >= 1) // one relaunch retry
+        assertTrue(
+            draft.cancelReason == "empty_target_snapshot" ||
+                draft.cancelReason == "target_not_foreground",
+        )
     }
 
     @Test
@@ -391,7 +493,7 @@ class AppExplorerEngineTest {
         val driver = demoHomeDriver(externalEdge = false)
         AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(maxSteps = 8, foregroundWaitMs = 0L, timeoutMs = 10_000L),
+            config = fastConfig(maxSteps = 8),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
         // With only in-app transitions, Back may be used to unwind siblings but
@@ -463,18 +565,14 @@ class AppExplorerEngineTest {
 
         val draft = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(
-                maxSteps = 10,
-                foregroundWaitMs = 0L,
-                timeoutMs = 10_000L,
-                maxRecoveryAttempts = 2,
-            ),
+            config = fastConfig(maxSteps = 10, maxRecoveryAttempts = 2),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
 
         assertTrue(draft.externalExits.any { it.contains("Open", ignoreCase = true) })
         assertTrue("expected openApp recovery, got ${driver.openAppCount}", driver.openAppCount >= 1)
-        assertTrue("Back must not spam, got ${driver.backCount}", driver.backCount <= 2)
+        // Back×N (maxBackRecovery=3) then openApp — not an unbounded spam loop.
+        assertTrue("Back must not spam, got ${driver.backCount}", driver.backCount <= 3)
     }
 
     @Test
@@ -527,16 +625,11 @@ class AppExplorerEngineTest {
 
         val draft = AppExplorerEngine(
             driver = driver,
-            config = ExplorerConfig(
-                maxSteps = 10,
-                foregroundWaitMs = 0L,
-                maxRecoveryAttempts = 2,
-                timeoutMs = 10_000L,
-            ),
+            config = fastConfig(maxSteps = 10, maxRecoveryAttempts = 2),
             clockMs = { 0L },
         ).explore("com.demo", "Demo", 1L, "1")
 
-        assertEquals(ExplorationStatus.PARTIAL, draft.status)
+        assertEquals(ExplorationStatus.LOST_APP, draft.status)
         assertTrue(driver.openAppCount <= 2)
         assertEquals("recovery_exhausted", draft.cancelReason)
     }

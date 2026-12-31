@@ -28,6 +28,7 @@ object VoxNavigation {
     const val APP_EXPLORER = "app_explorer"
     const val APP_EXPLORER_DETAIL = "app_explorer_detail/{packageName}"
     const val APP_EXPLORER_PICKER = "app_explorer_picker"
+    const val SELF_CHECK = "self_check"
     const val PACKAGE_NAME_ARG = "packageName"
 
     const val PLAN_COMPLETED = "plan_completed"
@@ -56,6 +57,7 @@ object VoxNavigation {
         MCP_SERVERS,
         DEFAULT_APPS,
         APP_EXPLORER,
+        SELF_CHECK,
         LANGUAGE,
         MODELS,
         LLM,
@@ -149,6 +151,7 @@ object VoxNavigation {
         route == DEFAULT_APPS -> ru.vox.assistant.R.string.settings_default_apps
         route == APP_EXPLORER -> ru.vox.assistant.R.string.settings_app_explorer
         route == APP_EXPLORER_PICKER -> ru.vox.assistant.R.string.settings_app_explorer_picker
+        route == SELF_CHECK -> ru.vox.assistant.R.string.settings_self_check
         route == LANGUAGE -> ru.vox.assistant.R.string.settings_language
         route == MODELS -> ru.vox.assistant.R.string.nav_models
         route == LLM -> ru.vox.assistant.R.string.nav_llm

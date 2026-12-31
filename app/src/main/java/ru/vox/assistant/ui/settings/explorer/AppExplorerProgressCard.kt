@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.ui.settings.SettingsGroupCard
@@ -23,6 +24,7 @@ fun AppExplorerProgressCard(
     steps: Int,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    title: String? = null,
 ) {
     SettingsGroupCard(modifier = modifier) {
         Column(
@@ -32,9 +34,11 @@ fun AppExplorerProgressCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = stringResource(R.string.settings_app_explorer_progress_title, label),
+                text = title ?: stringResource(R.string.settings_app_explorer_progress_title, label),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = stringResource(R.string.settings_app_explorer_progress_body, screens, steps),

@@ -93,6 +93,7 @@ class GoalDrivenExecutionTest {
         val result = orch.handleUserText("сделай длинную задачу")
         assertTrue(result.stepBudgetExhausted)
         assertFalse(result.recordActionMemory)
+        assertEquals(AgentTurnOutcome.Exhausted, result.outcome)
         assertNotNull(result.pendingContinuation)
         assertTrue(
             result.assistantText!!.contains("Продолжить") ||
@@ -152,6 +153,7 @@ class GoalDrivenExecutionTest {
         val result = orch.handleUserText("нажми отправить")
         assertTrue(result.stalled)
         assertFalse(result.recordActionMemory)
+        assertEquals(AgentTurnOutcome.Stalled, result.outcome)
         assertTrue(
             result.assistantText!!.contains("не достигнута", ignoreCase = true) ||
                 result.assistantText!!.contains("NOT completed", ignoreCase = true),
@@ -242,5 +244,12 @@ class GoalDrivenExecutionTest {
         assertTrue(AgentSystemPrompts.EN.contains("open_url"))
         assertTrue(AgentSystemPrompts.RU.contains("браузер"))
         assertTrue(AgentSystemPrompts.EN.contains("browser"))
+        assertTrue(BuiltinTools.defaultRegistry().get(BuiltinTools.WAIT_FOR) != null)
+        assertTrue(AgentSystemPrompts.RU.contains("wait_for"))
+        assertTrue(AgentSystemPrompts.EN.contains("wait_for"))
+        assertTrue(AgentSystemPrompts.RU.contains("scroll_until_text"))
+        assertTrue(AgentSystemPrompts.EN.contains("scroll_until_text"))
+        assertTrue(AgentSystemPrompts.RU.contains("selector"))
+        assertTrue(AgentSystemPrompts.EN.contains("selector"))
     }
 }

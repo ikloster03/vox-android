@@ -1,0 +1,26 @@
+# Third-party notices
+
+## TinyASR
+
+Vox includes the TinyASR on-device speech recognition library (linked into
+`libvox_tinyasr.so`) and can download its model packs.
+
+- Source: https://github.com/dkaraush/tinyasr
+  (the exact revision is recorded in `native/tinyasr/PINNED_COMMIT`;
+  `scripts/build-tinyasr-ndk.sh` rebuilds the library)
+- Models: https://huggingface.co/TelegramMessenger/TinyASR
+- License: GNU General Public License v3.0 or later, with an additional
+  permission under GPLv3 section 7 for app stores. See
+  `third_party/tinyasr/LICENSE` and `third_party/tinyasr/LICENSE-EXCEPTION.md`.
+
+TinyASR is distributed without any warranty. Distributing an APK that contains
+TinyASR is subject to the GPL, including providing the license text and the
+Corresponding Source to recipients. The model pack is not bundled in the APK.
+
+The TinyASR models were trained primarily on YODAS v3 (ESPnet, CC BY 3.0):
+https://huggingface.co/datasets/espnet/yodas3
+
+## Silero VAD
+
+Voice activity detection uses Silero VAD (MIT):
+https://github.com/snakers4/silero-vad

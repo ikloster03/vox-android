@@ -98,17 +98,6 @@ While an action run is `RUNNING` the overlay SHALL show an animated emerald edge
 - **WHEN** the active target bounds overlap the bottom pill resting area
 - **THEN** the pill lifts or moves under the status-bar inset so it does not cover the tapped control
 
-### Requirement: Animated perimeter edge glow
-The overlay SHALL render a dp-scaled edge glow (core ~2.75dp, halo ~18–22dp) along true display corner radii, with a 15% clockwise shimmer every 3200 ms and an action-energy lift. API 33+ SHOULD use AGSL `RuntimeShader`; otherwise a stroke/`PathMeasure` fallback MUST run. Animation callbacks MUST stop on detach/hide.
-
-#### Scenario: Shimmer completes a full lap in 3200ms
-- **WHEN** the overlay is visible without pause
-- **THEN** the bright segment advances at constant arc-length speed completing one perimeter lap every 3200 ms
-
-#### Scenario: No frames while hidden
-- **WHEN** the overlay is detached or suppressed
-- **THEN** no animation invalidate callbacks continue to schedule frames
-
 ### Requirement: Overlay excluded from screen distillation
 `AccessibilityWindowPicker` and screen distillation MUST ignore windows belonging to `ru.vox.assistant`, including the accessibility overlay titled `VoxActionHighlight`.
 
@@ -141,6 +130,7 @@ Before Vox performs click, setText, gesture, global action, or openApp, the serv
 #### Scenario: App scroll after Vox open does not auto-pause
 - **WHEN** Telegram (or another target app) emits `TYPE_VIEW_SCROLLED` shortly after Vox completes an automation step and no own-action window is required for that event
 - **THEN** execution MUST NOT auto-pause solely because of that scroll event
+
 ### Requirement: Voice pause, last step, and resume
 The assistant SHALL support voice pause, last-step inquiry, and resume of the latest or named PAUSED Plan task with awareness of `lastCompletedStep`.
 
@@ -180,3 +170,109 @@ When there is no RUNNING automation, or accessibility events originate from `ru.
 #### Scenario: Typing in Vox chat after pause
 - **WHEN** the user types in the Vox Chat composer after a task was paused
 - **THEN** no action-highlight overlay View remains attached and own-package text events do not trigger heavy distillation
+
+### Requirement: Animated perimeter edge glow
+The overlay SHALL render a dp-scaled edge glow (core ~2.75dp, halo ~18–22dp) along true display corner radii, with a 15% clockwise shimmer every 3200 ms and an action-energy lift. API 33+ SHOULD use AGSL `RuntimeShader`; otherwise a stroke/`PathMeasure` fallback MUST run. Animation callbacks MUST stop on detach/hide.
+
+#### Scenario: Shimmer completes a full lap in 3200ms
+- **WHEN** the overlay is visible without pause
+- **THEN** the bright segment advances at constant arc-length speed completing one perimeter lap every 3200 ms
+
+#### Scenario: No frames while hidden
+- **WHEN** the overlay is detached or suppressed
+- **THEN** no animation invalidate callbacks continue to schedule frames
+
+### Requirement: Action overlay must never crash the process
+`ActionHighlightOverlay` attach, draw, and window operations MUST be fail-closed. Shader/GPU/OEM failures SHALL log to diagnostics and fall back to Canvas strokes (or skip drawing) without killing the process. Unsafe AGSL MUST NOT be the production edge renderer.
+
+#### Scenario: Shader or draw failure falls back
+- **WHEN** AGSL compilation, uniform update, or hardware draw fails (or AGSL is disabled)
+- **THEN** the overlay continues with Canvas stroke rendering (or hides safely), logs an `ActionOverlay` warning/error, and the app process stays alive
+
+#### Scenario: First RUNNING step with live Accessibility service
+- **WHEN** `VoxAccessibilityService` is connected and a run enters `RUNNING`
+- **THEN** showing the highlight overlay does not crash the process; on failure the tracker may continue without visible chrome after an `ActionOverlay` error/skip log
+
+#### Scenario: Invalid addView is caught
+- **WHEN** `WindowManager.addView` throws `BadTokenException` / `IllegalArgumentException` on API 36
+- **THEN** the exception is caught, logged under `ActionOverlay`, and the agent turn is not killed by an uncaught overlay error
+
+### Requirement: Overlay geometry never throws on empty coerce ranges
+`ActionOverlayGeometry` pill / corner helpers and `HighlightView` initialization MUST tolerate pre-layout or tiny sizes (`width`/`height` ≤ 0, or `screenW - sideMargins < minPillWidth`). Calls that previously used `coerceIn(min, max)` with `max < min` (e.g. `maximum -155.0` vs `minimum 26.0` on HyperOS density) MUST use a safe range (`safeMax = maxOf(min, max)` or an early default layout) and MUST NOT throw `IllegalArgumentException`.
+
+#### Scenario: Pre-layout HighlightView constructs
+- **WHEN** `HighlightView` is constructed before the overlay window has a real size (or with `width=0` / `height=0`)
+- **THEN** construction completes without throwing and attach may proceed
+
+#### Scenario: Small or inverted pill width range
+- **WHEN** `layoutPill` receives `screenW` so small that the computed max width is below the min edge
+- **THEN** it returns a finite safe `PillLayout` without throwing
+
+### Requirement: RUNNING run shows perimeter and status pill
+When Accessibility is connected and a run enters `RUNNING`, the action overlay MUST attach and show the emerald perimeter glow plus the bottom status pill (e.g. «Выполняю…»). A geometry failure MUST be fixed at the source — wrapping create in `runCatching` alone is not sufficient product behavior.
+
+#### Scenario: First RUNNING step shows chrome
+- **WHEN** diagnostics would previously log `HighlightView create failed: IllegalArgumentException: Cannot coerce value to an empty range` and `show skipped — view not attached`
+- **THEN** after the fix, attach succeeds and the overlay is visible for the RUNNING state
+
+### Requirement: Semi-transparent Stop button with action overlay
+While the action highlight overlay session is visible, the system SHALL attach a separate small touchable `TYPE_ACCESSIBILITY_OVERLAY` stop control from the AccessibilityService context. The button MUST be round, ≥56dp, ~60–70% alpha in the Vox forest-green palette, with a stop icon at bottom-end above system insets.
+
+#### Scenario: Stop appears with RUNNING chrome
+- **WHEN** an action run enters `RUNNING` and the highlight overlay attaches
+- **THEN** the stop button overlay is also attached and visible
+
+#### Scenario: Stop hides immediately on pause
+- **WHEN** execution becomes `PAUSED`, `COMPLETED`, `FAILED`, or `CANCELLED`, or the highlight is hidden immediately
+- **THEN** the stop button is removed with the highlight (no linger)
+
+#### Scenario: WindowManager failure is non-fatal
+- **WHEN** `addView` / `removeView` for the stop window throws
+- **THEN** diagnostics record a stop/`ActionOverlay` error line and the agent turn continues without a process crash
+
+### Requirement: Stop window stays touchable while screen stays touch-through
+The highlight window MAY remain non-touchable. The stop window MUST receive taps; touches outside it MUST pass through to the underlying app. Show/hide MUST be idempotent, use clamped layout for tiny or zero sizes, and tear down on service unbind/destroy.
+
+#### Scenario: Touches outside Stop pass through
+- **WHEN** the stop overlay is visible and the user taps outside the button
+- **THEN** the underlying app receives the touch and the stop window does not consume it
+
+### Requirement: Overlay Stop cancels the agent completely
+One activation of Stop SHALL cancel the agent/ReAct job and pending tool/gesture work, stop TTS, leave the mic off, hide highlight and stop chrome, mark the Plan task `CANCELLED`, log `agent stopped by user (overlay button)`, and speak «Остановлено». Stopping MUST NOT retry or start a follow-up LLM step; late results from the cancelled run MUST be dropped.
+
+#### Scenario: Stop cancels without pause
+- **WHEN** the user activates the overlay Stop button during a RUNNING agent turn
+- **THEN** the tracker ends cancelled/idle, the Plan task is `CANCELLED`, the agent job is cancelled, overlay chrome is gone, and diagnostics contain `agent stopped by user (overlay button)`
+
+#### Scenario: Stop does not auto-pause
+- **WHEN** the user taps Stop on the Vox stop overlay
+- **THEN** execution is cancelled explicitly and MUST NOT be persisted solely as a `PAUSED` takeover for resume
+
+#### Scenario: App Explorer stop
+- **WHEN** App Explorer is showing the highlight overlay and the user activates Stop
+- **THEN** the explorer session stops and the overlay (including Stop) hides
+
+### Requirement: Stop button TalkBack and exclusion from agent perception
+The stop control MUST expose TalkBack content description «Остановить агента» and remain reachable with TalkBack. Vox overlay windows (`VoxActionHighlight`, `VoxActionStop`) and the own package MUST be excluded from `read_screen` and tap targets so the agent never reads or taps Stop.
+
+#### Scenario: TalkBack can activate Stop
+- **WHEN** TalkBack is on and the stop overlay is visible
+- **THEN** the stop control is announced as «Остановить агента» and can be activated without focusing the non-interactive highlight chrome
+
+#### Scenario: read_screen skips stop window
+- **WHEN** the stop overlay is attached above Telegram (or another app)
+- **THEN** distilled screen content describes the underlying app, not the stop or highlight overlay
+
+#### Scenario: Agent tap targets skip Stop
+- **WHEN** the agent resolves a click/gesture target while Stop is visible
+- **THEN** the stop overlay window is not selected as a tap target
+
+### Requirement: Toggle Step Labels Prefer Row Time
+Action transparency step TTS and overlay labels for toggle / `set_toggle` steps
+SHALL prefer a single phrase that includes the alarm row time (and enable/disable
+intent) rather than generic control text («Включено», «Отключено», «Будильник»).
+
+#### Scenario: Enable 13:30 label
+- **WHEN** the agent runs `set_toggle` with desired ON on row `13:30`
+- **THEN** the step label contains `13:30` and enable wording, identical for TTS
+  and overlay

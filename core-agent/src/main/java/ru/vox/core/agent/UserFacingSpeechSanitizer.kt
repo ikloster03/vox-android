@@ -78,6 +78,13 @@ object UserFacingSpeechSanitizer {
      */
     fun forSpeech(text: String): String {
         if (text.isBlank()) return text
+        if (
+            PseudoToolNarration.looksLikeRawJsonDump(text) ||
+            PseudoToolNarration.containsToolResultJson(text)
+        ) {
+            val human = PseudoToolNarration.humanizeToolOutput(text)
+            if (human.isNotBlank()) return ensureTerminalPunctuation(human)
+        }
         var out = AssistantMetaTags.strip(text)
         out = out.replace(SCREEN_CONTEXT_BLOCK, " ")
         out = out.replace(READ_SCREEN_HINT, " ")

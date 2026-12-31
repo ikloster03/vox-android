@@ -1,122 +1,74 @@
-# Vox — голосовой ассистент доступности для Android
+**English** · [Русский](README.ru.md)
 
-Vox — Kotlin + Jetpack Compose стартер голосового ассистента, который работает **рядом с TalkBack** (не вместо него). Целевая платформа: Android 12+ (`minSdk 31`, `targetSdk 35`), ABI `arm64-v8a` (Snapdragon 8 Gen 2 и аналоги).
+# Vox — an accessible voice assistant for Android
 
-## Архитектура
+<p align="center">
+  <img src="docs/vox-voice.png" width="160" height="160" alt="Vox logo, a mint speech bubble with three sound bars on dark green" />
+</p>
 
-| Модуль | Назначение |
-|--------|------------|
-| `:app` | Compose UI (русский): статус настройки, LLM-провайдер, тест команд |
-| `:core-debug` | Кольцевой `VoxDebugLog`, редактирование секретов, экспорт диагностики |
-| `:core-llm` | `LlmProvider`, OpenAI-compatible клиент, локальный stub, `FallbackLlmRouter` |
-| `:core-agent` | Оркестратор, реестр инструментов, `ConfirmationGuard` («да» / «отмена») |
-| `:core-audio-stt` | `SttEngine`, exclusive AudioFocus, Sherpa-ONNX scaffold, fallback `SpeechRecognizer` |
-| `:feature-voice-assistant` | Digital Assistant: `VoiceInteractionService` + `ACTION_ASSIST` |
-| `:feature-a11y` | `VoxAccessibilityService`, `ScreenDistiller`, Telegram + TalkBack bridge |
+Vox works alongside **TalkBack** on Android 12+ (API 31+, arm64-v8a). Use speech or text to open apps, read the current screen, interact with controls or send a Telegram message. Vox asks before deleting anything. If you omit the channel and have no default app, Vox asks which app to use.
 
-Инструменты агента: `open_app`, `send_telegram_message`, `ui_action`, `read_screen`. Чувствительные действия (сообщения и т.п.) требуют явного голосового подтверждения.
+## Set up Vox
 
-## Сборка локально
+1. Install an APK from [GitHub Releases](https://github.com/ikloster03/vox-android/releases) or build a debug APK below.
+2. Select Vox as the default digital assistant in Android settings. Use your device's assistant shortcut to start a voice session.
+3. Under Accessibility, enable Vox and leave TalkBack on. Vox uses accessibility actions to click, edit and scroll. Only grant this access if you trust Vox to read and operate the screen.
+4. Grant microphone permission in Setup or Android app settings. On Xiaomi devices, allow autostart and unrestricted battery use if HyperOS or MIUI stops the service in the background.
+
+### Choose a provider and try a command
+
+On the **LLM** screen, enter a DeepSeek key (`https://api.deepseek.com/v1`, `deepseek-chat`) or configure an OpenAI-compatible endpoint, model, key and optional headers. Keys use EncryptedSharedPreferences backed by Android Keystore. The local fallback provider is a stub. Consider what task and screen data you share with a remote provider.
+
+In **Test**, type “Open Settings” or start a voice command. Inspect the reply, tool calls and condensed screen JSON before trying a sensitive action.
+
+### On-device speech recognition
+
+Under **Settings → Models**, select the system recognizer or TinyASR. TinyASR uses the app language (English or Russian). It detects the end of speech, times out after 8 seconds of silence and caps recording at 30 seconds.
+
+Vox downloads the [TinyASR model](https://huggingface.co/TelegramMessenger/TinyASR) (~32 MiB) and Silero VAD (~2 MiB) on demand, checks size and SHA-256 and extracts them into app storage (~39 MiB). If the library or model is unavailable, Vox falls back to the system recognizer.
+
+CI verifies the checksum of the bundled arm64 library `libvox_tinyasr.so`. To rebuild it, use `./scripts/build-tinyasr-ndk.sh` with rustup and the NDK versions in `native/tinyasr/`.
+
+## Build and test
+
+Install JDK 17 and Android SDK 35. Set `sdk.dir` in local.properties to your SDK path.
 
 ```bash
 ./gradlew lintDebug testDebugUnitTest assembleDebug
-./gradlew releaseE2eSmokeTest   # анти-флап Release E2E (обязательный gate релиза)
+./gradlew releaseE2eSmokeTest
 ```
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`.
+Debug APK location — `app/build/outputs/apk/debug/app-debug.apk`.
 
-Нужны JDK 17 и Android SDK 35 (путь в `local.properties` → `sdk.dir=...`).
+The deterministic release smoke suite mocks the LLM and weather services. It exercises voice input, Telegram confirmation, tool results and click recovery without a network or emulator. See [device checks](AGENTS.md) for what still needs hardware.
 
-### Release E2E smoke
+## Kotlin and Jetpack Compose modules
 
-Детерминированный набор `ru.vox.assistant.releasee2e.*` (мок LLM/погоды, без сети и эмуляторов): голосовой цикл + auto-STT, подтверждение Telegram, safe tools, анти-галлюцинация `[tools_used]`, устойчивость STT, fallback клика. Перед публикацией APK его прогоняет **Release APK**. Подробности — в `AGENTS.md`.
+| Module | Responsibility |
+| --- | --- |
+| `:app` | Compose screens, setup, provider settings and command testing |
+| `:core-data` | Local data storage |
+| `:core-debug` | Ring buffer, redaction and diagnostic export |
+| `:core-llm` | OpenAI-compatible client, local stub and fallback routing |
+| `:core-agent` | Orchestration, tools and confirmation policy |
+| `:core-audio-stt` | Audio focus, TinyASR and system speech recognition |
+| `:feature-voice-assistant` | VoiceInteractionService and ACTION_ASSIST |
+| `:feature-a11y` | Accessibility service, screen summaries and TalkBack integration |
 
-### OpenSpec / CodeGraph / Conventional Commits
+## Contributing
 
-- Spec-driven изменения: `openspec/` (+ `AGENTS.md`, `.cursor/rules/`)
-- Граф кода: `codegraph.json`, `./scripts/codegraph.sh`, MCP `.cursor/mcp.json`
-- Коммиты: Conventional Commits (`commitlint.config.cjs`); локально `npm ci` + husky `commit-msg`
-- Release notes: `changelogen` через `scripts/generate-release-notes.mjs` в **Release APK**
+Read the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
+Any AI-generated code requires review by a different model using the [Vox checklist](docs/llm-review.md).
+Report vulnerabilities [privately](SECURITY.md).
 
-## GitHub Actions
+## CI and releases
 
-| Workflow | Когда | Что делает |
-|----------|--------|------------|
-| **CI Checks** (`.github/workflows/ci.yml`) | `push` на `main`, PR, ручной запуск | Валидация Gradle Wrapper, unit-тесты, Android Lint (+ отчёты), проверка сборки `assembleDebug` (без загрузки APK) |
-| **Commitlint** (`.github/workflows/commitlint.yml`) | PR | Conventional Commits: заголовок PR + коммиты |
-| **Release APK** (`.github/workflows/release.yml`) | тег `v*` или ручной запуск | Unit-тесты, **Release E2E smoke**, APK, changelogen notes, GitHub Release с SHA-256 |
+[CI](.github/workflows/ci.yml) validates the wrapper, tests, lint and debug build. [Commitlint](.github/workflows/commitlint.yml) checks PR titles and commits. Only [Release APK](.github/workflows/release.yml) publishes APKs, with SHA-256 and changelogen notes. See the [changelog](CHANGELOG.md).
 
-APK публикуется только через **Release APK** (GitHub Releases). CI проверяет, что проект собирается, но не загружает APK-артефакты.
+For updates to install over previous releases, keep the same signing key. Store the base64 keystore in the Actions secret `VOX_KEYSTORE_BASE64` and set `VOX_KEYSTORE_PASSWORD`, `VOX_KEY_ALIAS` and `VOX_KEY_PASSWORD`. Never commit signing material. Local builds use `VOX_KEYSTORE_PATH` for the file. Without release credentials the workflow warns and uses debug signing.
 
-### Подпись release APK (GitHub Secrets)
+Push a new SemVer tag such as `v0.1.0` or run **Actions → Release APK** and select a patch, minor or major bump and optional pre-release. The manual workflow increments the latest stable version, starting from 0.0.0 if needed.
 
-Чтобы обновления ставились поверх предыдущего релиза без «удалите старое приложение», нужен **постоянный** keystore. Добавьте в репозиторий четыре Secrets (**Settings → Secrets and variables → Actions**):
+## License
 
-| Secret | Назначение |
-|--------|------------|
-| `VOX_KEYSTORE_BASE64` | Keystore (`.jks` / `.keystore`), закодированный в base64 |
-| `VOX_KEYSTORE_PASSWORD` | Пароль хранилища |
-| `VOX_KEY_ALIAS` | Alias ключа |
-| `VOX_KEY_PASSWORD` | Пароль ключа |
-
-Одноразовая генерация и кодирование (локально; **не коммитьте** `.jks`):
-
-```bash
-keytool -genkeypair -v -keystore vox-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias vox \
-  && base64 -w0 vox-release.jks | pbcopy   # или: base64 -w0 vox-release.jks > vox-release.jks.b64
-```
-
-Локально release можно собрать так же через Gradle properties / env (`voxKeystorePath` / `VOX_KEYSTORE_PATH`, …). Без секретов workflow публикует debug-signed APK с предупреждением в логе и в теле релиза.
-
-### Опубликовать релиз
-
-Через тег:
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-Или вручную: **Actions** → **Release APK** → **Run workflow** — выберите SemVer bump (`patch` / `minor` / `major`; по умолчанию `patch`), при необходимости отметьте pre-release. Workflow сам найдёт последний стабильный тег `vX.Y.Z`, посчитает следующий (если тегов ещё нет — от `0.0.0`) и создаст GitHub Release с новым тегом на текущем коммите.
-
-История изменений ведётся в [CHANGELOG.md](CHANGELOG.md) (Keep a Changelog). Тело GitHub Release дополнительно собирается из Conventional Commits через `changelogen` (с эвристикой для legacy-сообщений).
-
-## Установка рядом с TalkBack
-
-1. Установите debug/release APK.
-2. **Цифровой ассистент по умолчанию**  
-   Настройки → Система → Язык и ввод → Цифровой ассистент / Voice input → выберите **Vox**.  
-   После этого длинное нажатие Power / Home / кнопка гарнитуры запускает `VoiceInteractionSession` (с haptic + звуковым сигналом и exclusive AudioFocus, чтобы TalkBack замолчал на время записи).
-3. **Служба спецвозможностей**  
-   Настройки → Спецвозможности → включите **Vox**, **не отключая TalkBack**.  
-   Vox использует семантические действия (`ACTION_CLICK` / `ACTION_SET_TEXT` / `ACTION_SCROLL_FORWARD`), а не тапы по координатам.
-4. **Микрофон** — разрешите в карточке приложения или на экране «Настройка» в Vox.
-
-### HyperOS / MIUI (Xiaomi)
-
-На HyperOS/MIUI дополнительно:
-
-- **Автозапуск** — Security / Разрешения → Автозапуск → разрешите Vox.
-- **Батарея** — без ограничений / «Нет ограничений» для Vox, иначе ассистент и a11y-сервис будут убиваться в фоне.
-- В приложении Vox на экране «Настройка» есть быстрая ссылка на эти экраны.
-
-## Настройка LLM
-
-Экран **LLM** в приложении:
-
-| Провайдер | Что указать |
-|-----------|-------------|
-| **DeepSeek** | `baseUrl` по умолчанию `https://api.deepseek.com/v1`, модель `deepseek-chat`, ваш API-ключ |
-| **Custom OpenAI-compatible** | URL своего OpenRouter / Groq / OpenAI / Ollama / vLLM (`…/v1`), модель, ключ, доп. заголовки |
-| **Локальная модель** | Stub под MNN-LLM / llama.cpp JNI — подключите веса позже |
-
-API-ключ хранится в **EncryptedSharedPreferences** (Android Keystore).  
-Переключатель **офлайн-fallback** переключает на локальный провайдер при сетевых ошибках.
-
-## Тест команд
-
-Экран **Тест**: введите текст или нажмите «Голосовая команда» (сначала работает системный `SpeechRecognizer`; Sherpa-ONNX / Parakeet Ultra INT8 + Silero VAD — scaffold в `:core-audio-stt`). В выводе — ответ ассистента, tool calls и сжатый JSON экрана от `ScreenDistiller`.
-
-## Лицензия
-
-MIT — см. [LICENSE](LICENSE).
+Vox source is [MIT](LICENSE). Distributing an APK with [TinyASR](https://github.com/dkaraush/tinyasr) is subject to GPL-3.0-or-later with an additional app store permission. See [NOTICE](NOTICE) for third-party terms and model credits.

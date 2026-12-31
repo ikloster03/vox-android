@@ -55,7 +55,7 @@ class ActionTransparencyPlanPersistTest {
     @Test
     fun onAgentTurnFinishedError_persistsPaused() {
         coord.beginUserTask("Открой заметки")
-        coord.onAgentTurnFinished(success = false)
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Failed)
         assertTrue(repo.list().any { it.status == PlanTaskStatus.PAUSED })
     }
 

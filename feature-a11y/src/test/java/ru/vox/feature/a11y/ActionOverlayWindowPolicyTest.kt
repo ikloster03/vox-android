@@ -108,6 +108,9 @@ class ActionOverlayWindowPolicyTest {
         assertFalse(ActionOverlayWindowPolicy.isOverlayWindowTitle("Other"))
         assertFalse(ActionOverlayWindowPolicy.isOverlayWindowTitle(null))
         assertTrue(AccessibilityWindowPicker.isActionHighlightTitle("VoxActionHighlight"))
+        assertTrue(AccessibilityWindowPicker.isVoxActionOverlayTitle("VoxActionHighlight"))
+        assertTrue(AccessibilityWindowPicker.isVoxActionOverlayTitle("VoxActionStop"))
+        assertFalse(AccessibilityWindowPicker.isVoxActionOverlayTitle("Telegram"))
     }
 
     @Test
@@ -127,6 +130,28 @@ class ActionOverlayWindowPolicyTest {
                 isAccessibilityService = false,
                 isApplicationContext = true,
             ),
+        )
+    }
+
+    @Test
+    fun agslEdgeDisabled_forHyperOsCrashSafety() {
+        // Production must use Canvas stroke — AGSL RuntimeShader hard-killed
+        // Xiaomi HyperOS / API 36 processes on first overlay show.
+        assertFalse(ActionHighlightOverlay.ENABLE_AGSL_EDGE)
+    }
+
+    @Test
+    fun accessibilityDisconnectedMessage_isActionable() {
+        assertTrue(
+            AccessibilityServiceMessages.DISCONNECTED.contains("Специальных возможностей"),
+        )
+        assertEquals(
+            AccessibilityServiceMessages.DISCONNECTED,
+            AccessibilityServiceMessages.forMissingInstance(settingsEnabled = true),
+        )
+        assertEquals(
+            AccessibilityServiceMessages.NOT_ACTIVE,
+            AccessibilityServiceMessages.forMissingInstance(settingsEnabled = false),
         )
     }
 }
