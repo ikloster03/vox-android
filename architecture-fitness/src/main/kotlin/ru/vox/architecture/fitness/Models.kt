@@ -4,6 +4,7 @@ package ru.vox.architecture.fitness
  * Stable identity for a forbidden source→target import edge.
  * Keyed by repo-relative file path + imported FQN (never line numbers).
  */
+@kotlinx.serialization.Serializable
 data class ImportEdge(
     val sourceFile: String,
     val importedFqn: String,
@@ -59,21 +60,9 @@ data class ModuleEdge(
 }
 
 object ArchitectureModules {
-    /**
-     * Gradle module directory names that must have production Kotlin sources.
-     * Intentionally excludes `:architecture-fitness` (JVM harness / test module —
-     * keep in sync with `architectureScannedModules` in its build.gradle.kts).
-     */
-    val EXISTING_MODULE_DIRS: List<String> = listOf(
-        "app",
-        "core-debug",
-        "core-data",
-        "core-llm",
-        "core-agent",
-        "core-audio-stt",
-        "feature-voice-assistant",
-        "feature-a11y",
-    )
+    val EXISTING_MODULE_DIRS = checkNotNull(System.getProperty("vox.modules"))
+        .split(',').filter { it.isNotBlank() }
+        .also { require(it.isNotEmpty()) { "No production modules configured" } }
 
     const val DATA_PACKAGE_PREFIX = "ru.vox.assistant.data"
     const val UI_PACKAGE_PREFIX = "ru.vox.assistant.ui"

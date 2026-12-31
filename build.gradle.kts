@@ -45,6 +45,9 @@ tasks.register("exportArchitectureModuleGraph") {
         "Export the real Gradle project dependency graph for architecture fitness checks"
     inputs.files(architectureGradleScripts).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.file(architectureModuleGraphFile)
+    // Project dependencies can also change through properties and convention plugins.
+    // Re-export the small graph. The test task caches against the resulting contents.
+    outputs.upToDateWhen { false }
     doLast {
         val edges = linkedSetOf<String>()
         // :architecture-fitness is a JVM harness only — it may appear here with
@@ -54,12 +57,10 @@ tasks.register("exportArchitectureModuleGraph") {
             project.configurations
                 .filter { config ->
                     val name = config.name
-                    name == "implementation" ||
-                        name == "api" ||
-                        name == "compileOnly" ||
-                        name == "runtimeOnly" ||
-                        name.endsWith("Implementation") ||
-                        name.endsWith("Api")
+                    !name.contains("test", ignoreCase = true) &&
+                        listOf("Implementation", "Api", "CompileOnly", "RuntimeOnly").any {
+                            name.endsWith(it, ignoreCase = true)
+                        }
                 }
                 .forEach { config ->
                     config.dependencies.withType(

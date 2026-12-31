@@ -16,6 +16,7 @@ class ArchitectureFitnessProductionTest {
             moduleGraphPath = RepoPaths.moduleGraph,
         )
         val reports = runner.run()
+        runner.assertGreen(reports)
         val byId = reports.associateBy { it.checkId }
 
         // Discovery must be positive for every existing module.
@@ -40,9 +41,9 @@ class ArchitectureFitnessProductionTest {
 
         // Domain rule must not silently pass.
         val domain = byId.getValue(KonsistNoDomainImportsAndroid.CHECK_ID)
-        assertEquals(CheckActivation.Inactive, domain.activation)
-        assertTrue(domain.statusDetail.contains("INACTIVE"))
-        assertTrue(domain.statusDetail.contains("domain"))
+        if (domain.activation == CheckActivation.Inactive) {
+            assertTrue(domain.statusDetail.contains("INACTIVE: no domain"))
+        }
         assertTrue(domain.violations.isEmpty())
 
         val layer = byId.getValue(KonsistLayerDependencyDirection.CHECK_ID)
@@ -56,8 +57,6 @@ class ArchitectureFitnessProductionTest {
         val cycles = byId.getValue(GradleNoModuleCycles.CHECK_ID)
         assertEquals(CheckActivation.Active, cycles.activation)
         assertTrue(cycles.violations.isEmpty())
-
-        runner.assertGreen(reports)
     }
 
     @Test

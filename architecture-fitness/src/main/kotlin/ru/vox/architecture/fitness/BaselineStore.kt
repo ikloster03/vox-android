@@ -19,20 +19,12 @@ class BaselineStore(private val edges: Set<ImportEdge>) {
         actual.filterNot { edges.contains(it) }.toSet()
 
     companion object {
-        private val SOURCE_FILE = Regex(""""sourceFile"\s*:\s*"([^"]+)"""")
-        private val IMPORTED_FQN = Regex(""""importedFqn"\s*:\s*"([^"]+)"""")
-
         fun load(path: Path): BaselineStore {
-            val text = path.toFile().readText()
-            val sources = SOURCE_FILE.findAll(text).map { it.groupValues[1] }.toList()
-            val fqns = IMPORTED_FQN.findAll(text).map { it.groupValues[1] }.toList()
-            require(sources.size == fqns.size) {
-                "Malformed baseline at $path: sourceFile count=${sources.size} importedFqn count=${fqns.size}"
-            }
-            val edges = LinkedHashSet<ImportEdge>()
-            for (i in sources.indices) {
-                edges += ImportEdge(sourceFile = sources[i], importedFqn = fqns[i])
-            }
+            val pairs = kotlinx.serialization.json.Json.decodeFromString<List<ImportEdge>>(
+                path.toFile().readText(),
+            )
+            val edges = pairs.toSet()
+            require(edges.size == pairs.size) { "Duplicate baseline pair at $path" }
             return BaselineStore(edges)
         }
 

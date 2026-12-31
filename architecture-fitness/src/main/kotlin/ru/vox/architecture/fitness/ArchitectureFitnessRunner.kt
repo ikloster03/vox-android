@@ -25,7 +25,7 @@ class ArchitectureFitnessRunner(
         val reports = mutableListOf(
             discoveryReport,
             KonsistNoDataImportsPresentation.evaluate(productionFiles, baseline),
-            KonsistNoDomainImportsAndroid.evaluate(scanner),
+            KonsistNoDomainImportsAndroid.evaluate(productionFiles),
             KonsistLayerDependencyDirection.evaluate(scanner, baseline, productionFiles),
         )
 

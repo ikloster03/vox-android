@@ -1,7 +1,5 @@
 package ru.vox.architecture.fitness
 
-import java.nio.file.Path
-
 object KonsistNoDataImportsPresentation {
     const val CHECK_ID = "KonsistNoDataImportsPresentation"
     const val BOUNDARY =
@@ -57,43 +55,36 @@ object KonsistNoDomainImportsAndroid {
     const val CHECK_ID = "KonsistNoDomainImportsAndroid"
     const val BOUNDARY = "ADR-0002/ADR-0004 / domain must not import Android framework"
 
-    fun evaluate(
-        scanner: KotlinImportScanner,
-        domainRootsOverride: List<Path>? = null,
-    ): CheckReport {
-        val roots = domainRootsOverride ?: scanner.findDomainRoots()
-        if (roots.isEmpty()) {
+    fun evaluate(files: List<KotlinImportScanner.SourceFileImports>): CheckReport {
+        val domain = files.filter { file ->
+            val module = file.repoRelativePath.substringBefore("/src/main/").substringAfterLast('/')
+            module == "domain" || module.endsWith("-domain") ||
+                "domain" in file.packageName.split('.') ||
+                "/domain/" in file.repoRelativePath
+        }
+        if (domain.isEmpty()) {
             return CheckReport(
                 checkId = CHECK_ID,
                 activation = CheckActivation.Inactive,
-                statusDetail =
-                    "INACTIVE: no domain package/module found " +
-                        "(no :core-domain and no **/domain production sources). " +
-                        "Rule is implemented and will activate when domain appears.",
-                violations = emptyList(),
+                statusDetail = "INACTIVE: no domain package/module found in production sources",
             )
         }
 
-        val violations = mutableListOf<FitnessViolation>()
-        for (root in roots) {
-            for (file in scanner.scanDirectory(root)) {
-                for (fqn in file.importedFqns) {
-                    if (isAndroidImport(fqn)) {
-                        violations += FitnessViolation(
-                            checkId = CHECK_ID,
-                            source = file.repoRelativePath,
-                            target = fqn,
-                            boundary = BOUNDARY,
-                            detail = "domain imports Android",
-                        )
-                    }
-                }
+        val violations = domain.flatMap { file ->
+            file.importedFqns.filter(::isAndroidImport).map { fqn ->
+                FitnessViolation(
+                    checkId = CHECK_ID,
+                    source = file.repoRelativePath,
+                    target = fqn,
+                    boundary = BOUNDARY,
+                    detail = "domain imports Android",
+                )
             }
         }
         return CheckReport(
             checkId = CHECK_ID,
             activation = CheckActivation.Active,
-            statusDetail = "active; domainRoots=${roots.size}",
+            statusDetail = "active; domainFiles=${domain.size}",
             violations = violations,
         )
     }

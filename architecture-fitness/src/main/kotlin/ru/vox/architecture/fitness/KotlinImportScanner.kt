@@ -1,7 +1,6 @@
 package ru.vox.architecture.fitness
 
 import com.lemonappdev.konsist.api.Konsist
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -22,15 +21,12 @@ class KotlinImportScanner(
 
     fun productionModules(): List<String> = ArchitectureModules.EXISTING_MODULE_DIRS
 
-    fun discoveryCount(moduleDir: String): Int {
-        val mainKotlin = moduleMainKotlin(moduleDir) ?: return 0
-        if (!mainKotlin.exists() || !mainKotlin.isDirectory()) return 0
-        return Konsist.scopeFromDirectory(rel(mainKotlin)).files.size
-    }
+    fun discoveryCount(moduleDir: String): Int =
+        sourceRoots(moduleDir).sumOf { Konsist.scopeFromDirectory(rel(it)).files.size }
 
-    fun requirePositiveDiscovery(): List<FitnessViolation> {
+    fun requirePositiveDiscovery(modules: List<String> = productionModules()): List<FitnessViolation> {
         val violations = mutableListOf<FitnessViolation>()
-        for (module in productionModules()) {
+        for (module in modules) {
             val count = discoveryCount(module)
             if (count <= 0) {
                 violations += FitnessViolation(
@@ -73,55 +69,15 @@ class KotlinImportScanner(
         }
     }
 
-    fun scanModuleProduction(moduleDir: String): List<SourceFileImports> {
-        val mainKotlin = moduleMainKotlin(moduleDir) ?: return emptyList()
-        return scanDirectory(mainKotlin)
-    }
+    private fun sourceRoots(moduleDir: String): List<Path> =
+        listOf("java", "kotlin").map { repoRoot.resolve("$moduleDir/src/main/$it") }
+            .filter { it.isDirectory() }
+
+    fun scanModuleProduction(moduleDir: String): List<SourceFileImports> =
+        sourceRoots(moduleDir).flatMap(::scanDirectory)
 
     fun scanAllProduction(): List<SourceFileImports> =
-        productionModules().flatMap { scanModuleProduction(it) }
-
-    fun findDomainRoots(): List<Path> {
-        val roots = mutableListOf<Path>()
-        val coreDomain = repoRoot.resolve("core-domain/src/main")
-        if (hasKotlinFiles(coreDomain)) {
-            // Path is Iterable — use add(), not += (would reassign via plus).
-            roots.add(coreDomain)
-        }
-        for (module in productionModules()) {
-            val main = moduleMainKotlin(module) ?: continue
-            Files.walk(main).use { stream ->
-                stream.filter { it.isDirectory() && it.fileName.toString() == "domain" }
-                    .forEach { dir ->
-                        if (hasKotlinFiles(dir)) roots.add(dir)
-                    }
-            }
-        }
-        return roots.distinct()
-    }
-
-    fun scanPackages(
-        files: List<SourceFileImports>,
-        packagePrefix: String,
-    ): List<SourceFileImports> =
-        files.filter { it.packageName == packagePrefix || it.packageName.startsWith("$packagePrefix.") }
-
-    private fun moduleMainKotlin(moduleDir: String): Path? {
-        val javaPath = repoRoot.resolve("$moduleDir/src/main/java")
-        val kotlinPath = repoRoot.resolve("$moduleDir/src/main/kotlin")
-        return when {
-            javaPath.exists() -> javaPath
-            kotlinPath.exists() -> kotlinPath
-            else -> null
-        }
-    }
-
-    private fun hasKotlinFiles(root: Path): Boolean {
-        if (!root.exists()) return false
-        Files.walk(root).use { stream ->
-            return stream.anyMatch { it.toString().endsWith(".kt") }
-        }
-    }
+        productionModules().flatMap(::scanModuleProduction)
 }
 
 /** Convenience for Konsist package filters in layer checks. */

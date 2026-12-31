@@ -4,8 +4,7 @@ Deliberate pass/fail inputs for dependency fitness checks (PR #89).
 Not part of the production source set.
 
 `:architecture-fitness` is a JVM harness only. It is **excluded** from
-positive-discovery (`ArchitectureModules.EXISTING_MODULE_DIRS` /
-`architectureScannedModules`) and is not a `:feature-*` module, so it cannot
+positive discovery (the remaining Gradle subprojects are scanned automatically) and is not a `:feature-*` module, so it cannot
 trigger `GradleForbiddenModuleEdges`.
 
 ## Local command
@@ -23,7 +22,7 @@ Gradle declares inputs so the gate cannot stay UP-TO-DATE after a new forbidden
 production import or a new project dependency edge:
 
 - `exportArchitectureModuleGraph` inputs: all `settings.gradle(.kts)` and
-  `*/build.gradle(.kts)` scripts
+  `*/build.gradle(.kts)` scripts. The graph is re-exported on every run to include property-driven edges.
 - `:architecture-fitness:test` inputs: baseline JSON, exported module graph,
   and every scanned module's `src/main/{java,kotlin}`
 
@@ -52,15 +51,16 @@ Recorded locally (no clean between green run and inject):
 
 | Fixture | Check | Expected |
 |---------|-------|----------|
+| `mixed/` | Discovery and import rules | scan both Java and Kotlin roots, detect domain by declared package even outside a domain directory |
 | `passing/` | `KonsistNoDataImportsPresentation` | exit/assert success (no data→ui imports) |
 | `failing-new-data-ui/` | `KonsistNoDataImportsPresentation` | fail: new forbidden import; names source, target, ADR boundary |
 | `failing-import-alias/` | `KonsistNoDataImportsPresentation` | fail: alias still counts as presentation FQN |
 | `failing-empty-sources/` | `KonsistSourceDiscovery` | discovered=0 diagnostic |
 | `failing-module-cycle/graph.edges` | `GradleNoModuleCycles` | fail with `cycle:` detail |
 | `failing-feature-to-app/graph.edges` | `GradleForbiddenModuleEdges` | fail `source=:feature-a11y target=:app` |
-| `domain-with-android/` | `KonsistNoDomainImportsAndroid` | fail when domain roots overridden/active |
+| `domain-with-android/` | `KonsistNoDomainImportsAndroid` | fail when domain is present |
 | `domain-pure/` | `KonsistNoDomainImportsAndroid` | pass when domain active |
-| `domain-inactive-marker/` | `KonsistNoDomainImportsAndroid` | production run reports `INACTIVE` explicitly |
+| `domain-inactive-marker/` | `KonsistNoDomainImportsAndroid` | sources without a domain report `INACTIVE` explicitly |
 
 ## Expected diagnostic substrings (failing cases)
 

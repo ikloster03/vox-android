@@ -14,8 +14,22 @@ class ArchitectureFitnessFixtureTest {
     private val productionBaseline = BaselineStore.load(RepoPaths.baseline)
 
     @Test
+    fun mixedSourceRoots_scanBothAndCatchForbiddenKotlinImport() {
+        val module = "docs/architecture/fixtures/fitness/mixed"
+        val files = scanner.scanModuleProduction(module)
+        assertEquals(3, scanner.discoveryCount(module))
+        val domain = KonsistNoDomainImportsAndroid.evaluate(files)
+        assertEquals("android.content.Context", domain.violations.single().target)
+        val report = KonsistNoDataImportsPresentation.evaluate(files, BaselineStore.of())
+        assertTrue(report.violations.single().source.endsWith("NewBadImport.kt"))
+    }
+
+    @Test
     fun passingFixture_dataDoesNotImportUi() {
         val files = scanner.scanDirectory(RepoPaths.fixtures.resolve("passing"))
+        assertTrue(files.isNotEmpty())
+        val domain = KonsistNoDomainImportsAndroid.evaluate(files)
+        assertEquals(CheckActivation.Inactive, domain.activation)
         val report = KonsistNoDataImportsPresentation.evaluate(
             files,
             BaselineStore.of(),
@@ -92,14 +106,10 @@ class ArchitectureFitnessFixtureTest {
         assertTrue(Files.isDirectory(emptyRoot))
         val count = scanner.scanDirectory(emptyRoot).size
         assertEquals(0, count)
-        val violation = FitnessViolation(
-            checkId = "KonsistSourceDiscovery",
-            source = "failing-empty-sources",
-            target = "production source set",
-            boundary = "ADR-0002 / every existing module must yield Kotlin files",
-            detail = "discovered=0 (package rename or excluded source root?)",
-        )
-        assertTrue(violation.format().contains("source=failing-empty-sources"))
+        val violation = scanner.requirePositiveDiscovery(
+            listOf("docs/architecture/fixtures/fitness/failing-empty-sources"),
+        ).single()
+        assertTrue(violation.source.endsWith("failing-empty-sources"))
         assertTrue(violation.format().contains("boundary=ADR-0002"))
     }
 
@@ -133,8 +143,7 @@ class ArchitectureFitnessFixtureTest {
     fun domainWithAndroidFixture_failsWhenDomainActive() {
         val domainRoot = RepoPaths.fixtures.resolve("domain-with-android/domain")
         val report = KonsistNoDomainImportsAndroid.evaluate(
-            scanner,
-            domainRootsOverride = listOf(domainRoot),
+            scanner.scanDirectory(domainRoot),
         )
         assertEquals(CheckActivation.Active, report.activation)
         assertTrue(report.violations.isNotEmpty())
@@ -147,8 +156,7 @@ class ArchitectureFitnessFixtureTest {
     fun domainPureFixture_passesWhenDomainActive() {
         val domainRoot = RepoPaths.fixtures.resolve("domain-pure/domain")
         val report = KonsistNoDomainImportsAndroid.evaluate(
-            scanner,
-            domainRootsOverride = listOf(domainRoot),
+            scanner.scanDirectory(domainRoot),
         )
         assertEquals(CheckActivation.Active, report.activation)
         assertTrue(report.violations.isEmpty())

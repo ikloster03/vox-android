@@ -24,6 +24,17 @@ class BaselineStoreTest {
         assertTrue(store.contains(otherLegacy))
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun invalidBaselineCannotCombineFieldsFromDifferentRecords() {
+        val path = java.nio.file.Files.createTempFile("baseline", ".json")
+        try {
+            path.toFile().writeText("""[{"sourceFile":"a.kt"},{"importedFqn":"ui.B"}]""")
+            BaselineStore.load(path)
+        } finally {
+            java.nio.file.Files.deleteIfExists(path)
+        }
+    }
+
     @Test
     fun newEdgeNotCoveredByDifferentLegacyBaseline() {
         val store = BaselineStore.of(legacy)

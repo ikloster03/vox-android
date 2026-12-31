@@ -1,6 +1,7 @@
 plugins {
     // Architecture fitness — keep this block separate from Detekt/ktlint (PR #90).
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 java {
@@ -15,21 +16,15 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 dependencies {
     // Architecture fitness — Konsist (PR #89); do not mix with quality ratchet deps.
     implementation(libs.konsist)
+    implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
 }
 
-// Production modules scanned by Konsist. Must stay in sync with
-// ArchitectureModules.EXISTING_MODULE_DIRS (intentionally excludes this harness).
-val architectureScannedModules = listOf(
-    "app",
-    "core-debug",
-    "core-data",
-    "core-llm",
-    "core-agent",
-    "core-audio-stt",
-    "feature-voice-assistant",
-    "feature-a11y",
-)
+// Use the same module inventory for Gradle inputs and the Konsist scan.
+val architectureScannedModules = rootProject.subprojects
+    .filter { it.path != ":architecture-fitness" }
+    .map { it.projectDir.relativeTo(rootProject.projectDir).invariantSeparatorsPath }
+    .sorted()
 
 val architectureBaselineFile =
     rootProject.layout.projectDirectory.file(
@@ -42,6 +37,10 @@ val architectureModuleGraphFile =
 
 tasks.test {
     useJUnit()
+    systemProperty("vox.modules", architectureScannedModules.joinToString(","))
+    inputs.dir(rootProject.file("docs/architecture/fixtures/fitness"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     // Konsist resolves scopeFromDirectory against CWD — keep it at the repo root.
     workingDir = rootProject.projectDir
     systemProperty("vox.repo.root", rootProject.projectDir.absolutePath)
