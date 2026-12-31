@@ -218,6 +218,7 @@ class VoxApp : Application() {
             speakStep = { phrase -> agentSession.speakStepPhrase(phrase) },
             cancelAgent = { agentSession.cancelActive() },
             localeProvider = { ru.vox.assistant.i18n.VoxLocale.agentLocale(this) },
+            appScope = applicationScope,
         )
         actionTransparency.installHooks()
         agentSession.actionTransparency = actionTransparency

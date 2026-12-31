@@ -6,7 +6,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,12 +17,13 @@ import kotlinx.coroutines.withContext
  * screen, service, session and application jobs share one provider instead of
  * parallel dispatcher bags. Prefer [onIo] / [onIoSerialized] from coroutines.
  *
- * Nested [blockingIo] / [onIo] on the same thread runs inline so store helpers
- * that re-enter while holding a [java.util.concurrent.locks.ReentrantLock]
- * cannot deadlock the limited [Dispatchers.IO] pool.
+ * Nested [onIo] on the same thread runs inline so store helpers that re-enter
+ * while holding a [java.util.concurrent.locks.ReentrantLock] cannot deadlock
+ * the limited [Dispatchers.IO] pool.
  *
- * [blockingIo] / [blockingIoSerialized] remain only for call sites that truly
- * cannot become suspend — keep the debug main-thread guard enabled in DEBUG.
+ * Sync facades that still call [warnIfMain] must not run on the main looper
+ * in production overlay stop/pause/cancel paths — durable Plan writes belong
+ * on [newApplicationScope].
  */
 class StorageDispatchers(
     val io: CoroutineDispatcher = Dispatchers.IO,
@@ -33,7 +33,7 @@ class StorageDispatchers(
         Looper.getMainLooper()?.thread === Thread.currentThread()
     },
     /**
-     * Invoked from [blockingIo] when the caller is on the main thread and
+     * Invoked from [warnIfMain] when the caller is on the main thread and
      * [warnOnMainThread] is enabled. Tests inject this to assert the guard.
      */
     var onMainThreadBridge: ((api: String, stack: String) -> Unit)? = null,
@@ -81,47 +81,16 @@ class StorageDispatchers(
         }
     }
 
-    /**
-     * Bridge for call sites that are not yet suspend.
-     * Disk work runs on [io]; the caller may wait, but not perform the I/O itself.
-     *
-     * Uses an outer [runBlocking] event loop plus [withContext] hop so we never
-     * park a [Dispatchers.IO] worker inside nested `runBlocking(io)` (pool deadlock).
-     * Re-entrant calls already on the I/O path run [block] inline.
-     *
-     * Prefer suspend [onIo]. Never call from Main UI.
-     */
-    fun <T> blockingIo(block: () -> T): T {
-        warnIfMain("blockingIo")
-        if (depthOf(ioDepth) > 0) return block()
-        return runBlocking {
-            withContext(io) { enterIo(block) }
-        }
-    }
-
-    fun <T> blockingIoSerialized(block: () -> T): T {
-        warnIfMain("blockingIoSerialized")
-        if (depthOf(serializedDepth) > 0) return block()
-        return runBlocking {
-            if (depthOf(ioDepth) > 0) {
-                writeMutex.withLock { enterSerialized(block) }
-            } else {
-                withContext(io) {
-                    writeMutex.withLock {
-                        enterIo { enterSerialized(block) }
-                    }
-                }
-            }
-        }
-    }
-
     /** Shared guard for leftover sync facades that cannot become suspend yet. */
     fun warnIfMain(api: String) {
         if (!warnOnMainThread) return
         if (!isMainThread()) return
-        val stack = Throwable("storage bridge on main").stackTraceToString()
+        val stack = Throwable().stackTraceToString()
         onMainThreadBridge?.invoke(api, stack)
-        android.util.Log.e(TAG, "$api invoked on main thread — use suspend onIo instead\n$stack")
+            ?: android.util.Log.e(
+                "StorageDispatchers",
+                "main-thread storage bridge api=$api\n$stack",
+            )
     }
 
     private fun <T> enterIo(block: () -> T): T {
@@ -142,9 +111,5 @@ class StorageDispatchers(
         } finally {
             serializedDepth.set(depth)
         }
-    }
-
-    companion object {
-        private const val TAG = "StorageDispatchers"
     }
 }

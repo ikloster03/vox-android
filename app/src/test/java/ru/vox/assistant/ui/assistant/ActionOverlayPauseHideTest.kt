@@ -105,6 +105,7 @@ class ActionOverlayPauseHideTest {
         assertTrue(local.tracker.isRunning())
         // Mimics AssistantOverlayActivity.finishCleanly → cancelActive → interruptActiveRun
         local.interruptActiveRun(reason = "session_cancel")
+        local.awaitDurablePlanWritesForTest()
         assertFalse(local.tracker.isRunning())
         assertTrue(
             local.tracker.snapshot.value.state == ActionRunState.PAUSED ||

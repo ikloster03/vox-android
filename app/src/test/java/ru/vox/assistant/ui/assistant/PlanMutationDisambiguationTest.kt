@@ -173,6 +173,7 @@ class PlanMutationDisambiguationTest {
         ).requireOk()
         coord.beginUserTask(task.details, planTaskId = task.id)
         coord.interruptActiveRun("user")
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.PAUSED, repo.find(task.id)!!.status)
         val consent = PlanConsentSnapshot.of(repo.find(task.id)!!)
         assertTrue(coord.deletePlanTaskFromUi(task.id, consent).isOk)

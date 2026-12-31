@@ -483,9 +483,11 @@ class TelegramResumeNoBlindResendTest {
             }
         attempt(first)
         first.onAgentTurnFinished(AgentTurnOutcome.Failed)
+        first.awaitDurablePlanWritesForTest()
         TelegramResumeSendGuard.reset()
 
         val repo = PlanRepository(file)
+        repo.ensureLoadedAsync()
         val resumed = ActionTransparencyCoordinator(repo, {}, {})
         assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
         assertTrue(resumed.resumePlanTask(null) is ToolResult.Ok)

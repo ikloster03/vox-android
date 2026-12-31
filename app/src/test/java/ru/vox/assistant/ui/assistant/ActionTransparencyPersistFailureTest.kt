@@ -90,6 +90,7 @@ class ActionTransparencyPersistFailureTest {
         coord.beginUserTask("первая")
         val previousId = repo.list().single().id
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        coord.awaitDurablePlanWritesForTest()
         fs.failNextWrite = true
         val begun = coord.beginUserTask("который час")
         val started = begun as ActionTransparencyCoordinator.BeginUserTaskResult.Started
@@ -104,6 +105,7 @@ class ActionTransparencyPersistFailureTest {
         coord.beginUserTask("Длинная")
         val id = repo.list().single().id
         coord.onAgentTurnFinished(AgentTurnOutcome.Exhausted)
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
         fs.failNextWrite = true
         val rearmed = coord.rearmCurrentRun()
@@ -134,6 +136,7 @@ class ActionTransparencyPersistFailureTest {
         val id = repo.list().single().id
         fs.failNextWrite = true
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        coord.awaitDurablePlanWritesForTest()
         // Completed was not committed — last disk snapshot stays IN_PROGRESS.
         assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
         assertTrue(coord.canResumeTask(repo.find(id)!!))
@@ -149,6 +152,7 @@ class ActionTransparencyPersistFailureTest {
         TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = id)
         fs.failNextWrite = true
         assertTrue(coord.cancelFromOverlayStop())
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
         assertNotNull(TelegramResumeSendGuard.blockReason("chat", "text"))
         assertTrue(coord.consumeUserNotice()!!.contains("Остановка не сохранена"))
@@ -185,6 +189,7 @@ class ActionTransparencyPersistFailureTest {
         assertTrue(coord.tracker.isRunning())
         fs.failNextWrite = true
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
         // Status may remain IN_PROGRESS (pause not saved); must not throw.
         assertEquals(PlanTaskStatus.IN_PROGRESS, repo.list().single().status)
         assertTrue(coord.canResumeTask(repo.list().single()))
@@ -247,6 +252,7 @@ class ActionTransparencyPersistFailureTest {
         coord.beginUserTask("первая")
         fs.failNextWrite = true
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        coord.awaitDurablePlanWritesForTest()
         assertNotNull(coord.consumeUserNotice())
         coord.beginUserTask("вторая")
         assertTrue(coord.consumeUserNotice() == null)
@@ -336,8 +342,10 @@ class ActionTransparencyPersistFailureTest {
         fs.failNextWrite = true
         coord.beginUserTask("который час")
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(1, repo.list().size)
         coord.interruptActiveRun(reason = "again")
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(1, repo.list().size)
     }
 
@@ -346,6 +354,7 @@ class ActionTransparencyPersistFailureTest {
         fs.failNextWrite = true
         coord.beginUserTask("первая без записи")
         coord.beginUserTask("вторая задача")
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(1, repo.list().count { it.details.contains("первая") })
     }
 
@@ -354,7 +363,9 @@ class ActionTransparencyPersistFailureTest {
         fs.failNextWrite = true
         coord.beginUserTask("пауза")
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
         coord.onAgentTurnFinished(AgentTurnOutcome.Failed)
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(1, repo.list().size)
     }
 
@@ -363,7 +374,9 @@ class ActionTransparencyPersistFailureTest {
         fs.failNextWrite = true
         coord.beginUserTask("пауза")
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
         coord.beginUserTask("другая")
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(1, repo.list().count { it.details.contains("пауза") })
     }
 
@@ -372,6 +385,7 @@ class ActionTransparencyPersistFailureTest {
         fs.failNextWrite = true
         coord.beginUserTask("пауза")
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(1, repo.list().size)
         val rearmed = coord.rearmCurrentRun()
         assertTrue(rearmed is ActionTransparencyCoordinator.BeginUserTaskResult.Started)

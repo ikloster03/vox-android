@@ -116,6 +116,11 @@ class CoroutineOwnershipTest {
         scope.cancel()
     }
 
+    /**
+     * Covers both INITIAL auto-start [LaunchedEffect(Unit)] in AssistantOverlayScreen
+     * (barge-in [preDelayMs]) and «Слушать снова» — both call
+     * [OverlayVoiceSession.startListening] with the delay owned by listenJob.
+     */
     @Test
     fun listenAgainDelayCancelledOnStop_neverStartsStt() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -134,7 +139,8 @@ class CoroutineOwnershipTest {
                 preDelayMs = preDelay,
             ),
         )
-        // Close mid-delay (Activity onStop before super.onStop).
+        // Close mid-delay (Activity onStop before super.onStop) — same path as
+        // INITIAL auto-start LaunchedEffect when bargeInOnStart uses preDelayMs.
         advanceTimeBy(preDelay / 2)
         runCurrent()
         session.stopListeningIfNeeded("overlay-onStop")

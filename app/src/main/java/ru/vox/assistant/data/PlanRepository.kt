@@ -8,6 +8,7 @@ import kotlin.concurrent.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -103,16 +104,18 @@ class PlanRepository(
         }
     }
 
-    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIoSerialized {
         lock.withLock { block() }
     }
 
     /**
-     * Temporary blocking bridge for sync agent coordinators (roadmap 11).
-     * Must not be called from the main looper — prefer [onDiskAsync] from UI.
+     * Test / legacy sync facade over suspend Plan APIs. Production overlay
+     * stop/pause/cancel must schedule durable writes on applicationScope
+     * instead of calling these from the main thread.
      */
-    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
-        lock.withLock { block() }
+    private fun <T> syncBridge(api: String, block: suspend () -> T): T {
+        storageDispatchers.warnIfMain(api)
+        return runBlocking { block() }
     }
 
     private fun bootstrapLocked() {
@@ -199,8 +202,8 @@ class PlanRepository(
         lastCompletedStep: String? = null,
         unconfirmedTelegramSends: List<UnconfirmedTelegramSend> = emptyList(),
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanMutationResult<PlanTask> = onDisk {
-        addLocked(
+    ): PlanMutationResult<PlanTask> = syncBridge("PlanRepository.add") {
+        addAsync(
             title = title,
             details = details,
             scheduledNote = scheduledNote,
@@ -279,8 +282,8 @@ class PlanRepository(
         unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
         clearUnconfirmedTelegramSends: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanMutationResult<PlanTask> = onDisk {
-        editLocked(
+    ): PlanMutationResult<PlanTask> = syncBridge("PlanRepository.edit") {
+        editAsync(
             id = id,
             title = title,
             details = details,
@@ -376,7 +379,7 @@ class PlanRepository(
      * under the lock or the result is [PlanMutationResult.Stale] and nothing changes.
      */
     fun delete(id: String, consent: PlanConsentSnapshot? = null): PlanMutationResult<Unit> =
-        onDisk { deleteLocked(id, consent) }
+        syncBridge("PlanRepository.delete") { deleteAsync(id, consent) }
 
     suspend fun deleteAsync(
         id: String,
@@ -405,10 +408,45 @@ class PlanRepository(
         }
     }
 
-    /** Exact id only. Use [lookup] for spoken labels. Memory after [load]. */
+    /**
+     * Exact id only. Use [lookup] for spoken labels.
+     * Pure in-memory after [load] — safe on the main thread (no disk bootstrap).
+     */
     fun find(id: String): PlanTask? {
-        if (blockedByUnreadableStoreLocked() != null) return null
-        return findIndexByIdLocked(id)?.let { _tasks.value[it] }
+        val needle = id.trim()
+        if (needle.isEmpty()) return null
+        if (_loadHealth.value is PlanLoadHealth.Unrecoverable) return null
+        return _tasks.value.firstOrNull { it.id == needle }
+    }
+
+    /**
+     * Immediate in-memory status for stop/pause UX before a durable async commit.
+     * Does not touch disk; a later Async write must still persist.
+     */
+    fun publishOptimisticStatus(
+        id: String,
+        status: PlanTaskStatus,
+        lastCompletedStep: String? = null,
+        clearUnconfirmedTelegramSends: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanTask? {
+        val needle = id.trim()
+        if (needle.isEmpty()) return null
+        val index = _tasks.value.indexOfFirst { it.id == needle }
+        if (index < 0) return null
+        val current = _tasks.value[index]
+        val updated = current.copy(
+            status = status,
+            lastCompletedStep = lastCompletedStep ?: current.lastCompletedStep,
+            unconfirmedTelegramSends = if (clearUnconfirmedTelegramSends) {
+                emptyList()
+            } else {
+                current.unconfirmedTelegramSends
+            },
+            updatedAt = nowMs,
+        )
+        _tasks.value = _tasks.value.toMutableList().also { it[index] = updated }
+        return updated
     }
 
     /**
@@ -416,9 +454,10 @@ class PlanRepository(
      * Memory snapshot after [load] / suspend mutations — no blocking I/O.
      */
     fun lookup(query: String, excludeFuzzyIds: Set<String> = emptySet()): PlanLookupResult {
-        val blocked = blockedByUnreadableStoreLocked()
-        if (blocked is PlanMutationResult.PersistFailed) {
-            return PlanLookupResult.StoreUnreadable(blocked.kind)
+        when (val health = _loadHealth.value) {
+            is PlanLoadHealth.IoError -> return PlanLookupResult.StoreUnreadable(health.kind)
+            PlanLoadHealth.Unrecoverable -> return PlanLookupResult.StoreUnreadable("Unrecoverable")
+            else -> Unit
         }
         val needle = query.trim()
         if (needle.isEmpty()) return PlanLookupResult.NotFound
@@ -482,48 +521,15 @@ class PlanRepository(
         existingTaskId: String? = null,
         unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanMutationResult<PlanTask> {
-        if (!existingTaskId.isNullOrBlank()) {
-            when (
-                val edited = edit(
-                    id = existingTaskId,
-                    status = PlanTaskStatus.PAUSED,
-                    lastCompletedStep = lastCompletedStep,
-                    unconfirmedTelegramSends = unconfirmedTelegramSends,
-                    nowMs = nowMs,
-                )
-            ) {
-                is PlanMutationResult.Ok -> return edited
-                is PlanMutationResult.PersistFailed -> return edited
-                PlanMutationResult.Stale -> return PlanMutationResult.NotFound
-                // A deleted or never-saved id must not fall through and re-add the row.
-                PlanMutationResult.NotFound -> return PlanMutationResult.NotFound
-            }
-        }
-        return onDisk {
-            blockedByUnreadableStoreLocked()?.let { return@onDisk it }
-            val existing = _tasks.value.firstOrNull {
-                it.status == PlanTaskStatus.IN_PROGRESS &&
-                    it.details.equals(instruction.trim(), ignoreCase = true)
-            }
-            if (existing != null) {
-                return@onDisk edit(
-                    id = existing.id,
-                    status = PlanTaskStatus.PAUSED,
-                    lastCompletedStep = lastCompletedStep,
-                    unconfirmedTelegramSends = unconfirmedTelegramSends,
-                    nowMs = nowMs,
-                )
-            }
-            add(
-                title = title ?: deriveTitle(instruction),
-                details = instruction,
-                status = PlanTaskStatus.PAUSED,
-                lastCompletedStep = lastCompletedStep,
-                unconfirmedTelegramSends = unconfirmedTelegramSends.orEmpty(),
-                nowMs = nowMs,
-            )
-        }
+    ): PlanMutationResult<PlanTask> = syncBridge("PlanRepository.savePausedFromRun") {
+        savePausedFromRunAsync(
+            instruction = instruction,
+            title = title,
+            lastCompletedStep = lastCompletedStep,
+            existingTaskId = existingTaskId,
+            unconfirmedTelegramSends = unconfirmedTelegramSends,
+            nowMs = nowMs,
+        )
     }
 
     suspend fun savePausedFromRunAsync(
@@ -599,7 +605,7 @@ class PlanRepository(
      */
     /** @deprecated Prefer [ensureLoadedAsync] from coroutine owners. */
     fun ensureLoaded() {
-        onDisk { ensureBootstrappedLocked() }
+        syncBridge("PlanRepository.ensureLoaded") { ensureLoadedAsync() }
     }
 
     suspend fun ensureLoadedAsync() {
@@ -608,7 +614,7 @@ class PlanRepository(
 
     /** @deprecated Prefer [retryLoadAsync]. */
     fun retryLoadIfIoError() {
-        onDisk { ensureBootstrappedLocked() }
+        syncBridge("PlanRepository.retryLoadIfIoError") { retryLoadAsync() }
     }
 
     suspend fun retryLoadAsync() {
@@ -628,12 +634,33 @@ class PlanRepository(
     suspend fun markCompletedAsync(
         id: String,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanMutationResult<PlanTask> = editAsync(
-        id = id,
-        status = PlanTaskStatus.COMPLETED,
-        clearUnconfirmedTelegramSends = true,
-        nowMs = nowMs,
-    )
+    ): PlanMutationResult<PlanTask> = onDiskAsync {
+        blockedByUnreadableStoreLocked()?.let { return@onDiskAsync it }
+        val index = findIndexByIdLocked(id) ?: return@onDiskAsync PlanMutationResult.NotFound
+        val current = _tasks.value[index]
+        // Stop/pause durable (or optimistic) status must not lose to a late agent COMPLETED.
+        if (current.status == PlanTaskStatus.CANCELLED ||
+            current.status == PlanTaskStatus.PAUSED
+        ) {
+            VoxDebugLog.i(
+                TAG,
+                "markCompleted refused — status=${current.status} id=$id",
+            )
+            return@onDiskAsync PlanMutationResult.Ok(current)
+        }
+        editLocked(
+            id = id,
+            title = null,
+            details = null,
+            scheduledNote = null,
+            status = PlanTaskStatus.COMPLETED,
+            lastCompletedStep = null,
+            clearLastStep = false,
+            unconfirmedTelegramSends = null,
+            clearUnconfirmedTelegramSends = true,
+            nowMs = nowMs,
+        )
+    }
 
     fun markCancelled(
         id: String,

@@ -35,6 +35,7 @@ class ActionTransparencyTurnOutcomeTest {
     fun completed_marksPlanCompleted() = runBlocking {
         coord.beginUserTask("Сделай дело")
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.COMPLETED, repo.list().single().status)
     }
 
@@ -42,6 +43,7 @@ class ActionTransparencyTurnOutcomeTest {
     fun rejected_doesNotMarkCompleted() = runBlocking {
         coord.beginUserTask("Удали факт")
         coord.onAgentTurnFinished(AgentTurnOutcome.Rejected)
+        coord.awaitDurablePlanWritesForTest()
         assertTrue(repo.list().none { it.status == PlanTaskStatus.COMPLETED })
         assertTrue(repo.list().any { it.status == PlanTaskStatus.PAUSED })
     }
@@ -50,6 +52,7 @@ class ActionTransparencyTurnOutcomeTest {
     fun failed_doesNotMarkCompleted() = runBlocking {
         coord.beginUserTask("Отправь сообщение")
         coord.onAgentTurnFinished(AgentTurnOutcome.Failed)
+        coord.awaitDurablePlanWritesForTest()
         assertTrue(repo.list().none { it.status == PlanTaskStatus.COMPLETED })
         assertTrue(repo.list().any { it.status == PlanTaskStatus.PAUSED })
     }

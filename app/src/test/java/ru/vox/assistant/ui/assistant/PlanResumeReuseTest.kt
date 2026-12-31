@@ -38,6 +38,7 @@ class PlanResumeReuseTest {
         val id = repo.list().single().id
         coord.noteToolStep("get_weather", """{"city":"Москва"}""")
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
 
         val resume = coord.prepareUiResume(repo.find(id)!!)
@@ -71,6 +72,7 @@ class PlanResumeReuseTest {
         val first = coord.prepareUiResume(task)
         coord.beginUserTask(first.agentText, planTaskId = first.planTaskId)
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
 
         val second = coord.prepareUiResume(repo.find(task.id)!!)
         coord.beginUserTask(second.agentText, planTaskId = second.planTaskId)
@@ -105,6 +107,7 @@ class PlanResumeReuseTest {
         ).requireOk()
         coord.beginUserTask("Отправь в Telegram\nУже сделано ранее: x.", planTaskId = task.id)
         coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Completed)
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(1, repo.list().size)
         assertEquals(PlanTaskStatus.COMPLETED, repo.find(task.id)!!.status)
     }
