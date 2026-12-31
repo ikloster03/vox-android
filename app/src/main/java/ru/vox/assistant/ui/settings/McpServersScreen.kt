@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -15,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,23 +23,25 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.mcp.McpServerMeta
 import ru.vox.assistant.mcp.McpStatus
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.components.CompactDeleteIconButton
 import ru.vox.assistant.ui.components.CompactListRow
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.VoxNavigation
 
+@Suppress("LongMethod")
 @Composable
-fun McpServersScreen(
-    onOpenServer: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun McpServersScreen(onOpenServer: (String) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val store = (context.applicationContext as VoxApp).mcpServerStore
+    if (!storageReady(store.loadState, store::load)) return
+    val scope = rememberCoroutineScope()
     val servers by store.servers.collectAsState()
     var pendingDelete by remember { mutableStateOf<McpServerMeta?>(null) }
 
@@ -139,7 +141,7 @@ fun McpServersScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        store.delete(server.id)
+                        scope.launch { store.delete(server.id) }
                         pendingDelete = null
                     },
                 ) {

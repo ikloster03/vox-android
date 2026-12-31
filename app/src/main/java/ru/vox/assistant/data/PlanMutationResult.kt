@@ -39,6 +39,9 @@ sealed class PlanMutationResult<out T> {
  * Visible list is published only from a committed snapshot (or empty first run).
  */
 sealed class PlanLoadHealth {
+    /** Startup / explicit reload in progress; prior snapshot (if any) is kept. */
+    data object Loading : PlanLoadHealth()
+
     /** Primary was valid (including legitimate empty list), or first run with no files. */
     data object Ok : PlanLoadHealth()
 

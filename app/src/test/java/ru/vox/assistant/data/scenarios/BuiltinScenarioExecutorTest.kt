@@ -106,7 +106,11 @@ class BuiltinScenarioExecutorTest {
         val notes = InMemoryVoxNotesStore()
         tasks.createTask(BuiltinScenarioPacks.VOX_TEST_LABEL)
         notes.createNote(BuiltinScenarioPacks.VOX_TEST_LABEL)
-        val executor = BuiltinScenarioExecutor(ScriptedDevice { emptyList() }, tasks, notes)
+        val executor = BuiltinScenarioExecutor(
+            ScriptedDevice { emptyList() },
+            ru.vox.core.data.tasks.SyncVoxTasksAccess(tasks),
+            ru.vox.core.data.notes.SyncVoxNotesAccess(notes),
+        )
         val context = ctx()
         for (cat in listOf("tasks", "notes")) {
             for (op in listOf("create", "edit", "delete")) {

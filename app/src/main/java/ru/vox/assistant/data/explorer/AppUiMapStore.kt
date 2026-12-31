@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import ru.vox.core.data.storage.StorageDispatchers
+import ru.vox.core.data.storage.StorageLoadState
 import ru.vox.core.debug.VoxDebugLog
 
 /**
@@ -17,8 +19,12 @@ import ru.vox.core.debug.VoxDebugLog
  */
 class AppUiMapStore(
     private val file: File,
+    private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
 ) {
-    constructor(context: Context) : this(File(context.filesDir, FILE_NAME))
+    constructor(
+        context: Context,
+        storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    ) : this(File(context.filesDir, FILE_NAME), storageDispatchers)
 
     private val lock = ReentrantLock()
     private val json = Json {
@@ -27,12 +33,48 @@ class AppUiMapStore(
         encodeDefaults = true
     }
 
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Loading)
+    val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
+
     private val _maps = MutableStateFlow<List<AppUiMap>>(emptyList())
     val maps: StateFlow<List<AppUiMap>> = _maps.asStateFlow()
 
-    init {
+    suspend fun load() = storageDispatchers.onIo {
         lock.withLock {
-            _maps.value = load()
+            _loadState.value = StorageLoadState.Loading
+            readLocked()
+        }
+    }
+
+    private fun readLocked() {
+        try {
+            _maps.value = loadFromDisk()
+            _loadState.value = StorageLoadState.Ready
+        } catch (failure: Exception) {
+            _loadState.value = StorageLoadState.Failed(failure.javaClass.simpleName)
+        }
+    }
+
+    private fun ensureBootstrappedLocked() {
+        if (_loadState.value !is StorageLoadState.Ready) readLocked()
+        check(_loadState.value is StorageLoadState.Ready) { "Cannot modify an unreadable store" }
+    }
+
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+        lock.withLock {
+            ensureBootstrappedLocked()
+            block()
+        }
+    }
+
+    /**
+     * Temporary bridge for explorer batch workers already on [Dispatchers.IO]
+     * (nested withContext(IO) can starve the pool). Not for Main UI.
+     */
+    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
+        lock.withLock {
+            ensureBootstrappedLocked()
+            block()
         }
     }
 
@@ -44,51 +86,58 @@ class AppUiMapStore(
         return _maps.value.firstOrNull { it.packageName.equals(key, ignoreCase = true) }
     }
 
-    fun upsert(map: AppUiMap): AppUiMap {
-        val cleaned = map.copy(
-            packageName = map.packageName.trim(),
-            appLabel = map.appLabel.trim().ifBlank { map.packageName },
-            appVersionName = map.appVersionName.trim(),
-            promptSummary = map.promptSummary.trim(),
-        )
-        lock.withLock {
-            val next = _maps.value
-                .filterNot { it.packageName.equals(cleaned.packageName, ignoreCase = true) }
-                .toMutableList()
-            next.add(0, cleaned)
-            _maps.value = next
-            persist(next)
-        }
+    suspend fun upsert(map: AppUiMap): AppUiMap {
+        val cleaned = cleanedMap(map)
+        onDiskAsync { persistUpsertLocked(cleaned) }
         return cleaned
     }
 
-    fun delete(packageName: String): Boolean {
+    /** Explorer batch/session workers already on IO — avoid nested withContext(IO). */
+    fun upsertBlocking(map: AppUiMap): AppUiMap {
+        val cleaned = cleanedMap(map)
+        onDiskBlocking { persistUpsertLocked(cleaned) }
+        return cleaned
+    }
+
+    private fun cleanedMap(map: AppUiMap): AppUiMap = map.copy(
+        packageName = map.packageName.trim(),
+        appLabel = map.appLabel.trim().ifBlank { map.packageName },
+        appVersionName = map.appVersionName.trim(),
+        promptSummary = map.promptSummary.trim(),
+    )
+
+    private fun persistUpsertLocked(cleaned: AppUiMap) {
+        val next = _maps.value
+            .filterNot { it.packageName.equals(cleaned.packageName, ignoreCase = true) }
+            .toMutableList()
+        next.add(0, cleaned)
+        _maps.value = next
+        persist(next)
+    }
+
+    suspend fun delete(packageName: String): Boolean {
         val key = packageName.trim()
         if (key.isEmpty()) return false
-        return lock.withLock {
+        return onDiskAsync {
             val before = _maps.value
             val next = before.filterNot { it.packageName.equals(key, ignoreCase = true) }
-            if (next.size == before.size) return@withLock false
+            if (next.size == before.size) return@onDiskAsync false
             _maps.value = next
             persist(next)
             true
         }
     }
 
-    fun outdatedCount(currentVersionCode: (String) -> Long?): Int =
-        _maps.value.count { map ->
-            val current = currentVersionCode(map.packageName)
-            map.isOutdated(current)
-        }
+    fun outdatedCount(currentVersionCode: (String) -> Long?): Int = _maps.value.count { map ->
+        val current = currentVersionCode(map.packageName)
+        map.isOutdated(current)
+    }
 
     /**
      * Prompt block for [packageName] when the stored map matches [currentVersionCode].
      * Returns null when missing, failed, or outdated.
      */
-    fun promptSummaryFor(
-        packageName: String?,
-        currentVersionCode: Long?,
-    ): String? {
+    fun promptSummaryFor(packageName: String?, currentVersionCode: Long?): String? {
         val map = findByPackage(packageName.orEmpty()) ?: return null
         if (!map.isInjectable(currentVersionCode)) return null
         return map.promptSummary.takeIf { it.isNotBlank() }
@@ -111,13 +160,9 @@ class AppUiMapStore(
         }
     }
 
-    private fun load(): List<AppUiMap> {
+    private fun loadFromDisk(): List<AppUiMap> {
         if (!file.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString<AppUiMapFile>(file.readText()).maps
-        }.onFailure {
-            VoxDebugLog.e(TAG, "failed to load app ui maps: ${it.message}")
-        }.getOrDefault(emptyList())
+        return json.decodeFromString<AppUiMapFile>(file.readText()).maps
     }
 
     private fun persist(maps: List<AppUiMap>) {

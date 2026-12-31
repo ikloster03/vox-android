@@ -19,16 +19,9 @@ data class PermissionSnapshot(
     val appFunctionsNote: String,
 )
 
-data class OverlayProbeResult(
-    val attempted: Boolean,
-    val ok: Boolean,
-    val note: String,
-)
+data class OverlayProbeResult(val attempted: Boolean, val ok: Boolean, val note: String)
 
-data class CrudProbeResult(
-    val ok: Boolean,
-    val note: String,
-)
+data class CrudProbeResult(val ok: Boolean, val note: String)
 
 data class PlanProbeResult(
     val orphanInProgressCount: Int,
@@ -37,10 +30,7 @@ data class PlanProbeResult(
     val note: String,
 )
 
-data class MemoryProbeResult(
-    val factCount: Int,
-    val recipeCount: Int,
-)
+data class MemoryProbeResult(val factCount: Int, val recipeCount: Int)
 
 data class VoiceProbeResult(
     val ttsOk: Boolean,
@@ -113,18 +103,15 @@ data class NavProbeResult(
     val note: String,
 )
 
-data class MediaSessionProbeResult(
-    val listenerEnabled: Boolean,
-    val note: String,
-)
+data class MediaSessionProbeResult(val listenerEnabled: Boolean, val note: String)
 
 interface SelfCheckDeps {
     fun permissions(): PermissionSnapshot
     fun probeDefaultApps(): DefaultAppsProbeResult
     fun probeOverlay(): OverlayProbeResult
     fun hideOverlay()
-    fun probeTasks(): CrudProbeResult
-    fun probeNotes(): CrudProbeResult
+    suspend fun probeTasks(): CrudProbeResult
+    suspend fun probeNotes(): CrudProbeResult
     fun probePlan(): PlanProbeResult
     fun probeMemory(): MemoryProbeResult
     suspend fun probeVoice(): VoiceProbeResult

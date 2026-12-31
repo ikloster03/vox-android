@@ -17,9 +17,9 @@ import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.Check
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.ClockTab
 import ru.vox.assistant.data.scenarios.ScenarioScreenVerifiers.RunState
 import ru.vox.core.data.notes.NotePatch
-import ru.vox.core.data.notes.VoxNotesStore
+import ru.vox.core.data.notes.SyncVoxNotesAccess
 import ru.vox.core.data.tasks.TaskPatch
-import ru.vox.core.data.tasks.VoxTasksStore
+import ru.vox.core.data.tasks.SyncVoxTasksAccess
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.ClickOcclusionPolicy
 import ru.vox.feature.a11y.ScreenDistiller.DistilledNode
@@ -41,8 +41,8 @@ interface ScenarioRecipeSink {
  */
 class BuiltinScenarioExecutor(
     private val device: ScenarioDevice,
-    private val tasks: VoxTasksStore? = null,
-    private val notes: VoxNotesStore? = null,
+    private val tasks: SyncVoxTasksAccess? = null,
+    private val notes: SyncVoxNotesAccess? = null,
     private val recipes: ScenarioRecipeSink? = null,
     private val media: MediaCleanupDevice? = null,
     /** Production wiring passes the detected profile. */

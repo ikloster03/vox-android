@@ -38,7 +38,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
@@ -748,7 +750,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         busy = true
                         scope.launch {
                             output = runCatching {
-                                runTrackedCommand(input)
+                                // Plan/Chat bridges are sync agent APIs; keep the wait off Main.
+                                withContext(Dispatchers.IO) { runTrackedCommand(input) }
                             }.getOrElse { "Ошибка: ${it.message}" }
                             refreshLogPreview()
                             busy = false
@@ -813,7 +816,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                                     input = text
                                     scope.launch {
                                         output = runCatching {
-                                            "voice: $text\n" + runTrackedCommand(text)
+                                            "voice: $text\n" + withContext(Dispatchers.IO) {
+                                                runTrackedCommand(text)
+                                            }
                                         }.getOrElse { "Ошибка: ${it.message}" }
                                         refreshLogPreview()
                                         busy = false

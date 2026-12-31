@@ -1,9 +1,11 @@
 package ru.vox.assistant
 
 import android.app.Application
+import android.os.StrictMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import ru.vox.assistant.data.ActionMemoryStore
 import ru.vox.assistant.data.AutoFactExtractor
 import ru.vox.assistant.data.ChatMemoryStore
@@ -18,6 +20,14 @@ import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.explorer.AppExplorerBatchSession
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.AppUiMapStore
+import ru.vox.assistant.data.models.ConnectivityNetworkGuard
+import ru.vox.assistant.data.models.FileModelStorage
+import ru.vox.assistant.data.models.ModelDownloadManager
+import ru.vox.assistant.data.models.ModelPreferences
+import ru.vox.assistant.data.models.ModelStorage
+import ru.vox.assistant.data.models.NetworkGuard
+import ru.vox.assistant.data.notes.VoxNotesAgentBridge
+import ru.vox.assistant.data.ondevice.OnDeviceModelStore
 import ru.vox.assistant.data.scenarios.ScenarioBatchFactory
 import ru.vox.assistant.data.scenarios.ScenarioBatchSession
 import ru.vox.assistant.data.scenarios.ScenarioRegistry
@@ -25,28 +35,22 @@ import ru.vox.assistant.data.selfcheck.AndroidSelfCheckDeps
 import ru.vox.assistant.data.selfcheck.SelfCheckRunner
 import ru.vox.assistant.data.selfcheck.SelfCheckSession
 import ru.vox.assistant.data.systemapi.SystemApiPreferences
-import ru.vox.assistant.data.notes.VoxNotesAgentBridge
 import ru.vox.assistant.data.tasks.VoxTasksAgentBridge
-import ru.vox.assistant.mcp.McpServerStore
-import ru.vox.assistant.data.models.ConnectivityNetworkGuard
-import ru.vox.assistant.data.models.FileModelStorage
-import ru.vox.assistant.data.models.ModelDownloadManager
-import ru.vox.assistant.data.models.ModelPreferences
-import ru.vox.assistant.data.models.ModelStorage
-import ru.vox.assistant.data.models.NetworkGuard
-import ru.vox.assistant.data.ondevice.OnDeviceModelStore
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.i18n.LanguagePreferences
+import ru.vox.assistant.mcp.McpServerStore
 import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.assistant.OverlayStopDispatcher
 import ru.vox.core.data.db.VoxLocalDbHelper
+import ru.vox.core.data.notes.NoteAutosave
 import ru.vox.core.data.notes.SqliteVoxNotesStore
 import ru.vox.core.data.notes.VoxNotesStore
 import ru.vox.core.data.scenarios.SqliteScenarioStore
+import ru.vox.core.data.storage.StorageDispatchers
 import ru.vox.core.data.tasks.SqliteVoxTasksStore
 import ru.vox.core.data.tasks.VoxTasksStore
 import ru.vox.core.debug.LastCrashStore
@@ -80,6 +84,8 @@ class VoxApp : Application() {
         private set
     lateinit var voxTasksAgentBridge: VoxTasksAgentBridge
         private set
+    val noteAutosave by lazy { NoteAutosave(voxNotesStore, applicationScope, storageDispatchers) }
+
     lateinit var voxNotesStore: VoxNotesStore
         private set
     lateinit var voxNotesAgentBridge: VoxNotesAgentBridge
@@ -110,12 +116,18 @@ class VoxApp : Application() {
         private set
     lateinit var actionTransparency: ActionTransparencyCoordinator
         private set
+    lateinit var storageDispatchers: StorageDispatchers
+        private set
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         // Persist crash stacks before anything else can throw during boot.
         LastCrashStore.installHandler(filesDir)
+        enableDebugStrictMode()
+        storageDispatchers = StorageDispatchers(
+            warnOnMainThread = BuildConfig.DEBUG,
+        )
         applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         languagePreferences = LanguagePreferences(this)
         AppLocaleController.applyPreference(languagePreferences.load())
@@ -123,21 +135,21 @@ class VoxApp : Application() {
         modelPreferences = ModelPreferences(this)
         modelStorage = FileModelStorage(this)
         networkGuard = ConnectivityNetworkGuard(this)
-        chatMemoryStore = ChatMemoryStore(this)
-        actionMemoryStore = ActionMemoryStore(this)
+        chatMemoryStore = ChatMemoryStore(this, storageDispatchers)
+        actionMemoryStore = ActionMemoryStore(this, storageDispatchers)
         actionRecipeRecorder = ActionRecipeRecorder(actionMemoryStore)
-        planRepository = PlanRepository(this)
+        planRepository = PlanRepository(this, storageDispatchers, applicationScope)
         defaultAppsStore = DefaultAppsStore(this)
         val localDb = VoxLocalDbHelper(this)
-        voxTasksStore = SqliteVoxTasksStore(localDb)
+        voxTasksStore = SqliteVoxTasksStore(localDb, storageDispatchers)
         voxTasksAgentBridge = VoxTasksAgentBridge(voxTasksStore)
-        voxNotesStore = SqliteVoxNotesStore(localDb)
+        voxNotesStore = SqliteVoxNotesStore(localDb, storageDispatchers)
         voxNotesAgentBridge = VoxNotesAgentBridge(voxNotesStore)
-        scenarioStore = SqliteScenarioStore(localDb)
+        scenarioStore = SqliteScenarioStore(localDb, storageDispatchers)
         scenarioRegistry = ScenarioRegistry(scenarioStore)
         systemApiPreferences = SystemApiPreferences(this)
-        mcpServerStore = McpServerStore(this)
-        appUiMapStore = AppUiMapStore(this)
+        mcpServerStore = McpServerStore(this, storageDispatchers)
+        appUiMapStore = AppUiMapStore(this, storageDispatchers)
         appExplorerSession = AppExplorerSession(
             appContext = this,
             store = appUiMapStore,
@@ -182,7 +194,9 @@ class VoxApp : Application() {
         val recipeReplayer = ActionRecipeReplayer(
             device = AndroidActionRecipeDeviceGateway(
                 context = this,
-                transparency = { if (::actionTransparency.isInitialized) actionTransparency else null },
+                transparency = {
+                    if (::actionTransparency.isInitialized) actionTransparency else null
+                },
             ),
             store = actionMemoryStore,
         )
@@ -196,7 +210,9 @@ class VoxApp : Application() {
             actionRecipeReplayer = recipeReplayer,
             defaultAppsProvider = {
                 defaultAppsStore.resolvedMap(
-                    installedPackages = InstalledAppsCatalog.fromContext(this).installedPackageNames(),
+                    installedPackages = InstalledAppsCatalog.fromContext(
+                        this,
+                    ).installedPackageNames(),
                     clearStale = false,
                 )
             },
@@ -226,6 +242,36 @@ class VoxApp : Application() {
         agentSession.ensureTts()
         AssistRuntime.agentSession = agentSession
         AssistRuntime.actionTransparency = actionTransparency
+        startLocalStoreLoads()
+    }
+
+    private fun startLocalStoreLoads() {
+        applicationScope.launch {
+            chatMemoryStore.load()
+            actionMemoryStore.load()
+            planRepository.load()
+            voxTasksStore.load()
+            voxNotesStore.load()
+            scenarioStore.load()
+            scenarioRegistry.refresh()
+            mcpServerStore.load()
+            appUiMapStore.load()
+        }
+    }
+
+    /**
+     * Debug-only disk I/O detection. Log penalty (not death) so OEM/startup noise
+     * stays diagnosable without crashing interaction while storage migrates off main.
+     */
+    private fun enableDebugStrictMode() {
+        if (!BuildConfig.DEBUG) return
+        StrictMode.setThreadPolicy(
+            StrictMode.ThreadPolicy.Builder()
+                .detectDiskReads()
+                .detectDiskWrites()
+                .penaltyLog()
+                .build(),
+        )
     }
 
     fun hasLanguagePreferences(): Boolean = ::languagePreferences.isInitialized
