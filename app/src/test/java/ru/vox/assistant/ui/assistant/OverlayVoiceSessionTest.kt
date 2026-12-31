@@ -107,6 +107,88 @@ class OverlayVoiceSessionTest {
         assertFalse(session.awaitingVoiceConfirmation)
     }
 
+    private val prompt = AgentSessionController.State(
+        awaitingConfirmation = true,
+        speakSeq = 1L,
+        speakDoneSeq = 1L,
+    )
+
+    @Test
+    fun overlayStoppedDuringPostTtsPause_doesNotRestartMic() = runBlocking {
+        session = OverlayVoiceSession(
+            scope = this,
+            stt = stt,
+            delayFn = { session.stopListeningIfNeeded("overlay-onStop") },
+        )
+        assertFalse(session.maybeAutoListenAfterTts({ prompt }, false, ui))
+        assertEquals(0, stt.startCount)
+    }
+
+    @Test
+    fun recognitionErrorRetiresListener_withoutAcceptingLateConsent() {
+        session.startListening(forConfirmation = true, ui = ui)
+        val listener = requireNotNull(stt.lastListener)
+        listener.onError("ERROR_CLIENT")
+        listener.onFinalResult("да")
+        assertEquals(0, ui.finalAccepted)
+        assertTrue(session.awaitingVoiceConfirmation)
+        assertFalse(stt.isListening)
+    }
+
+    @Test
+    fun automaticConfirmationTimeout_isQuietAndDropsLateConsent() = runBlocking {
+        assertTrue(session.maybeAutoListenAfterTts({ prompt }, false, ui))
+        val listener = requireNotNull(stt.lastListener)
+        listener.onError("ERROR_NO_MATCH")
+        listener.onFinalResult("да")
+        assertEquals(1, ui.benignNoMatch)
+        assertEquals(0, ui.keepConfirmationErrors)
+        assertEquals(0, ui.finalAccepted)
+        assertFalse(stt.isListening)
+        assertFalse(session.maybeAutoListenAfterTts({ prompt }, false, ui))
+        assertEquals(1, stt.startCount)
+    }
+
+    @Test
+    fun lostPermissionDuringPostTtsPause_blocksAutomaticListen() = runBlocking {
+        var permitted = true
+        session =
+            OverlayVoiceSession(this, stt, canListen = {
+                permitted
+            }, delayFn = { permitted = false })
+        assertFalse(session.maybeAutoListenAfterTts({ prompt }, false, ui))
+        assertEquals(0, stt.startCount)
+    }
+
+    @Test
+    fun resolvedPromptDuringPostTtsPause_blocksAutomaticListen() = runBlocking {
+        var state = prompt
+        session =
+            OverlayVoiceSession(this, stt, delayFn = {
+                state =
+                    state.copy(awaitingConfirmation = false)
+            })
+        assertFalse(session.maybeAutoListenAfterTts({ state }, false, ui))
+        assertEquals(0, stt.startCount)
+    }
+
+    @Test
+    fun promptCancelledDuringRecognizerRestart_doesNotOpenMic() = runBlocking {
+        var state = prompt
+        session = OverlayVoiceSession(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            stt = stt,
+            delayFn = { delay ->
+                if (delay != PostTtsAutoListenPolicy.POST_TTS_PAUSE_MS) {
+                    state = state.copy(awaitingConfirmation = false)
+                }
+            },
+        )
+        session.maybeAutoListenAfterTts({ state }, false, ui)
+        assertEquals(0, stt.startCount)
+        assertFalse(stt.isListening)
+    }
+
     private class RecordingUi : OverlayVoiceSession.Ui {
         var finalAccepted = 0
         var dismissFromAuto = 0

@@ -16,6 +16,15 @@ Vox SHALL expose deterministic regression checks for consent, recipient identity
 - **WHEN** a cancelled or closed confirmation is followed by a late recognition callback on the production overlay STT path
 - **THEN** the suite detects any tool invocation, microphone restart, extra LLM turn or completed Plan entry
 
+#### Scenario: Overlay loses eligibility during a delayed start
+- **WHEN** the overlay stops, microphone permission is lost or the prompt resolves during the post-TTS pause or recognizer restart
+- **THEN** the recognizer does not start for that prompt
+
+#### Scenario: Recognition fails before a late affirmative callback
+- **WHEN** a confirmation listener receives a terminal error followed by a late affirmative result
+- **THEN** the listener cannot submit consent and the prompt remains available for manual input
+- **AND** an automatic no-match timeout ends quietly without restarting recognition
+
 #### Scenario: The recipient switches after lookup or the composer clears without proof
 - **WHEN** the recipient switches after lookup or the composer clears without proof
 - **THEN** the suite rejects an unverified success or a second blind send

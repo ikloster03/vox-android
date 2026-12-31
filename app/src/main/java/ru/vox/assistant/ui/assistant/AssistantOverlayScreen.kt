@@ -57,6 +57,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -67,6 +68,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
@@ -116,12 +118,23 @@ fun AssistantOverlayScreen(
     var lastHandledDismissOverlaySeq by remember { mutableStateOf(agentState.dismissOverlaySeq) }
 
     val stt = remember(host) { host?.createStt(context) }
-    val voiceSession = remember(stt, scope) { OverlayVoiceSession(scope, stt) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val voiceSession = remember(stt, scope, lifecycle) {
+        OverlayVoiceSession(
+            scope = scope,
+            stt = stt,
+            canListen = {
+                !textMode &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            },
+        )
+    }
     // Mic-lifecycle flags live only in OverlayVoiceSession (single source of truth).
     val voiceFlags by voiceSession.flags.collectAsState()
     val stopMediaRef = remember { arrayOf<((Boolean) -> Unit)?>(null) }
     val bodyScroll = rememberScrollState()
-    val startListeningRef = remember { arrayOf<(Boolean, Boolean) -> Unit>({ _, _ -> }) }
 
     fun stopListeningIfNeeded(reason: String = "stop") {
         voiceSession.stopListeningIfNeeded(reason)
@@ -148,12 +161,15 @@ fun AssistantOverlayScreen(
     }
     stopMediaRef[0] = { bargeIn -> stopOverlayMedia(bargeIn) }
 
-    fun submitToAgent(text: String, voiceToken: Int? = null) {
-        val trimmed = voiceSession.acceptAndStop(text, voiceToken) ?: return
+    fun submitAccepted(trimmed: String) {
         userPhrase = trimmed
         phase = AssistUiPhase.Executing
         statusLine = context.getString(R.string.assist_executing)
         agentSession?.submit(trimmed)
+    }
+
+    fun submitToAgent(text: String) {
+        voiceSession.acceptAndStop(text)?.let(::submitAccepted)
     }
 
     fun submitTypedCommand() {
@@ -250,7 +266,7 @@ fun AssistantOverlayScreen(
         }
 
         override fun onFinalAccepted(text: String) {
-            submitToAgent(text, voiceSession.currentListenToken)
+            submitAccepted(text)
         }
 
         override fun onDismissFromAutoListen() {
@@ -293,12 +309,12 @@ fun AssistantOverlayScreen(
         }
         voiceSession.startListening(forConfirmation, fromAutoAfterTts, overlaySttUi)
     }
-    startListeningRef[0] = { forConfirm, fromAuto -> startListening(forConfirm, fromAuto) }
 
     // Confirmation-only: start STT after confirmation TTS (+ short pause). Never after final reply.
     LaunchedEffect(
         agentState.speakDoneSeq,
         agentState.speakSeq,
+        agentState.scenarioTurn,
         agentState.interruptedSpeakSeq,
         agentState.awaitingConfirmation,
         agentState.awaitingClarification,
@@ -307,7 +323,7 @@ fun AssistantOverlayScreen(
     ) {
         if (agentState.scenarioTurn) return@LaunchedEffect
         voiceSession.maybeAutoListenAfterTts(
-            state = agentState,
+            state = { agentSession?.state?.value ?: agentState },
             textMode = textMode,
             ui = overlaySttUi,
         )
@@ -386,351 +402,384 @@ fun AssistantOverlayScreen(
                         .union(WindowInsets.statusBars),
                 ),
         ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .then(
-                    if (textMode) {
-                        Modifier.fillMaxHeight(0.92f)
-                    } else {
-                        Modifier.fillMaxHeight(0.78f)
-                    },
-                )
-                .background(SheetColor, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-                .clickable(onClick = {})
-                .semantics { contentDescription = context.getString(R.string.assist_a11y_panel) },
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MicPulse,
-                    modifier = Modifier.semantics {
-                        heading()
-                        contentDescription = context.getString(R.string.assist_a11y_heading)
-                    },
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.semantics {
-                        contentDescription = context.getString(R.string.assist_a11y_close)
-                    },
-                ) {
-                    Text("✕", color = Color(0xFFE7F6EF), style = MaterialTheme.typography.titleLarge)
-                }
-            }
-
-            val fallbackStatus = when (phase) {
-                AssistUiPhase.Listening -> stringResource(R.string.assist_listening)
-                AssistUiPhase.Thinking -> stringResource(R.string.assist_thinking)
-                AssistUiPhase.Executing -> stringResource(R.string.assist_executing)
-                AssistUiPhase.NeedMicPermission -> stringResource(R.string.assist_mic_permission_title)
-                AssistUiPhase.Confirmation -> stringResource(R.string.assist_confirm_title)
-                AssistUiPhase.Response -> stringResource(R.string.status_ok)
-            }
-            val displayedStatus = statusLine.ifBlank { fallbackStatus }
-            Text(
-                text = displayedStatus,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFFE7F6EF),
-                modifier = Modifier
-                    .padding(bottom = 8.dp)
-                    .semantics {
-                        liveRegion = LiveRegionMode.Assertive
-                        contentDescription = if (statusLine.isNotBlank()) {
-                            context.getString(R.string.assist_a11y_status, statusLine)
-                        } else {
-                            displayedStatus.ifBlank {
-                                context.getString(R.string.assist_a11y_status_fallback)
-                            }
-                        }
-                    },
-            )
-
             Column(
                 modifier = Modifier
-                    .weight(1f, fill = false)
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .verticalScroll(bodyScroll),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .then(
+                        if (textMode) {
+                            Modifier.fillMaxHeight(0.92f)
+                        } else {
+                            Modifier.fillMaxHeight(0.78f)
+                        },
+                    )
+                    .background(SheetColor, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .clickable(onClick = {})
+                    .semantics {
+                        contentDescription = context.getString(R.string.assist_a11y_panel)
+                    },
             ) {
-                when (phase) {
-                    AssistUiPhase.NeedMicPermission -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MicPulse,
+                        modifier = Modifier.semantics {
+                            heading()
+                            contentDescription = context.getString(R.string.assist_a11y_heading)
+                        },
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.semantics {
+                            contentDescription = context.getString(R.string.assist_a11y_close)
+                        },
+                    ) {
                         Text(
-                            text = stringResource(R.string.assist_mic_permission_body),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color(0xFFB7D7C8),
+                            "✕",
+                            color = Color(0xFFE7F6EF),
+                            style = MaterialTheme.typography.titleLarge,
                         )
-                        Button(
-                            onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    contentDescription = context.getString(R.string.assist_a11y_mic_permission)
-                                },
-                        ) {
-                            Text(stringResource(R.string.assist_mic_permission_button))
-                        }
                     }
+                }
 
-                    AssistUiPhase.Listening -> {
-                        // Hide the large mic pulse in text mode — frees space above the keyboard.
-                        if (!textMode) {
-                            PulsingMic()
-                        }
-                        if (partial.isNotBlank()) {
+                val fallbackStatus = when (phase) {
+                    AssistUiPhase.Listening -> stringResource(R.string.assist_listening)
+                    AssistUiPhase.Thinking -> stringResource(R.string.assist_thinking)
+                    AssistUiPhase.Executing -> stringResource(R.string.assist_executing)
+                    AssistUiPhase.NeedMicPermission -> stringResource(
+                        R.string.assist_mic_permission_title,
+                    )
+                    AssistUiPhase.Confirmation -> stringResource(R.string.assist_confirm_title)
+                    AssistUiPhase.Response -> stringResource(R.string.status_ok)
+                }
+                val displayedStatus = statusLine.ifBlank { fallbackStatus }
+                Text(
+                    text = displayedStatus,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(0xFFE7F6EF),
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Assertive
+                            contentDescription = if (statusLine.isNotBlank()) {
+                                context.getString(R.string.assist_a11y_status, statusLine)
+                            } else {
+                                displayedStatus.ifBlank {
+                                    context.getString(R.string.assist_a11y_status_fallback)
+                                }
+                            }
+                        },
+                )
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .fillMaxWidth()
+                        .verticalScroll(bodyScroll),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    when (phase) {
+                        AssistUiPhase.NeedMicPermission -> {
                             Text(
-                                text = partial,
+                                text = stringResource(R.string.assist_mic_permission_body),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color(0xFFB7D7C8),
+                            )
+                            Button(
+                                onClick = {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics {
+                                        contentDescription =
+                                            context.getString(R.string.assist_a11y_mic_permission)
+                                    },
+                            ) {
+                                Text(stringResource(R.string.assist_mic_permission_button))
+                            }
+                        }
+
+                        AssistUiPhase.Listening -> {
+                            // Hide the large mic pulse in text mode — frees space above the keyboard.
+                            if (!textMode) {
+                                PulsingMic()
+                            }
+                            if (partial.isNotBlank()) {
+                                Text(
+                                    text = partial,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = Color(0xFFE7F6EF),
+                                    modifier = Modifier.semantics {
+                                        liveRegion = LiveRegionMode.Polite
+                                        contentDescription = context.getString(
+                                            R.string.assist_a11y_partial,
+                                            partial,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+
+                        AssistUiPhase.Thinking, AssistUiPhase.Executing -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(28.dp),
+                                    color = MicPulse,
+                                    strokeWidth = 3.dp,
+                                )
+                                Text(
+                                    text = userPhrase,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = Color(0xFFE7F6EF),
+                                )
+                            }
+                        }
+
+                        AssistUiPhase.Confirmation -> {
+                            Text(
+                                text = confirmationSummary.orEmpty(),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = Color(0xFFE7F6EF),
                                 modifier = Modifier.semantics {
-                                    liveRegion = LiveRegionMode.Polite
+                                    liveRegion = LiveRegionMode.Assertive
                                     contentDescription = context.getString(
-                                        R.string.assist_a11y_partial,
-                                        partial,
+                                        R.string.assist_a11y_confirm_needed,
+                                        confirmationSummary.orEmpty(),
+                                    )
+                                },
+                            )
+                            if (partial.isNotBlank()) {
+                                Text(
+                                    text = partial,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFB7D7C8),
+                                )
+                            }
+                        }
+
+                        AssistUiPhase.Response -> {
+                            Text(
+                                text = stringResource(R.string.assist_response),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MicPulse,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            Text(
+                                text = responseText,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = Color(0xFFE7F6EF),
+                                modifier = Modifier.semantics {
+                                    liveRegion = LiveRegionMode.Assertive
+                                    contentDescription = context.getString(
+                                        R.string.assist_a11y_response,
+                                        responseText,
                                     )
                                 },
                             )
                         }
                     }
-
-                    AssistUiPhase.Thinking, AssistUiPhase.Executing -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                color = MicPulse,
-                                strokeWidth = 3.dp,
-                            )
-                            Text(
-                                text = userPhrase,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = Color(0xFFE7F6EF),
-                            )
-                        }
-                    }
-
-                    AssistUiPhase.Confirmation -> {
-                        Text(
-                            text = confirmationSummary.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color(0xFFE7F6EF),
-                            modifier = Modifier.semantics {
-                                liveRegion = LiveRegionMode.Assertive
-                                contentDescription = context.getString(
-                                    R.string.assist_a11y_confirm_needed,
-                                    confirmationSummary.orEmpty(),
-                                )
-                            },
-                        )
-                        if (partial.isNotBlank()) {
-                            Text(
-                                text = partial,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFB7D7C8),
-                            )
-                        }
-                    }
-
-                    AssistUiPhase.Response -> {
-                        Text(
-                            text = stringResource(R.string.assist_response),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MicPulse,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                        Text(
-                            text = responseText,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color(0xFFE7F6EF),
-                            modifier = Modifier.semantics {
-                                liveRegion = LiveRegionMode.Assertive
-                                contentDescription = context.getString(
-                                    R.string.assist_a11y_response,
-                                    responseText,
-                                )
-                            },
-                        )
-                    }
                 }
-            }
 
-            if (textMode) {
-                // Priority block pinned above the keyboard: field + Send must stay visible.
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 132.dp)
-                        .padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                if (textMode) {
+                    // Priority block pinned above the keyboard: field + Send must stay visible.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 132.dp)
+                            .padding(top = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        TextButton(
-                            onClick = {
-                                textMode = false
-                                keyboardController?.hide()
-                                when (phase) {
-                                    AssistUiPhase.Confirmation -> {
-                                        startListening(forConfirmation = true)
-                                    }
-                                    AssistUiPhase.Listening, AssistUiPhase.Response -> startListening()
-                                    else -> Unit
-                                }
-                            },
-                            modifier = Modifier.semantics {
-                                contentDescription = context.getString(R.string.assist_a11y_back_to_voice)
-                            },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(stringResource(R.string.assist_voice_toggle))
-                        }
-                        if (phase != AssistUiPhase.Response) {
                             TextButton(
-                                onClick = onDismiss,
+                                onClick = {
+                                    textMode = false
+                                    keyboardController?.hide()
+                                    when (phase) {
+                                        AssistUiPhase.Confirmation -> {
+                                            startListening(forConfirmation = true)
+                                        }
+                                        AssistUiPhase.Listening, AssistUiPhase.Response ->
+                                            startListening()
+                                        else -> Unit
+                                    }
+                                },
                                 modifier = Modifier.semantics {
-                                    contentDescription = context.getString(R.string.assist_a11y_close)
+                                    contentDescription =
+                                        context.getString(R.string.assist_a11y_back_to_voice)
                                 },
                             ) {
-                                Text(stringResource(R.string.assist_close))
+                                Text(stringResource(R.string.assist_voice_toggle))
                             }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = typedCommand,
-                        onValueChange = {
-                            if (stt?.isListening == true || voiceFlags.awaitingVoiceConfirmation) {
-                                stopVoiceInputForTyping()
-                            }
-                            typedCommand = it
-                        },
-                        label = { Text(stringResource(R.string.assist_type_hint)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submitTypedCommand() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(textFieldFocus)
-                            .semantics {
-                                contentDescription = context.getString(R.string.assist_a11y_text_field)
-                            },
-                    )
-
-                    Button(
-                        onClick = { submitTypedCommand() },
-                        enabled = !busy && typedCommand.isNotBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                contentDescription = context.getString(R.string.assist_a11y_send_text)
-                            },
-                    ) {
-                        Text(stringResource(R.string.assist_send_text))
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    when (phase) {
-                        AssistUiPhase.Confirmation -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        voiceSession.setAwaitingConfirmation(false)
-                                        submitToAgent(confirmToken)
-                                    },
-                                    enabled = !busy,
-                                    modifier = Modifier.semantics {
-                                        contentDescription = context.getString(R.string.assist_a11y_confirm_action)
-                                    },
-                                ) {
-                                    Text(stringResource(R.string.assist_confirm))
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        voiceSession.setAwaitingConfirmation(false)
-                                        submitToAgent(cancelToken)
-                                    },
-                                    enabled = !busy,
-                                    modifier = Modifier.semantics {
-                                        contentDescription = context.getString(R.string.assist_a11y_cancel_action)
-                                    },
-                                ) {
-                                    Text(stringResource(R.string.assist_cancel))
-                                }
-                            }
-                        }
-                        AssistUiPhase.Response -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        stopOverlayMedia(bargeIn = true)
-                                        scope.launch {
-                                            delay(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS)
-                                            startListening(forConfirmation = false, fromAutoAfterTts = false)
-                                        }
-                                    },
-                                    modifier = Modifier.semantics {
-                                        contentDescription = context.getString(R.string.assist_a11y_listen_again)
-                                    },
-                                ) {
-                                    Text(stringResource(R.string.assist_listen_again))
-                                }
-                                OutlinedButton(
+                            if (phase != AssistUiPhase.Response) {
+                                TextButton(
                                     onClick = onDismiss,
                                     modifier = Modifier.semantics {
-                                    contentDescription = context.getString(R.string.assist_a11y_close)
-                                },
+                                        contentDescription =
+                                            context.getString(R.string.assist_a11y_close)
+                                    },
                                 ) {
                                     Text(stringResource(R.string.assist_close))
                                 }
                             }
                         }
-                        else -> Unit
-                    }
 
-                    TextButton(
-                        onClick = {
-                            stopVoiceInputForTyping()
-                            textMode = true
-                        },
-                        modifier = Modifier.semantics {
-                            contentDescription = context.getString(R.string.assist_a11y_type_toggle)
-                        },
-                    ) {
-                        Text(stringResource(R.string.assist_type_toggle))
-                    }
+                        OutlinedTextField(
+                            value = typedCommand,
+                            onValueChange = {
+                                if (stt?.isListening == true ||
+                                    voiceFlags.awaitingVoiceConfirmation
+                                ) {
+                                    stopVoiceInputForTyping()
+                                }
+                                typedCommand = it
+                            },
+                            label = { Text(stringResource(R.string.assist_type_hint)) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitTypedCommand() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(textFieldFocus)
+                                .semantics {
+                                    contentDescription =
+                                        context.getString(R.string.assist_a11y_text_field)
+                                },
+                        )
 
-                    if (phase != AssistUiPhase.Response) {
-                        OutlinedButton(
-                            onClick = onDismiss,
+                        Button(
+                            onClick = { submitTypedCommand() },
+                            enabled = !busy && typedCommand.isNotBlank(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .semantics {
-                                    contentDescription = context.getString(R.string.assist_a11y_close)
+                                    contentDescription =
+                                        context.getString(R.string.assist_a11y_send_text)
                                 },
                         ) {
-                            Text(stringResource(R.string.assist_close))
+                            Text(stringResource(R.string.assist_send_text))
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        when (phase) {
+                            AssistUiPhase.Confirmation -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            voiceSession.setAwaitingConfirmation(false)
+                                            submitToAgent(confirmToken)
+                                        },
+                                        enabled = !busy,
+                                        modifier = Modifier.semantics {
+                                            contentDescription =
+                                                context.getString(
+                                                    R.string.assist_a11y_confirm_action,
+                                                )
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.assist_confirm))
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            voiceSession.setAwaitingConfirmation(false)
+                                            submitToAgent(cancelToken)
+                                        },
+                                        enabled = !busy,
+                                        modifier = Modifier.semantics {
+                                            contentDescription =
+                                                context.getString(
+                                                    R.string.assist_a11y_cancel_action,
+                                                )
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.assist_cancel))
+                                    }
+                                }
+                            }
+                            AssistUiPhase.Response -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            stopOverlayMedia(bargeIn = true)
+                                            scope.launch {
+                                                delay(
+                                                    PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS,
+                                                )
+                                                startListening(
+                                                    forConfirmation = false,
+                                                    fromAutoAfterTts = false,
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.semantics {
+                                            contentDescription =
+                                                context.getString(R.string.assist_a11y_listen_again)
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.assist_listen_again))
+                                    }
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier.semantics {
+                                            contentDescription =
+                                                context.getString(R.string.assist_a11y_close)
+                                        },
+                                    ) {
+                                        Text(stringResource(R.string.assist_close))
+                                    }
+                                }
+                            }
+                            else -> Unit
+                        }
+
+                        TextButton(
+                            onClick = {
+                                stopVoiceInputForTyping()
+                                textMode = true
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription =
+                                    context.getString(R.string.assist_a11y_type_toggle)
+                            },
+                        ) {
+                            Text(stringResource(R.string.assist_type_toggle))
+                        }
+
+                        if (phase != AssistUiPhase.Response) {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics {
+                                        contentDescription =
+                                            context.getString(R.string.assist_a11y_close)
+                                    },
+                            ) {
+                                Text(stringResource(R.string.assist_close))
+                            }
                         }
                     }
                 }
             }
-        }
         }
     }
 }

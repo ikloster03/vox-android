@@ -25,6 +25,7 @@ import ru.vox.core.debug.VoxDebugLog
 class OverlayVoiceSession(
     private val scope: CoroutineScope,
     private val stt: SttEngine?,
+    private val canListen: () -> Boolean = { true },
     private val delayFn: suspend (Long) -> Unit = { ms -> delay(ms) },
 ) {
     data class Flags(
@@ -33,7 +34,7 @@ class OverlayVoiceSession(
         val lastHandledSpeakDoneSeq: Long = 0L,
     )
 
-    val listenGate = SttListenGate()
+    private val listenGate = SttListenGate()
 
     private val _flags = MutableStateFlow(Flags())
     val flags: StateFlow<Flags> = _flags.asStateFlow()
@@ -41,9 +42,6 @@ class OverlayVoiceSession(
     val awaitingVoiceConfirmation: Boolean get() = _flags.value.awaitingVoiceConfirmation
     val autoListenAfterTts: Boolean get() = _flags.value.autoListenAfterTts
     val lastHandledSpeakDoneSeq: Long get() = _flags.value.lastHandledSpeakDoneSeq
-
-    var currentListenToken: Int = 0
-        private set
 
     private var listenJob: Job? = null
 
@@ -92,6 +90,7 @@ class OverlayVoiceSession(
         _flags.update { it.copy(autoListenAfterTts = false) }
         val engine = stt ?: return
         runCatching { engine.stopListening() }
+            .onFailure { VoxDebugLog.e("Overlay", "STT stop failed: ${it.stackTraceToString()}") }
         VoxDebugLog.i("Overlay", "STT: stop reason=$reason")
     }
 
@@ -110,8 +109,10 @@ class OverlayVoiceSession(
         forConfirmation: Boolean = false,
         fromAutoAfterTts: Boolean = false,
         ui: Ui,
-    ) {
-        val engine = stt ?: return
+        stillEligible: () -> Boolean = { true },
+    ): Boolean {
+        val engine = stt ?: return false
+        if (!canListen()) return false
         listenJob?.cancel()
         listenJob = null
         listenGate.invalidate(reason = "before-restart")
@@ -120,7 +121,6 @@ class OverlayVoiceSession(
         }
         engine.hardReset("listen-again")
         val listenToken = listenGate.begin(reason = if (forConfirmation) "confirm" else "listen")
-        currentListenToken = listenToken
         _flags.update {
             it.copy(
                 awaitingVoiceConfirmation = forConfirmation,
@@ -131,7 +131,14 @@ class OverlayVoiceSession(
         listenJob = scope.launch {
             delayFn(AndroidSpeechRecognizerSttEngine.RESTART_DELAY_MS)
             if (!listenGate.shouldAccept(listenToken)) {
-                VoxDebugLog.d("Overlay", "STT: drop late result kind=start-aborted token=$listenToken")
+                VoxDebugLog.d(
+                    "Overlay",
+                    "STT: drop late result kind=start-aborted token=$listenToken",
+                )
+                return@launch
+            }
+            if (!canListen() || !stillEligible()) {
+                stopListeningIfNeeded("listen-no-longer-allowed")
                 return@launch
             }
             engine.startListening(object : SttListener {
@@ -149,15 +156,15 @@ class OverlayVoiceSession(
                         return
                     }
                     ui.onPartial(text, forConfirmation)
-                    val trimmed = text.trim()
                     val snap = _flags.value
-                    if (!forConfirmation && !snap.awaitingVoiceConfirmation &&
-                        snap.autoListenAfterTts && PostTtsAutoListenPolicy.isDismissPhrase(trimmed)
+                    val trimmed = acceptAndStop(text, listenToken) ?: return
+                    if (!forConfirmation &&
+                        !snap.awaitingVoiceConfirmation &&
+                        snap.autoListenAfterTts &&
+                        PostTtsAutoListenPolicy.isDismissPhrase(trimmed)
                     ) {
-                        _flags.update { it.copy(autoListenAfterTts = false) }
                         ui.onDismissFromAutoListen()
                     } else {
-                        _flags.update { it.copy(autoListenAfterTts = false) }
                         ui.onFinalAccepted(trimmed)
                     }
                 }
@@ -168,22 +175,23 @@ class OverlayVoiceSession(
                         return
                     }
                     val snap = _flags.value
-                    if (forConfirmation || snap.awaitingVoiceConfirmation) {
-                        ui.onSttError(message, keepConfirmation = true)
-                        return
-                    }
-                    if (snap.autoListenAfterTts && PostTtsAutoListenPolicy.isBenignNoSpeechError(message)) {
-                        _flags.update { it.copy(autoListenAfterTts = false) }
-                        listenGate.invalidate(reason = "benign-no-match")
+                    // Keep the prompt available, but never accept consent from a failed listener.
+                    stopListeningIfNeeded("stt-error")
+                    if (snap.autoListenAfterTts &&
+                        PostTtsAutoListenPolicy.isBenignNoSpeechError(message)
+                    ) {
                         ui.onBenignNoMatch()
-                        return
+                    } else {
+                        ui.onSttError(
+                            message,
+                            keepConfirmation =
+                            forConfirmation || snap.awaitingVoiceConfirmation,
+                        )
                     }
-                    _flags.update { it.copy(autoListenAfterTts = false) }
-                    listenGate.invalidate(reason = "stt-error")
-                    ui.onSttError(message, keepConfirmation = false)
                 }
             })
         }
+        return true
     }
 
     /**
@@ -193,48 +201,41 @@ class OverlayVoiceSession(
      * @return true when a listen session was started.
      */
     suspend fun maybeAutoListenAfterTts(
-        state: AgentSessionController.State,
+        state: () -> AgentSessionController.State,
         textMode: Boolean,
         ui: Ui,
     ): Boolean {
-        val doneSeq = state.speakDoneSeq
-        if (doneSeq <= 0L || doneSeq == lastHandledSpeakDoneSeq) return false
-        if (state.scenarioTurn) return false
-        if (!PostTtsAutoListenPolicy.shouldAutoListen(
+        val doneSeq = state().speakDoneSeq
+        if (doneSeq <= lastHandledSpeakDoneSeq) return false
+
+        fun eligible(current: AgentSessionController.State): Boolean = !current.scenarioTurn &&
+            current.speakDoneSeq == doneSeq &&
+            PostTtsAutoListenPolicy.shouldAutoListen(
                 textMode = textMode,
-                busy = state.busy,
+                busy = current.busy,
                 speakDoneSeq = doneSeq,
-                expectedSpeakSeq = state.speakSeq,
-                interruptedSpeakSeq = state.interruptedSpeakSeq,
-                awaitingConfirmation = state.awaitingConfirmation,
-                awaitingClarification = state.awaitingClarification,
+                expectedSpeakSeq = current.speakSeq,
+                interruptedSpeakSeq = current.interruptedSpeakSeq,
+                awaitingConfirmation = current.awaitingConfirmation,
+                awaitingClarification = current.awaitingClarification,
             )
-        ) {
-            return false
-        }
+
+        if (!eligible(state())) return false
+        val generation = listenGate.current()
         _flags.update { it.copy(lastHandledSpeakDoneSeq = doneSeq) }
         delayFn(PostTtsAutoListenPolicy.POST_TTS_PAUSE_MS)
-        if (textMode || state.busy) return false
-        if (!PostTtsAutoListenPolicy.shouldAutoListen(
-                textMode = textMode,
-                busy = state.busy,
-                speakDoneSeq = state.speakDoneSeq,
-                expectedSpeakSeq = state.speakSeq,
-                interruptedSpeakSeq = state.interruptedSpeakSeq,
-                awaitingConfirmation = state.awaitingConfirmation,
-                awaitingClarification = state.awaitingClarification,
-            )
-        ) {
-            return false
-        }
-        startListening(
+        // The post-TTS delay runs outside listenJob. Stop, typing or a manual
+        // restart invalidates this generation even without a recomposition.
+        val current = state()
+        if (listenGate.current() != generation || !eligible(current)) return false
+        return startListening(
             forConfirmation = OverlayListenMode.forConfirmationListen(
-                awaitingConfirmation = state.awaitingConfirmation,
-                awaitingClarification = state.awaitingClarification,
+                awaitingConfirmation = current.awaitingConfirmation,
+                awaitingClarification = current.awaitingClarification,
             ),
             fromAutoAfterTts = true,
             ui = ui,
+            stillEligible = { eligible(state()) },
         )
-        return true
     }
 }

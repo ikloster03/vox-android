@@ -43,6 +43,12 @@ These steps stay **unticked** in `tasks.md` until run on a physical device.
 1. Force-stop mid-run so a row stays `IN_PROGRESS`; relaunch Vox — orphan recovers to `PAUSED`.
 2. Delete `Vox тест удаление` by voice — confirmation is required; `отмена` leaves the row intact.
 
+## Delayed microphone and stale consent
+
+1. Background the overlay as a confirmation prompt finishes speaking. Check the system microphone indicator stays off.
+2. With microphone permission denied, verify a confirmation prompt cannot start recognition.
+3. Let automatic confirmation recognition time out, then say «да». The action must remain pending until explicit input.
+
 ## Still needs on-device verification
 
 - Overlay attach / geometry

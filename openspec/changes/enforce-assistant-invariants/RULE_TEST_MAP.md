@@ -23,6 +23,7 @@ Release E2E (`ReleaseE2eSmokeTest`) adds cross-cutting compositions; it does
 2. Mic-lifecycle flags (`awaitingVoiceConfirmation`, `autoListenAfterTts`, `lastHandledSpeakDoneSeq`) owned solely by `OverlayVoiceSession` (no Compose duplicate).
 3. Recipient switch + empty-composer-without-proof + blind-resend block composed with controlled clocks in Release E2E.
 4. Documented TalkBack / overlay physical-device checklist with safe test-data names (incl. mic after typing during confirmation).
+5. `OverlayVoiceSessionTest` verifies delayed start cancellation, lost permission, resolved prompts, quiet timeout and rejection of stale consent after an error.
 
 ## Not duplicated here
 

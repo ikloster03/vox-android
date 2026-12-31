@@ -18,6 +18,12 @@ import ru.vox.assistant.ui.assistant.SttListenGate
 import ru.vox.assistant.ui.assistant.TelegramResumeSendGuard
 import ru.vox.assistant.ui.assistant.TelegramUiSendDecision
 import ru.vox.assistant.ui.assistant.VoiceCallHandoffSessionPolicy
+import ru.vox.assistant.ui.navigation.AppVersionLabel
+import ru.vox.assistant.ui.navigation.AssistantMenu
+import ru.vox.assistant.ui.navigation.AssistantMenuAction
+import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
+import ru.vox.assistant.ui.navigation.VoxBottomTabs
+import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.AgentTurnOutcome
@@ -40,12 +46,6 @@ import ru.vox.feature.a11y.AppNavigationRecovery
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.ScreenFailureContext
 import ru.vox.feature.a11y.SemanticClickHelper
-import ru.vox.assistant.ui.navigation.AppVersionLabel
-import ru.vox.assistant.ui.navigation.AssistantMenu
-import ru.vox.assistant.ui.navigation.AssistantMenuAction
-import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
-import ru.vox.assistant.ui.navigation.VoxBottomTabs
-import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.feature.a11y.TelegramAdapter
 import ru.vox.feature.a11y.TelegramChatContext
 import ru.vox.feature.a11y.TelegramRecipientGate
@@ -166,7 +166,7 @@ class ReleaseE2eSmokeTest {
                     message = ChatMessage(
                         role = "assistant",
                         content =
-                            "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
+                        "Открыт Telegram — продолжаю через экран. Не удалось отправить автоматически.",
                     ),
                 ),
             ),
@@ -319,7 +319,11 @@ class ReleaseE2eSmokeTest {
                     message = ChatMessage(
                         role = "assistant",
                         toolCalls = listOf(
-                            toolCall("3", BuiltinTools.UI_ACTION, """{"action":"click","node":1}"""),
+                            toolCall(
+                                "3",
+                                BuiltinTools.UI_ACTION,
+                                """{"action":"click","node":1}""",
+                            ),
                         ),
                     ),
                 ),
@@ -372,7 +376,11 @@ class ReleaseE2eSmokeTest {
                     message = ChatMessage(
                         role = "assistant",
                         toolCalls = listOf(
-                            toolCall("c1", BuiltinTools.CALL_CONTACT, """{"name_or_number":"мама"}"""),
+                            toolCall(
+                                "c1",
+                                BuiltinTools.CALL_CONTACT,
+                                """{"name_or_number":"мама"}""",
+                            ),
                         ),
                     ),
                 ),
@@ -405,7 +413,9 @@ class ReleaseE2eSmokeTest {
                 ),
             ),
             LlmResult.Success(
-                LlmResponse(message = ChatMessage(role = "assistant", content = "Записал в заметки.")),
+                LlmResponse(
+                    message = ChatMessage(role = "assistant", content = "Записал в заметки."),
+                ),
             ),
         )
         r = AgentOrchestrator(llm, registry).handleUserText("запиши молоко")
@@ -479,7 +489,11 @@ class ReleaseE2eSmokeTest {
                     message = ChatMessage(
                         role = "assistant",
                         toolCalls = listOf(
-                            toolCall("c1", BuiltinTools.CALL_CONTACT, """{"name_or_number":"мама"}"""),
+                            toolCall(
+                                "c1",
+                                BuiltinTools.CALL_CONTACT,
+                                """{"name_or_number":"мама"}""",
+                            ),
                         ),
                     ),
                 ),
@@ -495,7 +509,10 @@ class ReleaseE2eSmokeTest {
                 content = "Звоню маме.\n[tools_used: call_contact]",
             ),
         )
-        val result = AgentOrchestrator(llm, registry).handleUserText("Позвони маме", history = history)
+        val result = AgentOrchestrator(
+            llm,
+            registry,
+        ).handleUserText("Позвони маме", history = history)
         assertTrue(called.get())
         assertTrue(result.toolsUsed.contains(BuiltinTools.CALL_CONTACT))
         assertTrue(result.voiceCallHandoff)
@@ -522,7 +539,10 @@ class ReleaseE2eSmokeTest {
         val ranked = RecognitionServiceSelector.rank(
             ownPackage = own,
             candidates = listOf(
-                RecognitionServiceSelector.ServiceCandidate(own, "ru.vox.feature.voice.VoxRecognitionService"),
+                RecognitionServiceSelector.ServiceCandidate(
+                    own,
+                    "ru.vox.feature.voice.VoxRecognitionService",
+                ),
                 RecognitionServiceSelector.ServiceCandidate("com.google.android.as", "As"),
                 RecognitionServiceSelector.ServiceCandidate("com.google.android.tts", "Tts"),
                 RecognitionServiceSelector.ServiceCandidate(
@@ -542,10 +562,18 @@ class ReleaseE2eSmokeTest {
         assertTrue(SttRetryPolicy.shouldRotateService(SpeechRecognizer.ERROR_NO_MATCH, 2))
         assertFalse(SttRetryPolicy.shouldRotateService(SpeechRecognizer.ERROR_NO_MATCH, 0))
         assertTrue(SttRetryPolicy.isRecoverableStartError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY))
-        assertTrue(SttRetryPolicy.isRecoverableStartError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED))
-        assertTrue(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, retryCount = 0))
-        assertTrue(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_SERVER_DISCONNECTED, retryCount = 1))
-        assertFalse(SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, retryCount = 2))
+        assertTrue(
+            SttRetryPolicy.isRecoverableStartError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED),
+        )
+        assertTrue(
+            SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, retryCount = 0),
+        )
+        assertTrue(
+            SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_SERVER_DISCONNECTED, retryCount = 1),
+        )
+        assertFalse(
+            SttRetryPolicy.shouldRetry(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, retryCount = 2),
+        )
         assertEquals(300L, SttRetryPolicy.delayMsForRetryAttempt(0))
         assertEquals(600L, SttRetryPolicy.delayMsForRetryAttempt(1))
     }
@@ -826,9 +854,15 @@ class ReleaseE2eSmokeTest {
     @Test
     fun planTools_sensitivityAndSpeechFormatting() {
         val registry = BuiltinTools.defaultRegistry()
-        assertEquals(ToolSensitivity.SENSITIVE, registry.get(BuiltinTools.DELETE_PLAN_TASK)!!.sensitivity)
+        assertEquals(
+            ToolSensitivity.SENSITIVE,
+            registry.get(BuiltinTools.DELETE_PLAN_TASK)!!.sensitivity,
+        )
         assertEquals(ToolSensitivity.SAFE, registry.get(BuiltinTools.LIST_PLAN_TASKS)!!.sensitivity)
-        assertEquals(ToolSensitivity.SAFE, registry.get(BuiltinTools.PAUSE_CURRENT_TASK)!!.sensitivity)
+        assertEquals(
+            ToolSensitivity.SAFE,
+            registry.get(BuiltinTools.PAUSE_CURRENT_TASK)!!.sensitivity,
+        )
         val spoken = ActionStepSpeechFormatter.forSpeech(
             "Шаг pkg=org.telegram.messenger id=12 bounds=[1,2,3,4]",
         )
@@ -1080,15 +1114,12 @@ class ReleaseE2eSmokeTest {
         packageName = packageName,
     )
 
-    private fun toolCall(id: String, name: String, args: String): ToolCall =
-        ToolCall(
-            id = id,
-            function = ToolFunctionCall(name = name, arguments = args),
-        )
+    private fun toolCall(id: String, name: String, args: String): ToolCall = ToolCall(
+        id = id,
+        function = ToolFunctionCall(name = name, arguments = args),
+    )
 
-    private class ScriptedLlm(
-        private vararg val results: LlmResult,
-    ) : LlmProvider {
+    private class ScriptedLlm(private vararg val results: LlmResult) : LlmProvider {
         override val id: String = "release-e2e-scripted"
         private var index = 0
         val completionCount: Int get() = index

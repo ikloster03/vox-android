@@ -17,3 +17,9 @@
   - [x] 3.2a lintDebug / testDebugUnitTest / assembleDebug + releaseE2eSmokeTest ×2 (19/19); anti-flake ×5 also 19/19
         (re-verified after OverlayVoiceSession single-SoT flags + OverlayVoiceSessionTest)
   - [ ] 3.2b Device checks on Xiaomi 17 / Android 16 / HyperOS 3.0.303.0 / TalkBack (see `DEVICE_CHECKLIST.md`) — owner/device
+
+## 4. Review follow-up
+
+- [x] 4.1 Recheck generation, current prompt, visibility and microphone permission across delayed STT starts.
+- [x] 4.2 Retire failed listeners and verify quiet timeout and stale consent handling in OverlayVoiceSessionTest.
+- [ ] 4.3 Repeat releaseE2eSmokeTest twice on the review commit and check the updated device steps.

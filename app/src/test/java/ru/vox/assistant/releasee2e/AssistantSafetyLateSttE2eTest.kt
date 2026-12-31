@@ -31,7 +31,6 @@ import ru.vox.assistant.ui.assistant.TelegramResumeSendGuard
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SensitiveCallPrep
-import ru.vox.core.agent.ToolResult
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.audio.SttListener
 import ru.vox.core.llm.ChatMessage
@@ -114,7 +113,7 @@ class AssistantSafetyLateSttE2eTest {
         awaitSpeakDone()
         val confirmStartsBefore = stt.startCount
         val startedConfirm = voice.maybeAutoListenAfterTts(
-            state = session.state.value,
+            state = { session.state.value },
             textMode = false,
             ui = ui,
         )
@@ -135,7 +134,7 @@ class AssistantSafetyLateSttE2eTest {
         awaitSpeakDone()
         val startsAfterRefuse = stt.startCount
         val restarted = voice.maybeAutoListenAfterTts(
-            state = session.state.value,
+            state = { session.state.value },
             textMode = false,
             ui = ui,
         )
@@ -179,7 +178,7 @@ class AssistantSafetyLateSttE2eTest {
 
         awaitSpeakDone()
         voice.maybeAutoListenAfterTts(
-            state = session.state.value,
+            state = { session.state.value },
             textMode = false,
             ui = ui,
         )
@@ -211,8 +210,7 @@ class AssistantSafetyLateSttE2eTest {
         override fun onListeningStarted(forConfirmation: Boolean, fromAutoAfterTts: Boolean) = Unit
 
         override fun onFinalAccepted(text: String) {
-            val accepted = voice.acceptAndStop(text, voice.currentListenToken) ?: return
-            session.submit(accepted)
+            session.submit(text)
         }
 
         override fun onDismissFromAutoListen() = Unit
