@@ -22,4 +22,5 @@
 
 - [x] 4.1 Recheck generation, current prompt, visibility and microphone permission across delayed STT starts.
 - [x] 4.2 Retire failed listeners and verify quiet timeout and stale consent handling in OverlayVoiceSessionTest.
-- [ ] 4.3 Repeat releaseE2eSmokeTest twice on the review commit and check the updated device steps.
+- [x] 4.3 Add five stability runs and two final smoke runs to PR CI when the releasee2e suite changes. Stop on the first failure.
+- [ ] 4.4 Check the updated device steps on Xiaomi with TalkBack.

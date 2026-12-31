@@ -158,8 +158,8 @@ class OverlayVoiceSession(
                     ui.onPartial(text, forConfirmation)
                     val snap = _flags.value
                     val trimmed = acceptAndStop(text, listenToken) ?: return
-                    if (!forConfirmation &&
-                        !snap.awaitingVoiceConfirmation &&
+                    val confirming = forConfirmation || snap.awaitingVoiceConfirmation
+                    if (!confirming &&
                         snap.autoListenAfterTts &&
                         PostTtsAutoListenPolicy.isDismissPhrase(trimmed)
                     ) {
