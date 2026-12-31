@@ -112,28 +112,24 @@ fun AssistantOverlayScreen(
     var statusLine by remember { mutableStateOf("") }
     var textMode by remember { mutableStateOf(false) }
     var typedCommand by remember { mutableStateOf("") }
-    var awaitingVoiceConfirmation by remember { mutableStateOf(false) }
-    /** True when mic was started automatically after confirmation TTS (quiet NO_MATCH). */
-    var autoListenAfterTts by remember { mutableStateOf(false) }
-    var lastHandledSpeakDoneSeq by remember { mutableStateOf(0L) }
     // Seed from current seq so a remount after a prior call-handoff does not instantly re-dismiss.
     var lastHandledDismissOverlaySeq by remember { mutableStateOf(agentState.dismissOverlaySeq) }
 
     val stt = remember(host) { host?.createStt(context) }
     val voiceSession = remember(stt, scope) { OverlayVoiceSession(scope, stt) }
+    // Mic-lifecycle flags live only in OverlayVoiceSession (single source of truth).
+    val voiceFlags by voiceSession.flags.collectAsState()
     val stopMediaRef = remember { arrayOf<((Boolean) -> Unit)?>(null) }
     val bodyScroll = rememberScrollState()
     val startListeningRef = remember { arrayOf<(Boolean, Boolean) -> Unit>({ _, _ -> }) }
 
     fun stopListeningIfNeeded(reason: String = "stop") {
         voiceSession.stopListeningIfNeeded(reason)
-        autoListenAfterTts = voiceSession.autoListenAfterTts
     }
 
     /** Entering text input must cancel STT and any pending voice-confirm re-listen. */
     fun stopVoiceInputForTyping() {
-        stopListeningIfNeeded(reason = "typing")
-        awaitingVoiceConfirmation = false
+        voiceSession.onTypingStarted()
         agentSession?.stopSpeaking()
     }
 
@@ -154,8 +150,6 @@ fun AssistantOverlayScreen(
 
     fun submitToAgent(text: String, voiceToken: Int? = null) {
         val trimmed = voiceSession.acceptAndStop(text, voiceToken) ?: return
-        awaitingVoiceConfirmation = false
-        autoListenAfterTts = false
         userPhrase = trimmed
         phase = AssistUiPhase.Executing
         statusLine = context.getString(R.string.assist_executing)
@@ -178,7 +172,7 @@ fun AssistantOverlayScreen(
         agentState.awaitingClarification,
     ) {
         if (agentState.busy) {
-            autoListenAfterTts = false
+            voiceSession.onAgentBusy()
             phase = AssistUiPhase.Executing
             userPhrase = agentState.userPhrase.ifBlank { userPhrase }
             statusLine = agentState.statusLine.ifBlank {
@@ -187,7 +181,7 @@ fun AssistantOverlayScreen(
             return@LaunchedEffect
         }
         if (agentState.awaitingConfirmation) {
-            awaitingVoiceConfirmation = true
+            voiceSession.setAwaitingConfirmation(true)
             confirmationSummary = agentState.confirmationSummary
             phase = AssistUiPhase.Confirmation
             statusLine = OverlaySessionController.confirmationStatusHeader(
@@ -196,7 +190,7 @@ fun AssistantOverlayScreen(
             return@LaunchedEffect
         }
         if (agentState.awaitingClarification) {
-            awaitingVoiceConfirmation = false
+            voiceSession.onConfirmationResolved()
             phase = AssistUiPhase.Response
             responseText = agentState.responseText
             statusLine = agentState.statusLine.ifBlank {
@@ -205,7 +199,7 @@ fun AssistantOverlayScreen(
             return@LaunchedEffect
         }
         if (agentState.completedSeq > 0L && agentState.responseText.isNotBlank()) {
-            awaitingVoiceConfirmation = false
+            voiceSession.onConfirmationResolved()
             phase = AssistUiPhase.Response
             responseText = agentState.responseText
             statusLine = OverlaySessionController.responseStatusHeader(
@@ -236,8 +230,6 @@ fun AssistantOverlayScreen(
         }
 
         override fun onListeningStarted(forConfirmation: Boolean, fromAutoAfterTts: Boolean) {
-            awaitingVoiceConfirmation = forConfirmation
-            autoListenAfterTts = fromAutoAfterTts && forConfirmation
             if (!forConfirmation) {
                 val listening = OverlaySessionController.resetToListening(
                     context.getString(R.string.assist_listening),
@@ -258,12 +250,10 @@ fun AssistantOverlayScreen(
         }
 
         override fun onFinalAccepted(text: String) {
-            autoListenAfterTts = false
             submitToAgent(text, voiceSession.currentListenToken)
         }
 
         override fun onDismissFromAutoListen() {
-            autoListenAfterTts = false
             onDismiss()
         }
 
@@ -272,7 +262,6 @@ fun AssistantOverlayScreen(
                 statusLine = message
                 return
             }
-            autoListenAfterTts = false
             phase = AssistUiPhase.Response
             responseText = message
             statusLine = OverlaySessionController.responseStatusHeader(
@@ -281,7 +270,7 @@ fun AssistantOverlayScreen(
         }
 
         override fun onBenignNoMatch() {
-            autoListenAfterTts = false
+            // Session already cleared autoListenAfterTts.
         }
     }
 
@@ -303,8 +292,6 @@ fun AssistantOverlayScreen(
             return
         }
         voiceSession.startListening(forConfirmation, fromAutoAfterTts, overlaySttUi)
-        awaitingVoiceConfirmation = voiceSession.awaitingVoiceConfirmation
-        autoListenAfterTts = voiceSession.autoListenAfterTts
     }
     startListeningRef[0] = { forConfirm, fromAuto -> startListening(forConfirm, fromAuto) }
 
@@ -318,19 +305,12 @@ fun AssistantOverlayScreen(
         textMode,
         agentState.busy,
     ) {
-        val doneSeq = agentState.speakDoneSeq
-        if (doneSeq <= 0L || doneSeq == lastHandledSpeakDoneSeq) return@LaunchedEffect
         if (agentState.scenarioTurn) return@LaunchedEffect
-        val started = voiceSession.maybeAutoListenAfterTts(
+        voiceSession.maybeAutoListenAfterTts(
             state = agentState,
             textMode = textMode,
             ui = overlaySttUi,
         )
-        lastHandledSpeakDoneSeq = voiceSession.lastHandledSpeakDoneSeq
-        if (started) {
-            awaitingVoiceConfirmation = voiceSession.awaitingVoiceConfirmation
-            autoListenAfterTts = voiceSession.autoListenAfterTts
-        }
     }
 
     DisposableEffect(Unit) {
@@ -363,7 +343,7 @@ fun AssistantOverlayScreen(
     LaunchedEffect(Unit) {
         if (bargeInOnStart) {
             agentSession?.stopSpeaking()
-            autoListenAfterTts = false
+            voiceSession.clearAutoListenAfterTts()
             delay(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS)
         }
         // Open assistant → one listen for the user task. No auto-restart after the turn ends.
@@ -603,7 +583,6 @@ fun AssistantOverlayScreen(
                                 keyboardController?.hide()
                                 when (phase) {
                                     AssistUiPhase.Confirmation -> {
-                                        awaitingVoiceConfirmation = true
                                         startListening(forConfirmation = true)
                                     }
                                     AssistUiPhase.Listening, AssistUiPhase.Response -> startListening()
@@ -631,7 +610,7 @@ fun AssistantOverlayScreen(
                     OutlinedTextField(
                         value = typedCommand,
                         onValueChange = {
-                            if (stt?.isListening == true || awaitingVoiceConfirmation) {
+                            if (stt?.isListening == true || voiceFlags.awaitingVoiceConfirmation) {
                                 stopVoiceInputForTyping()
                             }
                             typedCommand = it
@@ -672,7 +651,7 @@ fun AssistantOverlayScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = {
-                                        awaitingVoiceConfirmation = false
+                                        voiceSession.setAwaitingConfirmation(false)
                                         submitToAgent(confirmToken)
                                     },
                                     enabled = !busy,
@@ -684,7 +663,7 @@ fun AssistantOverlayScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        awaitingVoiceConfirmation = false
+                                        voiceSession.setAwaitingConfirmation(false)
                                         submitToAgent(cancelToken)
                                     },
                                     enabled = !busy,

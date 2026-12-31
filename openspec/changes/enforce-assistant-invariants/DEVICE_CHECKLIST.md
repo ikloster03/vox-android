@@ -30,6 +30,7 @@ These steps stay **unticked** in `tasks.md` until run on a physical device.
 2. Switch to typed input or background Vox — mic **stops**.
 3. Complete or cancel a task — mic does **not** auto-restart after TTS.
 4. Refuse a delete confirmation (`отмена`), then ignore any late spoken «подтверждаю» — no delete, no mic restart.
+5. During a yes/no confirmation listen, switch to typed input — mic **stops** immediately; no auto-listen restart after typing or after a late STT callback.
 
 ## Messaging / Telegram goal-state
 
@@ -46,6 +47,6 @@ These steps stay **unticked** in `tasks.md` until run on a physical device.
 
 - Overlay attach / geometry
 - TalkBack coexistence
-- STT mic lifecycle (incl. late STT after refuse)
+- STT mic lifecycle (incl. late STT after refuse; mic after typing during confirmation)
 - Messaging / Telegram goal-state on HyperOS 3.0.303.0
 - Plan orphan → PAUSED + delete confirm
