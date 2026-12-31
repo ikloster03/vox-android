@@ -18,6 +18,12 @@ mockwebserver = "4.12.0"
 robolectric = "4.14.1"
 mediapipeTasksGenai = "0.10.35"
 
+# --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
+# Keep this block separate from architecture-fitness (PR #89) catalog edits.
+detekt = "1.23.8"
+ktlint = "1.5.0"
+ktlintGradle = "12.1.2"
+
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
@@ -46,9 +52,17 @@ androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-co
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
 mediapipe-tasks-genai = { group = "com.google.mediapipe", name = "tasks-genai", version.ref = "mediapipeTasksGenai" }
 
+# --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
+detekt-cli = { group = "io.gitlab.arturbosch.detekt", name = "detekt-cli", version.ref = "detekt" }
+ktlint-cli = { group = "com.pinterest.ktlint", name = "ktlint-cli", version.ref = "ktlint" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+
+# --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
+detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
+ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradle" }

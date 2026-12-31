@@ -7,7 +7,7 @@ Large orchestration classes already exist. Enabling all style rules globally wou
 ## Goals / Non-Goals
 
 - Goal — Reject new complexity and formatting violations while allowing explicitly inventoried legacy findings to be reduced.
-- Scope — preserve unrelated Vox behavior and existing user data. This proposal authorizes no implementation or release.
+- Scope — preserve unrelated Vox behavior and existing user data. Owner authorized OpenSpec apply / implementation on PR #90.
 
 ## Decisions
 
@@ -19,4 +19,21 @@ Line-number exceptions drift after formatting. Scope exemptions to stable identi
 
 ## Verification
 
-Test an existing finding, a newly introduced nested branch, an invalid format and an unchanged Compose declaration. Check the review workflow on a clean checkout and a failing fixture. Record commands and expected diagnostics.
+```bash
+./gradlew kotlinQualityCheck
+./gradlew writeQualityCliClasspaths && python3 scripts/test_kotlin_quality_ratchet.py
+./scripts/check-architecture-adrs.sh
+openspec validate add-kotlin-quality-baselines --strict
+```
+
+Fixture expectations (`scripts/test_kotlin_quality_ratchet.py`):
+
+| Case | Expected diagnostic |
+|------|---------------------|
+| legacy_baselined | Detekt exit 0 with inventoried `legacyHotspot` |
+| new_complex | Detekt exit ≠0 naming `newlyAddedNestedBranch` |
+| bad_format | ktlint exit ≠0 |
+| compose_ok | Detekt exit 0 without baseline (config exceptions) |
+| fix_legacy | Detekt exit 0 after removing baseline exemption; unrelated sources untouched |
+
+Baseline regeneration (explicit only): `./gradlew generateKotlinQualityBaselines`

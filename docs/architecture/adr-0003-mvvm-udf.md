@@ -7,10 +7,10 @@ supersedes: null
 superseded_by: null
 fitness_checks:
   - id: DetektComplexityRatchet
-    status: planned
+    status: active
     source: openspec/changes/add-kotlin-quality-baselines (PR #90)
   - id: KtlintFormatGate
-    status: planned
+    status: active
     source: openspec/changes/add-kotlin-quality-baselines (PR #90)
   - id: KonsistLayerDependencyDirection
     status: planned
@@ -56,13 +56,13 @@ ratchets arrive in PR #90.
 
 - Reviewers expect intent → state → effect shape on new UI work.
 - CURRENT controllers are accepted legacy holders documented here, not hidden.
-- Planned `DetektComplexityRatchet` / `KtlintFormatGate` protect new UI code
-  quality without rewriting history in this PR.
+- Active `DetektComplexityRatchet` / `KtlintFormatGate` protect new UI code
+  quality without rewriting history (baselined legacy findings).
 
 ## Fitness check
 
 | Check | Status | Verifies |
 |-------|--------|----------|
-| `DetektComplexityRatchet` | Planned (not yet active) | New complex methods blocked |
-| `KtlintFormatGate` | Planned (not yet active) | Formatting on touched files |
+| `DetektComplexityRatchet` | Active | New complex methods blocked |
+| `KtlintFormatGate` | Active | Formatting on touched files |
 | `KonsistLayerDependencyDirection` | Planned (not yet active) | UI depends inward only |

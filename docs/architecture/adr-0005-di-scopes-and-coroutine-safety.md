@@ -7,7 +7,7 @@ supersedes: null
 superseded_by: null
 fitness_checks:
   - id: DetektComplexityRatchet
-    status: planned
+    status: active
     source: openspec/changes/add-kotlin-quality-baselines (PR #90)
   - id: KonsistLayerDependencyDirection
     status: planned
@@ -66,13 +66,13 @@ coroutine launches or wrong scopes.
 - New services get an explicit owner scope in the PR description.
 - Lazy wiring (e.g. recipe gateway → transparency) is allowed to break init
   cycles but must stay documented.
-- Complexity of composition roots is constrained by planned Detekt ratchet
+- Complexity of composition roots is constrained by the active Detekt ratchet
   (PR #90), not rewritten here.
 
 ## Fitness check
 
 | Check | Status | Verifies |
 |-------|--------|----------|
-| `DetektComplexityRatchet` | Planned (not yet active) | Composition/orchestrators do not grow unchecked |
+| `DetektComplexityRatchet` | Active | Composition/orchestrators do not grow unchecked |
 | `KonsistLayerDependencyDirection` | Planned (not yet active) | Wiring stays at outer layers |
 | `ArchitectureAdrReview` | Active | Decision remains discoverable |

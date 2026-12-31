@@ -36,9 +36,9 @@ Standing product invariants (unchanged by this documentation work):
 | `KonsistLayerDependencyDirection` | Konsist | Planned (not yet active) | PR #89 |
 | `GradleForbiddenModuleEdges` | Gradle project graph | Planned (not yet active) | PR #89 |
 | `GradleNoModuleCycles` | Gradle project graph | Planned (not yet active) | PR #89 |
-| `DetektComplexityRatchet` | Detekt | Planned (not yet active) | `add-kotlin-quality-baselines` / PR #90 |
-| `DetektBaselineInventory` | Detekt baseline | Planned (not yet active) | PR #90 |
-| `KtlintFormatGate` | ktlint | Planned (not yet active) | PR #90 |
+| `DetektComplexityRatchet` | Detekt | **Active** (`./gradlew kotlinQualityCheck`) | `add-kotlin-quality-baselines` / PR #90 |
+| `DetektBaselineInventory` | Detekt baseline | **Active** (`config/detekt/baselines/*-debug.xml`) | PR #90 |
+| `KtlintFormatGate` | ktlint | **Active** (`./gradlew kotlinQualityCheck`) | PR #90 |
 
 ## CURRENT dependency graph (as of this index)
 
@@ -106,7 +106,7 @@ TARGET (proposed):
 | Remove three `data` → `ui` edges (replace with ports / callbacks) | TARGET-T2 | `KonsistNoDataImportsPresentation` |
 | Keep domain free of `android.*` | TARGET-T3 | `KonsistNoDomainImportsAndroid` |
 | Preserve acyclic Gradle graph; forbid feature → app | TARGET-T4 | `GradleForbiddenModuleEdges`, `GradleNoModuleCycles` |
-| Cap new complexity / format drift while ratcheting baselines | TARGET-T5 | `DetektComplexityRatchet`, `KtlintFormatGate` |
+| Cap new complexity / format drift while ratcheting baselines | TARGET-T5 | `DetektComplexityRatchet`, `KtlintFormatGate` (**Active**) |
 
 ## Accepted ADRs
 
