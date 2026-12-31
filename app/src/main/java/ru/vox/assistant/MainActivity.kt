@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -79,7 +80,8 @@ import ru.vox.assistant.ui.setup.SetupScreen
 import ru.vox.assistant.ui.tasks.TasksScreen
 import ru.vox.assistant.ui.tasks.VoxTaskEditorScreen
 import ru.vox.assistant.ui.test.CommandTestScreen
-import ru.vox.assistant.ui.theme.Appearance
+import ru.vox.assistant.ui.theme.AppearanceState
+import ru.vox.assistant.ui.theme.LocalAppearance
 import ru.vox.assistant.ui.theme.VoxTheme
 
 class MainActivity : ComponentActivity() {
@@ -102,28 +104,22 @@ class MainActivity : ComponentActivity() {
         consumeDeepLink(intent)
         enableEdgeToEdge()
         setContent {
-            val preferences = remember { getSharedPreferences("appearance", MODE_PRIVATE) }
-            var appearance by remember {
-                mutableStateOf(Appearance.restore(preferences.getString("mode", null)))
-            }
-            val dark = appearance.isDark(androidx.compose.foundation.isSystemInDarkTheme())
+            val appearance = remember { AppearanceState(applicationContext) }
+            val dark = appearance.current.isDark(androidx.compose.foundation.isSystemInDarkTheme())
             SideEffect {
                 window.insetsController?.setSystemBarsAppearance(
                     if (dark) 0 else LIGHT_BARS,
                     LIGHT_BARS,
                 )
             }
-            VoxTheme(dark) {
-                VoxRoot(
-                    startInTest = false,
-                    appearance = appearance,
-                    onAppearanceChange = {
-                        appearance = it
-                        preferences.edit().putString("mode", it.name).apply()
-                    },
-                    deepLinks = deepLinks,
-                    onDeepLinkConsumed = { _deepLinks.value = null },
-                )
+            CompositionLocalProvider(LocalAppearance provides appearance) {
+                VoxTheme(dark) {
+                    VoxRoot(
+                        startInTest = false,
+                        deepLinks = deepLinks,
+                        onDeepLinkConsumed = { _deepLinks.value = null },
+                    )
+                }
             }
         }
     }
@@ -156,8 +152,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 internal fun VoxRoot(
     startInTest: Boolean,
-    appearance: Appearance = Appearance.SYSTEM,
-    onAppearanceChange: (Appearance) -> Unit = {},
     deepLinks: StateFlow<VoxDeepLink?> = MutableStateFlow(null),
     onDeepLinkConsumed: () -> Unit = {},
 ) {
@@ -372,7 +366,7 @@ internal fun VoxRoot(
                     )
                 }
                 composable(VoxNavigation.SETTINGS) {
-                    SettingsHubScreen(::navigateFromSettingsHub, appearance, onAppearanceChange)
+                    SettingsHubScreen(onOpenDestination = ::navigateFromSettingsHub)
                 }
                 composable(VoxNavigation.PERMISSIONS) {
                     SettingsSubScreenScaffold(

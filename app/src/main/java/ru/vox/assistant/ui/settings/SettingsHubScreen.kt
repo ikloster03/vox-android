@@ -42,7 +42,6 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
 import ru.vox.assistant.ui.navigation.AppVersionLabel
 import ru.vox.assistant.ui.navigation.VoxNavigation
-import ru.vox.assistant.ui.theme.Appearance
 
 private data class SettingsHubItem(
     val route: String,
@@ -57,8 +56,6 @@ private data class SettingsHubItem(
 @Composable
 fun SettingsHubScreen(
     onOpenDestination: (String) -> Unit,
-    appearance: Appearance,
-    onAppearanceChange: (Appearance) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -195,7 +192,7 @@ fun SettingsHubScreen(
             )
         }
 
-        AppearancePicker(appearance, onAppearanceChange)
+        AppearancePicker()
         items.chunked(4).forEach { group ->
             SettingsGroupCard {
                 group.forEachIndexed { index, item ->

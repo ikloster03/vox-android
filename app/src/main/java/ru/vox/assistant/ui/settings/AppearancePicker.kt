@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.ui.theme.Appearance
+import ru.vox.assistant.ui.theme.LocalAppearance
 
 private val Appearance.label: Int
     get() = when (this) {
@@ -33,7 +34,9 @@ private val Appearance.label: Int
     }
 
 @Composable
-internal fun AppearancePicker(current: Appearance, onChange: (Appearance) -> Unit) {
+internal fun AppearancePicker() {
+    val appearance = LocalAppearance.current
+    val current = appearance.current
     var open by rememberSaveable { mutableStateOf(false) }
     val title = stringResource(R.string.appearance_title)
     SettingsGroupCard {
@@ -65,7 +68,7 @@ internal fun AppearancePicker(current: Appearance, onChange: (Appearance) -> Uni
                                     selected = option == current,
                                     role = Role.RadioButton,
                                     onClick = {
-                                        onChange(option)
+                                        appearance.select(option)
                                         open = false
                                     },
                                 ),

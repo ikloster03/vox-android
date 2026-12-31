@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -76,9 +77,10 @@ fun TelegramBottomBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val pillColor = scheme.surfaceContainerHigh.copy(alpha = 0.9f)
-    val index = VoxBottomTabs.indexOfFirst { it.route == currentRoute }
+ currentRoute }
     val position by animateFloatAsState(index.coerceAtLeast(0).toFloat(), label = "Tab position")
-    val glass = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent))
+    return drawBehind {
+        if (index < 0) return@dr    val glass = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent))
     val borderColor = scheme.outlineVariant.copy(alpha = VoxBottomBarStyle.BORDER_ALPHA)
     val bottomBarA11y = stringResource(R.string.nav_bottom_bar_a11y)
 
@@ -109,21 +111,7 @@ fun TelegramBottomBar(
                     .background(glass)
                     .padding(VoxBottomBarStyle.INNER_PADDING_DP.dp)
                     .drawBehind {
-                        if (index < 0) return@drawBehind
-                        val width = size.width / VoxBottomTabs.size
-                        val slot = if (layoutDirection == LayoutDirection.Rtl) {
-                            VoxBottomTabs.lastIndex - position
-                        } else {
-                            position
-                        }
-                        drawRoundRect(
-                            color = scheme.primary.copy(
-                                alpha = VoxBottomBarStyle.SELECTED_SCRIM_ALPHA,
-                            ),
-                            topLeft = Offset(slot * width, 0f),
-                            size = Size(width, size.height),
-                            cornerRadius = CornerRadius(size.height / 2),
-                        )
+                        if (index >= 0) drawTabIndicator(position, scheme.primary)
                     },
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
@@ -144,6 +132,23 @@ fun TelegramBottomBar(
             }
         }
     }
+}
+
+private fun DrawScope.drawTabIndicator(position: Float, color: Color) {
+    val width = size.width / VoxBottomTabs.size
+    val slot = if (layoutDirection == LayoutDirection.Rtl) {
+        VoxBottomTabs.lastIndex - position
+    } else {
+        position
+    }
+    drawRoundRect(
+        color = color.copy(
+            alpha = VoxBottomBarStyle.SELECTED_SCRIM_ALPHA,
+        ),
+        topLeft = Offset(slot * width, 0f),
+        size = Size(width, size.height),
+        cornerRadius = CornerRadius(size.height / 2),
+    )
 }
 
 @Composable
