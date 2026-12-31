@@ -77,10 +77,9 @@ fun TelegramBottomBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val pillColor = scheme.surfaceContainerHigh.copy(alpha = 0.9f)
- currentRoute }
+    val index = VoxBottomTabs.indexOfFirst { it.route == currentRoute }
     val position by animateFloatAsState(index.coerceAtLeast(0).toFloat(), label = "Tab position")
-    return drawBehind {
-        if (index < 0) return@dr    val glass = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent))
+    val glass = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent))
     val borderColor = scheme.outlineVariant.copy(alpha = VoxBottomBarStyle.BORDER_ALPHA)
     val bottomBarA11y = stringResource(R.string.nav_bottom_bar_a11y)
 
