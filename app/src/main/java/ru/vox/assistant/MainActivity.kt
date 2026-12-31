@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,7 @@ import androidx.navigation.navArgument
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import ru.vox.assistant.i18n.AppLocaleController
 import ru.vox.assistant.ui.chat.ChatScreen
 import ru.vox.assistant.ui.memory.ActionRecipeDetailScreen
 import ru.vox.assistant.ui.memory.MemoryFactEditorScreen
@@ -54,14 +56,12 @@ import ru.vox.assistant.ui.navigation.VoxBottomBarContentGap
 import ru.vox.assistant.ui.navigation.VoxBottomBarStyle
 import ru.vox.assistant.ui.navigation.VoxDeepLink
 import ru.vox.assistant.ui.navigation.VoxNavigation
+import ru.vox.assistant.ui.notes.NotesScreen
+import ru.vox.assistant.ui.notes.VoxNoteEditorScreen
 import ru.vox.assistant.ui.plan.PlanCompletedScreen
 import ru.vox.assistant.ui.plan.PlanScreen
 import ru.vox.assistant.ui.plan.PlanTaskEditorScreen
-import ru.vox.assistant.ui.notes.NotesScreen
-import ru.vox.assistant.ui.notes.VoxNoteEditorScreen
-import ru.vox.assistant.ui.tasks.TasksScreen
-import ru.vox.assistant.ui.tasks.VoxTaskEditorScreen
-import ru.vox.assistant.i18n.AppLocaleController
+import ru.vox.assistant.ui.settings.AppFunctionsScreen
 import ru.vox.assistant.ui.settings.DefaultAppPickerScreen
 import ru.vox.assistant.ui.settings.DefaultAppsScreen
 import ru.vox.assistant.ui.settings.LanguageSettingsScreen
@@ -70,14 +70,16 @@ import ru.vox.assistant.ui.settings.McpServerEditorScreen
 import ru.vox.assistant.ui.settings.McpServersScreen
 import ru.vox.assistant.ui.settings.OnDeviceLlmSettingsScreen
 import ru.vox.assistant.ui.settings.SettingsHubScreen
-import ru.vox.assistant.ui.settings.AppFunctionsScreen
 import ru.vox.assistant.ui.settings.SystemApisScreen
 import ru.vox.assistant.ui.settings.explorer.AppExplorerDetailScreen
 import ru.vox.assistant.ui.settings.explorer.AppExplorerListScreen
 import ru.vox.assistant.ui.settings.explorer.AppExplorerPickerScreen
 import ru.vox.assistant.ui.settings.selfcheck.SelfCheckScreen
 import ru.vox.assistant.ui.setup.SetupScreen
+import ru.vox.assistant.ui.tasks.TasksScreen
+import ru.vox.assistant.ui.tasks.VoxTaskEditorScreen
 import ru.vox.assistant.ui.test.CommandTestScreen
+import ru.vox.assistant.ui.theme.Appearance
 import ru.vox.assistant.ui.theme.VoxTheme
 
 class MainActivity : ComponentActivity() {
@@ -100,9 +102,25 @@ class MainActivity : ComponentActivity() {
         consumeDeepLink(intent)
         enableEdgeToEdge()
         setContent {
-            VoxTheme {
+            val preferences = remember { getSharedPreferences("appearance", MODE_PRIVATE) }
+            var appearance by remember {
+                mutableStateOf(Appearance.restore(preferences.getString("mode", null)))
+            }
+            val dark = appearance.isDark(androidx.compose.foundation.isSystemInDarkTheme())
+            SideEffect {
+                window.insetsController?.setSystemBarsAppearance(
+                    if (dark) 0 else LIGHT_BARS,
+                    LIGHT_BARS,
+                )
+            }
+            VoxTheme(dark) {
                 VoxRoot(
                     startInTest = false,
+                    appearance = appearance,
+                    onAppearanceChange = {
+                        appearance = it
+                        preferences.edit().putString("mode", it.name).apply()
+                    },
                     deepLinks = deepLinks,
                     onDeepLinkConsumed = { _deepLinks.value = null },
                 )
@@ -138,6 +156,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 internal fun VoxRoot(
     startInTest: Boolean,
+    appearance: Appearance = Appearance.SYSTEM,
+    onAppearanceChange: (Appearance) -> Unit = {},
     deepLinks: StateFlow<VoxDeepLink?> = MutableStateFlow(null),
     onDeepLinkConsumed: () -> Unit = {},
 ) {
@@ -352,7 +372,7 @@ internal fun VoxRoot(
                     )
                 }
                 composable(VoxNavigation.SETTINGS) {
-                    SettingsHubScreen(onOpenDestination = ::navigateFromSettingsHub)
+                    SettingsHubScreen(::navigateFromSettingsHub, appearance, onAppearanceChange)
                 }
                 composable(VoxNavigation.PERMISSIONS) {
                     SettingsSubScreenScaffold(
@@ -569,3 +589,6 @@ internal fun VoxRoot(
         }
     }
 }
+
+private const val LIGHT_BARS = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
