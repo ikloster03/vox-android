@@ -7,10 +7,10 @@ supersedes: null
 superseded_by: null
 fitness_checks:
   - id: KonsistNoDomainImportsAndroid
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: KonsistLayerDependencyDirection
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: DetektComplexityRatchet
     status: active
@@ -68,12 +68,12 @@ Product invariants remain domain rules, not documentation-only:
 
 - New execution policy is named and tested as policy/guard/verifier.
 - When `:core-domain` (TARGET) appears, policies move there first.
-- Planned `KonsistNoDomainImportsAndroid` activates once domain packages exist.
+- `KonsistNoDomainImportsAndroid` is wired and reports INACTIVE until domain packages exist.
 
 ## Fitness check
 
 | Check | Status | Verifies |
 |-------|--------|----------|
-| `KonsistNoDomainImportsAndroid` | Planned (not yet active) | Domain purity |
-| `KonsistLayerDependencyDirection` | Planned (not yet active) | Context boundaries |
+| `KonsistNoDomainImportsAndroid` | **Active** (INACTIVE until domain exists) | Domain purity |
+| `KonsistLayerDependencyDirection` | **Active** | Context boundaries |
 | `DetektComplexityRatchet` | Active | Policies stay small |

@@ -7,10 +7,10 @@ supersedes: null
 superseded_by: null
 fitness_checks:
   - id: KonsistLayerDependencyDirection
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: KonsistNoDataImportsPresentation
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: ArchitectureAdrReview
     status: active
@@ -58,7 +58,7 @@ Three `data` files already import `ui` types (see [decision index](README.md)).
 
 - Reviewers ask “who owns this invariant?” before merging policy.
 - OpenSpec capability specs map to owners above.
-- Planned Konsist checks will fail new forbidden ownership edges once PR #89 lands.
+- Active Konsist checks fail new forbidden ownership edges (`./scripts/check-architecture-fitness.sh`).
 - The history example pairs [ADR-0098](examples/adr-0098-example-legacy-policy-placement.md)
   with [ADR-0099](examples/adr-0099-example-execution-policy-owner.md).
 
@@ -66,6 +66,6 @@ Three `data` files already import `ui` types (see [decision index](README.md)).
 
 | Check | Status | Verifies |
 |-------|--------|----------|
-| `KonsistLayerDependencyDirection` | Planned (not yet active) | New policy packages depend only downward |
-| `KonsistNoDataImportsPresentation` | Planned (not yet active) | No new `data` → `ui` imports |
+| `KonsistLayerDependencyDirection` | **Active** | New policy packages depend only downward |
+| `KonsistNoDataImportsPresentation` | **Active** | No new `data` → `ui` imports |
 | `ArchitectureAdrReview` | Active | This ADR remains linked and valid |
