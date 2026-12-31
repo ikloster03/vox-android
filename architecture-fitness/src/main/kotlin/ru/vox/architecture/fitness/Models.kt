@@ -59,7 +59,11 @@ data class ModuleEdge(
 }
 
 object ArchitectureModules {
-    /** Gradle module directory names that must have production Kotlin sources. */
+    /**
+     * Gradle module directory names that must have production Kotlin sources.
+     * Intentionally excludes `:architecture-fitness` (JVM harness / test module —
+     * keep in sync with `architectureScannedModules` in its build.gradle.kts).
+     */
     val EXISTING_MODULE_DIRS: List<String> = listOf(
         "app",
         "core-debug",

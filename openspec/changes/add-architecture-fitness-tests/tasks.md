@@ -14,3 +14,4 @@
 
 - [x] 3.1 Exercise passing and failing Kotlin fixtures, a module cycle and accidental exclusion of all production sources.
 - [x] 3.2 Check the review workflow on a clean checkout and a failing fixture. Record commands and expected diagnostics.
+- [x] 3.3 Gradle fitness tasks declare inputs (scripts / baseline / graph / scanned `src/main`) so a local rerun without clean cannot stay stale after a new forbidden import or edge; proof recorded in `docs/architecture/fixtures/fitness/README.md`.

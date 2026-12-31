@@ -3,6 +3,11 @@
 Deliberate pass/fail inputs for dependency fitness checks (PR #89).
 Not part of the production source set.
 
+`:architecture-fitness` is a JVM harness only. It is **excluded** from
+positive-discovery (`ArchitectureModules.EXISTING_MODULE_DIRS` /
+`architectureScannedModules`) and is not a `:feature-*` module, so it cannot
+trigger `GradleForbiddenModuleEdges`.
+
 ## Local command
 
 ```bash
@@ -10,6 +15,37 @@ Not part of the production source set.
 ./scripts/check-architecture-fitness.sh
 # equivalent:
 ./gradlew checkArchitectureFitness
+```
+
+## Incremental / stale-run proof (must fail without clean)
+
+Gradle declares inputs so the gate cannot stay UP-TO-DATE after a new forbidden
+production import or a new project dependency edge:
+
+- `exportArchitectureModuleGraph` inputs: all `settings.gradle(.kts)` and
+  `*/build.gradle(.kts)` scripts
+- `:architecture-fitness:test` inputs: baseline JSON, exported module graph,
+  and every scanned module's `src/main/{java,kotlin}`
+
+Recorded locally (no clean between green run and inject):
+
+```bash
+# 1) Green
+./gradlew checkArchitectureFitness   # BUILD SUCCESSFUL
+
+# 2) Forbidden import — inject into a production data file, then:
+./gradlew checkArchitectureFitness
+# Expect: :architecture-fitness:test EXECUTED (not UP-TO-DATE), BUILD FAILED
+# Diagnostic includes: KonsistNoDataImportsPresentation … new forbidden data→ui import
+# Revert the inject before committing.
+
+# 3) Forbidden Gradle edge — inject `implementation(project(":app"))` into a
+#    feature module build script, then:
+./gradlew checkArchitectureFitness
+# Expect: :exportArchitectureModuleGraph EXECUTED (not UP-TO-DATE),
+#         :architecture-fitness:test FAILED with GradleForbiddenModuleEdges
+#         source=:feature-… target=:app
+# Revert the inject before committing.
 ```
 
 ## Fixture matrix

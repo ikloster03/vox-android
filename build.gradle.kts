@@ -20,13 +20,35 @@ tasks.register("releaseE2eSmokeTest") {
 val architectureModuleGraphFile =
     layout.projectDirectory.file("architecture-fitness/build/module-graph.edges")
 
+// Gradle scripts that can change the project dependency graph. Declared as
+// inputs so exportArchitectureModuleGraph is never stale after a local edit.
+val architectureGradleScripts = files(
+    fileTree(layout.projectDirectory) {
+        include(
+            "settings.gradle",
+            "settings.gradle.kts",
+            "build.gradle",
+            "build.gradle.kts",
+            "*/build.gradle",
+            "*/build.gradle.kts",
+        )
+        exclude(
+            "**/build/**",
+            "**/.gradle/**",
+        )
+    },
+)
+
 tasks.register("exportArchitectureModuleGraph") {
     group = "verification"
     description =
         "Export the real Gradle project dependency graph for architecture fitness checks"
+    inputs.files(architectureGradleScripts).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.file(architectureModuleGraphFile)
     doLast {
         val edges = linkedSetOf<String>()
+        // :architecture-fitness is a JVM harness only — it may appear here with
+        // zero project edges; it is excluded from Konsist discovery separately.
         rootProject.subprojects.forEach { project ->
             val from = project.path
             project.configurations

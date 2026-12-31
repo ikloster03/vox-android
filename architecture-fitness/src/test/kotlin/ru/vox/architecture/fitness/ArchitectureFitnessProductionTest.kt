@@ -71,5 +71,12 @@ class ArchitectureFitnessProductionTest {
         assertTrue(edges.any { it.from == ":app" && it.to == ":core-agent" })
         assertTrue(edges.any { it.from == ":feature-a11y" && it.to == ":core-data" })
         assertTrue(edges.none { it.from.startsWith(":feature-") && it.to == ":app" })
+        // Harness module is not a production discovery target and is not a feature.
+        assertTrue(
+            ArchitectureModules.EXISTING_MODULE_DIRS.none { it == "architecture-fitness" },
+        )
+        assertTrue(
+            edges.none { it.from == ":architecture-fitness" || it.to == ":architecture-fitness" },
+        )
     }
 }

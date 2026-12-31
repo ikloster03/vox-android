@@ -18,6 +18,28 @@ dependencies {
     testImplementation(libs.junit)
 }
 
+// Production modules scanned by Konsist. Must stay in sync with
+// ArchitectureModules.EXISTING_MODULE_DIRS (intentionally excludes this harness).
+val architectureScannedModules = listOf(
+    "app",
+    "core-debug",
+    "core-data",
+    "core-llm",
+    "core-agent",
+    "core-audio-stt",
+    "feature-voice-assistant",
+    "feature-a11y",
+)
+
+val architectureBaselineFile =
+    rootProject.layout.projectDirectory.file(
+        "architecture-fitness/baselines/data-imports-presentation.json",
+    )
+val architectureModuleGraphFile =
+    rootProject.layout.projectDirectory.file(
+        "architecture-fitness/build/module-graph.edges",
+    )
+
 tasks.test {
     useJUnit()
     // Konsist resolves scopeFromDirectory against CWD — keep it at the repo root.
@@ -25,6 +47,21 @@ tasks.test {
     systemProperty("vox.repo.root", rootProject.projectDir.absolutePath)
     // Module graph is exported by the root project before these tests run.
     dependsOn(":exportArchitectureModuleGraph")
+
+    // Invalidate the fitness gate when scanned sources, baseline, or graph change.
+    // Without these inputs a local UP-TO-DATE test can skip a new forbidden import.
+    inputs.file(architectureBaselineFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(architectureModuleGraphFile).withPathSensitivity(PathSensitivity.RELATIVE)
+    architectureScannedModules.forEach { module ->
+        val javaMain = rootProject.file("$module/src/main/java")
+        val kotlinMain = rootProject.file("$module/src/main/kotlin")
+        if (javaMain.isDirectory) {
+            inputs.dir(javaMain).withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        if (kotlinMain.isDirectory) {
+            inputs.dir(kotlinMain).withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+    }
 }
 
 tasks.register("architectureFitnessTest") {
