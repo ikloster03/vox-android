@@ -49,7 +49,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
@@ -72,6 +74,7 @@ import ru.vox.assistant.ui.components.VoxQuickAddChip
 import ru.vox.assistant.ui.components.VoxQuickAddSheet
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.core.data.scenarios.ScenarioType
+import ru.vox.core.data.storage.StorageLoadState
 import ru.vox.feature.a11y.VoxAccessibilityService
 
 @Suppress("LongMethod", "CyclomaticComplexMethod")
@@ -107,6 +110,15 @@ fun ScenariosTabContent(modifier: Modifier = Modifier) {
         }
     }
 
+    LaunchedEffect(app) {
+        withContext(Dispatchers.IO) {
+            if (app.scenarioStore.loadState.value !is StorageLoadState.Ready) {
+                app.scenarioStore.load()
+            }
+            registry.refresh()
+        }
+    }
+
     fun categoryLabel(category: DefaultAppCategory): String {
         val name = context.getString(category.labelRes)
         val appLabel = selections[category]?.appLabel?.takeIf { it.isNotBlank() }
@@ -125,18 +137,26 @@ fun ScenariosTabContent(modifier: Modifier = Modifier) {
             notice = R.string.settings_app_explorer_a11y_needed
             return
         }
-        val queue = ScenarioBatchFactory.buildQueue(app, categoryFilter, scenarioId)
-        if (queue.items.isEmpty()) {
-            notice = R.string.settings_scenarios_empty_body
-            return
+        scope.launch {
+            val queue = withContext(Dispatchers.IO) {
+                if (app.scenarioStore.loadState.value !is StorageLoadState.Ready) {
+                    app.scenarioStore.load()
+                }
+                registry.refresh()
+                ScenarioBatchFactory.buildQueue(app, categoryFilter, scenarioId)
+            }
+            if (queue.items.isEmpty()) {
+                notice = R.string.settings_scenarios_empty_body
+                return@launch
+            }
+            val plan = ScenarioDeleteSafety.artifactPlan(
+                queue.items.map {
+                    it.scenario.definition
+                },
+                localeIsRu,
+            )
+            if (plan.isEmpty()) startRun(queue, confirmed = false) else runConfirm = queue to plan
         }
-        val plan = ScenarioDeleteSafety.artifactPlan(
-            queue.items.map {
-                it.scenario.definition
-            },
-            localeIsRu,
-        )
-        if (plan.isEmpty()) startRun(queue, confirmed = false) else runConfirm = queue to plan
     }
 
     Box(modifier = modifier.fillMaxSize()) {
