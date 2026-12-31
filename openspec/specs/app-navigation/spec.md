@@ -7,7 +7,10 @@ Root Chat/Settings navigation, floating pill chrome, and nested Settings hub des
 ## Requirements
 
 ### Requirement: Telegram-style floating pill chrome
-The bottom bar SHALL render as a floating pill above the system navigation insets, with soft shadow and a thin translucent border. The selected tab SHALL use a subtle oval surface tint and a Telegram-blue accent for icon and label; the unselected tab SHALL use a transparent background with clear contrasting icon and label. Screen content on root tabs MUST NOT be obscured by the pill.
+The floating pill SHALL sit above system navigation insets with a soft shadow and
+translucent border, use a moving mint/primary selection highlight that follows the
+selected root tab in both appearance palettes, and leave root content reachable.
+Screen content on root tabs MUST NOT be obscured by the pill.
 
 #### Scenario: Selected tab accent
 - **WHEN** the Chat tab is selected
@@ -16,6 +19,10 @@ The bottom bar SHALL render as a floating pill above the system navigation inset
 #### Scenario: Content clears the pill
 - **WHEN** the user scrolls or views content on Chat or Settings
 - **THEN** interactive content remains reachable above the floating pill via bottom content padding
+
+#### Scenario: Change tab
+- **WHEN** a root tab is selected
+- **THEN** the highlight follows it and the selected tab remains announced
 
 ### Requirement: Bottom tab TalkBack semantics
 Each bottom tab MUST expose TalkBack-friendly semantics: `Role.Tab`, `selected`, a textual label / `contentDescription`, and a minimum touch target of 48dp.
@@ -277,3 +284,10 @@ The Settings hub SHALL include a navigation row for Self-Check («Режим п�
 #### Scenario: Nested Self-Check hides pill
 - **WHEN** the user is on the Self-Check screen
 - **THEN** `isNestedSettingsRoute` is true and the floating bottom pill is hidden
+
+### Requirement: Appearance preference
+Vox SHALL follow the system by default and remember an explicit light or dark choice.
+
+#### Scenario: Restart
+- **WHEN** the user chooses light on a dark device and restarts
+- **THEN** the main UI retains light colors and dark system icons
