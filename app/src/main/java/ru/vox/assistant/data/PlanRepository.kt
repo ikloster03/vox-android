@@ -57,6 +57,7 @@ data class PlanTask(
  * Mutations commit under [lock] (stage → fsync → atomic replace → backup refresh)
  * and publish to [tasks] only after the commit succeeds.
  */
+@Suppress("LargeClass") // Dual sync/async until roadmap 11 owns session scopes.
 class PlanRepository(
     private val file: File,
     private val fs: PlanFileSystem = RealPlanFileSystem,
@@ -102,6 +103,14 @@ class PlanRepository(
         }
     }
 
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+        lock.withLock { block() }
+    }
+
+    /**
+     * Temporary blocking bridge for sync agent coordinators (roadmap 11).
+     * Must not be called from the main looper — prefer [onDiskAsync] from UI.
+     */
     private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
         lock.withLock { block() }
     }
@@ -190,6 +199,48 @@ class PlanRepository(
         lastCompletedStep: String? = null,
         unconfirmedTelegramSends: List<UnconfirmedTelegramSend> = emptyList(),
         nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> = onDisk {
+        addLocked(
+            title = title,
+            details = details,
+            scheduledNote = scheduledNote,
+            status = status,
+            lastCompletedStep = lastCompletedStep,
+            unconfirmedTelegramSends = unconfirmedTelegramSends,
+            nowMs = nowMs,
+        )
+    }
+
+    /** Main-safe Plan write for Compose / UI coroutines. */
+    suspend fun addAsync(
+        title: String,
+        details: String,
+        scheduledNote: String? = null,
+        status: PlanTaskStatus = PlanTaskStatus.PLANNED,
+        lastCompletedStep: String? = null,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend> = emptyList(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> = onDiskAsync {
+        addLocked(
+            title = title,
+            details = details,
+            scheduledNote = scheduledNote,
+            status = status,
+            lastCompletedStep = lastCompletedStep,
+            unconfirmedTelegramSends = unconfirmedTelegramSends,
+            nowMs = nowMs,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun addLocked(
+        title: String,
+        details: String,
+        scheduledNote: String?,
+        status: PlanTaskStatus,
+        lastCompletedStep: String?,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend>,
+        nowMs: Long,
     ): PlanMutationResult<PlanTask> {
         val task = PlanTask(
             id = UUID.randomUUID().toString(),
@@ -202,19 +253,17 @@ class PlanRepository(
             createdAt = nowMs,
             updatedAt = nowMs,
         )
-        return onDisk {
-            blockedByUnreadableStoreLocked()?.let { return@onDisk it }
-            val next = _tasks.value + task
-            when (val commit = commitLocked(next)) {
-                is CommitOutcome.Success -> {
-                    _tasks.value = next
-                    VoxDebugLog.i(TAG, "add id=${task.id} status=${task.status}")
-                    PlanMutationResult.Ok(task)
-                }
-                is CommitOutcome.Failed -> {
-                    VoxDebugLog.e(TAG, "add persist failed id=${task.id} kind=${commit.kind}")
-                    PlanMutationResult.PersistFailed(commit.kind)
-                }
+        blockedByUnreadableStoreLocked()?.let { return it }
+        val next = _tasks.value + task
+        return when (val commit = commitLocked(next)) {
+            is CommitOutcome.Success -> {
+                _tasks.value = next
+                VoxDebugLog.i(TAG, "add id=${task.id} status=${task.status}")
+                PlanMutationResult.Ok(task)
+            }
+            is CommitOutcome.Failed -> {
+                VoxDebugLog.e(TAG, "add persist failed id=${task.id} kind=${commit.kind}")
+                PlanMutationResult.PersistFailed(commit.kind)
             }
         }
     }
@@ -230,43 +279,94 @@ class PlanRepository(
         unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
         clearUnconfirmedTelegramSends: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> = onDisk {
+        editLocked(
+            id = id,
+            title = title,
+            details = details,
+            scheduledNote = scheduledNote,
+            status = status,
+            lastCompletedStep = lastCompletedStep,
+            clearLastStep = clearLastStep,
+            unconfirmedTelegramSends = unconfirmedTelegramSends,
+            clearUnconfirmedTelegramSends = clearUnconfirmedTelegramSends,
+            nowMs = nowMs,
+        )
+    }
+
+    suspend fun editAsync(
+        id: String,
+        title: String? = null,
+        details: String? = null,
+        scheduledNote: String? = null,
+        status: PlanTaskStatus? = null,
+        lastCompletedStep: String? = null,
+        clearLastStep: Boolean = false,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend>? = null,
+        clearUnconfirmedTelegramSends: Boolean = false,
+        nowMs: Long = System.currentTimeMillis(),
+    ): PlanMutationResult<PlanTask> = onDiskAsync {
+        editLocked(
+            id = id,
+            title = title,
+            details = details,
+            scheduledNote = scheduledNote,
+            status = status,
+            lastCompletedStep = lastCompletedStep,
+            clearLastStep = clearLastStep,
+            unconfirmedTelegramSends = unconfirmedTelegramSends,
+            clearUnconfirmedTelegramSends = clearUnconfirmedTelegramSends,
+            nowMs = nowMs,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun editLocked(
+        id: String,
+        title: String?,
+        details: String?,
+        scheduledNote: String?,
+        status: PlanTaskStatus?,
+        lastCompletedStep: String?,
+        clearLastStep: Boolean,
+        unconfirmedTelegramSends: List<UnconfirmedTelegramSend>?,
+        clearUnconfirmedTelegramSends: Boolean,
+        nowMs: Long,
     ): PlanMutationResult<PlanTask> {
-        return onDisk {
-            blockedByUnreadableStoreLocked()?.let { return@onDisk it }
-            val index = findIndexByIdLocked(id) ?: return@onDisk PlanMutationResult.NotFound
-            val current = _tasks.value[index]
-            val updated = current.copy(
-                title = title?.trim()?.takeIf { it.isNotEmpty() } ?: current.title,
-                details = details?.trim()?.takeIf { it.isNotEmpty() } ?: current.details,
-                scheduledNote = when {
-                    scheduledNote == null -> current.scheduledNote
-                    scheduledNote.isBlank() -> null
-                    else -> scheduledNote.trim()
-                },
-                status = status ?: current.status,
-                lastCompletedStep = when {
-                    clearLastStep -> null
-                    lastCompletedStep != null -> lastCompletedStep
-                    else -> current.lastCompletedStep
-                },
-                unconfirmedTelegramSends = when {
-                    clearUnconfirmedTelegramSends -> emptyList()
-                    unconfirmedTelegramSends != null -> unconfirmedTelegramSends
-                    else -> current.unconfirmedTelegramSends
-                },
-                updatedAt = nowMs,
-            )
-            val next = _tasks.value.toMutableList().also { it[index] = updated }
-            when (val commit = commitLocked(next)) {
-                is CommitOutcome.Success -> {
-                    _tasks.value = next
-                    VoxDebugLog.i(TAG, "edit id=${updated.id} status=${updated.status}")
-                    PlanMutationResult.Ok(updated)
-                }
-                is CommitOutcome.Failed -> {
-                    VoxDebugLog.e(TAG, "edit persist failed id=${updated.id} kind=${commit.kind}")
-                    PlanMutationResult.PersistFailed(commit.kind)
-                }
+        blockedByUnreadableStoreLocked()?.let { return it }
+        val index = findIndexByIdLocked(id) ?: return PlanMutationResult.NotFound
+        val current = _tasks.value[index]
+        val updated = current.copy(
+            title = title?.trim()?.takeIf { it.isNotEmpty() } ?: current.title,
+            details = details?.trim()?.takeIf { it.isNotEmpty() } ?: current.details,
+            scheduledNote = when {
+                scheduledNote == null -> current.scheduledNote
+                scheduledNote.isBlank() -> null
+                else -> scheduledNote.trim()
+            },
+            status = status ?: current.status,
+            lastCompletedStep = when {
+                clearLastStep -> null
+                lastCompletedStep != null -> lastCompletedStep
+                else -> current.lastCompletedStep
+            },
+            unconfirmedTelegramSends = when {
+                clearUnconfirmedTelegramSends -> emptyList()
+                unconfirmedTelegramSends != null -> unconfirmedTelegramSends
+                else -> current.unconfirmedTelegramSends
+            },
+            updatedAt = nowMs,
+        )
+        val next = _tasks.value.toMutableList().also { it[index] = updated }
+        return when (val commit = commitLocked(next)) {
+            is CommitOutcome.Success -> {
+                _tasks.value = next
+                VoxDebugLog.i(TAG, "edit id=${updated.id} status=${updated.status}")
+                PlanMutationResult.Ok(updated)
+            }
+            is CommitOutcome.Failed -> {
+                VoxDebugLog.e(TAG, "edit persist failed id=${updated.id} kind=${commit.kind}")
+                PlanMutationResult.PersistFailed(commit.kind)
             }
         }
     }
@@ -275,26 +375,32 @@ class PlanRepository(
      * Deletes by exact [id]. When [consent] is set, title/details must still match
      * under the lock or the result is [PlanMutationResult.Stale] and nothing changes.
      */
-    fun delete(id: String, consent: PlanConsentSnapshot? = null): PlanMutationResult<Unit> {
-        return onDisk {
-            blockedByUnreadableStoreLocked()?.let { return@onDisk it }
-            val index = findIndexByIdLocked(id) ?: return@onDisk PlanMutationResult.NotFound
-            val removed = _tasks.value[index]
-            if (consent != null && !consent.matches(removed)) {
-                VoxDebugLog.i(TAG, "delete stale id=$id")
-                return@onDisk PlanMutationResult.Stale
+    fun delete(id: String, consent: PlanConsentSnapshot? = null): PlanMutationResult<Unit> =
+        onDisk { deleteLocked(id, consent) }
+
+    suspend fun deleteAsync(
+        id: String,
+        consent: PlanConsentSnapshot? = null,
+    ): PlanMutationResult<Unit> = onDiskAsync { deleteLocked(id, consent) }
+
+    private fun deleteLocked(id: String, consent: PlanConsentSnapshot?): PlanMutationResult<Unit> {
+        blockedByUnreadableStoreLocked()?.let { return it }
+        val index = findIndexByIdLocked(id) ?: return PlanMutationResult.NotFound
+        val removed = _tasks.value[index]
+        if (consent != null && !consent.matches(removed)) {
+            VoxDebugLog.i(TAG, "delete stale id=$id")
+            return PlanMutationResult.Stale
+        }
+        val next = _tasks.value.toMutableList().also { it.removeAt(index) }
+        return when (val commit = commitLocked(next)) {
+            is CommitOutcome.Success -> {
+                _tasks.value = next
+                VoxDebugLog.i(TAG, "delete id=${removed.id}")
+                PlanMutationResult.Ok(Unit)
             }
-            val next = _tasks.value.toMutableList().also { it.removeAt(index) }
-            when (val commit = commitLocked(next)) {
-                is CommitOutcome.Success -> {
-                    _tasks.value = next
-                    VoxDebugLog.i(TAG, "delete id=${removed.id}")
-                    PlanMutationResult.Ok(Unit)
-                }
-                is CommitOutcome.Failed -> {
-                    VoxDebugLog.e(TAG, "delete persist failed id=${removed.id} kind=${commit.kind}")
-                    PlanMutationResult.PersistFailed(commit.kind)
-                }
+            is CommitOutcome.Failed -> {
+                VoxDebugLog.e(TAG, "delete persist failed id=${removed.id} kind=${commit.kind}")
+                PlanMutationResult.PersistFailed(commit.kind)
             }
         }
     }
@@ -442,6 +548,10 @@ class PlanRepository(
     /** Retry a startup [PlanLoadHealth.IoError] (or unfinished Loading) without a mutation. */
     fun retryLoadIfIoError() {
         onDisk { ensureBootstrappedLocked() }
+    }
+
+    suspend fun retryLoadAsync() {
+        onDiskAsync { ensureBootstrappedLocked() }
     }
 
     fun markCompleted(

@@ -33,9 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanLoadHealth
@@ -79,9 +77,7 @@ fun PlanScreen(
 
     LaunchedEffect(health) {
         if (health is PlanLoadHealth.IoError) {
-            withContext(Dispatchers.IO) {
-                plan.retryLoadIfIoError()
-            }
+            plan.retryLoadAsync()
         }
     }
 
@@ -147,9 +143,7 @@ fun PlanScreen(
                                 TextButton(
                                     onClick = {
                                         scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                plan.retryLoadIfIoError()
-                                            }
+                                            plan.retryLoadAsync()
                                         }
                                     },
                                     modifier = Modifier.semantics {
@@ -249,13 +243,11 @@ fun PlanScreen(
             val payload = VoxQuickAddLogic.buildPlanPayload(quickAdd) ?: return@VoxQuickAddSheet
             mutationInFlight = true
             scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    plan.add(
-                        title = payload.title,
-                        details = payload.details,
-                        scheduledNote = payload.scheduledNote,
-                    )
-                }
+                val result = plan.addAsync(
+                    title = payload.title,
+                    details = payload.details,
+                    scheduledNote = payload.scheduledNote,
+                )
                 mutationInFlight = false
                 when (result) {
                     is PlanMutationResult.Ok -> {
@@ -328,9 +320,7 @@ fun PlanScreen(
                 if (mutationInFlight) return@PlanDeleteConfirmDialog
                 mutationInFlight = true
                 scope.launch {
-                    val deleted = withContext(Dispatchers.IO) {
-                        transparency.deletePlanTaskFromUi(consent.id, consent)
-                    }
+                    val deleted = transparency.deletePlanTaskFromUiAsync(consent.id, consent)
                     mutationInFlight = false
                     pendingDelete = null
                     when (deleted) {

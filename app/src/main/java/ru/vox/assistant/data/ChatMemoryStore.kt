@@ -84,7 +84,19 @@ class ChatMemoryStore(
         }
     }
 
-    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
+    /** Suspend path for UI / coroutine callers (roadmap 10). */
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+        lock.withLock {
+            ensureBootstrappedLocked()
+            block()
+        }
+    }
+
+    /**
+     * Temporary blocking bridge for sync agent hooks (roadmap 11).
+     * Must not be called from the main looper.
+     */
+    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
         lock.withLock {
             ensureBootstrappedLocked()
             block()
@@ -106,7 +118,7 @@ class ChatMemoryStore(
             toolsUsed = toolsUsed,
             timestamp = timestamp,
         )
-        onDisk {
+        onDiskBlocking {
             val next = (_messages.value + turn).takeLast(MAX_STORED_TURNS)
             _messages.value = next
             persistHistory(next)
@@ -114,21 +126,21 @@ class ChatMemoryStore(
         return turn
     }
 
-    fun clearChat() {
-        onDisk {
+    suspend fun clearChat() {
+        onDiskAsync {
             _messages.value = emptyList()
             persistHistory(emptyList())
         }
     }
 
-    fun addFact(
+    suspend fun addFact(
         text: String,
         createdAt: Long = System.currentTimeMillis(),
         category: MemoryFactCategory = MemoryFactCategory.OTHER,
         source: MemoryFactSource = MemoryFactSource.MANUAL,
     ): MemoryFact {
         val cleaned = text.trim()
-        return onDisk {
+        return onDiskAsync {
             if (cleaned.isNotEmpty()) {
                 val normalized = normalizeFactText(cleaned)
                 val existingIndex = _facts.value.indexOfFirst {
@@ -150,7 +162,7 @@ class ChatMemoryStore(
                     val next = _facts.value.toMutableList().also { it[existingIndex] = updated }
                     _facts.value = next
                     persistFacts(next)
-                    return@onDisk updated
+                    return@onDiskAsync updated
                 }
             }
             val fact = MemoryFact(
@@ -168,35 +180,35 @@ class ChatMemoryStore(
         }
     }
 
-    fun forgetFact(idOrText: String): Boolean {
+    suspend fun forgetFact(idOrText: String): Boolean {
         val needle = idOrText.trim()
         if (needle.isEmpty()) return false
-        return onDisk {
+        return onDiskAsync {
             val before = _facts.value
             val next = before.filterNot { fact ->
                 fact.id == needle ||
                     fact.text.equals(needle, ignoreCase = true) ||
                     fact.text.contains(needle, ignoreCase = true)
             }
-            if (next.size == before.size) return@onDisk false
+            if (next.size == before.size) return@onDiskAsync false
             _facts.value = next
             persistFacts(next)
             true
         }
     }
 
-    fun deleteFactById(id: String): Boolean {
-        return onDisk {
+    suspend fun deleteFactById(id: String): Boolean {
+        return onDiskAsync {
             val before = _facts.value
             val next = before.filterNot { it.id == id }
-            if (next.size == before.size) return@onDisk false
+            if (next.size == before.size) return@onDiskAsync false
             _facts.value = next
             persistFacts(next)
             true
         }
     }
 
-    fun editFact(
+    suspend fun editFact(
         id: String,
         text: String,
         category: MemoryFactCategory? = null,
@@ -216,19 +228,19 @@ class ChatMemoryStore(
      * Update an existing fact by id. Blank [text] leaves text unchanged when null;
      * empty trimmed text is rejected. Dedupes against other facts by normalized text.
      */
-    fun updateFactById(
+    suspend fun updateFactById(
         id: String,
         text: String? = null,
         category: MemoryFactCategory? = null,
         source: MemoryFactSource? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): MemoryFact? {
-        return onDisk {
+        return onDiskAsync {
             val index = _facts.value.indexOfFirst { it.id == id }
-            if (index < 0) return@onDisk null
+            if (index < 0) return@onDiskAsync null
             val current = _facts.value[index]
             val cleanedText = text?.trim()
-            if (cleanedText != null && cleanedText.isEmpty()) return@onDisk null
+            if (cleanedText != null && cleanedText.isEmpty()) return@onDiskAsync null
             val nextText = cleanedText ?: current.text
             val normalized = normalizeFactText(nextText)
             val duplicate = _facts.value.any {
@@ -240,7 +252,7 @@ class ChatMemoryStore(
                     it.id != id && normalizeFactText(it.text) == normalized
                 }.toMutableList()
                 val idx = withoutDupes.indexOfFirst { it.id == id }
-                if (idx < 0) return@onDisk null
+                if (idx < 0) return@onDiskAsync null
                 val updated = withoutDupes[idx].copy(
                     text = nextText,
                     category = category ?: withoutDupes[idx].category,
@@ -250,7 +262,7 @@ class ChatMemoryStore(
                 withoutDupes[idx] = updated
                 _facts.value = withoutDupes
                 persistFacts(withoutDupes)
-                return@onDisk updated
+                return@onDiskAsync updated
             }
             val updated = current.copy(
                 text = nextText,
@@ -283,7 +295,7 @@ class ChatMemoryStore(
         nowMs: Long = System.currentTimeMillis(),
         maxGapMs: Long = LLM_SESSION_MAX_GAP_MS,
     ): List<ChatMessage> {
-        val turns = onDisk { _messages.value }
+        val turns = _messages.value
         return selectTurnsForLlm(
             turns = turns,
             limit = limit,
@@ -305,20 +317,17 @@ class ChatMemoryStore(
     }
 
     /** Compact fact texts for the system prompt (fresh-first, capped). */
-    fun memoryFactsForPrompt(limit: Int = MAX_FACTS_FOR_PROMPT): List<String> = onDisk {
-        _facts.value
-            .sortedByDescending { it.updatedAt }
-            .take(limit.coerceAtLeast(0))
-            .map { it.text }
-    }
+    fun memoryFactsForPrompt(limit: Int = MAX_FACTS_FOR_PROMPT): List<String> = _facts.value
+        .sortedByDescending { it.updatedAt }
+        .take(limit.coerceAtLeast(0))
+        .map { it.text }
 
     /** Compact id+text snapshot for auto-extract prompts. */
-    fun factsSnapshotForExtract(limit: Int = MAX_FACTS_FOR_PROMPT): List<MemoryFactRef> = onDisk {
+    fun factsSnapshotForExtract(limit: Int = MAX_FACTS_FOR_PROMPT): List<MemoryFactRef> =
         _facts.value
             .sortedByDescending { it.updatedAt }
             .take(limit.coerceAtLeast(0))
             .map { MemoryFactRef(id = it.id, text = it.text) }
-    }
 
     fun formatMemoryForPrompt(): String {
         val facts = memoryFactsForPrompt()

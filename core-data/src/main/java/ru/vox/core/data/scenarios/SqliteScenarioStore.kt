@@ -51,18 +51,27 @@ class SqliteScenarioStore(
         }
     }
 
-    fun refresh() = onDisk { refreshLocked() }
-
-    fun isEnabled(scenarioId: String, defaultEnabled: Boolean = true): Boolean = onDisk {
-        // Always read durable prefs so callers work before/without an explicit load().
-        queryPrefs(helper.readableDatabase)[scenarioId] ?: defaultEnabled
+    /** Blocking disk re-read — background only (e.g. cold bootstrap). */
+    fun refresh() = onDiskBlocking {
+        refreshLocked()
+        if (_loadState.value !is StorageLoadState.Failed) {
+            _loadState.value = StorageLoadState.Ready
+        }
     }
 
-    override fun enablePrefs(): Map<String, Boolean> = onDisk {
-        queryPrefs(helper.readableDatabase)
+    fun isEnabled(scenarioId: String, defaultEnabled: Boolean = true): Boolean =
+        enablePrefs()[scenarioId] ?: defaultEnabled
+
+    /**
+     * In-memory snapshot after [load] / mutations. Cold callers bootstrap once via
+     * [ensureBootstrappedBlocking] (agent/scenario workers only — not Compose Main).
+     */
+    override fun enablePrefs(): Map<String, Boolean> {
+        ensureBootstrappedBlocking()
+        return _prefs.value
     }
 
-    override fun setEnabled(scenarioId: String, enabled: Boolean) = onDisk {
+    override suspend fun setEnabled(scenarioId: String, enabled: Boolean) = onDiskAsync {
         val trimmed = scenarioId.trim()
         require(trimmed.isNotEmpty()) { "scenarioId must be non-empty" }
         val db = helper.writableDatabase
@@ -79,22 +88,32 @@ class SqliteScenarioStore(
         publish(db)
     }
 
-    override fun listCustom(): List<CustomScenarioRow> = onDisk {
-        queryCustoms(helper.readableDatabase)
+    override fun listCustom(): List<CustomScenarioRow> {
+        ensureBootstrappedBlocking()
+        return _customs.value
     }
 
-    override fun getCustom(id: String): CustomScenarioRow? = onDisk {
-        queryCustoms(helper.readableDatabase).firstOrNull { it.id == id }
+    override fun getCustom(id: String): CustomScenarioRow? {
+        ensureBootstrappedBlocking()
+        return _customs.value.firstOrNull { it.id == id }
     }
 
-    override fun createCustom(
+    private fun ensureBootstrappedBlocking() {
+        if (_loadState.value is StorageLoadState.Ready) return
+        onDiskBlocking {
+            refreshLocked()
+            _loadState.value = StorageLoadState.Ready
+        }
+    }
+
+    override suspend fun createCustom(
         categoryId: String,
         title: String,
         prompt: String,
         mutating: Boolean,
         enabled: Boolean,
         id: String?,
-    ): CustomScenarioRow = onDisk {
+    ): CustomScenarioRow = onDiskAsync {
         val cat = categoryId.trim()
         val t = title.trim()
         val p = prompt.trim()
@@ -118,16 +137,16 @@ class SqliteScenarioStore(
         row
     }
 
-    override fun updateCustom(
+    override suspend fun updateCustom(
         id: String,
         title: String?,
         prompt: String?,
         categoryId: String?,
         mutating: Boolean?,
         enabled: Boolean?,
-    ): CustomScenarioRow? = onDisk {
+    ): CustomScenarioRow? = onDiskAsync {
         val db = helper.writableDatabase
-        val existing = queryCustoms(db).firstOrNull { it.id == id } ?: return@onDisk null
+        val existing = queryCustoms(db).firstOrNull { it.id == id } ?: return@onDiskAsync null
         val updated = existing.copy(
             title = title?.trim()?.takeIf { it.isNotEmpty() } ?: existing.title,
             prompt = prompt?.trim()?.takeIf { it.isNotEmpty() } ?: existing.prompt,
@@ -142,12 +161,12 @@ class SqliteScenarioStore(
             "id=?",
             arrayOf(id),
         )
-        if (count == 0) return@onDisk null
+        if (count == 0) return@onDiskAsync null
         publish(db)
         updated
     }
 
-    override fun deleteCustom(id: String): Boolean = onDisk {
+    override suspend fun deleteCustom(id: String): Boolean = onDiskAsync {
         val db = helper.writableDatabase
         val deleted = db.delete(
             VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS,
@@ -165,7 +184,11 @@ class SqliteScenarioStore(
         deleted > 0
     }
 
-    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+        lock.withLock { block() }
+    }
+
+    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
         lock.withLock { block() }
     }
 

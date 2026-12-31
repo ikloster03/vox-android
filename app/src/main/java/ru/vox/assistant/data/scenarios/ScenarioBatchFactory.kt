@@ -29,11 +29,10 @@ import ru.vox.feature.a11y.VoxActionMarker
 
 object ScenarioBatchFactory {
 
-    fun localeIsRu(app: VoxApp): Boolean =
-        AppLocaleController.resolveEffective(
-            app.languagePreferences.load(),
-            AppLocaleController.deviceLocale(app),
-        ) == EffectiveAppLanguage.RU
+    fun localeIsRu(app: VoxApp): Boolean = AppLocaleController.resolveEffective(
+        app.languagePreferences.load(),
+        AppLocaleController.deviceLocale(app),
+    ) == EffectiveAppLanguage.RU
 
     fun selections(app: VoxApp): Map<DefaultAppCategory, DefaultAppSelection?> =
         DefaultAppCategory.entries.associateWith { app.defaultAppsStore.get(it) }
@@ -86,22 +85,33 @@ object ScenarioBatchFactory {
                     )
                 }
 
-                override fun submit(text: String) = app.agentSession.submit(text, scenarioTurn = true)
+                override fun submit(text: String) =
+                    app.agentSession.submit(text, scenarioTurn = true)
                 override fun end() = app.agentSession.endScenarioTurn()
             },
             hasSendDefault = {
-                listOf(DefaultAppCategory.MESSENGER, DefaultAppCategory.SMS, DefaultAppCategory.MAIL)
+                listOf(
+                    DefaultAppCategory.MESSENGER,
+                    DefaultAppCategory.SMS,
+                    DefaultAppCategory.MAIL,
+                )
                     .any { app.defaultAppsStore.get(it) != null }
             },
         )
         val builtin = BuiltinScenarioExecutor(
             device = device,
-            tasks = ru.vox.core.data.tasks.SyncVoxTasksAccess(app.voxTasksStore),
-            notes = ru.vox.core.data.notes.SyncVoxNotesAccess(app.voxNotesStore),
+            tasks = ru.vox.core.data.tasks.SyncVoxTasksAccess(
+                app.voxTasksStore,
+                app.storageDispatchers,
+            ),
+            notes = ru.vox.core.data.notes.SyncVoxNotesAccess(
+                app.voxNotesStore,
+                app.storageDispatchers,
+            ),
             recipes = RecipeSink(app, ActionRecipeRecorder(app.actionMemoryStore)),
             media = mediaDevice,
             profile = romProfile,
-            leftovers = SqliteScenarioLeftoverStore(app),
+            leftovers = SqliteScenarioLeftoverStore(app, app.storageDispatchers),
             agentFallback = { item, ctx, prompt ->
                 val def = item.scenario.definition.copy(prompt = prompt)
                 custom.execute(item.copy(scenario = Scenario(def, enabled = true)), ctx)
@@ -155,7 +165,12 @@ object ScenarioBatchFactory {
     ) : ScenarioRecipeSink {
         override fun begin(query: String, packageName: String, appLabel: String) {
             recorder.begin(query)
-            recorder.onOpenApp(packageName, appLabel, AppPackageVersions.versionCode(context, packageName), true)
+            recorder.onOpenApp(
+                packageName,
+                appLabel,
+                AppPackageVersions.versionCode(context, packageName),
+                true,
+            )
         }
 
         override fun click(node: DistilledNode) = recorder.onUiAction("click", node, null, true)

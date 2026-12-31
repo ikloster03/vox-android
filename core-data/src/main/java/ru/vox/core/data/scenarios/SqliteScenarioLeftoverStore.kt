@@ -58,6 +58,7 @@ class SqliteScenarioLeftoverStore(
         Unit
     }
 
+    /** Temporary blocking bridge for BuiltinScenarioExecutor (roadmap 11). */
     private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
         lock.withLock { block() }
     }

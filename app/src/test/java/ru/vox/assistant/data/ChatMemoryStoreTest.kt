@@ -334,7 +334,7 @@ class ChatMemoryStoreTest {
     )
 
     @Test
-    fun memoryAddAndDelete() {
+    fun memoryAddAndDelete() = runBlocking {
         val s = store()
         val fact = s.addFact("моя жена Надя")
         assertEquals(1, s.facts.value.size)
@@ -344,7 +344,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun memoryEditFact_updatesSameId() {
+    fun memoryEditFact_updatesSameId() = runBlocking {
         val s = store()
         val fact = s.addFact("старый факт")
         val updated = s.editFact(fact.id, "новый факт")
@@ -357,7 +357,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun forgetByTextFragment() {
+    fun forgetByTextFragment() = runBlocking {
         val s = store()
         s.addFact("любимый цвет синий")
         assertTrue(s.forgetFact("синий"))
@@ -365,7 +365,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun clearChatKeepsMemory() {
+    fun clearChatKeepsMemory() = runBlocking {
         val s = store()
         s.appendTurn("user", "раз")
         s.addFact("факт")
@@ -425,7 +425,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun addFact_dedupesByNormalizedText_andPreservesManualSource() {
+    fun addFact_dedupesByNormalizedText_andPreservesManualSource() = runBlocking {
         val s = store()
         val first = s.addFact(
             text = "Любимый цвет синий",
@@ -446,7 +446,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun updateFactById_bumpsUpdatedAt_andCategory() {
+    fun updateFactById_bumpsUpdatedAt_andCategory() = runBlocking {
         val s = store()
         val fact = s.addFact("старое", createdAt = 1L)
         val updated = s.updateFactById(
@@ -462,7 +462,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun memoryFactsForPrompt_sortsByFreshnessAndCaps() {
+    fun memoryFactsForPrompt_sortsByFreshnessAndCaps() = runBlocking {
         val s = store()
         repeat(45) { i ->
             s.addFact("факт $i", createdAt = i.toLong())

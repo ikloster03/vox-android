@@ -88,11 +88,9 @@ private val ComposerShape = RoundedCornerShape(28.dp)
 private val DatePillShape = RoundedCornerShape(percent = 50)
 private val StatusPillShape = RoundedCornerShape(16.dp)
 
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
-fun ChatScreen(
-    onOpenMemory: () -> Unit = {},
-    onOpenPlan: () -> Unit = {},
-) {
+fun ChatScreen(onOpenMemory: () -> Unit = {}, onOpenPlan: () -> Unit = {}) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -370,8 +368,10 @@ fun ChatScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        memory.clearChat()
-                        status = context.getString(R.string.chat_cleared)
+                        scope.launch {
+                            memory.clearChat()
+                            status = context.getString(R.string.chat_cleared)
+                        }
                         pendingClearChat = false
                     },
                     modifier = Modifier.semantics {
@@ -501,10 +501,7 @@ private fun ChatHeaderCapsule(
 }
 
 @Composable
-private fun DateSeparatorPill(
-    label: String,
-    modifier: Modifier = Modifier,
-) {
+private fun DateSeparatorPill(label: String, modifier: Modifier = Modifier) {
     val dateA11y = stringResource(R.string.chat_a11y_date, label)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
@@ -521,10 +518,7 @@ private fun DateSeparatorPill(
 }
 
 @Composable
-private fun StatusPill(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
+private fun StatusPill(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
@@ -536,12 +530,9 @@ private fun StatusPill(
     )
 }
 
+@Suppress("LongMethod")
 @Composable
-private fun ChatBubble(
-    turn: ChatTurn,
-    isLastInGroup: Boolean,
-    modifier: Modifier = Modifier,
-) {
+private fun ChatBubble(turn: ChatTurn, isLastInGroup: Boolean, modifier: Modifier = Modifier) {
     val isUser = turn.role == ChatMemoryStore.ROLE_USER
     val label = if (isUser) {
         stringResource(R.string.chat_a11y_you)

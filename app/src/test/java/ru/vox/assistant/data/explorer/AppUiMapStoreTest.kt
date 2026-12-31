@@ -44,7 +44,7 @@ class AppUiMapStoreTest {
     )
 
     @Test
-    fun saveListOverwriteDelete() {
+    fun saveListOverwriteDelete() = runBlocking {
         val file = File(tmp.root, AppUiMapStore.FILE_NAME)
         val first = runBlocking { AppUiMapStore(file).also { it.load() } }
         first.upsert(sample())
@@ -65,7 +65,7 @@ class AppUiMapStoreTest {
     }
 
     @Test
-    fun versionInvalidation_blocksPromptInjection() {
+    fun versionInvalidation_blocksPromptInjection() = runBlocking {
         val store = store()
         store.upsert(sample(versionCode = 10L))
         assertEquals("APP UI MAP: Demo", store.promptSummaryFor("com.demo", 10L))

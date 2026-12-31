@@ -21,7 +21,7 @@ class McpServerStoreTest {
     ) = runBlocking { McpServerStore(file, secrets).also { it.load() } }
 
     @Test
-    fun secretsAreNotWrittenToJson() {
+    fun secretsAreNotWrittenToJson() = runBlocking {
         val file = File(tmp.root, McpServerStore.FILE_NAME)
         val secrets = InMemoryMcpSecrets()
         val store = newStore(file, secrets)
@@ -40,7 +40,7 @@ class McpServerStoreTest {
     }
 
     @Test
-    fun upsertWithNullTokenKeepsExistingAndBlankRemoves() {
+    fun upsertWithNullTokenKeepsExistingAndBlankRemoves() = runBlocking {
         val store = newStore()
         val meta = McpServerMeta("s1", "Docs", "https://x")
         store.upsert(meta, token = "t")
@@ -53,7 +53,7 @@ class McpServerStoreTest {
     }
 
     @Test
-    fun diagnosticRowsExposeHostOnly() {
+    fun diagnosticRowsExposeHostOnly() = runBlocking {
         val store = newStore()
         store.upsert(
             McpServerMeta(
@@ -83,7 +83,7 @@ class McpServerStoreTest {
     }
 
     @Test
-    fun deleteClearsSecretAndEntry() {
+    fun deleteClearsSecretAndEntry() = runBlocking {
         val file = File(tmp.root, McpServerStore.FILE_NAME)
         val secrets = InMemoryMcpSecrets()
         val store = newStore(file, secrets)
@@ -97,7 +97,7 @@ class McpServerStoreTest {
     }
 
     @Test
-    fun setEnabledAndProbeErrorKeepCache() {
+    fun setEnabledAndProbeErrorKeepCache() = runBlocking {
         val store = newStore()
         store.upsert(McpServerMeta("s1", "Docs", "https://x"))
         store.updateCacheAfterProbe("s1", listOf(McpCachedTool("a")), nowMs = 10)

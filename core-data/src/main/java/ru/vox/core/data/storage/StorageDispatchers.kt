@@ -1,5 +1,6 @@
 package ru.vox.core.data.storage
 
+import android.os.Looper
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -16,8 +17,24 @@ import kotlinx.coroutines.withContext
  * Nested [blockingIo] / [onIo] on the same thread runs inline so store helpers
  * that re-enter while holding a [java.util.concurrent.locks.ReentrantLock]
  * cannot deadlock the limited [Dispatchers.IO] pool.
+ *
+ * [blockingIo] / [blockingIoSerialized] are temporary bridges for non-suspend
+ * agent coordinators (roadmap 11). Prefer [onIo] / [onIoSerialized] from
+ * coroutines. When [warnOnMainThread] is true, bridges log loudly if invoked
+ * on the main looper (disk then runs on [io], but the main thread still waits).
  */
-class StorageDispatchers(val io: CoroutineDispatcher = Dispatchers.IO) {
+class StorageDispatchers(
+    val io: CoroutineDispatcher = Dispatchers.IO,
+    private val isMainThread: () -> Boolean = {
+        Looper.getMainLooper()?.thread === Thread.currentThread()
+    },
+    /**
+     * Invoked from [blockingIo] when the caller is on the main thread and
+     * [warnOnMainThread] is enabled. Tests inject this to assert the guard.
+     */
+    var onMainThreadBridge: ((api: String, stack: String) -> Unit)? = null,
+    var warnOnMainThread: Boolean = false,
+) {
     private val writeMutex = Mutex()
     private val ioDepth = ThreadLocal<Int>()
     private val serializedDepth = ThreadLocal<Int>()
@@ -49,8 +66,11 @@ class StorageDispatchers(val io: CoroutineDispatcher = Dispatchers.IO) {
      * Uses an outer [runBlocking] event loop plus [withContext] hop so we never
      * park a [Dispatchers.IO] worker inside nested `runBlocking(io)` (pool deadlock).
      * Re-entrant calls already on the I/O path run [block] inline.
+     *
+     * Temporary until roadmap 11 owns session scopes — never call from Main UI.
      */
     fun <T> blockingIo(block: () -> T): T {
+        warnIfMain("blockingIo")
         if (depthOf(ioDepth) > 0) return block()
         return runBlocking {
             withContext(io) { enterIo(block) }
@@ -58,6 +78,7 @@ class StorageDispatchers(val io: CoroutineDispatcher = Dispatchers.IO) {
     }
 
     fun <T> blockingIoSerialized(block: () -> T): T {
+        warnIfMain("blockingIoSerialized")
         if (depthOf(serializedDepth) > 0) return block()
         return runBlocking {
             if (depthOf(ioDepth) > 0) {
@@ -70,6 +91,15 @@ class StorageDispatchers(val io: CoroutineDispatcher = Dispatchers.IO) {
                 }
             }
         }
+    }
+
+    /** Shared guard for [SyncVoxNotesAccess] / [SyncVoxTasksAccess] facades. */
+    fun warnIfMain(api: String) {
+        if (!warnOnMainThread) return
+        if (!isMainThread()) return
+        val stack = Throwable("storage bridge on main").stackTraceToString()
+        onMainThreadBridge?.invoke(api, stack)
+        android.util.Log.e(TAG, "$api invoked on main thread — use suspend onIo instead\n$stack")
     }
 
     private fun <T> enterIo(block: () -> T): T {
@@ -90,5 +120,9 @@ class StorageDispatchers(val io: CoroutineDispatcher = Dispatchers.IO) {
         } finally {
             serializedDepth.set(depth)
         }
+    }
+
+    companion object {
+        private const val TAG = "StorageDispatchers"
     }
 }

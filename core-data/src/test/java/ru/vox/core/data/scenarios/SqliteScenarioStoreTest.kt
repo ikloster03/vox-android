@@ -26,7 +26,7 @@ class SqliteScenarioStoreTest {
     }
 
     @Test
-    fun enableFlags_persist() {
+    fun enableFlags_persist() = runBlocking {
         runBlocking {
             val s = store()
             assertTrue(s.isEnabled("clocks.alarm.create", defaultEnabled = true))
@@ -36,7 +36,7 @@ class SqliteScenarioStoreTest {
     }
 
     @Test
-    fun enableFlags_surviveReopen() {
+    fun enableFlags_surviveReopen() = runBlocking {
         runBlocking {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val name = "scenarios_reopen_${System.nanoTime()}.db"
@@ -52,7 +52,7 @@ class SqliteScenarioStoreTest {
     }
 
     @Test
-    fun customCrud() {
+    fun customCrud() = runBlocking {
         runBlocking {
             val s = store()
             val row = s.createCustom(

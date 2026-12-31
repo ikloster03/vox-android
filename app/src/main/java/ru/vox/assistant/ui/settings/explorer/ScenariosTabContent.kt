@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
@@ -72,14 +74,14 @@ import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.core.data.scenarios.ScenarioType
 import ru.vox.feature.a11y.VoxAccessibilityService
 
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
-fun ScenariosTabContent(
-    modifier: Modifier = Modifier,
-) {
+fun ScenariosTabContent(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val app = remember { context.applicationContext as VoxApp }
     val registry = remember { app.scenarioRegistry }
     val batch = remember { app.scenarioBatchSession }
+    val scope = rememberCoroutineScope()
     val scenarios by registry.scenarios.collectAsState()
     val batchState by batch.state.collectAsState()
     val localeIsRu = context.resources.configuration.locales[0]
@@ -128,7 +130,12 @@ fun ScenariosTabContent(
             notice = R.string.settings_scenarios_empty_body
             return
         }
-        val plan = ScenarioDeleteSafety.artifactPlan(queue.items.map { it.scenario.definition }, localeIsRu)
+        val plan = ScenarioDeleteSafety.artifactPlan(
+            queue.items.map {
+                it.scenario.definition
+            },
+            localeIsRu,
+        )
         if (plan.isEmpty()) startRun(queue, confirmed = false) else runConfirm = queue to plan
     }
 
@@ -190,7 +197,9 @@ fun ScenariosTabContent(
                                 text = banner,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                modifier = Modifier.semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
                             )
                         }
                         batchState.summaryFile?.takeIf { it.exists() }?.let { file ->
@@ -259,7 +268,9 @@ fun ScenariosTabContent(
                         result = results[scenario.id],
                         localeIsRu = localeIsRu,
                         editable = !batchState.running,
-                        onToggle = { registry.setEnabled(scenario.id, it) },
+                        onToggle = { enabled ->
+                            scope.launch { registry.setEnabled(scenario.id, enabled) }
+                        },
                         onOpen = { editId = scenario.id },
                         onDelete = { pendingDelete = scenario },
                     )
@@ -285,7 +296,14 @@ fun ScenariosTabContent(
             categoryLabel = ::categoryLabel,
             onDismiss = { editId = null },
             onSave = { title, prompt, category ->
-                registry.updateCustom(editing.id, title = title, prompt = prompt, categoryId = category)
+                scope.launch {
+                    registry.updateCustom(
+                        editing.id,
+                        title = title,
+                        prompt = prompt,
+                        categoryId = category,
+                    )
+                }
                 editId = null
             },
             onRun = {
@@ -312,19 +330,29 @@ fun ScenariosTabContent(
                 quickTitle = it
             },
             placeholder = titleLabel,
-            primaryFieldContentDescription = stringResource(R.string.settings_scenarios_quick_title_a11y),
+            primaryFieldContentDescription = stringResource(
+                R.string.settings_scenarios_quick_title_a11y,
+            ),
             onSubmit = {
                 dictation.stop("submit")
                 val title = quickTitle.trim()
                 val prompt = quickPrompt.trim().ifEmpty { title }
                 if (title.isNotEmpty()) {
-                    registry.createCustom(categoryId = quickCategory, title = title, prompt = prompt)
+                    scope.launch {
+                        registry.createCustom(
+                            categoryId = quickCategory,
+                            title = title,
+                            prompt = prompt,
+                        )
+                    }
                     quickTitle = ""
                     quickPrompt = ""
                     showQuickAdd = false
                 }
             },
-            submitContentDescription = stringResource(R.string.settings_scenarios_quick_submit_a11y),
+            submitContentDescription = stringResource(
+                R.string.settings_scenarios_quick_submit_a11y,
+            ),
             chips = pickerOrder.map { cat ->
                 val label = categoryLabel(cat)
                 VoxQuickAddChip(
@@ -375,7 +403,7 @@ fun ScenariosTabContent(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        registry.deleteCustom(deleting.id)
+                        scope.launch { registry.deleteCustom(deleting.id) }
                         pendingDelete = null
                     },
                 ) {
@@ -497,7 +525,11 @@ private fun ScenarioRow(
     )
     val subtitle = if (result != null) "$type · ${statusLabel(result.status)}" else type
     val state = stringResource(
-        if (scenario.enabled) R.string.settings_scenarios_state_on else R.string.settings_scenarios_state_off,
+        if (scenario.enabled) {
+            R.string.settings_scenarios_state_on
+        } else {
+            R.string.settings_scenarios_state_off
+        },
     )
     val enableCd = stringResource(R.string.settings_scenarios_enable_a11y, title)
     Row(
@@ -618,7 +650,11 @@ private fun ScenarioEditSheet(
                         Text(
                             text = buildString {
                                 append(index + 1).append(". ").append(name)
-                                if (outcome != null) append(" — ").append(statusLabel(outcome.status))
+                                if (outcome !=
+                                    null
+                                ) {
+                                    append(" — ").append(statusLabel(outcome.status))
+                                }
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -627,7 +663,10 @@ private fun ScenarioEditSheet(
                 }
                 def.cleanupScenarioId?.let(BuiltinScenarioPacks::byId)?.let { cleanup ->
                     Text(
-                        text = stringResource(R.string.settings_scenarios_cleanup, cleanup.title(localeIsRu)),
+                        text = stringResource(
+                            R.string.settings_scenarios_cleanup,
+                            cleanup.title(localeIsRu),
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -674,7 +713,9 @@ private fun ScenarioResultDetails(result: ScenarioResult, localeIsRu: Boolean) {
             ScenarioBatchCopy.reasonHint(it, localeIsRu)?.let { hint -> add(hint) }
         }
         when (result.cleanupStatus) {
-            ScenarioCleanupStatus.PASSED -> add(stringResource(R.string.settings_scenarios_cleanup_ok))
+            ScenarioCleanupStatus.PASSED -> add(
+                stringResource(R.string.settings_scenarios_cleanup_ok),
+            )
             ScenarioCleanupStatus.FAILED, ScenarioCleanupStatus.SKIPPED -> add(
                 stringResource(
                     R.string.settings_scenarios_cleanup_failed,

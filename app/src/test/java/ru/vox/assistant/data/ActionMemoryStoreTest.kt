@@ -100,7 +100,7 @@ class ActionMemoryStoreTest {
     }
 
     @Test
-    fun setEnabled_and_rename_updateSameId() {
+    fun setEnabled_and_rename_updateSameId() = runBlocking {
         val s = store()
         s.upsert(
             ActionRecipe(id = "a", title = "Старое", enabled = true),
@@ -121,7 +121,7 @@ class ActionMemoryStoreTest {
     }
 
     @Test
-    fun deleteById_removesOnlyTarget() {
+    fun deleteById_removesOnlyTarget() = runBlocking {
         val s = store()
         s.upsert(ActionRecipe(id = "1", title = "Один"))
         s.upsert(ActionRecipe(id = "2", title = "Два"))
@@ -179,7 +179,7 @@ class ActionMemoryStoreTest {
     }
 
     @Test
-    fun manualReenable_clearsFailCount() {
+    fun manualReenable_clearsFailCount() = runBlocking {
         val s = store()
         s.upsert(ActionRecipe(id = "m", title = "M", enabled = false, failCount = 3))
         val enabled = s.setEnabled("m", true)!!

@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -174,60 +173,55 @@ class AndroidSelfCheckDeps(private val appContext: Context) : SelfCheckDeps {
         VoxAccessibilityService.instance?.hideHighlightImmediate()
     }
 
-    override fun probeTasks(): CrudProbeResult {
-        return runBlocking {
-            val store = app.voxTasksStore
-            val title = SelfCheckRunner.syntheticTitle(UUID.randomUUID().toString().take(8))
-            var id: Long? = null
-            try {
-                val created = store.createTask(title = title, description = "self-check")
-                id = created.id
-                val read = store.getTask(created.id)
-                if (read == null || !read.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX)) {
-                    return@runBlocking CrudProbeResult(false, "read_back=fail")
-                }
-                val toggled = store.setCompleted(created.id, true)
-                if (toggled == null || !toggled.isCompleted) {
-                    return@runBlocking CrudProbeResult(false, "toggle=fail")
-                }
-                CrudProbeResult(true, "crud=ok")
-            } catch (t: Throwable) {
-                CrudProbeResult(false, "exception=${t.javaClass.simpleName}")
-            } finally {
-                id?.let { runCatching { store.deleteTask(it) } }
-                // Belt-and-suspenders: purge any leftover synthetic titles.
-                store.listTasks(TaskListFilter(includeCompleted = true))
-                    .filter { it.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX) }
-                    .forEach { leftover -> runCatching { store.deleteTask(leftover.id) } }
+    override suspend fun probeTasks(): CrudProbeResult {
+        val store = app.voxTasksStore
+        val title = SelfCheckRunner.syntheticTitle(UUID.randomUUID().toString().take(8))
+        var id: Long? = null
+        return try {
+            val created = store.createTask(title = title, description = "self-check")
+            id = created.id
+            val read = store.getTask(created.id)
+            if (read == null || !read.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX)) {
+                return CrudProbeResult(false, "read_back=fail")
             }
+            val toggled = store.setCompleted(created.id, true)
+            if (toggled == null || !toggled.isCompleted) {
+                return CrudProbeResult(false, "toggle=fail")
+            }
+            CrudProbeResult(true, "crud=ok")
+        } catch (t: Throwable) {
+            CrudProbeResult(false, "exception=${t.javaClass.simpleName}")
+        } finally {
+            id?.let { runCatching { store.deleteTask(it) } }
+            store.listTasks(TaskListFilter(includeCompleted = true))
+                .filter { it.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX) }
+                .forEach { leftover -> runCatching { store.deleteTask(leftover.id) } }
         }
     }
 
-    override fun probeNotes(): CrudProbeResult {
-        return runBlocking {
-            val store = app.voxNotesStore
-            val title = SelfCheckRunner.syntheticTitle(UUID.randomUUID().toString().take(8))
-            var id: Long? = null
-            try {
-                val created = store.createNote(title = title, content = "self-check")
-                id = created.id
-                val read = store.getNote(created.id)
-                if (read == null || !read.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX)) {
-                    return@runBlocking CrudProbeResult(false, "read_back=fail")
-                }
-                store.updateNote(
-                    created.id,
-                    NotePatch(content = OptionalNoteString("self-check-updated")),
-                )
-                CrudProbeResult(true, "crud=ok")
-            } catch (t: Throwable) {
-                CrudProbeResult(false, "exception=${t.javaClass.simpleName}")
-            } finally {
-                id?.let { runCatching { store.deleteNote(it) } }
-                store.listNotes(NoteListFilter())
-                    .filter { it.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX) }
-                    .forEach { leftover -> runCatching { store.deleteNote(leftover.id) } }
+    override suspend fun probeNotes(): CrudProbeResult {
+        val store = app.voxNotesStore
+        val title = SelfCheckRunner.syntheticTitle(UUID.randomUUID().toString().take(8))
+        var id: Long? = null
+        return try {
+            val created = store.createNote(title = title, content = "self-check")
+            id = created.id
+            val read = store.getNote(created.id)
+            if (read == null || !read.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX)) {
+                return CrudProbeResult(false, "read_back=fail")
             }
+            store.updateNote(
+                created.id,
+                NotePatch(content = OptionalNoteString("self-check-updated")),
+            )
+            CrudProbeResult(true, "crud=ok")
+        } catch (t: Throwable) {
+            CrudProbeResult(false, "exception=${t.javaClass.simpleName}")
+        } finally {
+            id?.let { runCatching { store.deleteNote(it) } }
+            store.listNotes(NoteListFilter())
+                .filter { it.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX) }
+                .forEach { leftover -> runCatching { store.deleteNote(leftover.id) } }
         }
     }
 

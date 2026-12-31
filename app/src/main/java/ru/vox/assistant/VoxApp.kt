@@ -122,7 +122,9 @@ class VoxApp : Application() {
         // Persist crash stacks before anything else can throw during boot.
         LastCrashStore.installHandler(filesDir)
         enableDebugStrictMode()
-        storageDispatchers = StorageDispatchers()
+        storageDispatchers = StorageDispatchers(
+            warnOnMainThread = BuildConfig.DEBUG,
+        )
         applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         languagePreferences = LanguagePreferences(this)
         AppLocaleController.applyPreference(languagePreferences.load())

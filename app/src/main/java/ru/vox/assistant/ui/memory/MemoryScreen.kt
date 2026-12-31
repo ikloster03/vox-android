@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.ActionRecipe
@@ -50,6 +52,7 @@ fun MemoryScreen(
     val app = context.applicationContext as VoxApp
     val memory = remember { app.chatMemoryStore }
     val actions = remember { app.actionMemoryStore }
+    val scope = rememberCoroutineScope()
     val facts by memory.facts.collectAsState()
     val recipes by actions.recipes.collectAsState()
 
@@ -181,11 +184,13 @@ fun MemoryScreen(
         primaryFieldContentDescription = stringResource(R.string.chat_memory_add_hint),
         onSubmit = {
             val payload = VoxQuickAddLogic.buildMemoryPayload(quickAdd) ?: return@VoxQuickAddSheet
-            memory.addFact(
-                text = payload.text,
-                category = payload.category,
-                source = MemoryFactSource.MANUAL,
-            )
+            scope.launch {
+                memory.addFact(
+                    text = payload.text,
+                    category = payload.category,
+                    source = MemoryFactSource.MANUAL,
+                )
+            }
             showQuickAdd = false
             quickAdd = VoxQuickAddLogic.MemoryQuickAddDraft()
         },
@@ -242,7 +247,7 @@ fun MemoryScreen(
             fact = fact,
             onDismiss = { pendingDeleteFact = null },
             onConfirm = {
-                memory.deleteFactById(fact.id)
+                scope.launch { memory.deleteFactById(fact.id) }
                 pendingDeleteFact = null
             },
         )
@@ -253,7 +258,7 @@ fun MemoryScreen(
             recipe = recipe,
             onDismiss = { pendingDeleteRecipe = null },
             onConfirm = {
-                actions.deleteById(recipe.id)
+                scope.launch { actions.deleteById(recipe.id) }
                 pendingDeleteRecipe = null
             },
         )

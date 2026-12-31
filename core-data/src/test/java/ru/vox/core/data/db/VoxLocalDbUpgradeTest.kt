@@ -115,14 +115,16 @@ class VoxLocalDbUpgradeTest {
         assertEquals(1, runBlocking { SqliteVoxNotesStore(v3).listNotes() }.size)
 
         val scenarios = SqliteScenarioStore(v3)
-        scenarios.setEnabled("clocks.alarm.create", false)
-        assertFalse(scenarios.isEnabled("clocks.alarm.create", defaultEnabled = true))
-        val custom = scenarios.createCustom(
-            categoryId = "clocks",
-            title = "Мой тест",
-            prompt = "Открой часы",
-        )
-        assertEquals("Мой тест", scenarios.getCustom(custom.id)?.title)
+        runBlocking {
+            scenarios.setEnabled("clocks.alarm.create", false)
+            assertFalse(scenarios.isEnabled("clocks.alarm.create", defaultEnabled = true))
+            val custom = scenarios.createCustom(
+                categoryId = "clocks",
+                title = "Мой тест",
+                prompt = "Открой часы",
+            )
+            assertEquals("Мой тест", scenarios.getCustom(custom.id)?.title)
+        }
 
         v3.close()
         context.deleteDatabase(dbName)
@@ -156,7 +158,7 @@ class VoxLocalDbUpgradeTest {
 
         val v3 = VoxLocalDbHelper(context, name = dbName, version = 3)
         val scenarios = SqliteScenarioStore(v3)
-        scenarios.setEnabled("clocks.worldclock.add_city", false)
+        runBlocking { scenarios.setEnabled("clocks.worldclock.add_city", false) }
         v3.close()
 
         val v4 = VoxLocalDbHelper(context, name = dbName, version = 4)

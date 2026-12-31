@@ -20,6 +20,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,19 +29,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 
+@Suppress("LongMethod")
 @Composable
-fun ActionRecipeDetailScreen(
-    recipeId: String?,
-    onBack: () -> Unit,
-) {
+fun ActionRecipeDetailScreen(recipeId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val store = remember { app.actionMemoryStore }
+    val scope = rememberCoroutineScope()
     val recipes by store.recipes.collectAsState()
     val existing = recipes.firstOrNull { it.id == recipeId }
 
@@ -93,7 +94,7 @@ fun ActionRecipeDetailScreen(
                 onClick = {
                     val cleaned = fieldTitle.trim()
                     if (cleaned.isNotEmpty()) {
-                        store.rename(existing.id, cleaned)
+                        scope.launch { store.rename(existing.id, cleaned) }
                     }
                 },
                 modifier = Modifier
@@ -169,7 +170,7 @@ fun ActionRecipeDetailScreen(
                 Switch(
                     checked = existing.enabled,
                     onCheckedChange = { enabled ->
-                        store.setEnabled(existing.id, enabled)
+                        scope.launch { store.setEnabled(existing.id, enabled) }
                     },
                 )
             }
@@ -223,7 +224,7 @@ fun ActionRecipeDetailScreen(
             recipe = existing,
             onDismiss = { pendingDelete = false },
             onConfirm = {
-                store.deleteById(existing.id)
+                scope.launch { store.deleteById(existing.id) }
                 pendingDelete = false
                 onBack()
             },

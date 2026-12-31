@@ -74,7 +74,7 @@ class McpServerStore(
         }
     }
 
-    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
         lock.withLock {
             ensureBootstrappedLocked()
             block()
@@ -94,14 +94,14 @@ class McpServerStore(
     /**
      * Inserts or replaces by id. [token]: null keeps the stored token, blank removes it.
      */
-    fun upsert(meta: McpServerMeta, token: String? = null): McpServerMeta {
+    suspend fun upsert(meta: McpServerMeta, token: String? = null): McpServerMeta {
         val normalized = meta.copy(
             id = meta.id.ifBlank { newId() },
             name = meta.name.trim(),
             url = meta.url.trim(),
             authHeaderName = meta.authHeaderName.trim().ifEmpty { DEFAULT_AUTH_HEADER },
         )
-        onDisk {
+        onDiskAsync {
             val current = _servers.value
             val index = current.indexOfFirst { it.id == normalized.id }
             val next = if (index >= 0) {
@@ -124,12 +124,12 @@ class McpServerStore(
         return normalized
     }
 
-    fun delete(serverId: String): Boolean {
-        val removed = onDisk {
+    suspend fun delete(serverId: String): Boolean {
+        val removed = onDiskAsync {
             val current = _servers.value
             val next = current.filterNot { it.id == serverId }
             secrets.removeToken(serverId)
-            if (next.size == current.size) return@onDisk false
+            if (next.size == current.size) return@onDiskAsync false
             commitLocked(next)
             true
         }
@@ -137,7 +137,7 @@ class McpServerStore(
         return removed
     }
 
-    fun setEnabled(serverId: String, enabled: Boolean): McpServerMeta? = update(serverId) {
+    suspend fun setEnabled(serverId: String, enabled: Boolean): McpServerMeta? = update(serverId) {
         it.copy(
             enabled = enabled,
             lastStatus = if (enabled) McpStatus.UNKNOWN else McpStatus.DISABLED,
@@ -146,7 +146,7 @@ class McpServerStore(
     }
 
     /** [tools] replaces the cache on success; on [error] the previous cache is kept. */
-    fun updateCacheAfterProbe(
+    suspend fun updateCacheAfterProbe(
         serverId: String,
         tools: List<McpCachedTool>?,
         error: String? = null,
@@ -178,13 +178,13 @@ class McpServerStore(
         )
     }
 
-    private fun update(
+    private suspend fun update(
         serverId: String,
         transform: (McpServerMeta) -> McpServerMeta,
-    ): McpServerMeta? = onDisk {
+    ): McpServerMeta? = onDiskAsync {
         val current = _servers.value
         val index = current.indexOfFirst { it.id == serverId }
-        if (index < 0) return@onDisk null
+        if (index < 0) return@onDiskAsync null
         val updated = transform(current[index])
         commitLocked(current.toMutableList().also { it[index] = updated })
         updated

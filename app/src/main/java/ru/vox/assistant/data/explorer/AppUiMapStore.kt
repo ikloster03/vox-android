@@ -61,7 +61,18 @@ class AppUiMapStore(
         }
     }
 
-    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+        lock.withLock {
+            ensureBootstrappedLocked()
+            block()
+        }
+    }
+
+    /**
+     * Temporary bridge for explorer batch workers already on [Dispatchers.IO]
+     * (nested withContext(IO) can starve the pool). Not for Main UI.
+     */
+    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
         lock.withLock {
             ensureBootstrappedLocked()
             block()
@@ -76,31 +87,42 @@ class AppUiMapStore(
         return _maps.value.firstOrNull { it.packageName.equals(key, ignoreCase = true) }
     }
 
-    fun upsert(map: AppUiMap): AppUiMap {
-        val cleaned = map.copy(
-            packageName = map.packageName.trim(),
-            appLabel = map.appLabel.trim().ifBlank { map.packageName },
-            appVersionName = map.appVersionName.trim(),
-            promptSummary = map.promptSummary.trim(),
-        )
-        onDisk {
-            val next = _maps.value
-                .filterNot { it.packageName.equals(cleaned.packageName, ignoreCase = true) }
-                .toMutableList()
-            next.add(0, cleaned)
-            _maps.value = next
-            persist(next)
-        }
+    suspend fun upsert(map: AppUiMap): AppUiMap {
+        val cleaned = cleanedMap(map)
+        onDiskAsync { persistUpsertLocked(cleaned) }
         return cleaned
     }
 
-    fun delete(packageName: String): Boolean {
+    /** Explorer batch/session workers already on IO — avoid nested withContext(IO). */
+    fun upsertBlocking(map: AppUiMap): AppUiMap {
+        val cleaned = cleanedMap(map)
+        onDiskBlocking { persistUpsertLocked(cleaned) }
+        return cleaned
+    }
+
+    private fun cleanedMap(map: AppUiMap): AppUiMap = map.copy(
+        packageName = map.packageName.trim(),
+        appLabel = map.appLabel.trim().ifBlank { map.packageName },
+        appVersionName = map.appVersionName.trim(),
+        promptSummary = map.promptSummary.trim(),
+    )
+
+    private fun persistUpsertLocked(cleaned: AppUiMap) {
+        val next = _maps.value
+            .filterNot { it.packageName.equals(cleaned.packageName, ignoreCase = true) }
+            .toMutableList()
+        next.add(0, cleaned)
+        _maps.value = next
+        persist(next)
+    }
+
+    suspend fun delete(packageName: String): Boolean {
         val key = packageName.trim()
         if (key.isEmpty()) return false
-        return onDisk {
+        return onDiskAsync {
             val before = _maps.value
             val next = before.filterNot { it.packageName.equals(key, ignoreCase = true) }
-            if (next.size == before.size) return@onDisk false
+            if (next.size == before.size) return@onDiskAsync false
             _maps.value = next
             persist(next)
             true

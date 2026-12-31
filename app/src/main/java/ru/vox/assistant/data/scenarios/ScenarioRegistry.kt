@@ -17,6 +17,11 @@ class ScenarioRegistry(
     private val _scenarios = MutableStateFlow<List<Scenario>>(emptyList())
     val scenarios: StateFlow<List<Scenario>> = _scenarios.asStateFlow()
 
+    /**
+     * Rebuilds the merged in-memory list from store snapshots (no Compose Main
+     * disk I/O when the store is already bootstrapped after [SqliteScenarioStore.load]
+     * or a suspend mutation).
+     */
     fun refresh(): List<Scenario> {
         val merged = merge(builtins(), store.enablePrefs(), store.listCustom())
         _scenarios.value = merged
@@ -32,7 +37,7 @@ class ScenarioRegistry(
 
     fun get(id: String): Scenario? = listAll().firstOrNull { it.id == id }
 
-    fun setEnabled(scenarioId: String, enabled: Boolean) {
+    suspend fun setEnabled(scenarioId: String, enabled: Boolean) {
         val custom = store.getCustom(scenarioId)
         if (custom != null) {
             store.updateCustom(scenarioId, enabled = enabled)
@@ -42,7 +47,7 @@ class ScenarioRegistry(
         refresh()
     }
 
-    fun createCustom(
+    suspend fun createCustom(
         categoryId: String,
         title: String,
         prompt: String,
@@ -60,7 +65,7 @@ class ScenarioRegistry(
         return get(row.id)!!
     }
 
-    fun updateCustom(
+    suspend fun updateCustom(
         id: String,
         title: String? = null,
         prompt: String? = null,
@@ -80,7 +85,7 @@ class ScenarioRegistry(
         return get(id)
     }
 
-    fun deleteCustom(id: String): Boolean {
+    suspend fun deleteCustom(id: String): Boolean {
         val ok = store.deleteCustom(id)
         if (ok) refresh()
         return ok
