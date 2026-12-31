@@ -43,6 +43,15 @@ class FakeMediaCleanupDevice(
     var killRemovesCard = false
     var processRunning: Boolean? = null
     val recentsActions = mutableListOf<String>()
+    var settleCount = 0
+    /**
+     * After this many [settle] calls, inject package-bound pause nodes / session
+     * to simulate playback that starts late after a failed scenario.
+     */
+    var lateOwnPlaybackAfterSettles: Int = -1
+    var lateOwnNodes: List<DistilledNode> = emptyList()
+    var lateOwnSession: MediaSessionInfo? = null
+    var foreignNodes: List<DistilledNode> = emptyList()
 
     override fun hasMediaSessionAccess(): Boolean = sessionAccess
 
@@ -103,6 +112,9 @@ class FakeMediaCleanupDevice(
         a11yPauses++
         val pause = appNodes.firstOrNull { MediaNotificationControls.isPause(it) }
         if (pause != null) {
+            appNodes = appNodes.map {
+                if (it == pause) it.copy(desc = "Play", text = "Play", viewId = "btn_play") else it
+            }
             musicActive = false
             sessions.replaceAll {
                 if (it.id.packageName.equals(packageName, ignoreCase = true)) {
@@ -119,10 +131,13 @@ class FakeMediaCleanupDevice(
     override fun packageWindows(packageName: String): List<MediaWindowInfo> =
         windows.filter { it.packageName.equals(packageName, ignoreCase = true) }
 
-    override fun windowNodes(packageName: String): List<DistilledNode> =
-        appNodes.filter {
+    override fun windowNodes(packageName: String): List<DistilledNode> {
+        maybeInjectLatePlayback()
+        val pool = appNodes + foreignNodes
+        return pool.filter {
             it.packageName == null || it.packageName.equals(packageName, ignoreCase = true)
         }
+    }
 
     override fun clickNode(node: DistilledNode, packageName: String): Boolean {
         clicks += labels(node)
@@ -305,7 +320,25 @@ class FakeMediaCleanupDevice(
 
     override fun isDeviceLocked(): Boolean = locked
 
-    override fun settle(ms: Long) = Unit
+    override fun settle(ms: Long) {
+        settleCount++
+        maybeInjectLatePlayback()
+    }
+
+    private fun maybeInjectLatePlayback() {
+        if (lateOwnPlaybackAfterSettles < 0) return
+        if (settleCount < lateOwnPlaybackAfterSettles) return
+        if (lateOwnNodes.isNotEmpty() && appNodes.none { MediaNotificationControls.isPause(it) }) {
+            appNodes = lateOwnNodes
+        }
+        lateOwnSession?.let { session ->
+            if (sessions.none { it.id.key == session.id.key }) {
+                sessions += session
+                musicActive = session.playing || musicActive
+            }
+        }
+        lateOwnPlaybackAfterSettles = -1
+    }
 
     fun addPlayingSession(pkg: String, tag: String = "1", title: String = "Track") {
         sessions += MediaSessionInfo(

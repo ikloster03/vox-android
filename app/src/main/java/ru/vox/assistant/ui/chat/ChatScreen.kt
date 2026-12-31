@@ -155,7 +155,13 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(agentState.busy, agentState.awaitingConfirmation, agentState.statusLine, listening) {
+    LaunchedEffect(
+        agentState.busy,
+        agentState.awaitingConfirmation,
+        agentState.awaitingClarification,
+        agentState.statusLine,
+        listening,
+    ) {
         if (listening) return@LaunchedEffect
         status = when {
             agentState.busy -> agentState.statusLine.ifBlank {
@@ -163,6 +169,8 @@ fun ChatScreen(
             }
             agentState.awaitingConfirmation ->
                 context.getString(R.string.chat_status_need_confirmation)
+            agentState.awaitingClarification ->
+                context.getString(R.string.chat_status_need_clarification)
             else -> ""
         }
     }
@@ -170,11 +178,13 @@ fun ChatScreen(
     val listeningStatus = stringResource(R.string.chat_status_listening)
     val thinkingStatus = stringResource(R.string.chat_status_thinking)
     val awaitingStatus = stringResource(R.string.chat_status_awaiting_confirmation)
+    val awaitingClarificationStatus = stringResource(R.string.chat_status_awaiting_clarification)
     val readyStatus = stringResource(R.string.chat_status_ready)
     val headerStatus = when {
         listening -> status.ifBlank { listeningStatus }
         agentState.busy -> agentState.statusLine.ifBlank { thinkingStatus }
         agentState.awaitingConfirmation -> awaitingStatus
+        agentState.awaitingClarification -> awaitingClarificationStatus
         status.isNotBlank() -> status
         else -> readyStatus
     }

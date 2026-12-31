@@ -1,6 +1,14 @@
 package ru.vox.assistant.data.scenarios
 
-/** Maps agent turn outcomes of custom scenarios to run statuses (pure). */
+/**
+ * Maps agent turn outcomes of custom scenarios to run statuses (pure).
+ *
+ * Session [ru.vox.assistant.ui.assistant.AgentSessionController] already sets
+ * `lastTurnFailed` from [ru.vox.core.agent.AgentTurnOutcome.reportsAsFailure];
+ * this classifier consumes those session signals via [TurnOutcome.error] /
+ * [TurnOutcome.stalled] and must not re-infer success from assistant wording alone
+ * when tools ran. Cancellation / abandoned confirmation stay SKIPPED.
+ */
 object ScenarioResultClassifier {
 
     data class TurnOutcome(

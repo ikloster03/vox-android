@@ -48,3 +48,32 @@ English and Russian `strings.xml` files for each module that ships localized UI 
 #### Scenario: Parity unit test
 - **WHEN** unit tests compare `values/strings.xml` and `values-ru/strings.xml`
 - **THEN** every key exists in both files with matching format specifier sets
+
+### Requirement: Self-Check RU and EN strings
+Self-Check UI strings (hub title/hint, Run, Stop, Share report, status labels, empty/idle hints, TalkBack descriptions) SHALL exist in English (`res/values/`) and Russian (`res/values-ru/`).
+
+#### Scenario: Russian locale shows Режим проверки
+- **WHEN** the effective language is RU
+- **THEN** the Settings hub row title is «Режим проверки» and primary actions use Russian labels
+
+#### Scenario: English locale shows Self-Check
+- **WHEN** the effective language is EN
+- **THEN** the Settings hub row title is «Self-Check» and primary actions use English labels
+
+### Requirement: Self-Check default-apps preflight and new check titles are localized
+Self-Check preflight copy (banner body, configure action) and new check display titles for Default apps / On-device LLM / Local STT SHALL be available in Russian and English via string resources.
+
+#### Scenario: Russian preflight action
+- **WHEN** the effective locale is RU and defaults are missing
+- **THEN** the action label is «Назначить приложения»
+
+### Requirement: TinyASR Models UI copy in RU and EN
+Models / STT settings for TinyASR (engine titles, download row, runtime-unavailable hints, attribution note) SHALL be available via Russian and English string resources.
+
+#### Scenario: English Models screen
+- **WHEN** effective language is `EN`
+- **THEN** TinyASR engine selector and download actions use English strings
+
+#### Scenario: Russian Models screen
+- **WHEN** effective language is `RU`
+- **THEN** TinyASR engine selector and download actions use Russian strings
