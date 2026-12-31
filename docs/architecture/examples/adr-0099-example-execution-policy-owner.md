@@ -7,10 +7,10 @@ supersedes: ADR-0098
 superseded_by: null
 fitness_checks:
   - id: KonsistNoDataImportsPresentation
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: KonsistLayerDependencyDirection
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: ArchitectureAdrReview
     status: active
@@ -40,7 +40,7 @@ When adding an execution policy:
    data; policy must not import Compose UI. Data must not import presentation to
    reach the policy.
 3. **Intended fitness check** — `KonsistNoDataImportsPresentation` and
-   `KonsistLayerDependencyDirection` (planned in PR #89, not yet active).
+   `KonsistLayerDependencyDirection` (active in PR #89).
 
 ## Alternatives
 
@@ -55,6 +55,6 @@ When adding an execution policy:
 
 | Check | Status | Verifies |
 |-------|--------|----------|
-| `KonsistNoDataImportsPresentation` | Planned (not yet active) | Policy placement does not create data→ui edges |
-| `KonsistLayerDependencyDirection` | Planned (not yet active) | Direction holds |
+| `KonsistNoDataImportsPresentation` | **Active** | Policy placement does not create data→ui edges |
+| `KonsistLayerDependencyDirection` | **Active** | Direction holds |
 | `ArchitectureAdrReview` | Active | Supersession links resolve |

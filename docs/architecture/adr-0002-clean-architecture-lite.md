@@ -7,16 +7,16 @@ supersedes: null
 superseded_by: null
 fitness_checks:
   - id: KonsistLayerDependencyDirection
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: KonsistNoDomainImportsAndroid
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: GradleForbiddenModuleEdges
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
   - id: GradleNoModuleCycles
-    status: planned
+    status: active
     source: openspec/changes/add-architecture-fitness-tests (PR #89)
 ---
 
@@ -65,13 +65,13 @@ Adopt **Clean Architecture Lite**:
 - Refactors that extract domain move policy first, Gradle modules second.
 - Planned checks: `KonsistLayerDependencyDirection`,
   `KonsistNoDomainImportsAndroid`, `GradleForbiddenModuleEdges`,
-  `GradleNoModuleCycles` (all not yet active).
+  `GradleNoModuleCycles` (active via `./scripts/check-architecture-fitness.sh`).
 
 ## Fitness check
 
 | Check | Status | Verifies |
 |-------|--------|----------|
-| `KonsistLayerDependencyDirection` | Planned (not yet active) | Package dependency direction |
-| `KonsistNoDomainImportsAndroid` | Planned (not yet active) | Domain purity when domain exists |
-| `GradleForbiddenModuleEdges` | Planned (not yet active) | Forbidden Gradle edges |
-| `GradleNoModuleCycles` | Planned (not yet active) | Acyclic module graph |
+| `KonsistLayerDependencyDirection` | **Active** | Package dependency direction |
+| `KonsistNoDomainImportsAndroid` | **Active** (INACTIVE until domain exists) | Domain purity when domain exists |
+| `GradleForbiddenModuleEdges` | **Active** | Forbidden Gradle edges |
+| `GradleNoModuleCycles` | **Active** | Acyclic module graph |
