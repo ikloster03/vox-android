@@ -96,8 +96,8 @@ object ScenarioBatchFactory {
         )
         val builtin = BuiltinScenarioExecutor(
             device = device,
-            tasks = app.voxTasksStore,
-            notes = app.voxNotesStore,
+            tasks = ru.vox.core.data.tasks.SyncVoxTasksAccess(app.voxTasksStore),
+            notes = ru.vox.core.data.notes.SyncVoxNotesAccess(app.voxNotesStore),
             recipes = RecipeSink(app, ActionRecipeRecorder(app.actionMemoryStore)),
             media = mediaDevice,
             profile = romProfile,

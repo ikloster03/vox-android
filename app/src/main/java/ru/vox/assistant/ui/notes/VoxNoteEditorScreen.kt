@@ -27,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.ui.components.VoxCompactListStyle
@@ -49,19 +51,19 @@ import ru.vox.core.data.notes.OptionalNotebookRef
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VoxNoteEditorScreen(
-    noteId: String?,
-    onBack: () -> Unit,
-) {
+fun VoxNoteEditorScreen(noteId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val store = remember { app.voxNotesStore }
+    val scope = rememberCoroutineScope()
     val notebooks by store.notebooks.collectAsState()
     val notes by store.notes.collectAsState()
 
     val isCreate = noteId.isNullOrBlank() || noteId == VoxNavigation.NEW_ITEM_ID
-    val existing = if (isCreate) null else noteId?.toLongOrNull()?.let { id ->
-        notes.firstOrNull { it.id == id } ?: store.getNote(id)
+    val existing = if (isCreate) {
+        null
+    } else {
+        noteId?.toLongOrNull()?.let { id -> notes.firstOrNull { it.id == id } }
     }
 
     var fieldTitle by remember(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
@@ -217,7 +219,8 @@ fun VoxNoteEditorScreen(
             ) {
                 OutlinedButton(
                     onClick = {
-                        cursorParagraph = NoteFragmentHelper.prevIndex(fieldContent, cursorParagraph)
+                        cursorParagraph =
+                            NoteFragmentHelper.prevIndex(fieldContent, cursorParagraph)
                     },
                     modifier = Modifier.semantics {
                         contentDescription = context.getString(R.string.notes_fragment_prev_a11y)
@@ -227,7 +230,8 @@ fun VoxNoteEditorScreen(
                 }
                 OutlinedButton(
                     onClick = {
-                        cursorParagraph = NoteFragmentHelper.nextIndex(fieldContent, cursorParagraph)
+                        cursorParagraph =
+                            NoteFragmentHelper.nextIndex(fieldContent, cursorParagraph)
                     },
                     modifier = Modifier.semantics {
                         contentDescription = context.getString(R.string.notes_fragment_next_a11y)
@@ -248,31 +252,34 @@ fun VoxNoteEditorScreen(
                         ).show()
                         return@Button
                     }
-                    if (isCreate) {
-                        store.createNote(
-                            title = title,
-                            content = fieldContent,
-                            notebookId = fieldNotebookId,
-                            preserveOriginalText = fieldPreserve,
-                        )
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.notes_announced_created, title),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    } else {
-                        val id = existing?.id ?: return@Button
-                        store.updateNote(
-                            id,
-                            NotePatch(
+                    val existingId = existing?.id
+                    scope.launch {
+                        if (isCreate) {
+                            store.createNote(
                                 title = title,
-                                content = OptionalNoteString(fieldContent),
-                                notebook = OptionalNotebookRef(fieldNotebookId),
-                                preserveOriginalText = OptionalBool(fieldPreserve),
-                            ),
-                        )
+                                content = fieldContent,
+                                notebookId = fieldNotebookId,
+                                preserveOriginalText = fieldPreserve,
+                            )
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.notes_announced_created, title),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            val id = existingId ?: return@launch
+                            store.updateNote(
+                                id,
+                                NotePatch(
+                                    title = title,
+                                    content = OptionalNoteString(fieldContent),
+                                    notebook = OptionalNotebookRef(fieldNotebookId),
+                                    preserveOriginalText = OptionalBool(fieldPreserve),
+                                ),
+                            )
+                        }
+                        onBack()
                     }
-                    onBack()
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -285,15 +292,20 @@ fun VoxNoteEditorScreen(
 
             if (!isCreate && existing != null) {
                 OutlinedButton(
-                    onClick = { shareNoteAsTxt(context, existing.copy(
-                        title = fieldTitle.ifBlank { existing.title },
-                        content = fieldContent,
-                        notebookId = fieldNotebookId,
-                        notebookName = fieldNotebookId?.let { id ->
-                            notebooks.firstOrNull { it.id == id }?.name
-                        },
-                        preserveOriginalText = fieldPreserve,
-                    )) },
+                    onClick = {
+                        shareNoteAsTxt(
+                            context,
+                            existing.copy(
+                                title = fieldTitle.ifBlank { existing.title },
+                                content = fieldContent,
+                                notebookId = fieldNotebookId,
+                                notebookName = fieldNotebookId?.let { id ->
+                                    notebooks.firstOrNull { it.id == id }?.name
+                                },
+                                preserveOriginalText = fieldPreserve,
+                            ),
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics {
@@ -332,14 +344,19 @@ fun VoxNoteEditorScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        store.deleteNote(existing.id)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.notes_announced_deleted, existing.title),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        pendingDelete = false
-                        onBack()
+                        scope.launch {
+                            store.deleteNote(existing.id)
+                            Toast.makeText(
+                                context,
+                                context.getString(
+                                    R.string.notes_announced_deleted,
+                                    existing.title,
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            pendingDelete = false
+                            onBack()
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.notes_delete_confirm))

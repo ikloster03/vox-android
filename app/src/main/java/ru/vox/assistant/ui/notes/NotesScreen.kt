@@ -6,9 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,8 +59,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -69,7 +72,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
@@ -80,6 +82,8 @@ import ru.vox.core.data.notes.NotePatch
 import ru.vox.core.data.notes.OptionalBool
 import ru.vox.core.data.notes.OptionalNoteString
 import ru.vox.core.data.notes.VoxNote
+import ru.vox.core.data.storage.RevisionOrderedWriter
+import ru.vox.core.data.storage.StorageLoadState
 
 @OptIn(
     androidx.compose.material3.ExperimentalMaterial3Api::class,
@@ -93,6 +97,7 @@ fun NotesScreen() {
     val lastOpenedStore = remember { NotesLastOpenedStore(context) }
     val allNotes by store.notes.collectAsState()
     val notebooks by store.notebooks.collectAsState()
+    val loadState by store.loadState.collectAsState()
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val imeVisible = WindowInsets.isImeVisible
@@ -112,6 +117,9 @@ fun NotesScreen() {
 
     val untitled = stringResource(R.string.notes_untitled)
     val allNotesLabel = stringResource(R.string.notes_notebooks_all_label)
+    val loadingLabel = stringResource(R.string.storage_loading)
+    val loadErrorLabel = stringResource(R.string.storage_load_error)
+    val retryLabel = stringResource(R.string.storage_retry)
 
     val filteredForEditor = remember(allNotes, notebookFilter) {
         NotesPureWriterSelection.filterNotes(allNotes, notebookFilter)
@@ -136,6 +144,32 @@ fun NotesScreen() {
     var preserveOriginal by remember { mutableStateOf(false) }
     var loadedNoteId by remember { mutableLongStateOf(-1L) }
     var dirty by remember { mutableStateOf(false) }
+    var pendingDirtyRevision by remember { mutableLongStateOf(0L) }
+
+    data class NoteDraft(
+        val id: Long,
+        val title: String,
+        val content: String,
+        val preserveOriginal: Boolean,
+    )
+
+    val autosave = remember {
+        RevisionOrderedWriter(
+            scope = scope,
+            dispatchers = app.storageDispatchers,
+            debounceMs = 450L,
+            commit = { draft: NoteDraft ->
+                store.updateNote(
+                    draft.id,
+                    NotePatch(
+                        title = draft.title,
+                        content = OptionalNoteString(draft.content),
+                        preserveOriginalText = OptionalBool(draft.preserveOriginal),
+                    ),
+                )
+            },
+        )
+    }
 
     LaunchedEffect(activeNote?.id) {
         val note = activeNote
@@ -146,6 +180,7 @@ fun NotesScreen() {
                 preserveOriginal = false
                 loadedNoteId = -2L
                 dirty = false
+                pendingDirtyRevision = 0L
                 cursorParagraph = 1
             }
             return@LaunchedEffect
@@ -167,59 +202,73 @@ fun NotesScreen() {
         lastOpenedStore.setLastOpenedNoteId(note.id)
     }
 
-    fun persistActive(force: Boolean = false) {
+    fun queuePersist(force: Boolean = false) {
         val id = activeNoteId ?: return
         if (!dirty && !force) return
         val title = titleValue.text.trim().ifEmpty { untitled }
-        store.updateNote(
-            id,
-            NotePatch(
-                title = title,
-                content = OptionalNoteString(bodyValue.text),
-                preserveOriginalText = OptionalBool(preserveOriginal),
-            ),
+        val draft = NoteDraft(
+            id = id,
+            title = title,
+            content = bodyValue.text,
+            preserveOriginal = preserveOriginal,
         )
-        dirty = false
-    }
-
-    LaunchedEffect(titleValue.text, bodyValue.text, preserveOriginal, activeNoteId) {
-        if (activeNoteId == null || !dirty) return@LaunchedEffect
-        delay(450)
-        persistActive()
-    }
-
-    fun createBlankNote(announce: Boolean = true): VoxNote {
-        persistActive()
-        val notebookId = (notebookFilter as? NotesNotebookFilter.Notebook)?.id
-        val note = store.createNote(
-            title = untitled,
-            content = "",
-            notebookId = notebookId,
-            preserveOriginalText = false,
-        )
-        titleValue = TextFieldValue("")
-        bodyValue = TextFieldValue("")
-        preserveOriginal = false
-        cursorParagraph = 1
-        dirty = false
-        loadedNoteId = note.id
-        activeNoteId = note.id
-        lastOpenedStore.setLastOpenedNoteId(note.id)
-        if (announce) {
-            Toast.makeText(
-                context,
-                context.getString(R.string.notes_announced_created, note.title),
-                Toast.LENGTH_SHORT,
-            ).show()
+        if (force) {
+            autosave.submitNow(draft) { rev ->
+                scope.launch {
+                    if (rev == pendingDirtyRevision || rev == autosave.currentRevision) {
+                        dirty = false
+                    }
+                }
+            }
+        } else {
+            val rev = autosave.submit(
+                payload = draft,
+                onAccepted = { pendingDirtyRevision = it },
+                onCommitted = { committed ->
+                    scope.launch {
+                        if (committed == pendingDirtyRevision) {
+                            dirty = false
+                        }
+                    }
+                },
+            )
+            pendingDirtyRevision = rev
         }
-        return note
     }
 
-    fun ensureNoteForTyping(): Long {
-        activeNoteId?.let { return it }
-        val note = createBlankNote(announce = false)
+    fun createBlankNote(announce: Boolean = true) {
+        queuePersist(force = true)
+        scope.launch {
+            val notebookId = (notebookFilter as? NotesNotebookFilter.Notebook)?.id
+            val note = store.createNote(
+                title = untitled,
+                content = "",
+                notebookId = notebookId,
+                preserveOriginalText = false,
+            )
+            titleValue = TextFieldValue("")
+            bodyValue = TextFieldValue("")
+            preserveOriginal = false
+            cursorParagraph = 1
+            dirty = false
+            pendingDirtyRevision = 0L
+            loadedNoteId = note.id
+            activeNoteId = note.id
+            lastOpenedStore.setLastOpenedNoteId(note.id)
+            if (announce) {
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.notes_announced_created, note.title),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    fun ensureNoteForTyping() {
+        if (activeNoteId != null) return
+        createBlankNote(announce = false)
         dirty = true
-        return note.id
     }
 
     val drawerNotes = remember(allNotes, notebookFilter, drawerQuery, drawerSort) {
@@ -260,10 +309,11 @@ fun NotesScreen() {
                     }
                 },
                 onOpenNote = { note ->
-                    persistActive()
+                    queuePersist(force = true)
                     activeNoteId = note.id
                     lastOpenedStore.setLastOpenedNoteId(note.id)
                     dirty = false
+                    pendingDirtyRevision = 0L
                     scope.launch { drawerState.close() }
                 },
                 onDeleteNote = { pendingDeleteNote = it },
@@ -285,24 +335,75 @@ fun NotesScreen() {
                         bottom = if (imeVisible) {
                             12.dp
                         } else {
-                            (VoxCompactListStyle.FAB_SIZE_DP +
-                                VoxCompactListStyle.FAB_ABOVE_PILL_GAP_DP + 8).dp
+                            (
+                                VoxCompactListStyle.FAB_SIZE_DP +
+                                    VoxCompactListStyle.FAB_ABOVE_PILL_GAP_DP + 8
+                                ).dp
                         },
                     ),
             ) {
+                when (val state = loadState) {
+                    StorageLoadState.Loading -> {
+                        Text(
+                            text = loadingLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics {
+                                contentDescription = loadingLabel
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .semantics { contentDescription = loadingLabel },
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    is StorageLoadState.Failed -> {
+                        Text(
+                            text = loadErrorLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics {
+                                contentDescription = loadErrorLabel
+                                liveRegion = LiveRegionMode.Assertive
+                            },
+                        )
+                        TextButton(
+                            onClick = { scope.launch { store.load() } },
+                            modifier = Modifier.semantics {
+                                contentDescription = retryLabel
+                            },
+                        ) {
+                            Text(retryLabel)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        // Keep prior notes visible when a reload fails.
+                        if (state.recoverable && allNotes.isEmpty()) {
+                            // nothing else to show yet
+                        }
+                    }
+                    StorageLoadState.Ready -> Unit
+                }
+
                 NotesTopBar(
                     titleValue = titleValue,
                     onTitleChange = { value ->
                         ensureNoteForTyping()
                         titleValue = value
                         dirty = true
+                        queuePersist()
                     },
                     onOpenDrawer = { scope.launch { drawerState.open() } },
                     onShare = {
                         val note = activeNote ?: return@NotesTopBar
-                        persistActive(force = true)
-                        val fresh = store.getNote(note.id) ?: note
-                        shareNoteAsTxt(context, fresh)
+                        queuePersist(force = true)
+                        scope.launch {
+                            val fresh = store.getNote(note.id) ?: note
+                            shareNoteAsTxt(context, fresh)
+                        }
                     },
                     overflowOpen = overflowOpen,
                     onOverflowOpenChange = { overflowOpen = it },
@@ -311,6 +412,7 @@ fun NotesScreen() {
                         ensureNoteForTyping()
                         preserveOriginal = !preserveOriginal
                         dirty = true
+                        queuePersist()
                     },
                     onPrevParagraph = {
                         cursorParagraph = NoteFragmentHelper.prevIndex(
@@ -351,6 +453,7 @@ fun NotesScreen() {
                             ensureNoteForTyping()
                             bodyValue = value
                             dirty = true
+                            queuePersist()
                         },
                         textStyle = TextStyle(
                             color = MaterialTheme.colorScheme.onBackground,
@@ -405,7 +508,7 @@ fun NotesScreen() {
             notes = allNotes,
             selected = notebookFilter,
             onSelect = { filter ->
-                persistActive()
+                queuePersist(force = true)
                 notebookFilter = filter
             },
             onAddNotebook = {
@@ -435,18 +538,21 @@ fun NotesScreen() {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        store.deleteNote(note.id)
-                        if (activeNoteId == note.id) {
-                            activeNoteId = null
-                            lastOpenedStore.setLastOpenedNoteId(null)
-                            dirty = false
+                        scope.launch {
+                            store.deleteNote(note.id)
+                            if (activeNoteId == note.id) {
+                                activeNoteId = null
+                                lastOpenedStore.setLastOpenedNoteId(null)
+                                dirty = false
+                                pendingDirtyRevision = 0L
+                            }
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.notes_announced_deleted, note.title),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            pendingDeleteNote = null
                         }
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.notes_announced_deleted, note.title),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        pendingDeleteNote = null
                     },
                 ) {
                     Text(stringResource(R.string.notes_delete_confirm))
@@ -475,19 +581,23 @@ fun NotesScreen() {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        store.deleteNotebook(notebook.id)
-                        if ((notebookFilter as? NotesNotebookFilter.Notebook)?.id == notebook.id) {
-                            notebookFilter = NotesNotebookFilter.All
+                        scope.launch {
+                            store.deleteNotebook(notebook.id)
+                            if ((notebookFilter as? NotesNotebookFilter.Notebook)?.id ==
+                                notebook.id
+                            ) {
+                                notebookFilter = NotesNotebookFilter.All
+                            }
+                            Toast.makeText(
+                                context,
+                                context.getString(
+                                    R.string.notes_announced_notebook_deleted,
+                                    notebook.name,
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            pendingDeleteNotebook = null
                         }
-                        Toast.makeText(
-                            context,
-                            context.getString(
-                                R.string.notes_announced_notebook_deleted,
-                                notebook.name,
-                            ),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        pendingDeleteNotebook = null
                     },
                 ) {
                     Text(stringResource(R.string.notes_delete_confirm))
@@ -519,15 +629,17 @@ fun NotesScreen() {
                     onClick = {
                         val name = newNotebookName.trim()
                         if (name.isNotEmpty()) {
-                            store.createNotebook(name)
-                            Toast.makeText(
-                                context,
-                                context.getString(
-                                    R.string.notes_announced_notebook_created,
-                                    name,
-                                ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            scope.launch {
+                                store.createNotebook(name)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(
+                                        R.string.notes_announced_notebook_created,
+                                        name,
+                                    ),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
                         }
                         newNotebookName = ""
                         showAddNotebook = false
@@ -567,15 +679,17 @@ fun NotesScreen() {
                     onClick = {
                         val name = renameValue.trim()
                         if (name.isNotEmpty()) {
-                            store.renameNotebook(notebook.id, name)
-                            Toast.makeText(
-                                context,
-                                context.getString(
-                                    R.string.notes_announced_notebook_renamed,
-                                    name,
-                                ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            scope.launch {
+                                store.renameNotebook(notebook.id, name)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(
+                                        R.string.notes_announced_notebook_renamed,
+                                        name,
+                                    ),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
                         }
                         renameNotebook = null
                     },

@@ -11,42 +11,58 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.vox.core.data.db.VoxLocalDbHelper
+import ru.vox.core.data.storage.StorageDispatchers
+import ru.vox.core.data.storage.StorageLoadState
 
 /**
  * Offline store for builtin enable overrides and custom Explorer scenarios.
  */
 class SqliteScenarioStore(
     private val helper: VoxLocalDbHelper,
+    private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val newId: () -> String = { UUID.randomUUID().toString() },
-): ScenarioStore {
-    constructor(context: Context) : this(VoxLocalDbHelper(context))
+) : ScenarioStore {
+    constructor(
+        context: Context,
+        storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    ) : this(VoxLocalDbHelper(context), storageDispatchers)
 
     private val lock = ReentrantLock()
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Loading)
     private val _prefs = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _customs = MutableStateFlow<List<CustomScenarioRow>>(emptyList())
+    val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
     val prefs: StateFlow<Map<String, Boolean>> = _prefs.asStateFlow()
     val customs: StateFlow<List<CustomScenarioRow>> = _customs.asStateFlow()
 
-    init {
-        refresh()
+    suspend fun load() {
+        _loadState.value = StorageLoadState.Loading
+        try {
+            storageDispatchers.onIo {
+                lock.withLock { refreshLocked() }
+            }
+            _loadState.value = StorageLoadState.Ready
+        } catch (t: Throwable) {
+            _loadState.value = StorageLoadState.Failed(
+                kind = t.javaClass.simpleName,
+                recoverable = true,
+            )
+        }
     }
 
-    fun refresh() = lock.withLock {
-        val db = helper.readableDatabase
-        _prefs.value = queryPrefs(db)
-        _customs.value = queryCustoms(db)
+    fun refresh() = onDisk { refreshLocked() }
+
+    fun isEnabled(scenarioId: String, defaultEnabled: Boolean = true): Boolean = onDisk {
+        // Always read durable prefs so callers work before/without an explicit load().
+        queryPrefs(helper.readableDatabase)[scenarioId] ?: defaultEnabled
     }
 
-    fun isEnabled(scenarioId: String, defaultEnabled: Boolean = true): Boolean = lock.withLock {
-        _prefs.value[scenarioId] ?: defaultEnabled
-    }
-
-    override fun enablePrefs(): Map<String, Boolean> = lock.withLock {
+    override fun enablePrefs(): Map<String, Boolean> = onDisk {
         queryPrefs(helper.readableDatabase)
     }
 
-    override fun setEnabled(scenarioId: String, enabled: Boolean) = lock.withLock {
+    override fun setEnabled(scenarioId: String, enabled: Boolean) = onDisk {
         val trimmed = scenarioId.trim()
         require(trimmed.isNotEmpty()) { "scenarioId must be non-empty" }
         val db = helper.writableDatabase
@@ -63,11 +79,11 @@ class SqliteScenarioStore(
         publish(db)
     }
 
-    override fun listCustom(): List<CustomScenarioRow> = lock.withLock {
+    override fun listCustom(): List<CustomScenarioRow> = onDisk {
         queryCustoms(helper.readableDatabase)
     }
 
-    override fun getCustom(id: String): CustomScenarioRow? = lock.withLock {
+    override fun getCustom(id: String): CustomScenarioRow? = onDisk {
         queryCustoms(helper.readableDatabase).firstOrNull { it.id == id }
     }
 
@@ -78,7 +94,7 @@ class SqliteScenarioStore(
         mutating: Boolean,
         enabled: Boolean,
         id: String?,
-    ): CustomScenarioRow = lock.withLock {
+    ): CustomScenarioRow = onDisk {
         val cat = categoryId.trim()
         val t = title.trim()
         val p = prompt.trim()
@@ -109,9 +125,9 @@ class SqliteScenarioStore(
         categoryId: String?,
         mutating: Boolean?,
         enabled: Boolean?,
-    ): CustomScenarioRow? = lock.withLock {
+    ): CustomScenarioRow? = onDisk {
         val db = helper.writableDatabase
-        val existing = queryCustoms(db).firstOrNull { it.id == id } ?: return null
+        val existing = queryCustoms(db).firstOrNull { it.id == id } ?: return@onDisk null
         val updated = existing.copy(
             title = title?.trim()?.takeIf { it.isNotEmpty() } ?: existing.title,
             prompt = prompt?.trim()?.takeIf { it.isNotEmpty() } ?: existing.prompt,
@@ -126,12 +142,12 @@ class SqliteScenarioStore(
             "id=?",
             arrayOf(id),
         )
-        if (count == 0) return null
+        if (count == 0) return@onDisk null
         publish(db)
         updated
     }
 
-    override fun deleteCustom(id: String): Boolean = lock.withLock {
+    override fun deleteCustom(id: String): Boolean = onDisk {
         val db = helper.writableDatabase
         val deleted = db.delete(
             VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS,
@@ -147,6 +163,16 @@ class SqliteScenarioStore(
             publish(db)
         }
         deleted > 0
+    }
+
+    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
+        lock.withLock { block() }
+    }
+
+    private fun refreshLocked() {
+        val db = helper.readableDatabase
+        _prefs.value = queryPrefs(db)
+        _customs.value = queryCustoms(db)
     }
 
     private fun publish(db: SQLiteDatabase) {

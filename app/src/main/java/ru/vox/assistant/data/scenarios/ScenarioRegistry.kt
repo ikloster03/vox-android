@@ -4,8 +4,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.vox.core.data.scenarios.CustomScenarioRow
-import ru.vox.core.data.scenarios.ScenarioType
 import ru.vox.core.data.scenarios.ScenarioStore
+import ru.vox.core.data.scenarios.ScenarioType
 
 /**
  * Merges versioned builtin packs with SQLite enable prefs and custom scenarios.
@@ -16,10 +16,6 @@ class ScenarioRegistry(
 ) {
     private val _scenarios = MutableStateFlow<List<Scenario>>(emptyList())
     val scenarios: StateFlow<List<Scenario>> = _scenarios.asStateFlow()
-
-    init {
-        refresh()
-    }
 
     fun refresh(): List<Scenario> {
         val merged = merge(builtins(), store.enablePrefs(), store.listCustom())

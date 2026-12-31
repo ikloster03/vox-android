@@ -40,6 +40,11 @@
     <string name="plan_delete_stale">Задача изменилась или недоступна. Выберите снова.</string>
     <string name="plan_load_unrecoverable">Не удалось прочитать файл плана. Повреждённые файлы оставлены на диске. Сохранение новой задачи перенесёт их в сторону и начнёт новый план.</string>
     <string name="plan_load_io_error">Сейчас не удалось прочитать план. Попробуйте чуть позже. Файлы не изменялись.</string>
+    <string name="plan_load_loading">Загрузка плана…</string>
+    <string name="plan_retry">Повторить</string>
+    <string name="storage_loading">Загрузка…</string>
+    <string name="storage_load_error">Не удалось загрузить данные. Уже загруженные данные не изменялись.</string>
+    <string name="storage_retry">Повторить</string>
     <string name="plan_restored_from_backup">План восстановлен из резервной копии после повреждения файла.</string>
     <string name="plan_field_title">Название</string>
     <string name="plan_field_details">Описание / инструкция</string>

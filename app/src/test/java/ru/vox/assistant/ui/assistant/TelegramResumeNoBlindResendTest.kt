@@ -268,10 +268,18 @@ class TelegramResumeNoBlindResendTest {
         repo.edit(papa.id, status = PlanTaskStatus.PAUSED).requireOk()
 
         TelegramResumeSendGuard.noteUnconfirmed(
-            "мама", "привет", planTaskId = mama.id, beforeMessageCount = 0, sendStartedAt = Instant.now(),
+            "мама",
+            "привет",
+            planTaskId = mama.id,
+            beforeMessageCount = 0,
+            sendStartedAt = Instant.now(),
         )
         TelegramResumeSendGuard.noteUnconfirmed(
-            "папа", "пока", planTaskId = papa.id, beforeMessageCount = 1, sendStartedAt = Instant.now(),
+            "папа",
+            "пока",
+            planTaskId = papa.id,
+            beforeMessageCount = 1,
+            sendStartedAt = Instant.now(),
         )
         repo.setUnconfirmedTelegramSends(mama.id, TelegramResumeSendGuard.snapshotForPlan(mama.id))
         repo.setUnconfirmedTelegramSends(papa.id, TelegramResumeSendGuard.snapshotForPlan(papa.id))
@@ -330,7 +338,11 @@ class TelegramResumeNoBlindResendTest {
     @Test
     fun askUser_skippedOnUnrelatedTelegramRead_whenNotResuming() {
         TelegramResumeSendGuard.noteUnconfirmed(
-            "мама", "привет", planTaskId = "p1", beforeMessageCount = 1, sendStartedAt = Instant.now(),
+            "мама",
+            "привет",
+            planTaskId = "p1",
+            beforeMessageCount = 1,
+            sendStartedAt = Instant.now(),
         )
         // Ambiguous list-ish screen (two Мама rows) while navigating elsewhere.
         val ambiguous = listOf(
@@ -385,7 +397,10 @@ class TelegramResumeNoBlindResendTest {
         val history = mutableListOf<ChatMessage>()
         val first = AgentOrchestrator(
             ScriptedLlm(
-                toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+                toolCalls(
+                    BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                    """{"chat":"мама","text":"привет"}""",
+                ),
                 text("Не подтверждено."),
             ),
             registry,
@@ -395,7 +410,10 @@ class TelegramResumeNoBlindResendTest {
 
         AgentOrchestrator(
             ScriptedLlm(
-                toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+                toolCalls(
+                    BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                    """{"chat":"мама","text":"привет"}""",
+                ),
                 text("Отправил."),
             ),
             registry,
@@ -403,7 +421,12 @@ class TelegramResumeNoBlindResendTest {
         assertEquals(1, adapterCalls)
 
         val listOnly = listOf(
-            ScreenDistiller.DistilledNode(id = 1, text = "Мама", cls = "TextView", clickable = true),
+            ScreenDistiller.DistilledNode(
+                id = 1,
+                text = "Мама",
+                cls = "TextView",
+                clickable = true,
+            ),
         )
         val noMatch = TelegramResumeSendGuard.evaluateScreenCheck(
             nodes = listOnly,
@@ -428,7 +451,10 @@ class TelegramResumeNoBlindResendTest {
 
         val after = AgentOrchestrator(
             ScriptedLlm(
-                toolCalls(BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"мама","text":"привет"}"""),
+                toolCalls(
+                    BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                    """{"chat":"мама","text":"привет"}""",
+                ),
                 text("Отправил."),
             ),
             registry,
@@ -444,14 +470,17 @@ class TelegramResumeNoBlindResendTest {
         first.beginUserTask("Напиши маме в Telegram привет")
         val id = first.activePlanTaskId()!!
         var calls = 0
-        suspend fun attempt(coord: ActionTransparencyCoordinator) = TelegramResumeSendGuard.dispatch(
-            "мама", "привет", coord.activePlanTaskId(),
-        ) {
-            calls++
-            TelegramResumeSendGuard.noteUnconfirmed("мама", "привет", coord.activePlanTaskId())
-            coord.persistUnconfirmedTelegramSends()
-            ToolResult.Err(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
-        }
+        suspend fun attempt(coord: ActionTransparencyCoordinator) =
+            TelegramResumeSendGuard.dispatch(
+                "мама",
+                "привет",
+                coord.activePlanTaskId(),
+            ) {
+                calls++
+                TelegramResumeSendGuard.noteUnconfirmed("мама", "привет", coord.activePlanTaskId())
+                coord.persistUnconfirmedTelegramSends()
+                ToolResult.Err(TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY)
+            }
         attempt(first)
         first.onAgentTurnFinished(AgentTurnOutcome.Failed)
         TelegramResumeSendGuard.reset()
@@ -476,7 +505,11 @@ class TelegramResumeNoBlindResendTest {
         TelegramResumeSendGuard.noteUserText("Отправь ещё раз!", "a")
         assertNull(TelegramResumeSendGuard.blockReason("мама", "привет", "a"))
         assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет", "b"))
-        TelegramResumeSendGuard.evaluateScreenCheck(uniqueMamaChat(bubbleText = null), tgPkg, planTaskId = "a")
+        TelegramResumeSendGuard.evaluateScreenCheck(
+            uniqueMamaChat(bubbleText = null),
+            tgPkg,
+            planTaskId = "a",
+        )
         assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет", "b"))
     }
 
@@ -484,7 +517,9 @@ class TelegramResumeNoBlindResendTest {
     fun queuedSendAfterScreenVerificationDoesNotDispatchTwice() = runBlocking {
         TelegramResumeSendGuard.noteUnconfirmed("мама", "привет", "p")
         val verified = TelegramResumeSendGuard.evaluateScreenCheck(
-            uniqueMamaChat(bubbleText = "привет"), tgPkg, planTaskId = "p",
+            uniqueMamaChat(bubbleText = "привет"),
+            tgPkg,
+            planTaskId = "p",
         ) as TelegramResumeSendGuard.ScreenCheckResult.AlreadySent
         val receipts = TelegramResumeSendGuard.TurnReceipts()
         receipts.remember("p", verified.chat, verified.text)
@@ -672,27 +707,24 @@ class TelegramResumeNoBlindResendTest {
         packageName = packageName,
     )
 
-    private fun toolCalls(name: String, args: String): LlmResult =
-        LlmResult.Success(
-            LlmResponse(
-                message = ChatMessage(
-                    role = "assistant",
-                    toolCalls = listOf(
-                        ToolCall(
-                            id = name,
-                            function = ToolFunctionCall(name = name, arguments = args),
-                        ),
+    private fun toolCalls(name: String, args: String): LlmResult = LlmResult.Success(
+        LlmResponse(
+            message = ChatMessage(
+                role = "assistant",
+                toolCalls = listOf(
+                    ToolCall(
+                        id = name,
+                        function = ToolFunctionCall(name = name, arguments = args),
                     ),
                 ),
             ),
-        )
+        ),
+    )
 
     private fun text(content: String): LlmResult =
         LlmResult.Success(LlmResponse(message = ChatMessage(role = "assistant", content = content)))
 
-    private class ScriptedLlm(
-        private vararg val results: LlmResult,
-    ) : LlmProvider {
+    private class ScriptedLlm(private vararg val results: LlmResult) : LlmProvider {
         override val id: String = "scripted"
         private var index = 0
         override suspend fun complete(request: LlmRequest): LlmResult {

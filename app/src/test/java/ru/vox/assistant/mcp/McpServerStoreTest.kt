@@ -1,6 +1,7 @@
 package ru.vox.assistant.mcp
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,15 +15,20 @@ class McpServerStoreTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private fun newStore(file: File = File(tmp.root, McpServerStore.FILE_NAME), secrets: McpSecrets = InMemoryMcpSecrets()) =
-        McpServerStore(file, secrets)
+    private fun newStore(
+        file: File = File(tmp.root, McpServerStore.FILE_NAME),
+        secrets: McpSecrets = InMemoryMcpSecrets(),
+    ) = runBlocking { McpServerStore(file, secrets).also { it.load() } }
 
     @Test
     fun secretsAreNotWrittenToJson() {
         val file = File(tmp.root, McpServerStore.FILE_NAME)
         val secrets = InMemoryMcpSecrets()
         val store = newStore(file, secrets)
-        store.upsert(McpServerMeta("s1", "Docs", "https://docs.example.com/mcp"), token = "super-secret-token")
+        store.upsert(
+            McpServerMeta("s1", "Docs", "https://docs.example.com/mcp"),
+            token = "super-secret-token",
+        )
 
         val text = file.readText()
         assertFalse(text.contains("super-secret-token"))
@@ -50,7 +56,11 @@ class McpServerStoreTest {
     fun diagnosticRowsExposeHostOnly() {
         val store = newStore()
         store.upsert(
-            McpServerMeta("s1", "Docs", "https://user:pass@docs.example.com:8443/mcp/v1?key=abc#frag"),
+            McpServerMeta(
+                "s1",
+                "Docs",
+                "https://user:pass@docs.example.com:8443/mcp/v1?key=abc#frag",
+            ),
             token = "tok-123",
         )
         store.updateCacheAfterProbe("s1", listOf(McpCachedTool("a"), McpCachedTool("b")))

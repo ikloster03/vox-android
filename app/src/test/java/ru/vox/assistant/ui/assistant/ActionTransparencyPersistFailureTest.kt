@@ -271,7 +271,11 @@ class ActionTransparencyPersistFailureTest {
         val task = repo.add("P", "do", status = PlanTaskStatus.IN_PROGRESS).requireOk()
         TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = task.id)
         fs.failNextWrite = true
-        assertTrue(coord.beginUserTask("do") is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked)
+        assertTrue(
+            coord.beginUserTask(
+                "do",
+            ) is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked,
+        )
         assertFalse(coord.tracker.isRunning())
         assertNotNull(TelegramResumeSendGuard.blockReason("chat", "text", task.id))
     }
@@ -282,7 +286,9 @@ class ActionTransparencyPersistFailureTest {
         fs.failReads = true
         fs.failReadNameContains = PlanRepository.FILE_NAME
         fun reopen() = ActionTransparencyCoordinator(
-            PlanRepository(File(tmp.root, PlanRepository.FILE_NAME), fs), {}, {},
+            PlanRepository(File(tmp.root, PlanRepository.FILE_NAME), fs),
+            {},
+            {},
         )
         val list = reopen()
         val resume = reopen()
@@ -318,7 +324,9 @@ class ActionTransparencyPersistFailureTest {
         repo.setUnconfirmedTelegramSends(task.id, emptyList())
         assertTrue(repo.find(task.id)!!.unconfirmedTelegramSends.isNotEmpty())
         coord.beginUserTask("do", planTaskId = task.id)
-        assertTrue(TelegramResumeSendGuard.blockReason("chat", "text", planTaskId = task.id) == null)
+        assertTrue(
+            TelegramResumeSendGuard.blockReason("chat", "text", planTaskId = task.id) == null,
+        )
         assertTrue(repo.find(task.id)!!.unconfirmedTelegramSends.isEmpty())
     }
 

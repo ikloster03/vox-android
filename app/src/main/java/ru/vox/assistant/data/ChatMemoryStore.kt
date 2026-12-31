@@ -13,6 +13,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import ru.vox.core.agent.AssistantMetaTags
 import ru.vox.core.agent.PseudoToolNarration
+import ru.vox.core.data.storage.StorageDispatchers
+import ru.vox.core.data.storage.StorageLoadState
 import ru.vox.core.llm.ChatMessage
 
 /**
@@ -22,10 +24,15 @@ import ru.vox.core.llm.ChatMessage
 class ChatMemoryStore(
     private val historyFile: File,
     private val memoryFile: File,
+    private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
 ) {
-    constructor(context: Context) : this(
+    constructor(
+        context: Context,
+        storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    ) : this(
         historyFile = File(context.filesDir, HISTORY_FILE_NAME),
         memoryFile = File(context.filesDir, MEMORY_FILE_NAME),
+        storageDispatchers = storageDispatchers,
     )
 
     private val lock = ReentrantLock()
@@ -35,22 +42,52 @@ class ChatMemoryStore(
         encodeDefaults = true
     }
 
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Loading)
+    val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
+
     private val _messages = MutableStateFlow<List<ChatTurn>>(emptyList())
     val messages: StateFlow<List<ChatTurn>> = _messages.asStateFlow()
 
     private val _facts = MutableStateFlow<List<MemoryFact>>(emptyList())
     val facts: StateFlow<List<MemoryFact>> = _facts.asStateFlow()
 
-    init {
-        lock.withLock {
-            val rawHistory = loadHistory()
-            val cleanedHistory = rawHistory.map { stripTurnForDisplay(it) }
-            _messages.value = cleanedHistory
-            // Rewrite poisoned assistant lines so the user does not need to clear chat.
-            if (cleanedHistory != rawHistory) {
-                persistHistory(cleanedHistory)
+    suspend fun load() {
+        _loadState.value = StorageLoadState.Loading
+        try {
+            storageDispatchers.onIo {
+                lock.withLock { bootstrapLocked() }
             }
-            _facts.value = loadFacts().map { normalizeFact(it) }
+            _loadState.value = StorageLoadState.Ready
+        } catch (t: Throwable) {
+            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
+        }
+    }
+
+    private fun bootstrapLocked() {
+        val rawHistory = loadHistory()
+        val cleanedHistory = rawHistory.map { stripTurnForDisplay(it) }
+        _messages.value = cleanedHistory
+        // Rewrite poisoned assistant lines so the user does not need to clear chat.
+        if (cleanedHistory != rawHistory) {
+            persistHistory(cleanedHistory)
+        }
+        _facts.value = loadFacts().map { normalizeFact(it) }
+    }
+
+    private fun ensureBootstrappedLocked() {
+        if (_loadState.value is StorageLoadState.Ready) return
+        try {
+            bootstrapLocked()
+            _loadState.value = StorageLoadState.Ready
+        } catch (t: Throwable) {
+            _loadState.value = StorageLoadState.Failed(t.javaClass.simpleName, recoverable = true)
+        }
+    }
+
+    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
+        lock.withLock {
+            ensureBootstrappedLocked()
+            block()
         }
     }
 
@@ -69,7 +106,7 @@ class ChatMemoryStore(
             toolsUsed = toolsUsed,
             timestamp = timestamp,
         )
-        lock.withLock {
+        onDisk {
             val next = (_messages.value + turn).takeLast(MAX_STORED_TURNS)
             _messages.value = next
             persistHistory(next)
@@ -78,7 +115,7 @@ class ChatMemoryStore(
     }
 
     fun clearChat() {
-        lock.withLock {
+        onDisk {
             _messages.value = emptyList()
             persistHistory(emptyList())
         }
@@ -91,7 +128,7 @@ class ChatMemoryStore(
         source: MemoryFactSource = MemoryFactSource.MANUAL,
     ): MemoryFact {
         val cleaned = text.trim()
-        return lock.withLock {
+        return onDisk {
             if (cleaned.isNotEmpty()) {
                 val normalized = normalizeFactText(cleaned)
                 val existingIndex = _facts.value.indexOfFirst {
@@ -113,7 +150,7 @@ class ChatMemoryStore(
                     val next = _facts.value.toMutableList().also { it[existingIndex] = updated }
                     _facts.value = next
                     persistFacts(next)
-                    return@withLock updated
+                    return@onDisk updated
                 }
             }
             val fact = MemoryFact(
@@ -134,14 +171,14 @@ class ChatMemoryStore(
     fun forgetFact(idOrText: String): Boolean {
         val needle = idOrText.trim()
         if (needle.isEmpty()) return false
-        return lock.withLock {
+        return onDisk {
             val before = _facts.value
             val next = before.filterNot { fact ->
                 fact.id == needle ||
                     fact.text.equals(needle, ignoreCase = true) ||
                     fact.text.contains(needle, ignoreCase = true)
             }
-            if (next.size == before.size) return@withLock false
+            if (next.size == before.size) return@onDisk false
             _facts.value = next
             persistFacts(next)
             true
@@ -149,10 +186,10 @@ class ChatMemoryStore(
     }
 
     fun deleteFactById(id: String): Boolean {
-        return lock.withLock {
+        return onDisk {
             val before = _facts.value
             val next = before.filterNot { it.id == id }
-            if (next.size == before.size) return@withLock false
+            if (next.size == before.size) return@onDisk false
             _facts.value = next
             persistFacts(next)
             true
@@ -186,12 +223,12 @@ class ChatMemoryStore(
         source: MemoryFactSource? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): MemoryFact? {
-        return lock.withLock {
+        return onDisk {
             val index = _facts.value.indexOfFirst { it.id == id }
-            if (index < 0) return@withLock null
+            if (index < 0) return@onDisk null
             val current = _facts.value[index]
             val cleanedText = text?.trim()
-            if (cleanedText != null && cleanedText.isEmpty()) return@withLock null
+            if (cleanedText != null && cleanedText.isEmpty()) return@onDisk null
             val nextText = cleanedText ?: current.text
             val normalized = normalizeFactText(nextText)
             val duplicate = _facts.value.any {
@@ -203,7 +240,7 @@ class ChatMemoryStore(
                     it.id != id && normalizeFactText(it.text) == normalized
                 }.toMutableList()
                 val idx = withoutDupes.indexOfFirst { it.id == id }
-                if (idx < 0) return@withLock null
+                if (idx < 0) return@onDisk null
                 val updated = withoutDupes[idx].copy(
                     text = nextText,
                     category = category ?: withoutDupes[idx].category,
@@ -213,7 +250,7 @@ class ChatMemoryStore(
                 withoutDupes[idx] = updated
                 _facts.value = withoutDupes
                 persistFacts(withoutDupes)
-                return@withLock updated
+                return@onDisk updated
             }
             val updated = current.copy(
                 text = nextText,
@@ -246,7 +283,7 @@ class ChatMemoryStore(
         nowMs: Long = System.currentTimeMillis(),
         maxGapMs: Long = LLM_SESSION_MAX_GAP_MS,
     ): List<ChatMessage> {
-        val turns = lock.withLock { _messages.value }
+        val turns = onDisk { _messages.value }
         return selectTurnsForLlm(
             turns = turns,
             limit = limit,
@@ -268,22 +305,20 @@ class ChatMemoryStore(
     }
 
     /** Compact fact texts for the system prompt (fresh-first, capped). */
-    fun memoryFactsForPrompt(limit: Int = MAX_FACTS_FOR_PROMPT): List<String> =
-        lock.withLock {
-            _facts.value
-                .sortedByDescending { it.updatedAt }
-                .take(limit.coerceAtLeast(0))
-                .map { it.text }
-        }
+    fun memoryFactsForPrompt(limit: Int = MAX_FACTS_FOR_PROMPT): List<String> = onDisk {
+        _facts.value
+            .sortedByDescending { it.updatedAt }
+            .take(limit.coerceAtLeast(0))
+            .map { it.text }
+    }
 
     /** Compact id+text snapshot for auto-extract prompts. */
-    fun factsSnapshotForExtract(limit: Int = MAX_FACTS_FOR_PROMPT): List<MemoryFactRef> =
-        lock.withLock {
-            _facts.value
-                .sortedByDescending { it.updatedAt }
-                .take(limit.coerceAtLeast(0))
-                .map { MemoryFactRef(id = it.id, text = it.text) }
-        }
+    fun factsSnapshotForExtract(limit: Int = MAX_FACTS_FOR_PROMPT): List<MemoryFactRef> = onDisk {
+        _facts.value
+            .sortedByDescending { it.updatedAt }
+            .take(limit.coerceAtLeast(0))
+            .map { MemoryFactRef(id = it.id, text = it.text) }
+    }
 
     fun formatMemoryForPrompt(): String {
         val facts = memoryFactsForPrompt()
@@ -321,6 +356,7 @@ class ChatMemoryStore(
         const val MAX_STORED_TURNS = 200
         const val DEFAULT_CONTEXT_WINDOW = 20
         const val MAX_FACTS_FOR_PROMPT = 40
+
         /** Max idle gap before prior turns are treated as a stale session for the LLM. */
         const val LLM_SESSION_MAX_GAP_MS: Long = 15L * 60L * 1000L
         const val ROLE_USER = "user"
@@ -444,10 +480,7 @@ data class MemoryFact(
 )
 
 /** Compact ref for auto-extract prompts (id + text only). */
-data class MemoryFactRef(
-    val id: String,
-    val text: String,
-)
+data class MemoryFactRef(val id: String, val text: String)
 
 @Serializable
 data class ChatTurn(

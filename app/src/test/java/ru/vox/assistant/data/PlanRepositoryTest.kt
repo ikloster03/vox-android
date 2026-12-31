@@ -5,6 +5,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -31,8 +32,9 @@ class PlanRepositoryTest {
 
     private fun backupFile(): File = File(tmp.root, PlanRepository.BACKUP_NAME)
 
-    private fun repo(fs: PlanFileSystem = RealPlanFileSystem): PlanRepository =
-        PlanRepository(planFile(), fs)
+    private fun repo(fs: PlanFileSystem = RealPlanFileSystem): PlanRepository = runBlocking {
+        PlanRepository(planFile(), fs).also { it.load() }
+    }
 
     @Test
     fun crud_persistsAcrossReload() {
@@ -88,7 +90,7 @@ class PlanRepositoryTest {
     @Test
     fun orphanedInProgress_recoveredToPausedOnReload() {
         val file = planFile()
-        val first = PlanRepository(file)
+        val first = runBlocking { PlanRepository(file).also { it.load() } }
         val active = first.add(
             title = "Время",
             details = "Скажи сколько сейчас времени",
@@ -96,7 +98,7 @@ class PlanRepositoryTest {
         ).requireOk()
         assertEquals(PlanTaskStatus.IN_PROGRESS, active.status)
 
-        val reloaded = PlanRepository(file)
+        val reloaded = runBlocking { PlanRepository(file).also { it.load() } }
         val found = reloaded.find(active.id)
         assertNotNull(found)
         assertEquals(PlanTaskStatus.PAUSED, found!!.status)
@@ -327,7 +329,7 @@ class PlanRepositoryTest {
 
         fs.failReads = true
         fs.failReadNameContains = PlanRepository.FILE_NAME
-        val broken = PlanRepository(planFile(), fs)
+        val broken = runBlocking { PlanRepository(planFile(), fs).also { it.load() } }
         assertTrue(broken.loadHealth.value is PlanLoadHealth.IoError)
         val failed = broken.add(title = "New", details = "must not wipe")
         assertTrue(failed is PlanMutationResult.PersistFailed)
@@ -343,7 +345,7 @@ class PlanRepositoryTest {
 
         fs.failReads = true
         fs.failReadNameContains = PlanRepository.FILE_NAME
-        val broken = PlanRepository(planFile(), fs)
+        val broken = runBlocking { PlanRepository(planFile(), fs).also { it.load() } }
         assertTrue(broken.loadHealth.value is PlanLoadHealth.IoError)
         fs.failReads = false
         val added = broken.add(title = "New", details = "after recovery").requireOk()
@@ -358,7 +360,7 @@ class PlanRepositoryTest {
         planFile().writeText("CORRUPT_PRIMARY")
         backupFile().writeText("CORRUPT_BACKUP")
         val fs = ControllablePlanFileSystem()
-        val broken = PlanRepository(planFile(), fs)
+        val broken = runBlocking { PlanRepository(planFile(), fs).also { it.load() } }
         assertEquals(PlanLoadHealth.Unrecoverable, broken.loadHealth.value)
         fs.failMoveTargetContains = ".corrupt."
         val failed = broken.add(title = "Fresh", details = "no")
@@ -377,7 +379,7 @@ class PlanRepositoryTest {
         planFile().writeText("{not-json")
         fs.failReads = true
         fs.failReadNameContains = PlanRepository.BACKUP_NAME
-        val loaded = PlanRepository(planFile(), fs)
+        val loaded = runBlocking { PlanRepository(planFile(), fs).also { it.load() } }
         assertTrue(loaded.loadHealth.value is PlanLoadHealth.IoError)
         assertEquals("{not-json", planFile().readText())
         assertTrue(backupFile().exists())
@@ -404,9 +406,11 @@ class PlanRepositoryTest {
         planFile().writeText("{broken")
         val reloaded = repo()
         assertTrue(reloaded.list().none { it.id == task.id })
-        assertFalse(reloaded.list().any { sends ->
-            sends.unconfirmedTelegramSends.any { it.textNorm == "secret-text" }
-        })
+        assertFalse(
+            reloaded.list().any { sends ->
+                sends.unconfirmedTelegramSends.any { it.textNorm == "secret-text" }
+            },
+        )
     }
 
     @Test
@@ -414,7 +418,8 @@ class PlanRepositoryTest {
         val fs = ControllablePlanFileSystem()
         val first = repo(fs)
         val task = first.add(
-            title = "Temp", details = "remove me",
+            title = "Temp",
+            details = "remove me",
             unconfirmedTelegramSends = listOf(UnconfirmedTelegramSend("chat", "secret-text")),
         ).requireOk()
         fs.failWriteNameContains = PlanRepository.BACKUP_NAME
@@ -510,9 +515,11 @@ class PlanRepositoryTest {
         planFile().writeText("{broken")
         val reloaded = repo()
         assertTrue(reloaded.list().none { it.id == task.id })
-        assertFalse(reloaded.list().any { row ->
-            row.unconfirmedTelegramSends.any { it.textNorm == "secret-text" }
-        })
+        assertFalse(
+            reloaded.list().any { row ->
+                row.unconfirmedTelegramSends.any { it.textNorm == "secret-text" }
+            },
+        )
     }
 
     @Test
@@ -536,7 +543,7 @@ class PlanRepositoryTest {
         val kept = first.add(title = "Keep", details = "stay").requireOk()
         fs.failReads = true
         fs.failReadNameContains = PlanRepository.FILE_NAME
-        val broken = PlanRepository(planFile(), fs)
+        val broken = runBlocking { PlanRepository(planFile(), fs).also { it.load() } }
         assertTrue(broken.loadHealth.value is PlanLoadHealth.IoError)
         assertTrue(broken.list().isEmpty())
         fs.failReads = false
@@ -559,7 +566,7 @@ class PlanRepositoryTest {
                 return fs.readUtf8(file)
             }
         }
-        val loaded = PlanRepository(planFile(), blocking)
+        val loaded = runBlocking { PlanRepository(planFile(), blocking).also { it.load() } }
         assertTrue(loaded.loadHealth.value is PlanLoadHealth.IoError)
         assertTrue(loaded.list().isEmpty())
         // Primary left intact for a later successful read.

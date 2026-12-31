@@ -1,6 +1,7 @@
 package ru.vox.assistant.data
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -15,13 +16,14 @@ class ActionMemoryStoreTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private fun store(): ActionMemoryStore =
-        ActionMemoryStore(File(tmp.root, ActionMemoryStore.FILE_NAME))
+    private fun store(): ActionMemoryStore = runBlocking {
+        ActionMemoryStore(File(tmp.root, ActionMemoryStore.FILE_NAME)).also { it.load() }
+    }
 
     @Test
     fun upsert_persistsAcrossReload() {
         val file = File(tmp.root, ActionMemoryStore.FILE_NAME)
-        val first = ActionMemoryStore(file)
+        val first = runBlocking { ActionMemoryStore(file).also { it.load() } }
         val saved = first.upsert(
             ActionRecipe(
                 id = "r1",
@@ -53,7 +55,7 @@ class ActionMemoryStoreTest {
         assertEquals("r1", saved.id)
         assertEquals(20L, saved.updatedAt)
 
-        val reloaded = ActionMemoryStore(file)
+        val reloaded = runBlocking { ActionMemoryStore(file).also { it.load() } }
         val found = reloaded.findById("r1")
         assertNotNull(found)
         assertEquals("Написать маме", found!!.title)
@@ -88,7 +90,7 @@ class ActionMemoryStoreTest {
             }
             """.trimIndent(),
         )
-        val loaded = ActionMemoryStore(file).findById("legacy")
+        val loaded = runBlocking { ActionMemoryStore(file).also { it.load() } }.findById("legacy")
         assertNotNull(loaded)
         assertEquals("", loaded!!.intentKey)
         assertEquals(0, loaded.successCount)

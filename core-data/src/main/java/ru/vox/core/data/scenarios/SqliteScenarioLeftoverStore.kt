@@ -6,13 +6,20 @@ import android.database.sqlite.SQLiteDatabase
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import ru.vox.core.data.db.VoxLocalDbHelper
+import ru.vox.core.data.storage.StorageDispatchers
 
-class SqliteScenarioLeftoverStore(private val helper: VoxLocalDbHelper) : ScenarioLeftoverStore {
-    constructor(context: Context) : this(VoxLocalDbHelper(context))
+class SqliteScenarioLeftoverStore(
+    private val helper: VoxLocalDbHelper,
+    private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
+) : ScenarioLeftoverStore {
+    constructor(
+        context: Context,
+        storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    ) : this(VoxLocalDbHelper(context), storageDispatchers)
 
     private val lock = ReentrantLock()
 
-    override fun list(packageName: String, kind: String): List<String> = lock.withLock {
+    override fun list(packageName: String, kind: String): List<String> = onDisk {
         helper.readableDatabase.query(
             VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS,
             arrayOf("label"),
@@ -26,7 +33,7 @@ class SqliteScenarioLeftoverStore(private val helper: VoxLocalDbHelper) : Scenar
         }
     }
 
-    override fun put(packageName: String, kind: String, label: String, createdAtMs: Long) = lock.withLock {
+    override fun put(packageName: String, kind: String, label: String, createdAtMs: Long) = onDisk {
         val values = ContentValues().apply {
             put("kind", kind)
             put("package_name", packageName.trim())
@@ -42,12 +49,16 @@ class SqliteScenarioLeftoverStore(private val helper: VoxLocalDbHelper) : Scenar
         Unit
     }
 
-    override fun remove(packageName: String, kind: String, label: String) = lock.withLock {
+    override fun remove(packageName: String, kind: String, label: String) = onDisk {
         helper.writableDatabase.delete(
             VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS,
             "package_name=? COLLATE NOCASE AND kind=? AND label=?",
             arrayOf(packageName.trim(), kind, label.trim()),
         )
         Unit
+    }
+
+    private fun <T> onDisk(block: () -> T): T = storageDispatchers.blockingIo {
+        lock.withLock { block() }
     }
 }

@@ -2,6 +2,7 @@ package ru.vox.assistant.ui.plan
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,7 +41,6 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanLoadHealth
 import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
-import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.PlanTargetSpeech
 import ru.vox.assistant.ui.components.CompactNavLinkRow
@@ -93,11 +93,13 @@ fun PlanScreen(
     val open = remember(tasks) { PlanListFormatting.openTasks(tasks) }
     val doneCount = remember(tasks) { PlanListFormatting.completedTasks(tasks).size }
     val healthMessage = when (val h = health) {
+        PlanLoadHealth.Loading -> context.getString(R.string.plan_load_loading)
         PlanLoadHealth.Ok -> null
         PlanLoadHealth.RestoredFromBackup -> context.getString(R.string.plan_restored_from_backup)
         PlanLoadHealth.Unrecoverable -> context.getString(R.string.plan_load_unrecoverable)
         is PlanLoadHealth.IoError -> context.getString(R.string.plan_load_io_error)
     }
+    val showRetry = health is PlanLoadHealth.IoError
 
     SettingsSubScreenScaffold(
         title = stringResource(R.string.plan_title),
@@ -122,15 +124,42 @@ fun PlanScreen(
                 val banner = if (showQuickAdd) null else (actionError ?: healthMessage)
                 if (banner != null) {
                     item(key = "plan-banner-$errorSeq") {
-                        Text(
-                            text = banner,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.semantics {
-                                contentDescription = banner
-                                liveRegion = LiveRegionMode.Assertive
-                            },
-                        )
+                        Column {
+                            Text(
+                                text = banner,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (health is PlanLoadHealth.Loading) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription = banner
+                                    liveRegion = if (health is PlanLoadHealth.Loading) {
+                                        LiveRegionMode.Polite
+                                    } else {
+                                        LiveRegionMode.Assertive
+                                    }
+                                },
+                            )
+                            if (showRetry) {
+                                val retry = stringResource(R.string.plan_retry)
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                plan.retryLoadIfIoError()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = retry
+                                    },
+                                ) {
+                                    Text(retry)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -354,4 +383,3 @@ internal fun PlanDeleteConfirmDialog(
         },
     )
 }
-
