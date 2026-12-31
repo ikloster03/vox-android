@@ -273,4 +273,41 @@ class OpenAiCompatibleProviderTest {
         assertTrue(OpenAiCompatibleProvider.humanizeHttpError(404, "nope").contains("Base URL"))
         assertTrue(!OpenAiCompatibleProvider.humanizeHttpError(418, "teapot").contains("API-ключ"))
     }
+
+    @Test
+    fun complete_fallsBackToAutoWhenRequiredToolChoiceRejected() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(400)
+                .setBody("""{"error":"tool_choice required is not supported"}"""),
+        )
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"choices":[{"message":{"role":"assistant","content":"ok"}}]}""")
+                .setResponseCode(200),
+        )
+        val provider = OpenAiCompatibleProvider(
+            config = LlmConfig(baseUrl = server.url("/v1").toString().trimEnd('/')),
+        )
+        val result = provider.complete(
+            LlmRequest(
+                messages = listOf(ChatMessage(role = "user", content = "Отмени будильник")),
+                tools = listOf(
+                    ToolDefinition(
+                        function = ToolFunctionSpec(
+                            name = "open_app",
+                            description = "Open",
+                            parameters = JsonObject(emptyMap()),
+                        ),
+                    ),
+                ),
+                toolChoice = "required",
+            ),
+        )
+        assertTrue(result is LlmResult.Success)
+        val first = server.takeRequest().body.readUtf8()
+        val second = server.takeRequest().body.readUtf8()
+        assertTrue(first.contains("\"tool_choice\":\"required\""))
+        assertTrue(second.contains("\"tool_choice\":\"auto\""))
+    }
 }

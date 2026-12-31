@@ -31,15 +31,21 @@ class OpenAiCompatibleProvider(
 
     override suspend fun complete(request: LlmRequest): LlmResult = withContext(Dispatchers.IO) {
         try {
-            val body = ChatCompletionRequest(
-                model = normalized.model,
-                messages = request.messages,
-                tools = request.tools.takeIf { it.isNotEmpty() },
-                toolChoice = request.toolChoice?.let { JsonPrimitive(it) },
-                temperature = normalized.temperature,
-            )
-            val payload = json.encodeToString(body)
-            executeChatCompletions(payload)
+            val primary = executeRequest(request)
+            // Some OpenAI-compatible endpoints reject tool_choice="required" with HTTP 400.
+            // Fall back once to "auto" so the corrective retry still runs.
+            if (
+                primary is LlmResult.Failure &&
+                request.toolChoice == "required" &&
+                primary.message.startsWith("HTTP 400")
+            ) {
+                VoxDebugLog.w(
+                    TAG,
+                    "tool_choice=required rejected (HTTP 400); retrying with tool_choice=auto",
+                )
+                return@withContext executeRequest(request.copy(toolChoice = "auto"))
+            }
+            primary
         } catch (ioe: IOException) {
             LlmResult.Failure(
                 message = ioe.message ?: "Network error",
@@ -53,6 +59,18 @@ class OpenAiCompatibleProvider(
                 isNetworkError = false,
             )
         }
+    }
+
+    private fun executeRequest(request: LlmRequest): LlmResult {
+        val body = ChatCompletionRequest(
+            model = normalized.model,
+            messages = request.messages,
+            tools = request.tools.takeIf { it.isNotEmpty() },
+            toolChoice = request.toolChoice?.let { JsonPrimitive(it) },
+            temperature = normalized.temperature,
+        )
+        val payload = json.encodeToString(body)
+        return executeChatCompletions(payload)
     }
 
     /**

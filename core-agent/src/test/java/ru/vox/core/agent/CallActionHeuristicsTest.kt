@@ -170,6 +170,50 @@ class CallActionHeuristicsTest {
     }
 
     @Test
+    fun detectsCancelAlarmCompletionClaimWithoutPseudoTools() {
+        val user = "Отмени будильник на 17:30"
+        val assistant =
+            "Будильник на 17:30 отключён — в списке он теперь «Отключено»."
+        assertTrue(CallActionHeuristics.looksLikeDeviceActionRequest(user))
+        assertTrue(CallActionHeuristics.looksLikeAlarmToggleRequest(user))
+        assertTrue(CallActionHeuristics.claimsCompletionOrStatus(assistant))
+        assertTrue(CallActionHeuristics.claimsDeviceAction(assistant))
+        assertEquals(
+            CallActionHeuristics.ALARM_TOGGLE_TOOL_REMINDER,
+            CallActionHeuristics.deviceActionToolReminder(user, assistant),
+        )
+        assertTrue(
+            CallActionHeuristics.claimsDeviceAction(
+                "Alarm 17:30 is now off / disabled.",
+            ),
+        )
+    }
+
+    @Test
+    fun clarifyingQuestionAndPureQaAreNotTreatedAsHallucinations() {
+        assertTrue(
+            CallActionHeuristics.looksLikeClarifyingQuestion(
+                "Какое время будильника поставить?",
+            ),
+        )
+        assertEquals(
+            null,
+            CallActionHeuristics.deviceActionToolReminder(
+                "Поставь будильник",
+                "Какое время будильника поставить?",
+            ),
+        )
+        assertFalse(CallActionHeuristics.looksLikeDeviceActionRequest("Сколько будет 2+2?"))
+        assertEquals(
+            null,
+            CallActionHeuristics.deviceActionToolReminder(
+                "Сколько будет 2+2?",
+                "4",
+            ),
+        )
+    }
+
+    @Test
     fun detectsFalseMissingScreenAccessClaims() {
         assertTrue(
             CallActionHeuristics.claimsMissingScreenAccess(
