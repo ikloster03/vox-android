@@ -97,8 +97,19 @@ Release workflow runs `releaseE2eSmokeTest` **before** assembling/publishing the
 
 ## Module map (short)
 
-See README / `openspec/project.md`: `:app`, `:core-*`, `:feature-voice-assistant`, `:feature-a11y`.
+See README / `openspec/project.md`: `:app`, `:core-data`, other `:core-*`, `:feature-voice-assistant`, `:feature-a11y`.
+
+## Architecture decisions
+
+Versioned ADRs and the CURRENT vs TARGET dependency index live under
+[`docs/architecture/`](docs/architecture/README.md). Read them before placing new
+execution policy or changing module boundaries. Local/CI review:
+`./scripts/check-architecture-adrs.sh`.
 
 ## Cursor rules
 
 Project rules live under `.cursor/rules/` (OpenSpec + CodeGraph + commits). Keep them in sync with this file.
+
+## Independent model review
+
+For any LLM-generated code, follow [CONTRIBUTING.md](CONTRIBUTING.md) and require a different model family to complete the [review checklist](docs/llm-review.md) on the final diff before merge.
