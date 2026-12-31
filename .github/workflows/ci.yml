@@ -114,3 +114,6 @@ jobs:
 
       - name: Validate ADR front-matter and relative links
         run: ./scripts/check-architecture-adrs.sh
+
+      - name: Test ADR validation and negative fixtures
+        run: python3 scripts/test_check_architecture_adrs.py

@@ -3,7 +3,7 @@ id: ADR-0001
 title: Feature ownership
 status: Accepted
 date: 2026-12-31
-supersedes: ADR-0098
+supersedes: null
 superseded_by: null
 fitness_checks:
   - id: KonsistLayerDependencyDirection
@@ -59,8 +59,8 @@ Three `data` files already import `ui` types (see [decision index](README.md)).
 - Reviewers ask “who owns this invariant?” before merging policy.
 - OpenSpec capability specs map to owners above.
 - Planned Konsist checks will fail new forbidden ownership edges once PR #89 lands.
-- Supersedes the illustrative [ADR-0098](examples/adr-0098-example-legacy-policy-placement.md);
-  replacement narrative: [ADR-0099](examples/adr-0099-example-execution-policy-owner.md).
+- The history example pairs [ADR-0098](examples/adr-0098-example-legacy-policy-placement.md)
+  with [ADR-0099](examples/adr-0099-example-execution-policy-owner.md).
 
 ## Fitness check
 

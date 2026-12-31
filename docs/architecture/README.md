@@ -15,7 +15,7 @@ status derivation, mic lifecycle, goal verification):
 | Question | Answer today | Target |
 |----------|--------------|--------|
 | Domain owner | Pure Kotlin policy object next to the feature that owns the invariant (often under `app/.../ui/assistant` or `feature-a11y`), documented in [ADR-0001](adr-0001-feature-ownership.md) and [ADR-0004](adr-0004-tactical-ddd.md) | Same owner, but policy lives in a feature/domain package that presentation and data both depend on — not in `data` importing `ui` |
-| Allowed dependency direction | Production code may depend downward in the CURRENT graph below; `data` → `ui` is a known debt, not an allowed new pattern | presentation → application/domain → data/adapters; never reverse |
+| Allowed dependency direction | Production code may depend downward in the CURRENT graph below; `data` → `ui` is a known debt, not an allowed new pattern | presentation → application/domain ← data/adapters. The inner layer owns the ports |
 | Intended fitness check | Manual review + Release E2E / unit regression for the invariant | Planned Konsist / Gradle checks named below (**not yet active**) |
 
 Standing product invariants (unchanged by this documentation work):
@@ -152,3 +152,13 @@ Expected failing diagnostics (substring match):
 - `broken relative link`
 
 CI job: `Architecture ADR review` in `.github/workflows/ci.yml`.
+
+The gate checks inline relative file links in the index, traces and decisions.
+Every ADR needs a unique ID and a direct link from this index. When replacing
+a decision, keep both links in the index, mark the old record Superseded,
+set its `superseded_by` to the new ID and set `supersedes` on the replacement
+to the old ID. Keep the rationale in the replacement's Context and Decision.
+The example pair has its own history, separate from the live decisions.
+
+Run the CI regression tests with `python3 scripts/test_check_architecture_adrs.py`.
+They include the invalid fixtures, conflicting metadata and cycles.

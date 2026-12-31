@@ -10,28 +10,23 @@ results.
 ## CURRENT graph
 
 ```text
-UI (Compose)
-  ui.plan.PlanScreen / PlanTaskRow / PlanRunActions
-       │  reads PlanTask + ActionRunSnapshot
-       ▼
-ui.assistant.AgentSessionController
-       │  begin/resume user task
-       ▼
-ui.assistant.ActionTransparencyCoordinator
-       │  planRepository + installHooks / resumePlanTask
-       ▼
-data.PlanRepository  (:app data — file-backed plan store)
-       │
-       ├─► core-agent (AgentOrchestrator, tools, confirmation)
-       │         │
-       │         ▼
-       │    feature-a11y (semantic UI actions when tools need the screen)
-       │
-       └─► AssistRuntime / overlay session (TTS, STT gates)
-
-VoxApp (composition root) wires PlanRepository, AgentSessionController,
-ActionTransparencyCoordinator on applicationScope ([ADR-0005](../adr-0005-di-scopes-and-coroutine-safety.md)).
+PlanScreen → PlanTaskRow.onResume (enabled via PlanRunActions.canResume)
+  1. ActionTransparencyCoordinator.prepareUiResume(task)
+  2. AgentSessionController.submit(agentText, planTaskId) → runTurn
+       ├─ beginUserTask on ActionTransparencyCoordinator
+       │    └─ PlanRepository.find / markInProgress (file store in :app)
+       ├─ AgentOrchestrator.handleUserText (:core-agent, normal agent path)
+       │    └─ tool callbacks supplied by DefaultAssistRuntimeHost (:app)
+       │         └─ VoxAccessibilityService (:feature-a11y) for screen tools
+       └─ ActionTransparencyCoordinator.onAgentTurnFinished
+            └─ PlanRepository persists the resulting transition
 ```
+
+[VoxApp](../../../app/src/main/java/ru/vox/assistant/VoxApp.kt) wires the session
+and coordinator and installs hooks at startup ([ADR-0005](../adr-0005-di-scopes-and-coroutine-safety.md)).
+The diagram follows the [screen callback](../../../app/src/main/java/ru/vox/assistant/ui/plan/PlanScreen.kt)
+and [session](../../../app/src/main/java/ru/vox/assistant/ui/assistant/AgentSessionController.kt).
+The agent tool callback `resumePlanTask` is a separate entry point.
 
 Notes on CURRENT:
 

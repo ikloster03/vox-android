@@ -39,8 +39,9 @@ without pretending target modules already exist.
 Adopt **Clean Architecture Lite**:
 
 1. **Dependency rule (TARGET):** source code dependencies point inward —
-   presentation → application/domain → data/adapters. Domain/policy has no
-   Android framework imports.
+   presentation → application/domain ← data/adapters. The inner layer defines
+   ports. Adapters implement them and the composition root wires them. At runtime
+   a policy can call a port without importing its implementation or Android.
 2. **CURRENT allowed reality:** `:app` hosts presentation and much data; pure
    policy objects inside `:app` or `:feature-a11y` are preferred over new
    Android-coupled god classes. Module edges must stay acyclic as listed in the

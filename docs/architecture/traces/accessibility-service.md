@@ -11,25 +11,16 @@ nodes aloud unless asked.
 ## CURRENT graph
 
 ```text
-Android framework
-       │ binds AccessibilityService
-       ▼
-:feature-a11y
-  VoxAccessibilityService
-    ├─ ScreenDistiller / window picker (exclude own, SystemUI, IME, OEM plugins)
-    ├─ SemanticClickHelper / TelegramAdapter / scroll policies
-    ├─ ActionHighlightOverlay / ActionStopOverlay (service context)
-    └─ explorer / vision helpers
-       │
-       │  used by
-       ▼
-:app AssistRuntime / device bridges / data.scenarios / media cleanup
-       │  tool calls from
-       ▼
-:core-agent AgentOrchestrator + BuiltinTools
-       │
-       ▼
-UI / TTS feedback (AssistRuntime, overlay in :app)
+Android framework binds VoxAccessibilityService (:feature-a11y)
+  ├─ ScreenDistiller / window picker
+  ├─ SemanticClickHelper / TelegramAdapter / scroll policies
+  └─ ActionHighlightOverlay / ActionStopOverlay (service context)
+
+Example tool call at runtime:
+  AgentOrchestrator → BuiltinTools registry (:core-agent)
+    → callback supplied by DefaultAssistRuntimeHost (:app)
+    → VoxAccessibilityService.instance (:feature-a11y)
+  Tool result returns to the agent, then the session delivers UI / TTS feedback.
 
 Module deps today:
   :feature-a11y → :core-debug, :core-data

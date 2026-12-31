@@ -14,3 +14,8 @@
 
 - [x] 3.1 Trace a Plan action and an accessibility service through the documented current and target graphs and check all relative links.
 - [x] 3.2 Check the review workflow on a clean checkout and a failing fixture. Record commands and expected diagnostics.
+
+## 4. Review
+
+- [x] 4.1 Verify the Plan resume callback, persistence path, status vocabulary and service calls against Kotlin sources. Distinguish runtime calls from source dependencies.
+- [x] 4.2 Check index coverage, inline file links and reciprocal, acyclic replacement history. Run negative regression tests in CI.

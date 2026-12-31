@@ -47,7 +47,7 @@ Use **tactical DDD** lightly:
 4. **Anti-corruption:** OEM / HyperOS strategies stay behind profile ports
    (`docs/device-rom-profiles.md`); do not leak MIUI types into agent tools.
 5. **Ubiquitous language:** Plan statuses (`PLANNED`, `IN_PROGRESS`, `PAUSED`,
-   `COMPLETED`, `FAILED`); honest tool results; no fake «отправлено».
+   `COMPLETED`, `CANCELLED`); honest tool results; no fake «отправлено».
 
 Product invariants remain domain rules, not documentation-only:
 

@@ -13,19 +13,7 @@ LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 FRONT_MATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n", re.DOTALL)
 
 
-def is_skipped(path: Path, root: Path) -> bool:
-    try:
-        rel = path.relative_to(root)
-    except ValueError:
-        return False
-    parts = rel.parts
-    # Default tree: ignore deliberate failing fixtures.
-    if "fixtures" in parts and "invalid" in parts:
-        return True
-    return False
-
-
-def parse_front_matter(text: str) -> dict[str, str] | None:
+def parse_front_matter(path: Path, text: str, errors: list[str]) -> dict[str, str] | None:
     match = FRONT_MATTER_RE.match(text)
     if not match:
         return None
@@ -40,30 +28,46 @@ def parse_front_matter(text: str) -> dict[str, str] | None:
         key, value = raw_line.split(":", 1)
         key = key.strip()
         value = value.strip().strip('"').strip("'")
-        if key not in data:
-            data[key] = value
+        if key in data:
+            errors.append(f"{path}: duplicate field: {key}")
+        data[key] = value
     return data
 
 
-def collect_adrs(root: Path) -> list[Path]:
-    files = sorted(root.rglob("adr-*.md"))
-    if root.name == "invalid" or (root.parts and root.parts[-1] == "invalid"):
-        return files
-    return [p for p in files if not is_skipped(p, root)]
+def check_history(records: dict[str, dict[str, str]], errors: list[str]) -> None:
+    replacements = {}
+    for key, fields in records.items():
+        replaced = fields.get("status") == "Superseded"
+        for link, inverse in (("superseded_by", "supersedes"), ("supersedes", "superseded_by")):
+            target = fields.get(link)
+            if not target or target == "null":
+                if replaced and link == "superseded_by":
+                    errors.append(f"{key}: Superseded ADR requires superseded_by")
+                continue
+            if link == "superseded_by":
+                replacements[key] = target
+                if not replaced:
+                    errors.append(f"{key}: superseded_by requires Superseded status")
+            if target not in records:
+                errors.append(f"{key}: {link} '{target}' does not resolve")
+            elif records[target].get(inverse) != key:
+                errors.append(f"{key}: expected reciprocal {inverse} on {target}")
+
+    # A reciprocal chain can still loop back on itself.
+    visited = set()
+    for current in replacements:
+        chain = set()
+        while current in replacements and current not in visited:
+            if current in chain:
+                errors.append(f"{current}: supersession cycle")
+                break
+            chain.add(current)
+            current = replacements[current]
+        visited.update(chain)
 
 
-def resolve_id_index(adrs: list[Path]) -> dict[str, Path]:
-    index: dict[str, Path] = {}
-    for path in adrs:
-        text = path.read_text(encoding="utf-8")
-        fm = parse_front_matter(text) or {}
-        adr_id = fm.get("id")
-        if adr_id:
-            index[adr_id] = path
-    return index
-
-
-def check_relative_links(path: Path, text: str, errors: list[str]) -> None:
+def check_relative_links(path: Path, text: str, errors: list[str]) -> set[Path]:
+    links = set()
     for match in LINK_RE.finditer(text):
         target = match.group(1).strip()
         if not target or target.startswith("#"):
@@ -77,17 +81,14 @@ def check_relative_links(path: Path, text: str, errors: list[str]) -> None:
         if not file_part:
             continue
         resolved = (path.parent / file_part).resolve()
+        links.add(resolved)
         if not resolved.exists():
             errors.append(f"{path}: broken relative link: {target}")
 
+    return links
 
-def validate_file(path: Path, id_index: dict[str, Path], errors: list[str]) -> None:
-    text = path.read_text(encoding="utf-8")
-    fm = parse_front_matter(text)
-    if fm is None:
-        errors.append(f"{path}: missing YAML front-matter")
-        return
 
+def validate_fields(path: Path, fm: dict[str, str], errors: list[str]) -> None:
     for field in REQUIRED_FIELDS:
         value = fm.get(field)
         if value is None or value in ("", "null"):
@@ -100,20 +101,6 @@ def validate_file(path: Path, id_index: dict[str, Path], errors: list[str]) -> N
             f"(allowed: {', '.join(sorted(ALLOWED_STATUS))})"
         )
 
-    if status == "Superseded":
-        replacement = fm.get("superseded_by")
-        if not replacement or replacement == "null":
-            errors.append(f"{path}: Superseded ADR requires superseded_by")
-        elif replacement not in id_index:
-            errors.append(f"{path}: superseded_by '{replacement}' does not resolve")
-
-    supersedes = fm.get("supersedes")
-    if supersedes and supersedes != "null" and supersedes not in id_index:
-        # Allow forward reference only within the scanned set.
-        errors.append(f"{path}: supersedes '{supersedes}' does not resolve")
-
-    check_relative_links(path, text, errors)
-
 
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
@@ -124,15 +111,39 @@ def main(argv: list[str]) -> int:
         print(f"error: not a directory: {root}", file=sys.stderr)
         return 2
 
-    adrs = collect_adrs(root)
-    if not adrs:
-        print(f"error: no adr-*.md files under {root}", file=sys.stderr)
-        return 1
-
     errors: list[str] = []
-    id_index = resolve_id_index(adrs)
+    records: dict[str, dict[str, str]] = {}
+    index = root / "README.md"
+    indexed = set()
+    adrs = []
+    for path in sorted(root.rglob("*.md")):
+        # Running directly against fixtures/invalid still validates every fixture.
+        if (root / "fixtures" / "invalid") in path.parents:
+            continue
+        text = path.read_text(encoding="utf-8")
+        links = check_relative_links(path, text, errors)
+        if path == index:
+            indexed = links
+        if not path.match("adr-*.md"):
+            continue
+        adrs.append(path)
+        fields = parse_front_matter(path, text, errors)
+        if fields is None:
+            errors.append(f"{path}: missing YAML front-matter")
+            continue
+        validate_fields(path, fields, errors)
+        key = fields.get("id")
+        if key in records:
+            errors.append(f"{path}: duplicate id: {key}")
+        elif key:
+            records[key] = fields
+
+    if not adrs:
+        errors.append(f"no adr-*.md files under {root}")
     for path in adrs:
-        validate_file(path, id_index, errors)
+        if path.resolve() not in indexed:
+            errors.append(f"{path}: not linked from README.md")
+    check_history(records, errors)
 
     if errors:
         print("Architecture ADR review failed:")
