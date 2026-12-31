@@ -31,13 +31,13 @@
     <ID>ComplexCondition:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers$norm(n.cls).contains("numberpicker") || viewId(n).let { it.contains("hour") || it.contains("minute") || it.contains("second") }</ID>
     <ID>ComplexCondition:SetupScreen.kt$!detail.isNullOrBlank() &amp;&amp; !detail.equals(status, ignoreCase = true) &amp;&amp; detail != statusOk &amp;&amp; detail != statusMissing</ID>
     <ID>ComplexCondition:SetupStatus.kt$SetupStatus$!detail.isNullOrBlank() &amp;&amp; !detail.equals(status, ignoreCase = true) &amp;&amp; detail != done &amp;&amp; detail != missing</ID>
-    <ID>CyclomaticComplexMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
+    <ID>CyclomaticComplexMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$suspend fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
     <ID>CyclomaticComplexMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun onUiAction( action: String, node: ScreenDistiller.DistilledNode?, textArg: String?, success: Boolean, )</ID>
     <ID>CyclomaticComplexMethod:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
-    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun beginUserTask(instruction: String, planTaskId: String? = null): BeginUserTaskResult</ID>
-    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
-    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun rearmCurrentRun(): BeginUserTaskResult</ID>
-    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun beginUserTask( instruction: String, planTaskId: String? = null, ): BeginUserTaskResult</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun rearmCurrentRun(): BeginUserTaskResult</ID>
+    <ID>CyclomaticComplexMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
     <ID>CyclomaticComplexMethod:AgentSessionController.kt$AgentSessionController$private fun emitSpeak(text: String, utteranceId: String)</ID>
     <ID>CyclomaticComplexMethod:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
     <ID>CyclomaticComplexMethod:AppCloser.kt$AppCloser$fun close(packageName: String, appLabel: String? = null, settleMs: Long = 700L): Outcome</ID>
@@ -107,11 +107,11 @@
     <ID>CyclomaticComplexMethod:ScenariosTabContent.kt$@Composable fun ScenariosTabContent( modifier: Modifier = Modifier, )</ID>
     <ID>CyclomaticComplexMethod:SttEngineSettings.kt$@Composable internal fun SttEngineSettings( app: VoxApp, onChanged: () -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:TelegramResumeSendGuard.kt$TelegramResumeSendGuard$@Synchronized fun evaluateScreenCheck( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, packageName: String?, allowAskUser: Boolean = false, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), planTaskId: String? = null, ): ScreenCheckResult</ID>
-    <ID>CyclomaticComplexMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen( noteId: String?, onBack: () -&gt; Unit, )</ID>
-    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
-    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun read( noteIdOrTitle: String?, mode: String, paragraphIndex: Int?, endIndex: Int?, ): ToolResult</ID>
-    <ID>CyclomaticComplexMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet( taskId: Long, onDismiss: () -&gt; Unit, )</ID>
-    <ID>CyclomaticComplexMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen( taskId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>CyclomaticComplexMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen(noteId: String?, onBack: () -&gt; Unit)</ID>
+    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$suspend fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$suspend fun read( noteIdOrTitle: String?, mode: String, paragraphIndex: Int?, endIndex: Int?, ): ToolResult</ID>
+    <ID>CyclomaticComplexMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet(taskId: Long, onDismiss: () -&gt; Unit)</ID>
+    <ID>CyclomaticComplexMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen(taskId: String?, onBack: () -&gt; Unit)</ID>
     <ID>LargeClass:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator</ID>
     <ID>LargeClass:AgentSessionController.kt$AgentSessionController</ID>
     <ID>LargeClass:AssistRuntime.kt$DefaultAssistRuntimeHost : Host</ID>
@@ -119,12 +119,12 @@
     <ID>LargeClass:ScenarioBatchSession.kt$ScenarioBatchSession</ID>
     <ID>LargeClass:ScenarioScreenVerifiers.kt$ScenarioScreenVerifiers</ID>
     <ID>LongMethod:ActionRecipeDetailScreen.kt$@Composable fun ActionRecipeDetailScreen( recipeId: String?, onBack: () -&gt; Unit, )</ID>
-    <ID>LongMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
+    <ID>LongMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$suspend fun commitIfSuccessful( turnSuccess: Boolean, nowMs: Long = System.currentTimeMillis(), ): ActionRecipe?</ID>
     <ID>LongMethod:ActionRecipeRecorder.kt$ActionRecipeRecorder$fun onUiAction( action: String, node: ScreenDistiller.DistilledNode?, textArg: String?, success: Boolean, )</ID>
     <ID>LongMethod:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
-    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun beginUserTask(instruction: String, planTaskId: String? = null): BeginUserTaskResult</ID>
-    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
-    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun beginUserTask( instruction: String, planTaskId: String? = null, ): BeginUserTaskResult</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun resumePlanTask(idOrTitle: String?): ToolResult</ID>
     <ID>LongMethod:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$private fun persistPaused(snapshot: ActionRunSnapshot, reason: String)</ID>
     <ID>LongMethod:AgentSessionController.kt$AgentSessionController$private fun emitSpeak(text: String, utteranceId: String)</ID>
     <ID>LongMethod:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
@@ -209,12 +209,12 @@
     <ID>LongMethod:TasksScreen.kt$@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class) @Composable fun TasksScreen()</ID>
     <ID>LongMethod:TelegramResumeSendGuard.kt$TelegramResumeSendGuard$@Synchronized fun evaluateScreenCheck( nodes: List&lt;ScreenDistiller.DistilledNode&gt;, packageName: String?, allowAskUser: Boolean = false, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), planTaskId: String? = null, ): ScreenCheckResult</ID>
     <ID>LongMethod:VoxApp.kt$VoxApp$override fun onCreate()</ID>
-    <ID>LongMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen( noteId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:VoxNoteEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxNoteEditorScreen(noteId: String?, onBack: () -&gt; Unit)</ID>
     <ID>LongMethod:VoxNoteRow.kt$@Composable fun VoxNoteRow( note: VoxNote, onOpen: () -&gt; Unit, onShare: () -&gt; Unit, onDelete: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
-    <ID>LongMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
+    <ID>LongMethod:VoxNotesAgentBridge.kt$VoxNotesAgentBridge$suspend fun edit( noteIdOrTitle: String?, operation: String, text: String?, targetFragment: String?, paragraphIndex: Int?, preserveOriginalText: Boolean?, ): ToolResult</ID>
     <ID>LongMethod:VoxQuickAddSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxQuickAddSheet( visible: Boolean, onDismiss: () -&gt; Unit, primaryText: String, onPrimaryTextChange: (String) -&gt; Unit, placeholder: String, primaryFieldContentDescription: String, onSubmit: () -&gt; Unit, submitContentDescription: String, chips: List&lt;VoxQuickAddChip&gt;, modifier: Modifier = Modifier, errorText: String? = null, errorAnnounceSeq: Int = 0, secondaryContent: (@Composable () -&gt; Unit)? = null, )</ID>
-    <ID>LongMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet( taskId: Long, onDismiss: () -&gt; Unit, )</ID>
-    <ID>LongMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen( taskId: String?, onBack: () -&gt; Unit, )</ID>
+    <ID>LongMethod:VoxTaskDetailSheet.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskDetailSheet(taskId: Long, onDismiss: () -&gt; Unit)</ID>
+    <ID>LongMethod:VoxTaskEditorScreen.kt$@OptIn(ExperimentalMaterial3Api::class) @Composable fun VoxTaskEditorScreen(taskId: String?, onBack: () -&gt; Unit)</ID>
     <ID>LongMethod:VoxTaskRow.kt$@Composable fun VoxTaskRow( task: VoxTask, onOpen: () -&gt; Unit, onToggleComplete: () -&gt; Unit, modifier: Modifier = Modifier, )</ID>
     <ID>LongParameterList:ActionMemoryStore.kt$ActionMemoryStore$( id: String, steps: List&lt;ActionRecipeStep&gt;, slots: List&lt;ActionRecipeSlot&gt;, intentKey: String, packageName: String, appLabel: String, appVersionCode: Long, title: String? = null, nowMs: Long = System.currentTimeMillis(), )</ID>
     <ID>LongParameterList:AlarmClockPostLaunch.kt$AlarmClockPostLaunch$( hour: Int, minute: Int, locale: AgentLocale, a11yActive: Boolean, preferredClockPackage: String? = null, knownClockPackages: Set&lt;String&gt; = AlarmClockUiClassifier.knownClockPackages, readScreen: suspend () -&gt; ScreenRead, waitMs: Long = DEFAULT_WAIT_MS, pollMs: Long = DEFAULT_POLL_MS, launch: () -&gt; AlarmClockActions.Result, )</ID>
@@ -238,7 +238,7 @@
     <ID>LongParameterList:VoxTasksAgentBridge.kt$VoxTasksAgentBridge$( title: String, description: String?, project: String?, startTime: String?, endTime: String?, deadline: String?, )</ID>
     <ID>NestedBlockDepth:ActionRecipeReplayer.kt$ActionRecipeReplayer$suspend fun replay( recipe: ActionRecipe, slotValues: Map&lt;String, String&gt;, nowMs: Long = System.currentTimeMillis(), userQueryHint: String? = null, // A stored selector or the currently visible chat cannot authorize a recipient. expectedTelegramChatQueries: List&lt;String&gt; = emptyList(), ): Outcome</ID>
     <ID>NestedBlockDepth:ActionSlotParameterizer.kt$ActionSlotParameterizer$fun intentKeyToRegex(intentKey: String): Regex?</ID>
-    <ID>NestedBlockDepth:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
+    <ID>NestedBlockDepth:ActionTransparencyCoordinator.kt$ActionTransparencyCoordinator$suspend fun onAgentTurnFinished(outcome: AgentTurnOutcome)</ID>
     <ID>NestedBlockDepth:AgentSessionController.kt$AgentSessionController$private suspend fun runTurn(text: String, planTaskId: String? = null)</ID>
     <ID>NestedBlockDepth:AndroidSelfCheckDeps.kt$AndroidSelfCheckDeps$override suspend fun probeSafeNavigation(): NavProbeResult</ID>
     <ID>NestedBlockDepth:AppFunctionsXmlParser.kt$AppFunctionsXmlParser$fun parse(parser: XmlPullParser): List&lt;AppFunctionInfo&gt;</ID>

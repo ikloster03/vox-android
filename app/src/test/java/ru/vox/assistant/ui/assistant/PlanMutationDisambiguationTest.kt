@@ -54,7 +54,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun edit_ambiguousKupit_leavesBothUntouched() {
+    fun edit_ambiguousKupit_leavesBothUntouched() = runBlocking {
         repo.add(title = "Купить молоко", details = "а").requireOk()
         repo.add(title = "Купить билеты", details = "б").requireOk()
         val result = coord.editPlanTask("купить", title = "X", details = null, note = null)
@@ -69,18 +69,21 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun deletePrompt_distinguishesSameTitleWithoutReadingTheWholeTask() {
+    fun deletePrompt_distinguishesSameTitleWithoutReadingTheWholeTask() = runBlocking {
         val a = repo.add("Купить", "молоко").requireOk()
         val b = repo.add("Купить", "билеты на вечерний поезд, закрытая часть").requireOk()
         assertTrue(PlanTargetSpeech.deletionLabel(a).contains("молоко"))
-        val ready = coord.prepareDeleteConfirmation("""{"id":"${b.id}"}""", "") as SensitiveCallPrep.Ready
+        val ready = coord.prepareDeleteConfirmation(
+            """{"id":"${b.id}"}""",
+            "",
+        ) as SensitiveCallPrep.Ready
         assertTrue(ready.summary.contains("билеты"))
         assertFalse(ready.summary.contains("закрытая часть"))
         assertFalse(ready.summary.contains(b.id))
     }
 
     @Test
-    fun delete_prepare_ambiguous_doesNotPublishConsent() {
+    fun delete_prepare_ambiguous_doesNotPublishConsent() = runBlocking {
         repo.add(title = "Купить молоко", details = "а").requireOk()
         repo.add(title = "Купить билеты", details = "б").requireOk()
         val prep = coord.prepareDeleteConfirmation(
@@ -92,7 +95,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun delete_confirmedTargetGone_twinWithSameTitleUntouched() {
+    fun delete_confirmedTargetGone_twinWithSameTitleUntouched() = runBlocking {
         val first = repo.add(title = "Цель", details = "старая").requireOk()
         val consent = PlanConsentSnapshot.of(first)
         repo.delete(first.id).requireOk()
@@ -109,7 +112,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun delete_renameBetweenPromptAndYes_isStale() {
+    fun delete_renameBetweenPromptAndYes_isStale() = runBlocking {
         val task = repo.add(title = "Было", details = "d").requireOk()
         val consent = PlanConsentSnapshot.of(task)
         repo.edit(id = task.id, title = "Стало").requireOk()
@@ -124,7 +127,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun delete_statusOnlyChange_stillDeletes() {
+    fun delete_statusOnlyChange_stillDeletes() = runBlocking {
         val task = repo.add(title = "T", details = "D").requireOk()
         val consent = PlanConsentSnapshot.of(task)
         repo.markInProgress(task.id).requireOk()
@@ -138,7 +141,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun uiDelete_staleId_doesNotFuzzyMatch() {
+    fun uiDelete_staleId_doesNotFuzzyMatch() = runBlocking {
         val gone = repo.add(title = "Жертва", details = "x").requireOk()
         val consent = PlanConsentSnapshot.of(gone)
         repo.delete(gone.id).requireOk()
@@ -149,7 +152,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun deleteActiveRun_byVoice_stopsOnlyThatRun() {
+    fun deleteActiveRun_byVoice_stopsOnlyThatRun() = runBlocking {
         coord.beginUserTask("Активная")
         val id = repo.list().single().id
         assertTrue(coord.tracker.isRunning())
@@ -162,7 +165,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun deletePausedRun_byUi_clearsOverlayPath() {
+    fun deletePausedRun_byUi_clearsOverlayPath() = runBlocking {
         val task = repo.add(
             title = "P",
             details = "do",
@@ -170,6 +173,7 @@ class PlanMutationDisambiguationTest {
         ).requireOk()
         coord.beginUserTask(task.details, planTaskId = task.id)
         coord.interruptActiveRun("user")
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.PAUSED, repo.find(task.id)!!.status)
         val consent = PlanConsentSnapshot.of(repo.find(task.id)!!)
         assertTrue(coord.deletePlanTaskFromUi(task.id, consent).isOk)
@@ -178,7 +182,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun deleteOtherTask_whileRunActive_keepsRun() {
+    fun deleteOtherTask_whileRunActive_keepsRun() = runBlocking {
         coord.beginUserTask("Живая")
         val liveId = repo.list().single().id
         val other = repo.add(title = "Другая", details = "удали меня").requireOk()
@@ -191,7 +195,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun delete_persistFailed_keepsRunAndGuard() {
+    fun delete_persistFailed_keepsRunAndGuard() = runBlocking {
         coord.beginUserTask("Живая")
         val id = repo.list().single().id
         TelegramResumeSendGuard.noteUnconfirmed("chat", "text", planTaskId = id)
@@ -205,7 +209,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun resume_ambiguous_asks_noResume() {
+    fun resume_ambiguous_asks_noResume() = runBlocking {
         repo.add(title = "Купить молоко", details = "a", status = PlanTaskStatus.PAUSED).requireOk()
         repo.add(title = "Купить билеты", details = "b", status = PlanTaskStatus.PAUSED).requireOk()
         val result = coord.resumePlanTask("купить")
@@ -215,7 +219,7 @@ class PlanMutationDisambiguationTest {
     }
 
     @Test
-    fun resume_withoutLabel_keepsLatestPaused() {
+    fun resume_withoutLabel_keepsLatestPaused() = runBlocking {
         repo.add(title = "Старая", details = "a", status = PlanTaskStatus.PAUSED, nowMs = 1)
             .requireOk()
         val latest = repo.add(
@@ -280,9 +284,15 @@ class PlanMutationDisambiguationTest {
 
         val done = orch.handleUserText("подтверждаю")
         assertEquals(AgentTurnOutcome.Completed, done.outcome)
-        assertTrue(done.assistantText!!.contains("Купить молоко") || done.toolOutputs.any { it.contains("Удалил") })
+        assertTrue(
+            done.assistantText!!.contains("Купить молоко") ||
+                done.toolOutputs.any { it.contains("Удалил") },
+        )
         assertEquals(listOf(second.id), repo.list().map { it.id })
-        assertEquals(ToolSensitivity.SENSITIVE, registry.get(BuiltinTools.DELETE_PLAN_TASK)!!.sensitivity)
+        assertEquals(
+            ToolSensitivity.SENSITIVE,
+            registry.get(BuiltinTools.DELETE_PLAN_TASK)!!.sensitivity,
+        )
     }
 
     @Test
@@ -335,9 +345,7 @@ class PlanMutationDisambiguationTest {
             ),
         )
 
-    private class ScriptedLlm(
-        private vararg val results: LlmResult,
-    ) : LlmProvider {
+    private class ScriptedLlm(private vararg val results: LlmResult) : LlmProvider {
         override val id: String = "scripted"
         private var index = 0
 

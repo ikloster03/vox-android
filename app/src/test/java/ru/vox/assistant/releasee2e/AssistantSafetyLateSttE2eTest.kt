@@ -4,11 +4,15 @@ import android.app.Application
 import android.content.Context
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -204,6 +208,30 @@ class AssistantSafetyLateSttE2eTest {
         assertTrue(repo.list().any { it.id == target.id })
     }
 
+    @Test
+    fun replacementWaitsForCancelledTurnCleanupBeforeRecordingNewCommand() = runBlocking {
+        val cleanup = CompletableDeferred<Unit>()
+        llm.firstCleanup = cleanup
+        session.submit("удали Vox тест удаление")
+        awaitCondition { llm.completionCount == 1 }
+        session.cancelActive()
+        val replacement = "расскажи о кометах"
+        try {
+            session.submit(replacement)
+            assertFalse(chat.messages.value.any { it.text == replacement })
+        } finally {
+            cleanup.complete(Unit)
+        }
+        awaitCondition { llm.completionCount == 2 && !session.state.value.busy }
+        val messages = chat.messages.value
+        val cancelled = messages.indexOfFirst { it.toolSummary == "cancelled" }
+        assertTrue(cancelled >= 0)
+        assertTrue(messages.indexOfFirst { it.text == replacement } > cancelled)
+        assertEquals(1, messages.count { it.text == replacement })
+        assertEquals(0, deletes.get())
+        assertFalse(session.state.value.awaitingConfirmation)
+    }
+
     private inner class SessionUi : OverlayVoiceSession.Ui {
         override fun onPartial(text: String, forConfirmation: Boolean) = Unit
 
@@ -250,7 +278,7 @@ class AssistantSafetyLateSttE2eTest {
         override fun seedHistory(): MutableList<ChatMessage> =
             chat.recentMessagesForLlm(ChatMemoryStore.DEFAULT_CONTEXT_WINDOW).toMutableList()
 
-        override fun recordTurn(
+        override suspend fun recordTurn(
             role: String,
             text: String,
             toolSummary: String?,
@@ -284,11 +312,22 @@ class AssistantSafetyLateSttE2eTest {
 
     private class CountingDeleteLlm : LlmProvider {
         override val id: String = "late-stt-counting"
+        var firstCleanup: CompletableDeferred<Unit>? = null
+
+        @Volatile
         var completionCount: Int = 0
             private set
 
         override suspend fun complete(request: LlmRequest): LlmResult {
             completionCount += 1
+            val cleanup = firstCleanup
+            if (completionCount == 1 && cleanup != null) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    withContext(NonCancellable) { cleanup.await() }
+                }
+            }
             val lastUser = request.messages.lastOrNull { it.role == "user" }?.content.orEmpty()
             return if (lastUser.contains("удали")) {
                 LlmResult.Success(

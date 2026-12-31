@@ -1,6 +1,7 @@
 package ru.vox.assistant.ui.assistant
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -31,30 +32,33 @@ class ActionTransparencyTurnOutcomeTest {
     }
 
     @Test
-    fun completed_marksPlanCompleted() {
+    fun completed_marksPlanCompleted() = runBlocking {
         coord.beginUserTask("Сделай дело")
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.COMPLETED, repo.list().single().status)
     }
 
     @Test
-    fun rejected_doesNotMarkCompleted() {
+    fun rejected_doesNotMarkCompleted() = runBlocking {
         coord.beginUserTask("Удали факт")
         coord.onAgentTurnFinished(AgentTurnOutcome.Rejected)
+        coord.awaitDurablePlanWritesForTest()
         assertTrue(repo.list().none { it.status == PlanTaskStatus.COMPLETED })
         assertTrue(repo.list().any { it.status == PlanTaskStatus.PAUSED })
     }
 
     @Test
-    fun failed_doesNotMarkCompleted() {
+    fun failed_doesNotMarkCompleted() = runBlocking {
         coord.beginUserTask("Отправь сообщение")
         coord.onAgentTurnFinished(AgentTurnOutcome.Failed)
+        coord.awaitDurablePlanWritesForTest()
         assertTrue(repo.list().none { it.status == PlanTaskStatus.COMPLETED })
         assertTrue(repo.list().any { it.status == PlanTaskStatus.PAUSED })
     }
 
     @Test
-    fun needsInput_leavesInProgress() {
+    fun needsInput_leavesInProgress() = runBlocking {
         coord.beginUserTask("Удали факт")
         val before = repo.list().single()
         assertEquals(PlanTaskStatus.IN_PROGRESS, before.status)

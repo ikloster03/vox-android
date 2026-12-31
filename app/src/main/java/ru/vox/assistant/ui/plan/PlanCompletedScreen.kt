@@ -24,9 +24,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanMutationResult
@@ -35,11 +33,9 @@ import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 
+@Suppress("LongMethod")
 @Composable
-fun PlanCompletedScreen(
-    onBack: () -> Unit,
-    onOpenTask: (taskId: String) -> Unit,
-) {
+fun PlanCompletedScreen(onBack: () -> Unit, onOpenTask: (taskId: String) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val plan = remember { app.planRepository }
@@ -111,9 +107,7 @@ fun PlanCompletedScreen(
                 if (mutationInFlight) return@PlanDeleteConfirmDialog
                 mutationInFlight = true
                 scope.launch {
-                    val deleted = withContext(Dispatchers.IO) {
-                        transparency.deletePlanTaskFromUi(consent.id, consent)
-                    }
+                    val deleted = transparency.deletePlanTaskFromUiAsync(consent.id, consent)
                     mutationInFlight = false
                     pendingDelete = null
                     when (deleted) {
