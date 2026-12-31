@@ -104,14 +104,14 @@ def create_legacy_baseline(tmp: Path) -> Path:
     proc = run(
         detekt_cmd(src, baseline=baseline, create_baseline=True, report_path=report)
     )
-    if not baseline.exists():
+    if proc.returncode != 0 or not baseline.exists():
         fail(
             "failed to create legacy baseline:\n"
             f"stdout={proc.stdout}\nstderr={proc.stderr}"
         )
     # Inventory must mention the known method via Detekt signature / ID.
     text = baseline.read_text()
-    if "legacyHotspot" not in text and "LegacyComplex" not in text:
+    if "legacyHotspot" not in text or "NestedBlockDepth" not in text:
         fail(f"baseline did not inventory legacy finding:\n{text}")
     return baseline
 
@@ -145,7 +145,7 @@ def case_new_complex(baseline: Path, tmp: Path) -> None:
         out += "\n" + report.read_text()
     if proc.returncode == 0:
         fail(f"new_complex should fail for newlyAddedNestedBranch:\n{out}")
-    if "newlyAddedNestedBranch" not in out:
+    if "newlyAddedNestedBranch" not in out or "NestedBlockDepth" not in out:
         fail(
             "new_complex failed but diagnostics did not name newlyAddedNestedBranch:\n"
             f"{out}"
@@ -165,8 +165,10 @@ def case_bad_format(tmp: Path) -> None:
     shutil.copy(EDITORCONFIG, target / ".editorconfig")
     proc = run(ktlint_cmd([target / "BadFormat.kt"]))
     out = proc.stdout + proc.stderr
-    if proc.returncode == 0:
-        fail(f"bad_format should fail ktlint:\n{out}")
+    if proc.returncode != 1 or not any(
+        "BadFormat.kt:" in line and "standard:indent" in line for line in out.splitlines()
+    ):
+        fail(f"bad_format expected a ktlint indentation finding in BadFormat.kt:\n{out}")
     print(f"OK bad_format: invalid format fails (exit {proc.returncode})")
 
 
@@ -187,40 +189,29 @@ def case_compose_ok(tmp: Path) -> None:
             "compose_ok should pass via config exceptions "
             f"(exit {proc.returncode}):\n{out}"
         )
+    proc = run(ktlint_cmd([FIXTURES / "compose_ok" / "ComposeScreen.kt"]))
+    if proc.returncode != 0:
+        fail(f"compose_ok failed ktlint:\n{proc.stdout}\n{proc.stderr}")
     print("OK compose_ok: unchanged Compose declaration passes without baseline")
 
 
 def case_fix_legacy(baseline: Path, tmp: Path) -> None:
     """Fixing a legacy finding lets its exemption be removed without mass reformat."""
-    # Start from the inventoried baseline, then drop entries for LegacyComplex.
+    unrelated = FIXTURES / "bad_format" / "BadFormat.kt"
+    before = unrelated.read_bytes()
     fixed_baseline = tmp / "fixed-baseline.xml"
     tree = ET.parse(baseline)
-    root = tree.getroot()
+    issues = tree.find("CurrentIssues")
+    if issues is None:
+        fail("missing Detekt CurrentIssues")
     removed = 0
-    for manifest in list(root):
-        for issue in list(manifest):
-            text = ET.tostring(issue, encoding="unicode")
-            if "LegacyComplex" in text or "legacyHotspot" in text:
-                manifest.remove(issue)
-                removed += 1
-    if removed == 0:
-        # Some Detekt versions nest differently — fall back to empty CurrentIssues.
-        for child in list(root):
-            if child.tag.endswith("CurrentIssues") or child.tag == "CurrentIssues":
-                for issue in list(child):
-                    child.remove(issue)
-                    removed += 1
-    if removed == 0:
-        # Last resort: empty baseline file.
-        fixed_baseline.write_text(
-            '<?xml version="1.0" ?>\n'
-            "<SmellBaseline>\n"
-            "  <ManuallySuppressedIssues/>\n"
-            "  <CurrentIssues/>\n"
-            "</SmellBaseline>\n"
-        )
-    else:
-        tree.write(fixed_baseline, encoding="utf-8", xml_declaration=True)
+    for issue in issues.findall("ID"):
+        if "fun legacyHotspot(" in (issue.text or ""):
+            issues.remove(issue)
+            removed += 1
+    if not removed:
+        fail("no legacyHotspot exemption removed")
+    tree.write(fixed_baseline, encoding="utf-8", xml_declaration=True)
 
     report = tmp / "fix-legacy.txt"
     proc = run(
@@ -238,14 +229,11 @@ def case_fix_legacy(baseline: Path, tmp: Path) -> None:
         )
 
     # Unrelated bad-format source remains untouched (no formatter invoked).
-    unrelated = FIXTURES / "bad_format" / "BadFormat.kt"
-    before = unrelated.read_bytes()
-    after = unrelated.read_bytes()
-    if before != after:
+    if before != unrelated.read_bytes():
         fail("fix_legacy unexpectedly mutated unrelated BadFormat.kt")
     print(
         "OK fix_legacy: exemption removed without reformatting unrelated sources "
-        f"(removed_entries≈{removed})"
+        f"(removed_entries={removed})"
     )
 
 

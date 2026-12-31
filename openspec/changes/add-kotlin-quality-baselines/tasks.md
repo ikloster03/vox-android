@@ -14,3 +14,9 @@
 
 - [x] 3.1 Test an existing finding, a newly introduced nested branch, an invalid format and an unchanged Compose declaration.
 - [x] 3.2 Check the review workflow on a clean checkout and a failing fixture. Record commands and expected diagnostics.
+
+## 4. Review
+
+- [x] 4.1 Distinguish CLI launch errors from actual ktlint findings and check the Compose fixture with both tools.
+- [x] 4.2 Remove only the named legacy exemption and snapshot the unrelated source before running the check.
+- [x] 4.3 Track CLI classpaths as Gradle inputs and continue independent analysis tasks after findings.

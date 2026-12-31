@@ -21,7 +21,8 @@ Line-number exceptions drift after formatting. Scope exemptions to stable identi
 
 ```bash
 ./gradlew kotlinQualityCheck
-./gradlew writeQualityCliClasspaths && python3 scripts/test_kotlin_quality_ratchet.py
+./gradlew writeQualityCliClasspaths && python3 -B scripts/test_quality_fixture_failures.py
+python3 scripts/test_kotlin_quality_ratchet.py
 ./scripts/check-architecture-adrs.sh
 openspec validate add-kotlin-quality-baselines --strict
 ```
@@ -32,8 +33,8 @@ Fixture expectations (`scripts/test_kotlin_quality_ratchet.py`):
 |------|---------------------|
 | legacy_baselined | Detekt exit 0 with inventoried `legacyHotspot` |
 | new_complex | Detekt exit ≠0 naming `newlyAddedNestedBranch` |
-| bad_format | ktlint exit ≠0 |
-| compose_ok | Detekt exit 0 without baseline (config exceptions) |
+| bad_format | ktlint exit 1 reporting `standard:indent` in `BadFormat.kt` |
+| compose_ok | Detekt and ktlint exit 0 without baseline (config exceptions) |
 | fix_legacy | Detekt exit 0 after removing baseline exemption; unrelated sources untouched |
 
 Baseline regeneration (explicit only): `./gradlew generateKotlinQualityBaselines`

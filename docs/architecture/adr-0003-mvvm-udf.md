@@ -29,7 +29,7 @@ Compose UI is the presentation toolkit. There is **no** widespread
 `androidx.lifecycle.ViewModel` usage today: session and overlay state live in
 `AssistRuntime`, `AgentSessionController`, `ActionTransparencyCoordinator`, and
 screen-local Compose state. Large orchestration classes already exist; style
-ratchets arrive in PR #90.
+ratchets are enabled by PR #90.
 
 ## Decision
 
@@ -44,7 +44,7 @@ ratchets arrive in PR #90.
    status, Telegram goal verify stay in policy/controllers with tests
    ([ADR-0001](adr-0001-feature-ownership.md)).
 4. New presentation code must not grow unbounded branching; complexity ratchet
-   (PR #90) will block new hotspots once active.
+   (PR #90) blocks new hotspots.
 
 ## Alternatives
 

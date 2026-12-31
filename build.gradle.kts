@@ -1,20 +1,14 @@
 plugins {
+    // --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
+    // Keep separate from architecture-fitness (PR #89) plugin wiring.
+    alias(libs.plugins.detekt) apply false
+    alias(libs.plugins.ktlint) apply false
+
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
-
-    // --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
-    // Keep separate from architecture-fitness (PR #89) plugin wiring.
-    alias(libs.plugins.detekt) apply false
-    alias(libs.plugins.ktlint) apply false
-}
-
-tasks.register("releaseE2eSmokeTest") {
-    group = "verification"
-    description = "Anti-flap Release E2E smoke tests (deterministic gate for releases)"
-    dependsOn(":app:releaseE2eSmokeTest")
 }
 
 // --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
@@ -161,6 +155,9 @@ tasks.register("writeQualityCliClasspaths") {
     description = "Write Detekt/ktlint CLI classpaths for fixture proofs"
     val detektOut = layout.buildDirectory.file("quality-cli/detekt.classpath")
     val ktlintOut = layout.buildDirectory.file("quality-cli/ktlint.classpath")
+    // The exported text contains absolute paths, including tool versions.
+    inputs.files(qualityDetektCli, qualityKtlintCli)
+        .withPathSensitivity(PathSensitivity.ABSOLUTE)
     outputs.files(detektOut, ktlintOut)
     doLast {
         val detektFile = detektOut.get().asFile
@@ -169,4 +166,10 @@ tasks.register("writeQualityCliClasspaths") {
         detektFile.writeText(qualityDetektCli.asPath)
         ktlintFile.writeText(qualityKtlintCli.asPath)
     }
+}
+
+tasks.register("releaseE2eSmokeTest") {
+    group = "verification"
+    description = "Anti-flap Release E2E smoke tests (deterministic gate for releases)"
+    dependsOn(":app:releaseE2eSmokeTest")
 }
