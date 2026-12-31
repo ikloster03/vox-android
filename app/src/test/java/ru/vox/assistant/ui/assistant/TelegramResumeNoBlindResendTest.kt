@@ -260,7 +260,7 @@ class TelegramResumeNoBlindResendTest {
     // --- Item 2: pending scoped to Plan entry ---
 
     @Test
-    fun planScoped_completingOneLeavesOtherProtected_afterRestart() {
+    fun planScoped_completingOneLeavesOtherProtected_afterRestart() = runBlocking {
         val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
         val mama = repo.add(title = "Мама", details = "напиши маме привет").requireOk()
         val papa = repo.add(title = "Папа", details = "напиши папе пока").requireOk()
@@ -313,7 +313,7 @@ class TelegramResumeNoBlindResendTest {
     }
 
     @Test
-    fun planScoped_deletingOneLeavesOtherProtected() {
+    fun planScoped_deletingOneLeavesOtherProtected() = runBlocking {
         val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
         val mama = repo.add(title = "Мама", details = "tg мама").requireOk()
         val papa = repo.add(title = "Папа", details = "tg папа").requireOk()
@@ -483,9 +483,11 @@ class TelegramResumeNoBlindResendTest {
             }
         attempt(first)
         first.onAgentTurnFinished(AgentTurnOutcome.Failed)
+        first.awaitDurablePlanWritesForTest()
         TelegramResumeSendGuard.reset()
 
         val repo = PlanRepository(file)
+        repo.ensureLoadedAsync()
         val resumed = ActionTransparencyCoordinator(repo, {}, {})
         assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)
         assertTrue(resumed.resumePlanTask(null) is ToolResult.Ok)
@@ -561,7 +563,7 @@ class TelegramResumeNoBlindResendTest {
     }
 
     @Test
-    fun planPersist_survivesRestartRestore() {
+    fun planPersist_survivesRestartRestore() = runBlocking {
         val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
         val coord = ActionTransparencyCoordinator(
             planRepository = repo,
@@ -599,7 +601,7 @@ class TelegramResumeNoBlindResendTest {
     }
 
     @Test
-    fun planDelete_clearsOnlyThatPlansUnconfirmed() {
+    fun planDelete_clearsOnlyThatPlansUnconfirmed() = runBlocking {
         val repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
         val coord = ActionTransparencyCoordinator(
             planRepository = repo,

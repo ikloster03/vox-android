@@ -3,8 +3,6 @@ package ru.vox.assistant
 import android.app.Application
 import android.os.StrictMode
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import ru.vox.assistant.data.ActionMemoryStore
 import ru.vox.assistant.data.AutoFactExtractor
@@ -128,7 +126,8 @@ class VoxApp : Application() {
         storageDispatchers = StorageDispatchers(
             warnOnMainThread = BuildConfig.DEBUG,
         )
-        applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // Application owner: process-level jobs (agent, stores, explorer, scenarios).
+        applicationScope = storageDispatchers.newApplicationScope()
         languagePreferences = LanguagePreferences(this)
         AppLocaleController.applyPreference(languagePreferences.load())
         settingsStore = SecureSettingsStore(this)
@@ -138,7 +137,7 @@ class VoxApp : Application() {
         chatMemoryStore = ChatMemoryStore(this, storageDispatchers)
         actionMemoryStore = ActionMemoryStore(this, storageDispatchers)
         actionRecipeRecorder = ActionRecipeRecorder(actionMemoryStore)
-        planRepository = PlanRepository(this, storageDispatchers, applicationScope)
+        planRepository = PlanRepository(this, storageDispatchers)
         defaultAppsStore = DefaultAppsStore(this)
         val localDb = VoxLocalDbHelper(this)
         voxTasksStore = SqliteVoxTasksStore(localDb, storageDispatchers)
@@ -222,6 +221,7 @@ class VoxApp : Application() {
             speakStep = { phrase -> agentSession.speakStepPhrase(phrase) },
             cancelAgent = { agentSession.cancelActive() },
             localeProvider = { ru.vox.assistant.i18n.VoxLocale.agentLocale(this) },
+            appScope = applicationScope,
         )
         actionTransparency.installHooks()
         agentSession.actionTransparency = actionTransparency

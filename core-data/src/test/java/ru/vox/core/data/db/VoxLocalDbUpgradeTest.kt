@@ -165,12 +165,16 @@ class VoxLocalDbUpgradeTest {
         val db = v4.writableDatabase
         assertEquals(4, db.version)
         assertTableExists(db, VoxLocalDbHelper.TABLE_SCENARIO_LEFTOVERS)
-        assertFalse(SqliteScenarioStore(v4).isEnabled("clocks.worldclock.add_city", true))
+        val upgradedScenarios = SqliteScenarioStore(v4)
+        runBlocking { upgradedScenarios.load() }
+        assertFalse(upgradedScenarios.isEnabled("clocks.worldclock.add_city", true))
         val leftovers = ru.vox.core.data.scenarios.SqliteScenarioLeftoverStore(v4)
-        leftovers.put("com.android.deskclock", "world_city", "Токио", 1L)
-        assertEquals(listOf("Токио"), leftovers.list("com.android.deskclock", "world_city"))
-        leftovers.remove("com.android.deskclock", "world_city", "Токио")
-        assertEquals(emptyList<String>(), leftovers.list("com.android.deskclock", "world_city"))
+        runBlocking {
+            leftovers.put("com.android.deskclock", "world_city", "Токио", 1L)
+            assertEquals(listOf("Токио"), leftovers.list("com.android.deskclock", "world_city"))
+            leftovers.remove("com.android.deskclock", "world_city", "Токио")
+            assertEquals(emptyList<String>(), leftovers.list("com.android.deskclock", "world_city"))
+        }
         v4.close()
         context.deleteDatabase(dbName)
     }

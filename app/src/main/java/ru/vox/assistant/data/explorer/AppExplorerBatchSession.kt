@@ -505,7 +505,7 @@ class AppExplorerBatchSession(
         val status = mapAppStatus(explored, run.stopStatus, timedOut, stalled)
         // A stopped run with no screens must not wipe an earlier map of this app.
         if (run.stopStatus == null || explored.screens.isNotEmpty()) {
-            store.upsertBlocking(AppUiMap.fromDraft(explored))
+            store.upsert(AppUiMap.fromDraft(explored))
         }
         return ExplorerBatchAppResult(
             packageName = explored.packageName,

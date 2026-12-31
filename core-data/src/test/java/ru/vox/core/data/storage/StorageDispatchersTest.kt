@@ -1,41 +1,44 @@
 package ru.vox.core.data.storage
 
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class StorageDispatchersTest {
 
     @Test
-    fun nestedBlockingIo_whileHoldingReentrantLock_doesNotDeadlock() {
-        val storage = StorageDispatchers()
-        val lock = ReentrantLock()
-        var innerSaw = 0
-
-        val result = storage.blockingIo {
-            lock.withLock {
-                // Re-enter the same I/O path (mirrors PlanRepository.onDisk → add).
-                storage.blockingIo {
-                    lock.withLock {
-                        innerSaw = 1
-                        42
-                    }
-                }
-            }
-        }
-
+    fun onIo_offMain_runsWithoutHop() = runBlocking {
+        val storage = StorageDispatchers(isMainThread = { false })
+        val result = storage.onIo { 42 }
         assertEquals(42, result)
-        assertEquals(1, innerSaw)
     }
 
     @Test
-    fun nestedOnIo_runsInlineWithoutDeadlock() = runBlocking {
-        val storage = StorageDispatchers()
-        val value = storage.onIo {
-            storage.blockingIo { 7 }
-        }
+    fun onIoSerialized_offMain_runs() = runBlocking {
+        val storage = StorageDispatchers(isMainThread = { false })
+        val value = storage.onIoSerialized { 7 }
         assertEquals(7, value)
+    }
+
+    @Test
+    fun warnIfMain_invokesBridgeOnlyOnMain() {
+        val hits = mutableListOf<String>()
+        val onMain = StorageDispatchers(
+            isMainThread = { true },
+            warnOnMainThread = true,
+            onMainThreadBridge = { api, _ -> hits.add(api) },
+        )
+        onMain.warnIfMain("testApi")
+        assertEquals(listOf("testApi"), hits)
+
+        val hitsOff = mutableListOf<String>()
+        val offMain = StorageDispatchers(
+            isMainThread = { false },
+            warnOnMainThread = true,
+            onMainThreadBridge = { api, _ -> hitsOff.add(api) },
+        )
+        offMain.warnIfMain("testApi")
+        assertFalse(hitsOff.isNotEmpty())
     }
 }

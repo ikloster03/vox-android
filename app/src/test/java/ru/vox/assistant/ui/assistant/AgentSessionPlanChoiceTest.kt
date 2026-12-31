@@ -3,10 +3,6 @@ package ru.vox.assistant.ui.assistant
 import android.app.Application
 import android.content.Context
 import java.io.File
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.annotation.Config
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,6 +16,10 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.ControllablePlanFileSystem
 import ru.vox.assistant.data.PlanConsentSnapshot
@@ -29,8 +29,8 @@ import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SensitiveCallPrep
 import ru.vox.core.agent.ToolResult
-import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.audio.SttEngine
+import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
 import ru.vox.core.llm.LlmRequest
@@ -192,7 +192,10 @@ class AgentSessionPlanChoiceTest {
 
     @Test
     fun delete_exactNegatedTitle_selects_noCall() = runBlocking {
-        val doctor = repo.add(title = "Не забыть позвонить врачу", details = "поликлиника").requireOk()
+        val doctor = repo.add(
+            title = "Не забыть позвонить врачу",
+            details = "поликлиника",
+        ).requireOk()
         repo.add(title = "Не забыть купить молоко", details = "магазин").requireOk()
         session.submit("удали не забыть")
         awaitIdle()
@@ -276,7 +279,13 @@ class AgentSessionPlanChoiceTest {
             session.state.value.responseText.contains("не найден", ignoreCase = true) ||
                 session.state.value.responseText.contains("ошиб", ignoreCase = true),
         )
-        assertFalse(chat.messages.value.any { it.toolSummary?.contains("Хлеб") == true && it.role == "assistant" && !session.state.value.lastTurnFailed })
+        assertFalse(
+            chat.messages.value.any {
+                it.toolSummary?.contains("Хлеб") == true &&
+                    it.role == "assistant" &&
+                    !session.state.value.lastTurnFailed
+            },
+        )
     }
 
     @Test
@@ -391,8 +400,10 @@ class AgentSessionPlanChoiceTest {
         session.submit("напиши маме")
         awaitIdle()
         assertTrue(session.state.value.awaitingClarification)
-        assertTrue(session.state.value.responseText.contains("Что написать") ||
-            session.state.value.responseText.contains("написать"))
+        assertTrue(
+            session.state.value.responseText.contains("Что написать") ||
+                session.state.value.responseText.contains("написать"),
+        )
         llm.forceTelegramMissingText = false
         session.submit("у меня нет времени")
         awaitIdle()
@@ -572,7 +583,9 @@ class AgentSessionPlanChoiceTest {
         assertEquals(60, timerSetSeconds)
         assertTrue(
             llm.requests.drop(before - 1).any { req ->
-                req.messages.any { it.role == "tool" && it.content.orEmpty().contains("skipped") } ||
+                req.messages.any {
+                    it.role == "tool" && it.content.orEmpty().contains("skipped")
+                } ||
                     req.messages.any {
                         it.content.orEmpty().contains("skipped due to clarification") ||
                             it.content.orEmpty().contains("re-issue")
@@ -685,7 +698,10 @@ class AgentSessionPlanChoiceTest {
         session.submit("удали молоко")
         awaitIdle()
         assertFalse(session.state.value.awaitingConfirmation)
-        assertTrue(session.state.value.lastTurnFailed || session.state.value.responseText.contains("не найден"))
+        assertTrue(
+            session.state.value.lastTurnFailed ||
+                session.state.value.responseText.contains("не найден"),
+        )
         assertEquals(1, commandRows().size)
         val cmd = commandRows().single()
         assertTrue(repo.find(cmd.id) != null)
@@ -726,15 +742,28 @@ class AgentSessionPlanChoiceTest {
     @Test
     fun sameTitleAndClock_differentDays_includeDate() = runBlocking {
         val zone = java.time.ZoneId.systemDefault()
-        val day1 = java.time.LocalDate.of(2026, 3, 1).atTime(15, 4).atZone(zone).toInstant().toEpochMilli()
-        val day2 = java.time.LocalDate.of(2026, 3, 2).atTime(15, 4).atZone(zone).toInstant().toEpochMilli()
+        val day1 = java.time.LocalDate.of(
+            2026,
+            3,
+            1,
+        ).atTime(15, 4).atZone(zone).toInstant().toEpochMilli()
+        val day2 = java.time.LocalDate.of(
+            2026,
+            3,
+            2,
+        ).atTime(15, 4).atZone(zone).toInstant().toEpochMilli()
         repo.add(title = "Одинаковая", details = "одна", nowMs = day1).requireOk()
         repo.add(title = "Одинаковая", details = "две", nowMs = day2).requireOk()
         session.submit("удали Одинаковая")
         awaitIdle()
         assertTrue(session.state.value.awaitingClarification)
         val spoken = session.state.value.responseText
-        assertTrue(spoken.contains("2026") || spoken.contains("01.03") || spoken.contains("1 мар") || spoken.contains("марта"))
+        assertTrue(
+            spoken.contains("2026") ||
+                spoken.contains("01.03") ||
+                spoken.contains("1 мар") ||
+                spoken.contains("марта"),
+        )
         assertTrue(spoken.contains("02") || spoken.contains("2 мар") || spoken.contains("марта"))
     }
 
@@ -762,8 +791,13 @@ class AgentSessionPlanChoiceTest {
         session.submit("покажи план")
         awaitIdle()
         val dump = VoxDebugLog.formatLines()
-        val listLines = dump.lineSequence().filter { it.contains("list_plan_tasks") }.joinToString("\n")
-        assertTrue("expected list_plan_tasks log, got dump without it:\n$dump", listLines.isNotEmpty())
+        val listLines = dump.lineSequence().filter {
+            it.contains("list_plan_tasks")
+        }.joinToString("\n")
+        assertTrue(
+            "expected list_plan_tasks log, got dump without it:\n$dump",
+            listLines.isNotEmpty(),
+        )
         assertFalse(listLines.contains("Секретная"))
         assertFalse(listLines.contains("не для логов"))
         assertTrue(listLines.contains("kind=") || listLines.contains("count="))
@@ -798,7 +832,10 @@ class AgentSessionPlanChoiceTest {
                 line.contains("toolSummary")
         }.joinToString("\n")
         for (s in snippets) {
-            assertFalse("Plan lookup/tool log leaked user text: $s\n$sensitive", sensitive.contains(s))
+            assertFalse(
+                "Plan lookup/tool log leaked user text: $s\n$sensitive",
+                sensitive.contains(s),
+            )
         }
         assertFalse(dump.contains("plan_candidates"))
         chat.messages.value.forEach { turn ->
@@ -806,7 +843,12 @@ class AgentSessionPlanChoiceTest {
             turn.toolSummary?.let { summary ->
                 assertFalse(summary.contains("plan_candidates"))
                 for (s in snippets) {
-                    if (s.startsWith("удали") || s.startsWith("переименуй") || s.startsWith("продолжи")) continue
+                    if (s.startsWith("удали") ||
+                        s.startsWith("переименуй") ||
+                        s.startsWith("продолжи")
+                    ) {
+                        continue
+                    }
                     assertFalse("toolSummary leaked $s: $summary", summary.contains(s))
                 }
             }
@@ -821,7 +863,7 @@ class AgentSessionPlanChoiceTest {
         override fun seedHistory(): MutableList<ChatMessage> =
             chat.recentMessagesForLlm(ChatMemoryStore.DEFAULT_CONTEXT_WINDOW).toMutableList()
 
-        override fun recordTurn(
+        override suspend fun recordTurn(
             role: String,
             text: String,
             toolSummary: String?,
@@ -965,7 +1007,10 @@ class AgentSessionPlanChoiceTest {
                     ),
                 )
             }
-            if (forceCompoundEditTimer && lower.contains("переименуй") && lower.contains("таймер")) {
+            if (forceCompoundEditTimer &&
+                lower.contains("переименуй") &&
+                lower.contains("таймер")
+            ) {
                 val label = extractLabel(lastUser)
                 return tools(
                     ToolCall(
@@ -993,10 +1038,20 @@ class AgentSessionPlanChoiceTest {
             if (forceTelegramMissingRecipient ||
                 (lower.contains("напиши") && !blob.contains("маме") && !forceTelegramMissingText)
             ) {
-                return tool("tg", BuiltinTools.SEND_TELEGRAM_MESSAGE, """{"chat":"","text":"привет"}""")
+                return tool(
+                    "tg",
+                    BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                    """{"chat":"","text":"привет"}""",
+                )
             }
             if (forceTelegramMissingText ||
-                (lower.contains("напиши") && lower.contains("мам") && !blob.contains("Что написать"))
+                (
+                    lower.contains(
+                        "напиши",
+                    ) &&
+                        lower.contains("мам") &&
+                        !blob.contains("Что написать")
+                    )
             ) {
                 // First turn: known recipient, missing text.
                 if (!blob.contains("Что написать") && lastTool.isEmpty()) {
@@ -1027,7 +1082,10 @@ class AgentSessionPlanChoiceTest {
             if (lower.contains("погод")) {
                 return tool("w", BuiltinTools.GET_WEATHER, """{"city":"Москва"}""")
             }
-            if (lower.contains("удали") || lower.contains("переименуй") || lower.contains("продолж")) {
+            if (lower.contains("удали") ||
+                lower.contains("переименуй") ||
+                lower.contains("продолж")
+            ) {
                 val label = extractLabel(lastUser)
                 return when {
                     lower.contains("удали") ->
@@ -1052,28 +1110,43 @@ class AgentSessionPlanChoiceTest {
                 preferClarificationInjectPath = false
                 val id = Regex("""(\d+)=([0-9a-fA-F-]{36})[^;]*details="[^"]*магазин""")
                     .find(clarification)?.groupValues?.getOrNull(2)
-                    ?: Regex("""1=([0-9a-fA-F-]{36})""").find(clarification)?.groupValues?.getOrNull(1)
+                    ?: Regex(
+                        """1=([0-9a-fA-F-]{36})""",
+                    ).find(clarification)?.groupValues?.getOrNull(1)
                 if (id != null) {
                     val original = clarification.substringAfter("Original request: ")
                         .substringBefore('.')
                     return when {
                         original.contains("удали") || clarification.contains("delete_plan_task") ->
-                            tool("d_inj", BuiltinTools.DELETE_PLAN_TASK, """{"id_or_title":"$id"}""")
-                        original.contains("переименуй") || clarification.contains("edit_plan_task") ->
+                            tool(
+                                "d_inj",
+                                BuiltinTools.DELETE_PLAN_TASK,
+                                """{"id_or_title":"$id"}""",
+                            )
+                        original.contains(
+                            "переименуй",
+                        ) ||
+                            clarification.contains("edit_plan_task") ->
                             tool(
                                 "e_inj",
                                 BuiltinTools.EDIT_PLAN_TASK,
                                 """{"id_or_title":"$id","title":"Хлеб"}""",
                             )
                         else ->
-                            tool("r_inj", BuiltinTools.RESUME_PLAN_TASK, """{"id_or_title":"$id"}""")
+                            tool(
+                                "r_inj",
+                                BuiltinTools.RESUME_PLAN_TASK,
+                                """{"id_or_title":"$id"}""",
+                            )
                     }
                 }
             }
 
             // Follow-up: only ids that appear in this request.
             val ids = Regex("""[0-9a-fA-F-]{36}""").findAll(blob).map { it.value }.toList()
-            if (ids.isNotEmpty() && (lower.contains("перв") || lower == "1" || lower.contains("втор") || lower == "2")) {
+            if (ids.isNotEmpty() &&
+                (lower.contains("перв") || lower == "1" || lower.contains("втор") || lower == "2")
+            ) {
                 val index = if (lower.contains("втор") || lower == "2") 1 else 0
                 val id = ids.getOrNull(index) ?: return text("не вижу id")
                 val original = request.messages.firstOrNull { it.role == "user" }?.content.orEmpty()
@@ -1081,7 +1154,11 @@ class AgentSessionPlanChoiceTest {
                     original.contains("удали") || blob.contains("delete_plan_task") ->
                         tool("d2", BuiltinTools.DELETE_PLAN_TASK, """{"id_or_title":"$id"}""")
                     original.contains("переименуй") || blob.contains("edit_plan_task") ->
-                        tool("e2", BuiltinTools.EDIT_PLAN_TASK, """{"id_or_title":"$id","title":"Хлеб"}""")
+                        tool(
+                            "e2",
+                            BuiltinTools.EDIT_PLAN_TASK,
+                            """{"id_or_title":"$id","title":"Хлеб"}""",
+                        )
                     else ->
                         tool("r2", BuiltinTools.RESUME_PLAN_TASK, """{"id_or_title":"$id"}""")
                 }

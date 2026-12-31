@@ -1,6 +1,14 @@
 package ru.vox.assistant.ui.assistant
 
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -35,6 +43,11 @@ import ru.vox.feature.a11y.VoxAccessibilityService
  *   never loses an abandoned run that can still be resumed.
  * - Explicit overlay Stop lands as [PlanTaskStatus.CANCELLED] (not resumable).
  * - Resume (UI or voice) MUST reuse the existing [PlanTask.id] — never spawn a duplicate.
+ *
+ * Stop/pause/cancel callbacks keep overlay/mic/TTS/cancel synchronous on the
+ * caller thread; durable Plan writes hop to [appScope] (IO) under
+ * [NonCancellable], serialized via PlanRepository async APIs. Terminal
+ * CANCELLED/PAUSED for a run id suppresses a later in-flight COMPLETED write.
  */
 class ActionTransparencyCoordinator(
     private val planRepository: PlanRepository,
@@ -43,6 +56,12 @@ class ActionTransparencyCoordinator(
     private val localeProvider: () -> ru.vox.core.agent.AgentLocale = {
         ru.vox.core.agent.AgentLocale.RU
     },
+    /**
+     * Production: [VoxApp.applicationScope] (IO). Tests omit this and get
+     * [Dispatchers.Unconfined] so durable writes settle eagerly under runBlocking.
+     */
+    private val appScope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
 ) {
     private val locale: ru.vox.core.agent.AgentLocale get() = localeProvider()
 
@@ -66,6 +85,18 @@ class ActionTransparencyCoordinator(
 
     @Volatile
     private var ephemeralSourceId: String? = null
+
+    private val durableJobsLock = Any()
+    private val durableJobs = mutableListOf<Job>()
+
+    /** Monotonic write epoch per Plan row (run id). */
+    private val writeEpochByPlanId = ConcurrentHashMap<String, AtomicLong>()
+
+    /**
+     * Terminal status claimed by stop/pause for a Plan row; blocks later
+     * COMPLETED durable writes for the same run.
+     */
+    private val terminalOverrideByPlanId = ConcurrentHashMap<String, PlanTaskStatus>()
 
     /** Outcome of [beginUserTask]. Resume save failure must not start the agent. */
     sealed class BeginUserTaskResult {
@@ -152,7 +183,10 @@ class ActionTransparencyCoordinator(
      * @param planTaskId When set, reuse that Plan row; tracker instruction stays the clean
      *   task [PlanTask.details] so resume annotations never pollute persistence.
      */
-    fun beginUserTask(instruction: String, planTaskId: String? = null): BeginUserTaskResult {
+    suspend fun beginUserTask(
+        instruction: String,
+        planTaskId: String? = null,
+    ): BeginUserTaskResult {
         val trimmed = instruction.trim()
         if (trimmed.isEmpty()) return BeginUserTaskResult.Skipped
         pendingUserNotice = null
@@ -177,7 +211,12 @@ class ActionTransparencyCoordinator(
         if (existing != null) {
             val cleanDetails = stripResumeAnnotations(existing.details).ifBlank { existing.details }
             if (cleanDetails != existing.details) {
-                when (val cleaned = planRepository.edit(id = existing.id, details = cleanDetails)) {
+                when (
+                    val cleaned = planRepository.editAsync(
+                        id = existing.id,
+                        details = cleanDetails,
+                    )
+                ) {
                     is PlanMutationResult.PersistFailed -> {
                         VoxDebugLog.e(
                             "Plan",
@@ -189,7 +228,7 @@ class ActionTransparencyCoordinator(
             }
             val merged = mergeTelegramGuard(existing)
             when (
-                val marked = planRepository.markInProgress(
+                val marked = planRepository.markInProgressAsync(
                     existing.id,
                     unconfirmedTelegramSends = merged,
                 )
@@ -220,7 +259,7 @@ class ActionTransparencyCoordinator(
             if (matchInProgress != null) {
                 val merged = mergeTelegramGuard(matchInProgress)
                 when (
-                    val marked = planRepository.markInProgress(
+                    val marked = planRepository.markInProgressAsync(
                         matchInProgress.id,
                         unconfirmedTelegramSends = merged,
                     )
@@ -243,7 +282,7 @@ class ActionTransparencyCoordinator(
                 trackerTitle = matchInProgress.title
             } else {
                 when (
-                    val added = planRepository.add(
+                    val added = planRepository.addAsync(
                         title = ActionStepSpeechFormatter.forSpeech(trimmed, 48)
                             .ifBlank { "Задача" },
                         details = trimmed,
@@ -287,6 +326,7 @@ class ActionTransparencyCoordinator(
 
         lastPlanTaskId = resolvedId
         pausedPersistAttempted = false
+        clearTerminalOverride(resolvedId)
         VoxDebugLog.i("Plan", "beginUserTask planTaskId=$resolvedId saved=$savedToPlan")
         AssistRuntime.toggleFlapGuard.reset()
         tracker.start(
@@ -377,42 +417,70 @@ class ActionTransparencyCoordinator(
             val snap = tracker.snapshot.value
             val id = boundPlanId(snap.planTaskId)
             val last = snap.lastCompletedStep?.humanDescription ?: snap.currentStepLabel
+            // Immediate UX: cancel tracker + hide overlay on the caller thread.
             tracker.cancel(reason = "overlay_stop")
             hideOverlayNow()
-            if (!id.isNullOrBlank() && !id.startsWith("ephemeral-")) {
-                planRepository.persistFromCallback {
-                    when (
-                        val cancelled = planRepository.markCancelled(
-                            id = id,
-                            lastCompletedStep = last,
-                        )
-                    ) {
-                        is PlanMutationResult.Ok -> {
-                            TelegramResumeSendGuard.clearForPlan(id)
-                            AssistRuntime.resumeGuardAllowAsk = false
-                            VoxDebugLog.i("Plan", "markCancelled id=$id reason=overlay_stop")
-                        }
-                        is PlanMutationResult.PersistFailed -> {
-                            VoxDebugLog.e(
-                                "Plan",
-                                "markCancelled not saved id=$id kind=${cancelled.kind}",
-                            )
-                            noteUserNotice("Остановка не сохранена в плане.")
-                        }
-                        PlanMutationResult.NotFound,
-                        PlanMutationResult.Stale,
-                        -> {
-                            VoxDebugLog.e("Plan", "markCancelled not found id=$id")
-                        }
-                    }
-                }
-            } else if (!id.isNullOrBlank()) {
-                TelegramResumeSendGuard.clearForPlan(id)
-            }
+            scheduleCancelledDurable(id, last)
             true
         } finally {
             // Leave the flag true until the agent job's CancellationException settles;
             // cleared by [clearUserOverlayStopFlag] from the session controller.
+        }
+    }
+
+    private fun scheduleCancelledDurable(id: String?, last: String?) {
+        if (id.isNullOrBlank()) return
+        if (id.startsWith("ephemeral-")) {
+            TelegramResumeSendGuard.clearForPlan(id)
+            return
+        }
+        val priorStatus = planRepository.find(id)?.status
+        planRepository.publishOptimisticStatus(
+            id = id,
+            status = PlanTaskStatus.CANCELLED,
+            lastCompletedStep = last,
+            clearUnconfirmedTelegramSends = true,
+        )
+        val epoch = claimTerminal(id, PlanTaskStatus.CANCELLED)
+        scheduleDurablePlanWrite(id, epoch) {
+            applyMarkCancelledDurable(id, last, priorStatus)
+        }
+    }
+
+    private suspend fun applyMarkCancelledDurable(
+        id: String,
+        last: String?,
+        priorStatus: PlanTaskStatus?,
+    ) {
+        when (
+            val cancelled = planRepository.markCancelledAsync(
+                id = id,
+                lastCompletedStep = last,
+            )
+        ) {
+            is PlanMutationResult.Ok -> {
+                TelegramResumeSendGuard.clearForPlan(id)
+                AssistRuntime.resumeGuardAllowAsk = false
+                VoxDebugLog.i("Plan", "markCancelled id=$id reason=overlay_stop")
+            }
+            is PlanMutationResult.PersistFailed -> {
+                if (priorStatus != null) {
+                    planRepository.publishOptimisticStatus(
+                        id = id,
+                        status = priorStatus,
+                        lastCompletedStep = last,
+                    )
+                }
+                clearTerminalOverride(id)
+                VoxDebugLog.e(
+                    "Plan",
+                    "markCancelled not saved id=$id kind=${cancelled.kind}",
+                )
+                noteUserNotice("Остановка не сохранена в плане.")
+            }
+            PlanMutationResult.NotFound,
+            PlanMutationResult.Stale,
+            -> VoxDebugLog.e("Plan", "markCancelled not found id=$id")
         }
     }
 
@@ -461,8 +529,8 @@ class ActionTransparencyCoordinator(
 
     fun getLastAction(): ToolResult = ToolResult.Ok(tracker.lastActionSummary())
 
-    private fun planReadError(): ToolResult.Err? {
-        planRepository.retryLoadIfIoError()
+    private suspend fun planReadError(): ToolResult.Err? {
+        planRepository.retryLoadAsync()
         return when (planRepository.loadHealth.value) {
             is PlanLoadHealth.IoError, PlanLoadHealth.Unrecoverable ->
                 ToolResult.Err("Не удалось прочитать план задач.")
@@ -470,11 +538,11 @@ class ActionTransparencyCoordinator(
         }
     }
 
-    fun listPlanTasks(): ToolResult =
+    suspend fun listPlanTasks(): ToolResult =
         planReadError() ?: ToolResult.Ok(planRepository.formatListForTool())
 
-    fun addPlanTask(title: String, details: String, note: String?): ToolResult = when (
-        val result = planRepository.add(title = title, details = details, scheduledNote = note)
+    suspend fun addPlanTask(title: String, details: String, note: String?): ToolResult = when (
+        val result = planRepository.addAsync(title = title, details = details, scheduledNote = note)
     ) {
         is PlanMutationResult.Ok ->
             ToolResult.Ok("Добавил задачу в план: ${result.value.title}")
@@ -486,7 +554,7 @@ class ActionTransparencyCoordinator(
             ToolResult.Err("Не удалось сохранить задачу в план.")
     }
 
-    fun editPlanTask(
+    suspend fun editPlanTask(
         idOrTitle: String,
         title: String?,
         details: String?,
@@ -511,7 +579,7 @@ class ActionTransparencyCoordinator(
                 return ToolResult.Err(PlanTargetSpeech.storeUnreadable(locale))
         }
         return when (
-            val updated = planRepository.edit(
+            val updated = planRepository.editAsync(
                 id = task.id,
                 title = title,
                 details = details,
@@ -544,7 +612,7 @@ class ActionTransparencyCoordinator(
     /**
      * Resolves [delete_plan_task] before ConfirmationGuard publishes pending consent.
      */
-    fun prepareDeleteConfirmation(
+    suspend fun prepareDeleteConfirmation(
         arguments: String,
         @Suppress("UNUSED_PARAMETER") defaultSummary: String,
     ): SensitiveCallPrep {
@@ -590,7 +658,7 @@ class ActionTransparencyCoordinator(
         }
     }
 
-    fun deletePlanTask(
+    suspend fun deletePlanTask(
         idOrTitle: String,
         confirmedTitle: String? = null,
         confirmedDetails: String? = null,
@@ -624,8 +692,8 @@ class ActionTransparencyCoordinator(
         return commitDelete(PlanConsentSnapshot.of(task))
     }
 
-    private fun commitDelete(consent: PlanConsentSnapshot): ToolResult =
-        when (val deleted = planRepository.delete(consent.id, consent)) {
+    private suspend fun commitDelete(consent: PlanConsentSnapshot): ToolResult =
+        when (val deleted = planRepository.deleteAsync(consent.id, consent)) {
             is PlanMutationResult.Ok -> {
                 cancelRunIfMatches(consent.id)
                 TelegramResumeSendGuard.clearForPlan(consent.id)
@@ -660,13 +728,13 @@ class ActionTransparencyCoordinator(
      * Deletes a Plan task from UI. [consent] must match the dialog that was shown.
      * Cancels the agent and clears overlay only when that id is the active/paused run.
      */
-    fun deletePlanTaskFromUi(
+    suspend fun deletePlanTaskFromUi(
         taskId: String,
         consent: PlanConsentSnapshot? = null,
     ): PlanMutationResult<Unit> {
         val health = planRepository.loadHealth.value
         if (health is PlanLoadHealth.IoError) {
-            planRepository.retryLoadIfIoError()
+            planRepository.retryLoadAsync()
             if (planRepository.loadHealth.value is PlanLoadHealth.IoError) {
                 return PlanMutationResult.PersistFailed(
                     (planRepository.loadHealth.value as PlanLoadHealth.IoError).kind,
@@ -678,7 +746,7 @@ class ActionTransparencyCoordinator(
         if (snapshot.id != taskId.trim()) {
             return PlanMutationResult.NotFound
         }
-        return when (val deleted = planRepository.delete(snapshot.id, snapshot)) {
+        return when (val deleted = planRepository.deleteAsync(snapshot.id, snapshot)) {
             is PlanMutationResult.Ok -> {
                 cancelRunIfMatches(snapshot.id)
                 TelegramResumeSendGuard.clearForPlan(snapshot.id)
@@ -750,10 +818,10 @@ class ActionTransparencyCoordinator(
      * Persist current [TelegramResumeSendGuard] entries for the active Plan row
      * only (no message text in logs). Called after unconfirmed / verified send paths.
      */
-    fun persistUnconfirmedTelegramSends() {
+    suspend fun persistUnconfirmedTelegramSends() {
         val id = activePlanTaskId() ?: return
         val snap = TelegramResumeSendGuard.snapshotForPlan(id)
-        when (val saved = planRepository.setUnconfirmedTelegramSends(id, snap)) {
+        when (val saved = planRepository.setUnconfirmedTelegramSendsAsync(id, snap)) {
             is PlanMutationResult.Ok -> {
                 VoxDebugLog.i(
                     "Plan",
@@ -779,7 +847,7 @@ class ActionTransparencyCoordinator(
      * Marks task IN_PROGRESS, starts tracker, returns LLM-facing instruction
      * so the current ReAct loop can continue the work.
      */
-    fun resumePlanTask(idOrTitle: String?): ToolResult {
+    suspend fun resumePlanTask(idOrTitle: String?): ToolResult {
         planReadError()?.let { return it }
         val task = when {
             idOrTitle.isNullOrBlank() -> resolveLatestResumable()
@@ -819,9 +887,23 @@ class ActionTransparencyCoordinator(
             }
         }
         val clean = ensureCleanDetails(task)
+        if (clean.details != task.details) {
+            when (
+                val cleaned = planRepository.editAsync(id = clean.id, details = clean.details)
+            ) {
+                is PlanMutationResult.PersistFailed -> {
+                    VoxDebugLog.e(
+                        "Plan",
+                        "resumePlanTask clean details not saved kind=${cleaned.kind}",
+                    )
+                }
+                else -> Unit
+            }
+        }
+        clearTerminalOverride(clean.id)
         val merged = mergeTelegramGuard(clean)
         when (
-            val marked = planRepository.markInProgress(
+            val marked = planRepository.markInProgressAsync(
                 clean.id,
                 unconfirmedTelegramSends = merged,
             )
@@ -873,12 +955,7 @@ class ActionTransparencyCoordinator(
      * Does not start the tracker itself — [beginUserTask] with [UiResume.planTaskId] owns that.
      */
     fun prepareUiResume(task: PlanTask): UiResume {
-        // beginUserTask normalizes the persisted row on the agent worker.
-        val clean = task.copy(
-            details = stripResumeAnnotations(task.details).ifBlank {
-                task.details
-            },
-        )
+        val clean = ensureCleanDetails(task)
         VoxDebugLog.i("Plan", "prepareUiResume id=${clean.id} status=${clean.status}")
         return UiResume(
             planTaskId = clean.id,
@@ -897,7 +974,7 @@ class ActionTransparencyCoordinator(
         tracker.snapshot.value.instruction?.takeIf { it.isNotBlank() }
             ?: lastPlanTaskId?.let { planRepository.find(it)?.details }
 
-    fun rearmCurrentRun(): BeginUserTaskResult {
+    suspend fun rearmCurrentRun(): BeginUserTaskResult {
         val snapId = tracker.snapshot.value.planTaskId
         val id = listOf(snapId, lastPlanTaskId).firstOrNull {
             !it.isNullOrBlank() && !it.startsWith("ephemeral-")
@@ -943,7 +1020,7 @@ class ActionTransparencyCoordinator(
     fun hasUnconfirmedTelegramSend(): Boolean =
         activePlanTaskId()?.let { TelegramResumeSendGuard.snapshotForPlan(it).isNotEmpty() } == true
 
-    fun onAgentTurnFinished(outcome: AgentTurnOutcome) {
+    suspend fun onAgentTurnFinished(outcome: AgentTurnOutcome) {
         val id = boundPlanId(tracker.snapshot.value.planTaskId)
         val effective = if (outcome == AgentTurnOutcome.Completed && hasUnconfirmedTelegramSend()) {
             AgentTurnOutcome.Failed
@@ -957,27 +1034,43 @@ class ActionTransparencyCoordinator(
                     if (!id.isNullOrBlank()) {
                         if (id.startsWith("ephemeral-")) {
                             // Start already queued the single unsaved notice.
+                        } else if (shouldSuppressCompletedWrite(id)) {
+                            VoxDebugLog.i(
+                                "Plan",
+                                "markCompleted suppressed — terminal override id=$id " +
+                                    "status=${terminalOverrideByPlanId[id]}",
+                            )
                         } else {
-                            when (val completed = planRepository.markCompleted(id)) {
-                                is PlanMutationResult.Ok -> {
-                                    TelegramResumeSendGuard.clearForPlan(id)
-                                    AssistRuntime.resumeGuardAllowAsk = false
-                                    VoxDebugLog.i("Plan", "markCompleted id=$id")
-                                }
-                                is PlanMutationResult.PersistFailed -> {
-                                    VoxDebugLog.e(
+                            val epoch = nextWriteEpoch(id)
+                            scheduleDurablePlanWrite(id, epoch) {
+                                if (shouldSuppressCompletedWrite(id)) {
+                                    VoxDebugLog.i(
                                         "Plan",
-                                        "markCompleted not saved id=$id kind=${completed.kind}",
+                                        "markCompleted skipped after stop/pause id=$id",
                                     )
-                                    noteUserNotice(
-                                        "Действие выполнено, но отметку в плане сохранить не удалось.",
-                                    )
+                                    return@scheduleDurablePlanWrite
                                 }
-                                PlanMutationResult.NotFound,
-                                PlanMutationResult.Stale,
-                                -> {
-                                    VoxDebugLog.e("Plan", "markCompleted not found id=$id")
-                                    noteUserNotice("Задача не найдена.")
+                                when (val completed = planRepository.markCompletedAsync(id)) {
+                                    is PlanMutationResult.Ok -> {
+                                        TelegramResumeSendGuard.clearForPlan(id)
+                                        AssistRuntime.resumeGuardAllowAsk = false
+                                        VoxDebugLog.i("Plan", "markCompleted id=$id")
+                                    }
+                                    is PlanMutationResult.PersistFailed -> {
+                                        VoxDebugLog.e(
+                                            "Plan",
+                                            "markCompleted not saved id=$id kind=${completed.kind}",
+                                        )
+                                        noteUserNotice(
+                                            "Действие выполнено, но отметку в плане сохранить не удалось.",
+                                        )
+                                    }
+                                    PlanMutationResult.NotFound,
+                                    PlanMutationResult.Stale,
+                                    -> {
+                                        VoxDebugLog.e("Plan", "markCompleted not found id=$id")
+                                        noteUserNotice("Задача не найдена.")
+                                    }
                                 }
                             }
                         }
@@ -1047,64 +1140,125 @@ class ActionTransparencyCoordinator(
         pausedPersistAttempted = true
         val rawId = snapshot.planTaskId
         val planId = boundPlanId(rawId)
+        val last = snapshot.lastCompletedStep?.humanDescription ?: snapshot.currentStepLabel
         val sends = listOfNotNull(rawId, planId).distinct()
             .flatMap { TelegramResumeSendGuard.snapshotForPlan(it) }
             .distinctBy { it.chatNorm to it.textNorm }
-        planRepository.persistFromCallback {
-            if (planId != null && planId.startsWith("ephemeral-")) {
-                when (
-                    val added = planRepository.add(
-                        title = snapshot.title ?: cleanInstruction.take(48),
-                        details = cleanInstruction,
-                        status = PlanTaskStatus.PAUSED,
-                        lastCompletedStep = snapshot.lastCompletedStep?.humanDescription
-                            ?: snapshot.currentStepLabel,
-                        unconfirmedTelegramSends = sends,
-                    )
-                ) {
-                    is PlanMutationResult.Ok -> {
-                        lastPlanTaskId = added.value.id
-                        ephemeralSourceId = planId
-                        ephemeralBoundId = added.value.id
-                        if (sends.isNotEmpty()) {
-                            TelegramResumeSendGuard.mergeWithPlan(added.value.id, sends)
-                            TelegramResumeSendGuard.clearForPlan(planId)
-                        }
-                    }
-                    else -> noteUserNotice("Не удалось сохранить паузу в плане.")
-                }
-                return@persistFromCallback
-            }
+        val req = PausedPersistRequest(
+            snapshot = snapshot,
+            planId = planId,
+            cleanInstruction = cleanInstruction,
+            last = last,
+            sends = sends,
+            reason = reason,
+        )
+        if (planId != null && planId.startsWith("ephemeral-")) {
+            scheduleEphemeralPausedDurable(req)
+            return
+        }
+        scheduleKnownPausedDurable(req)
+        hideOverlayNow()
+    }
+
+    private data class PausedPersistRequest(
+        val snapshot: ActionRunSnapshot,
+        val planId: String?,
+        val cleanInstruction: String,
+        val last: String?,
+        val sends: List<ru.vox.assistant.data.UnconfirmedTelegramSend>,
+        val reason: String,
+    )
+
+    private fun scheduleEphemeralPausedDurable(req: PausedPersistRequest) {
+        val planId = req.planId ?: return
+        val epoch = claimTerminal(planId, PlanTaskStatus.PAUSED)
+        scheduleDurablePlanWrite(planId, epoch) {
             when (
-                val saved = planRepository.savePausedFromRun(
-                    instruction = cleanInstruction,
-                    title = snapshot.title,
-                    lastCompletedStep = snapshot.lastCompletedStep?.humanDescription
-                        ?: snapshot.currentStepLabel,
-                    existingTaskId = planId,
-                    unconfirmedTelegramSends = sends.takeIf { it.isNotEmpty() },
+                val added = planRepository.addAsync(
+                    title = req.snapshot.title ?: req.cleanInstruction.take(48),
+                    details = req.cleanInstruction,
+                    status = PlanTaskStatus.PAUSED,
+                    lastCompletedStep = req.last,
+                    unconfirmedTelegramSends = req.sends,
                 )
             ) {
                 is PlanMutationResult.Ok -> {
-                    VoxDebugLog.i(
-                        "Plan",
-                        "paused task id=${saved.value.id} reason=$reason " +
-                            "unconfirmedSends=${sends.size}",
+                    lastPlanTaskId = added.value.id
+                    ephemeralSourceId = planId
+                    ephemeralBoundId = added.value.id
+                    if (req.sends.isNotEmpty()) {
+                        TelegramResumeSendGuard.mergeWithPlan(added.value.id, req.sends)
+                        TelegramResumeSendGuard.clearForPlan(planId)
+                    }
+                }
+                else -> noteUserNotice("Не удалось сохранить паузу в плане.")
+            }
+        }
+    }
+
+    private fun scheduleKnownPausedDurable(req: PausedPersistRequest) {
+        val planId = req.planId
+        val epochKey = planId ?: "pause-${UUID.randomUUID()}"
+        val priorStatus = planId?.let { planRepository.find(it)?.status }
+        if (!planId.isNullOrBlank()) {
+            planRepository.publishOptimisticStatus(
+                id = planId,
+                status = PlanTaskStatus.PAUSED,
+                lastCompletedStep = req.last,
+            )
+        }
+        val epoch = claimTerminal(epochKey, PlanTaskStatus.PAUSED)
+        scheduleDurablePlanWrite(epochKey, epoch) {
+            applySavePausedDurable(req, priorStatus)
+        }
+    }
+
+    private suspend fun applySavePausedDurable(
+        req: PausedPersistRequest,
+        priorStatus: PlanTaskStatus?,
+    ) {
+        val planId = req.planId
+        // CANCELLED from overlay Stop wins over a later pause persist.
+        if (terminalOverrideByPlanId[planId] == PlanTaskStatus.CANCELLED) {
+            VoxDebugLog.i("Plan", "persistPaused skipped — CANCELLED wins id=$planId")
+            return
+        }
+        when (
+            val saved = planRepository.savePausedFromRunAsync(
+                instruction = req.cleanInstruction,
+                title = req.snapshot.title,
+                lastCompletedStep = req.last,
+                existingTaskId = planId,
+                unconfirmedTelegramSends = req.sends.takeIf { it.isNotEmpty() },
+            )
+        ) {
+            is PlanMutationResult.Ok -> {
+                VoxDebugLog.i(
+                    "Plan",
+                    "paused task id=${saved.value.id} reason=${req.reason} " +
+                        "unconfirmedSends=${req.sends.size}",
+                )
+            }
+            is PlanMutationResult.PersistFailed -> {
+                if (!planId.isNullOrBlank() && priorStatus != null) {
+                    planRepository.publishOptimisticStatus(
+                        id = planId,
+                        status = priorStatus,
+                        lastCompletedStep = req.last,
                     )
+                    clearTerminalOverride(planId)
                 }
-                is PlanMutationResult.PersistFailed -> {
-                    VoxDebugLog.e(
-                        "Plan",
-                        "persistPaused not saved reason=$reason kind=${saved.kind}",
-                    )
-                    noteUserNotice("Не удалось сохранить паузу в плане.")
-                }
-                PlanMutationResult.NotFound,
-                PlanMutationResult.Stale,
-                -> {
-                    VoxDebugLog.e("Plan", "persistPaused not found reason=$reason")
-                    noteUserNotice("Задача не найдена.")
-                }
+                VoxDebugLog.e(
+                    "Plan",
+                    "persistPaused not saved reason=${req.reason} kind=${saved.kind}",
+                )
+                noteUserNotice("Не удалось сохранить паузу в плане.")
+            }
+            PlanMutationResult.NotFound,
+            PlanMutationResult.Stale,
+            -> {
+                VoxDebugLog.e("Plan", "persistPaused not found reason=${req.reason}")
+                noteUserNotice("Задача не найдена.")
             }
         }
     }
@@ -1123,10 +1277,62 @@ class ActionTransparencyCoordinator(
     private fun ensureCleanDetails(task: PlanTask): PlanTask {
         val clean = stripResumeAnnotations(task.details)
         if (clean == task.details || clean.isBlank()) return task
-        return when (val edited = planRepository.edit(id = task.id, details = clean)) {
-            is PlanMutationResult.Ok -> edited.value
-            else -> task.copy(details = clean)
+        // Memory-only cleanup for sync UI resume prep; durable edit happens on resume mark.
+        return task.copy(details = clean)
+    }
+
+    private fun nextWriteEpoch(planId: String): Long =
+        writeEpochByPlanId.getOrPut(planId) { AtomicLong(0) }.incrementAndGet()
+
+    private fun claimTerminal(planId: String, status: PlanTaskStatus): Long {
+        terminalOverrideByPlanId.compute(planId) { _, existing ->
+            when {
+                existing == PlanTaskStatus.CANCELLED -> existing
+                status == PlanTaskStatus.CANCELLED -> status
+                else -> status
+            }
         }
+        return nextWriteEpoch(planId)
+    }
+
+    private fun shouldSuppressCompletedWrite(planId: String): Boolean {
+        val terminal = terminalOverrideByPlanId[planId] ?: return false
+        return terminal == PlanTaskStatus.CANCELLED || terminal == PlanTaskStatus.PAUSED
+    }
+
+    private fun clearTerminalOverride(planId: String?) {
+        if (planId.isNullOrBlank()) return
+        terminalOverrideByPlanId.remove(planId)
+    }
+
+    /**
+     * Durable Plan mutation on [appScope] / IO. [NonCancellable] so Activity
+     * teardown cannot abort the commit after Stop already updated UX.
+     */
+    private fun scheduleDurablePlanWrite(planId: String, epoch: Long, block: suspend () -> Unit) {
+        val job = planRepository.persistFromCallback(appScope) {
+            withContext(NonCancellable) {
+                val latest = writeEpochByPlanId[planId]?.get() ?: epoch
+                if (epoch != latest) {
+                    VoxDebugLog.d(
+                        "Plan",
+                        "durable write skipped stale epoch=$epoch latest=$latest id=$planId",
+                    )
+                    return@withContext
+                }
+                block()
+            }
+        }
+        synchronized(durableJobsLock) {
+            durableJobs.removeAll { !it.isActive }
+            durableJobs.add(job)
+        }
+    }
+
+    /** Test helper: wait for scheduled durable Plan writes. */
+    suspend fun awaitDurablePlanWritesForTest() {
+        val jobs = synchronized(durableJobsLock) { durableJobs.toList() }
+        jobs.forEach { it.join() }
     }
 
     private fun parseDeleteLabel(arguments: String): String? {

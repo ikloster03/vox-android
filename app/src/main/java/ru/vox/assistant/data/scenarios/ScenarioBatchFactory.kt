@@ -100,14 +100,8 @@ object ScenarioBatchFactory {
         )
         val builtin = BuiltinScenarioExecutor(
             device = device,
-            tasks = ru.vox.core.data.tasks.SyncVoxTasksAccess(
-                app.voxTasksStore,
-                app.storageDispatchers,
-            ),
-            notes = ru.vox.core.data.notes.SyncVoxNotesAccess(
-                app.voxNotesStore,
-                app.storageDispatchers,
-            ),
+            tasks = app.voxTasksStore,
+            notes = app.voxNotesStore,
             recipes = RecipeSink(app, ActionRecipeRecorder(app.actionMemoryStore)),
             media = mediaDevice,
             profile = romProfile,
@@ -175,7 +169,7 @@ object ScenarioBatchFactory {
 
         override fun click(node: DistilledNode) = recorder.onUiAction("click", node, null, true)
 
-        override fun finish(success: Boolean) {
+        override suspend fun finish(success: Boolean) {
             val clicks = recorder.current()?.steps?.count { it.actionType == "click" } ?: 0
             recorder.commitIfSuccessful(success && clicks > 0)
         }

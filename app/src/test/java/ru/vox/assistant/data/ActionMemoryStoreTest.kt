@@ -31,7 +31,7 @@ class ActionMemoryStoreTest {
     }
 
     @Test
-    fun upsert_persistsAcrossReload() {
+    fun upsert_persistsAcrossReload() = runBlocking {
         val file = File(tmp.root, ActionMemoryStore.FILE_NAME)
         val first = runBlocking { ActionMemoryStore(file).also { it.load() } }
         val saved = first.upsert(
@@ -141,7 +141,7 @@ class ActionMemoryStoreTest {
     }
 
     @Test
-    fun recordFailure_disablesAtThree() {
+    fun recordFailure_disablesAtThree() = runBlocking {
         val s = store()
         s.upsert(ActionRecipe(id = "f", title = "Flaky", enabled = true, failCount = 0))
         assertTrue(s.recordFailure("f")!!.enabled)
@@ -153,7 +153,7 @@ class ActionMemoryStoreTest {
     }
 
     @Test
-    fun recordSuccess_and_heal_resetFailCount() {
+    fun recordSuccess_and_heal_resetFailCount() = runBlocking {
         val s = store()
         s.upsert(
             ActionRecipe(

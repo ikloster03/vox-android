@@ -14,10 +14,8 @@ class ActionRecipeReplayer(
     private val store: ActionMemoryStore,
 ) {
     sealed class Outcome {
-        data class Success(
-            val recipe: ActionRecipe,
-            val completedSteps: List<ActionRecipeStep>,
-        ) : Outcome()
+        data class Success(val recipe: ActionRecipe, val completedSteps: List<ActionRecipeStep>) :
+            Outcome()
 
         data class Fallback(
             val recipe: ActionRecipe,
@@ -70,7 +68,13 @@ class ActionRecipeReplayer(
                         .ifBlank { step.selector.packageName?.trim().orEmpty() }
                         .ifBlank { expectedPackage }
                     if (pkg.isEmpty()) {
-                        return fallback(recipe, completed, "open_app_missing_package", step.ordinal, nowMs)
+                        return fallback(
+                            recipe,
+                            completed,
+                            "open_app_missing_package",
+                            step.ordinal,
+                            nowMs,
+                        )
                     }
                     val launched = device.openApp(pkg)
                     if (!launched) {
@@ -102,15 +106,23 @@ class ActionRecipeReplayer(
                         )
                     }
                     val liveNodes = device.currentNodes()
-                    val isSetToggle = step.actionType.equals(ActionRecipeRecorder.ACTION_SET_TOGGLE, ignoreCase = true)
+                    val isSetToggle = step.actionType.equals(
+                        ActionRecipeRecorder.ACTION_SET_TOGGLE,
+                        ignoreCase = true,
+                    )
                     val matched = if (isSetToggle) {
-                        val ctx = ActionRecipeRowGuard.resolveRowContext(step.rowContext, slotValues, userQueryHint)
+                        val ctx = ActionRecipeRowGuard.resolveRowContext(
+                            step.rowContext,
+                            slotValues,
+                            userQueryHint,
+                        )
                         val time = ru.vox.feature.a11y.ToggleSetPolicy.extractTime(ctx)
                         val hits = if (time != null) {
                             ru.vox.feature.a11y.ToggleSetPolicy.togglesForTime(liveNodes, time)
                         } else {
                             liveNodes.filter {
-                                ctx != null && ru.vox.feature.a11y.ToggleSetPolicy.isToggleLike(it) &&
+                                ctx != null &&
+                                    ru.vox.feature.a11y.ToggleSetPolicy.isToggleLike(it) &&
                                     it.row?.contains(ctx, ignoreCase = true) == true
                             }
                         }
@@ -169,87 +181,118 @@ class ActionRecipeReplayer(
                         null
                     }
                     if (isSetToggle && toggleGoal == null) {
-                        return fallback(recipe, completed, "missing_toggle_state", step.ordinal, nowMs)
+                        return fallback(
+                            recipe,
+                            completed,
+                            "missing_toggle_state",
+                            step.ordinal,
+                            nowMs,
+                        )
                     }
                     if (toggleGoal != null) {
                         val before = ru.vox.feature.a11y.ToggleSetPolicy.resolveChecked(matched)
-                            ?: return fallback(recipe, completed, "toggle_state_unknown", step.ordinal, nowMs)
+                            ?: return fallback(
+                                recipe,
+                                completed,
+                                "toggle_state_unknown",
+                                step.ordinal,
+                                nowMs,
+                            )
                         if (before == toggleGoal) {
                             true
-                        } else if (ru.vox.feature.a11y.ClickOcclusionPolicy.shouldRefuse(matched, liveNodes) != null) {
-                            return fallback(recipe, completed, "toggle_occluded", step.ordinal, nowMs)
+                        } else if (ru.vox.feature.a11y.ClickOcclusionPolicy.shouldRefuse(
+                                matched,
+                                liveNodes,
+                            ) !=
+                            null
+                        ) {
+                            return fallback(
+                                recipe,
+                                completed,
+                                "toggle_occluded",
+                                step.ordinal,
+                                nowMs,
+                            )
                         } else {
                             val clicked = device.performToggleClick(
                                 matched.id,
-                                ru.vox.feature.a11y.ClickTargetLabelPolicy.overlayAndSpeechLabel(matched, toggleGoal),
+                                ru.vox.feature.a11y.ClickTargetLabelPolicy.overlayAndSpeechLabel(
+                                    matched,
+                                    toggleGoal,
+                                ),
                             )
                             if (clicked) device.awaitScreenReady()
                             val after = ru.vox.feature.a11y.ToggleSetPolicy.resolveChecked(
-                                ru.vox.feature.a11y.ToggleSetPolicy.rematch(matched, device.currentNodes()),
+                                ru.vox.feature.a11y.ToggleSetPolicy.rematch(
+                                    matched,
+                                    device.currentNodes(),
+                                ),
                             )
                             clicked && after == toggleGoal
                         }
-                    } else when (step.actionType.lowercase()) {
-                        "set_text" -> {
-                            val text = resolveTextArg(step, slotValues)
-                            if (text == null) {
-                                return fallback(
-                                    recipe,
-                                    completed,
-                                    "missing_slot:${step.slotName}",
-                                    step.ordinal,
-                                    nowMs,
+                    } else {
+                        when (step.actionType.lowercase()) {
+                            "set_text" -> {
+                                val text = resolveTextArg(step, slotValues)
+                                if (text == null) {
+                                    return fallback(
+                                        recipe,
+                                        completed,
+                                        "missing_slot:${step.slotName}",
+                                        step.ordinal,
+                                        nowMs,
+                                    )
+                                }
+                                val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
+                                val gate = TelegramRecipientGate.beforeTypeOrSend(
+                                    nodes = liveNodes,
+                                    packageName = pkg,
+                                    expectedChatQueries = expectedTelegramChatQueries,
+                                    targetNode = matched,
+                                    action = TelegramRecipientGate.Action.SET_TEXT,
+                                )
+                                if (!gate.allowed) {
+                                    return fallback(
+                                        recipe,
+                                        completed,
+                                        "telegram_recipient_unverified",
+                                        step.ordinal,
+                                        nowMs,
+                                    )
+                                }
+                                device.performSetText(matched.id, text)
+                            }
+                            "click" -> {
+                                val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
+                                val sendGate = TelegramRecipientGate.beforeTypeOrSend(
+                                    nodes = liveNodes,
+                                    packageName = pkg,
+                                    expectedChatQueries = expectedTelegramChatQueries,
+                                    targetNode = matched,
+                                    action = TelegramRecipientGate.Action.CLICK_SEND,
+                                )
+                                if (!sendGate.allowed) {
+                                    return fallback(
+                                        recipe,
+                                        completed,
+                                        "telegram_recipient_unverified",
+                                        step.ordinal,
+                                        nowMs,
+                                    )
+                                }
+                                device.performClick(
+                                    matched.id,
+                                    matched.left,
+                                    matched.top,
+                                    matched.right,
+                                    matched.bottom,
                                 )
                             }
-                            val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
-                            val gate = TelegramRecipientGate.beforeTypeOrSend(
-                                nodes = liveNodes,
-                                packageName = pkg,
-                                expectedChatQueries = expectedTelegramChatQueries,
-                                targetNode = matched,
-                                action = TelegramRecipientGate.Action.SET_TEXT,
-                            )
-                            if (!gate.allowed) {
-                                return fallback(
-                                    recipe,
-                                    completed,
-                                    "telegram_recipient_unverified",
-                                    step.ordinal,
-                                    nowMs,
-                                )
-                            }
-                            device.performSetText(matched.id, text)
+                            "scroll" -> device.performScroll(matched.id)
+                            else -> false
+                        }.also {
+                            if (it) device.awaitScreenReady()
                         }
-                        "click" -> {
-                            val pkg = livePkg.ifBlank { stepPkg }.ifBlank { expectedPackage }
-                            val sendGate = TelegramRecipientGate.beforeTypeOrSend(
-                                nodes = liveNodes,
-                                packageName = pkg,
-                                expectedChatQueries = expectedTelegramChatQueries,
-                                targetNode = matched,
-                                action = TelegramRecipientGate.Action.CLICK_SEND,
-                            )
-                            if (!sendGate.allowed) {
-                                return fallback(
-                                    recipe,
-                                    completed,
-                                    "telegram_recipient_unverified",
-                                    step.ordinal,
-                                    nowMs,
-                                )
-                            }
-                            device.performClick(
-                                matched.id,
-                                matched.left,
-                                matched.top,
-                                matched.right,
-                                matched.bottom,
-                            )
-                        }
-                        "scroll" -> device.performScroll(matched.id)
-                        else -> false
-                    }.also {
-                        if (it) device.awaitScreenReady()
                     }
                 }
                 else -> {
@@ -264,20 +307,23 @@ class ActionRecipeReplayer(
             }
 
             if (!ok) {
-                return fallback(recipe, completed, "step_failed:${step.actionType}", step.ordinal, nowMs)
+                return fallback(
+                    recipe,
+                    completed,
+                    "step_failed:${step.actionType}",
+                    step.ordinal,
+                    nowMs,
+                )
             }
             completed += step
         }
 
-        store.recordSuccess(recipe.id, nowMs = nowMs)
+        store.recordSuccess(recipe.id, nowMs = nowMs) // suspend store API
         VoxDebugLog.i(LOG_TAG, "replay success id=${recipe.id}")
         return Outcome.Success(recipe, completed.toList())
     }
 
-    private fun resolveTextArg(
-        step: ActionRecipeStep,
-        slotValues: Map<String, String>,
-    ): String? {
+    private fun resolveTextArg(step: ActionRecipeStep, slotValues: Map<String, String>): String? {
         val slot = step.slotName?.trim().orEmpty()
         if (slot.isNotEmpty()) {
             return slotValues[slot]?.takeIf { it.isNotBlank() }
@@ -285,7 +331,7 @@ class ActionRecipeReplayer(
         return step.argValue
     }
 
-    private fun fallback(
+    private suspend fun fallback(
         recipe: ActionRecipe,
         completed: List<ActionRecipeStep>,
         reason: String,

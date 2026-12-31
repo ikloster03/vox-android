@@ -67,17 +67,6 @@ class AppUiMapStore(
         }
     }
 
-    /**
-     * Temporary bridge for explorer batch workers already on [Dispatchers.IO]
-     * (nested withContext(IO) can starve the pool). Not for Main UI.
-     */
-    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
-        lock.withLock {
-            ensureBootstrappedLocked()
-            block()
-        }
-    }
-
     fun list(): List<AppUiMap> = _maps.value
 
     fun findByPackage(packageName: String): AppUiMap? {
@@ -86,16 +75,13 @@ class AppUiMapStore(
         return _maps.value.firstOrNull { it.packageName.equals(key, ignoreCase = true) }
     }
 
+    /**
+     * Suspend upsert. Safe to call from applicationScope workers already on IO —
+     * [StorageDispatchers.onIo] re-enters inline when nested.
+     */
     suspend fun upsert(map: AppUiMap): AppUiMap {
         val cleaned = cleanedMap(map)
         onDiskAsync { persistUpsertLocked(cleaned) }
-        return cleaned
-    }
-
-    /** Explorer batch/session workers already on IO — avoid nested withContext(IO). */
-    fun upsertBlocking(map: AppUiMap): AppUiMap {
-        val cleaned = cleanedMap(map)
-        onDiskBlocking { persistUpsertLocked(cleaned) }
         return cleaned
     }
 

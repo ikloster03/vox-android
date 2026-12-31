@@ -44,7 +44,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun persistsTurnsAcrossReload() {
+    fun persistsTurnsAcrossReload() = runBlocking {
         val dir = tmp.newFolder("persist")
         val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
         val memory = File(dir, ChatMemoryStore.MEMORY_FILE_NAME)
@@ -59,7 +59,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun persistsToolsUsedButDoesNotInjectTagsIntoLlmHistory() {
+    fun persistsToolsUsedButDoesNotInjectTagsIntoLlmHistory() = runBlocking {
         val dir = tmp.newFolder("tools")
         val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
         val memory = File(dir, ChatMemoryStore.MEMORY_FILE_NAME)
@@ -127,7 +127,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun appendTurnStripsHallucinatedMetaTags() {
+    fun appendTurnStripsHallucinatedMetaTags() = runBlocking {
         val s = store()
         s.appendTurn("user", "открой заметки")
         s.appendTurn(
@@ -139,7 +139,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun appendTurnAndLlmContextSanitizeRawClickCommands() {
+    fun appendTurnAndLlmContextSanitizeRawClickCommands() = runBlocking {
         val s = store()
         s.appendTurn("user", "Поставь будильник на 16:30")
         s.appendTurn(
@@ -155,7 +155,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun appendTurnSanitizesErrorNodeRequiredStepGlue() {
+    fun appendTurnSanitizesErrorNodeRequiredStepGlue() = runBlocking {
         val s = store()
         s.appendTurn("user", "Отмени будильник на 16:30")
         s.appendTurn(
@@ -207,7 +207,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun contextWindowSlicesLastN() {
+    fun contextWindowSlicesLastN() = runBlocking {
         val s = store()
         repeat(25) { i ->
             s.appendTurn("user", "u$i")
@@ -220,7 +220,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun recentMessagesForLlm_stripsOrphanedUserBeforeAlarmRequest() {
+    fun recentMessagesForLlm_stripsOrphanedUserBeforeAlarmRequest() = runBlocking {
         val s = store()
         val t0 = 1_000_000L
         // Cancelled/timed-out turn left an orphan (0.17.1) — no assistant reply.
@@ -316,7 +316,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun cancelledMarkerPair_doesNotLeaveOrphanForNextSeed() {
+    fun cancelledMarkerPair_doesNotLeaveOrphanForNextSeed() = runBlocking {
         val s = store()
         val t0 = 50_000_000L
         s.appendTurn("user", "Позвони моей жене", timestamp = t0)
@@ -337,7 +337,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun selectTurnsForLlm_preservesUiHistoryIndependently() {
+    fun selectTurnsForLlm_preservesUiHistoryIndependently() = runBlocking {
         val s = store()
         val t0 = 60_000_000L
         s.appendTurn("user", "Позвони моей жене", timestamp = t0)

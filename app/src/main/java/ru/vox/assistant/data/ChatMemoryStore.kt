@@ -92,19 +92,15 @@ class ChatMemoryStore(
         }
     }
 
-    /**
-     * Temporary blocking bridge for sync agent hooks (roadmap 11).
-     * Must not be called from the main looper.
-     */
-    private fun recordIfReadable(block: () -> Unit) = storageDispatchers.blockingIo {
+    private suspend fun recordIfReadable(block: () -> Unit) = storageDispatchers.onIo {
         lock.withLock {
             if (_loadState.value !is StorageLoadState.Ready) readLocked()
-            // History is best effort. A failed read must never wipe the file or abort a turn.
+            // History is best effort. Never replace unreadable history or abort the agent.
             if (_loadState.value is StorageLoadState.Ready) block()
         }
     }
 
-    fun appendTurn(
+    suspend fun appendTurn(
         role: String,
         text: String,
         toolSummary: String? = null,
@@ -119,10 +115,13 @@ class ChatMemoryStore(
             toolsUsed = toolsUsed,
             timestamp = timestamp,
         )
-        recordIfReadable {
-            val next = (_messages.value + turn).takeLast(MAX_STORED_TURNS)
-            persistHistory(next)
-            _messages.value = next
+        // Durable commit: isolate from short-lived collector cancellation.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            recordIfReadable {
+                val next = (_messages.value + turn).takeLast(MAX_STORED_TURNS)
+                persistHistory(next)
+                _messages.value = next
+            }
         }
         return turn
     }

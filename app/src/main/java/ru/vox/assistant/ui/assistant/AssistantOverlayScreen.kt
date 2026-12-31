@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.core.debug.VoxDebugLog
 
@@ -290,7 +289,11 @@ fun AssistantOverlayScreen(
         }
     }
 
-    fun startListening(forConfirmation: Boolean = false, fromAutoAfterTts: Boolean = false) {
+    fun startListening(
+        forConfirmation: Boolean = false,
+        fromAutoAfterTts: Boolean = false,
+        preDelayMs: Long = 0L,
+    ) {
         val engine = stt
         if (engine == null) {
             phase = AssistUiPhase.Response
@@ -307,7 +310,12 @@ fun AssistantOverlayScreen(
             statusLine = context.getString(R.string.assist_mic_permission_title)
             return
         }
-        voiceSession.startListening(forConfirmation, fromAutoAfterTts, overlaySttUi)
+        voiceSession.startListening(
+            forConfirmation = forConfirmation,
+            fromAutoAfterTts = fromAutoAfterTts,
+            ui = overlaySttUi,
+            preDelayMs = preDelayMs,
+        )
     }
 
     // Confirmation-only: start STT after confirmation TTS (+ short pause). Never after final reply.
@@ -360,11 +368,19 @@ fun AssistantOverlayScreen(
         if (bargeInOnStart) {
             agentSession?.stopSpeaking()
             voiceSession.clearAutoListenAfterTts()
-            delay(PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS)
         }
-        // Open assistant → one listen for the user task. No auto-restart after the turn ends.
+        // Open assistant → one listen for the user task. Barge-in pause is owned by
+        // OverlayVoiceSession.listenJob so onStop cancels it (no mic after close).
         if (hasMicPermission()) {
-            startListening(forConfirmation = false, fromAutoAfterTts = false)
+            startListening(
+                forConfirmation = false,
+                fromAutoAfterTts = false,
+                preDelayMs = if (bargeInOnStart) {
+                    PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS
+                } else {
+                    0L
+                },
+            )
         } else {
             phase = AssistUiPhase.NeedMicPermission
             statusLine = context.getString(R.string.assist_mic_permission_title)
@@ -720,15 +736,15 @@ fun AssistantOverlayScreen(
                                     Button(
                                         onClick = {
                                             stopOverlayMedia(bargeIn = true)
-                                            scope.launch {
-                                                delay(
-                                                    PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS,
-                                                )
-                                                startListening(
-                                                    forConfirmation = false,
-                                                    fromAutoAfterTts = false,
-                                                )
-                                            }
+                                            // Delay must live under OverlayVoiceSession.listenJob —
+                                            // rememberCoroutineScope survives onStop and could reopen
+                                            // the mic after close if the delay finished mid-stop.
+                                            startListening(
+                                                forConfirmation = false,
+                                                fromAutoAfterTts = false,
+                                                preDelayMs =
+                                                PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS,
+                                            )
                                         },
                                         modifier = Modifier.semantics {
                                             contentDescription =

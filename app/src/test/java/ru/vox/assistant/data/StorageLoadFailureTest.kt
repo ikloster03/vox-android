@@ -61,18 +61,21 @@ class StorageLoadFailureTest {
                 Thread.currentThread() ===
                     caller
             }),
-            callbackScope = this,
         )
         val id = plan.addAsync(
             "Live",
             "running",
             status = PlanTaskStatus.IN_PROGRESS,
         ).requireOk().id
-        plan.persistFromCallback {
+        plan.persistFromCallback(
+            kotlinx.coroutines.CoroutineScope(
+                coroutineContext + kotlinx.coroutines.Dispatchers.IO,
+            ),
+        ) {
             check(Thread.currentThread() !== caller)
             started.countDown()
             check(release.await(5, TimeUnit.SECONDS))
-            plan.edit(id = id, status = PlanTaskStatus.PAUSED).requireOk()
+            plan.editAsync(id = id, status = PlanTaskStatus.PAUSED).requireOk()
         }
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS))

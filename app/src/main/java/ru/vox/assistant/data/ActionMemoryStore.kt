@@ -138,21 +138,16 @@ class ActionMemoryStore(
         }
     }
 
-    /** Temporary agent-coordinator bridge (roadmap 11). Not for Main UI. */
-    private fun <T> onDiskBlocking(block: () -> T): T = storageDispatchers.blockingIo {
-        lock.withLock {
-            ensureBootstrappedLocked()
-            block()
-        }
-    }
-
     fun list(): List<ActionRecipe> = _recipes.value
 
     fun listEnabled(): List<ActionRecipe> = _recipes.value.filter { it.enabled }
 
     fun findById(id: String): ActionRecipe? = _recipes.value.firstOrNull { it.id == id }
 
-    fun upsert(recipe: ActionRecipe, nowMs: Long = System.currentTimeMillis()): ActionRecipe {
+    suspend fun upsert(
+        recipe: ActionRecipe,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ActionRecipe {
         val cleanedTitle = recipe.title.trim().ifBlank { "Сценарий" }
         val toSave = recipe.copy(
             title = cleanedTitle,
@@ -168,7 +163,7 @@ class ActionMemoryStore(
             createdAt = if (recipe.createdAt <= 0L) nowMs else recipe.createdAt,
             lastUsedAt = if (recipe.lastUsedAt <= 0L) recipe.lastUsedAt else recipe.lastUsedAt,
         )
-        return onDiskBlocking {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == toSave.id }
             val next = if (index >= 0) {
                 val merged = toSave.copy(createdAt = _recipes.value[index].createdAt)
@@ -252,10 +247,10 @@ class ActionMemoryStore(
     /**
      * Marks a successful local replay or healed run.
      */
-    fun recordSuccess(id: String, nowMs: Long = System.currentTimeMillis()): ActionRecipe? {
-        return onDiskBlocking {
+    suspend fun recordSuccess(id: String, nowMs: Long = System.currentTimeMillis()): ActionRecipe? {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == id }
-            if (index < 0) return@onDiskBlocking null
+            if (index < 0) return@onDiskAsync null
             val current = _recipes.value[index]
             val updated = current.copy(
                 successCount = current.successCount + 1,
@@ -275,14 +270,14 @@ class ActionMemoryStore(
     /**
      * Increments [ActionRecipe.failCount]; disables auto-run when threshold is reached.
      */
-    fun recordFailure(
+    suspend fun recordFailure(
         id: String,
         nowMs: Long = System.currentTimeMillis(),
         disableAt: Int = FAIL_DISABLE_THRESHOLD,
     ): ActionRecipe? {
-        return onDiskBlocking {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == id }
-            if (index < 0) return@onDiskBlocking null
+            if (index < 0) return@onDiskAsync null
             val current = _recipes.value[index]
             val fails = current.failCount + 1
             val updated = current.copy(
@@ -305,7 +300,7 @@ class ActionMemoryStore(
     /**
      * Replaces steps/selectors after a successful LLM heal and resets failure streak.
      */
-    fun heal(
+    suspend fun heal(
         id: String,
         steps: List<ActionRecipeStep>,
         slots: List<ActionRecipeSlot>,
@@ -316,9 +311,9 @@ class ActionMemoryStore(
         title: String? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): ActionRecipe? {
-        return onDiskBlocking {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == id }
-            if (index < 0) return@onDiskBlocking null
+            if (index < 0) return@onDiskAsync null
             val current = _recipes.value[index]
             val updated = current.copy(
                 title = title?.trim()?.ifBlank { current.title } ?: current.title,
