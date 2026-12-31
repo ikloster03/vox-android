@@ -104,3 +104,13 @@ jobs:
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+  architecture-adr-review:
+    name: Architecture ADR review
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate ADR front-matter and relative links
+        run: ./scripts/check-architecture-adrs.sh
