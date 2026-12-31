@@ -1,5 +1,6 @@
 package ru.vox.assistant.ui.assistant
 
+import android.app.Application
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,7 +21,7 @@ import ru.vox.core.audio.SttListener
  * [OverlayVoiceSession] (not duplicated Compose vars).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class OverlayVoiceSessionTest {
 
     private lateinit var stt: CapturingStt
