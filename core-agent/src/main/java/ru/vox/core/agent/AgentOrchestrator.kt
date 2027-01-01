@@ -452,16 +452,7 @@ class AgentOrchestrator(
                         if (
                             actionHallucinationRetried &&
                             allOutputs.isEmpty() &&
-                            text != null &&
-                            (
-                                PseudoToolNarration.looksLikePseudoExecution(text) ||
-                                    (
-                                        CallActionHeuristics.looksLikeDeviceActionRequest(
-                                            userText,
-                                        ) &&
-                                            CallActionHeuristics.claimsDeviceAction(text)
-                                        )
-                                )
+                            claimsUnverifiedAction(userText, text)
                         ) {
                             VoxDebugLog.w(
                                 TAG,
@@ -524,10 +515,10 @@ class AgentOrchestrator(
                         progressTracker.clear()
                         pendingContinuation = null
                         val stripped = text?.let { AssistantMetaTags.strip(it) }
+                        val noToolActivity = toolsUsed.isEmpty() && allOutputs.isEmpty()
                         if (
                             stripped != null &&
-                            toolsUsed.isEmpty() &&
-                            allOutputs.isEmpty() &&
+                            noToolActivity &&
                             CallActionHeuristics.looksLikeMissingSlotClarification(
                                 userText,
                                 stripped,
@@ -630,6 +621,15 @@ class AgentOrchestrator(
             pendingContinuation = cont,
             outcome = AgentTurnOutcome.Exhausted,
         )
+    }
+
+    private fun claimsUnverifiedAction(request: String, reply: String?): Boolean {
+        if (reply == null) return false
+        return PseudoToolNarration.looksLikePseudoExecution(reply) ||
+            (
+                CallActionHeuristics.looksLikeDeviceActionRequest(request) &&
+                    CallActionHeuristics.claimsDeviceAction(reply)
+                )
     }
 
     private fun channelClarification(tool: String, text: String): SensitiveCallPrep {
@@ -1358,14 +1358,8 @@ class AgentOrchestrator(
         step.error?.let { return ToolResult.Err(it) }
         val key = TurnFailureLedger.actionKey(toolName, rewrittenArgs)
         val detail = failureLedger.snapshot()[key]
-        if (detail != null &&
-            (
-                detail.startsWith("err:") ||
-                    detail.startsWith("denied:") ||
-                    detail.startsWith("handoff:") ||
-                    detail.startsWith("unconfirmed:")
-                )
-        ) {
+        val failures = listOf("err:", "denied:", "handoff:", "unconfirmed:")
+        if (detail != null && failures.any { detail.startsWith(it) }) {
             val message = detail.substringAfter(':', missingDelimiterValue = detail).trim()
             return ToolResult.Err(message.ifEmpty { "ошибка" })
         }
