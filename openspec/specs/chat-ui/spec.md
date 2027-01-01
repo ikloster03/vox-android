@@ -7,11 +7,15 @@ Telegram-style chat bubbles, composer, Memory surfaces, and related chat chrome 
 ## Requirements
 
 ### Requirement: Floating capsule chat header
-The Chat screen SHALL show a floating rounded capsule header using only `MaterialTheme.colorScheme` tokens. The header MUST show the assistant name and a live status from agent/STT state. Only existing Chat actions (e.g. Memory) MAY appear — no invented call/menu controls.
+The Chat (Assistant) screen SHALL show a floating rounded capsule header using only `MaterialTheme.colorScheme` tokens. The header MUST show the assistant name and a live status from agent/STT state. The top-right corner MUST expose a three-dots overflow menu (`MoreVert`) with a clear TalkBack `contentDescription` («Меню ассистента» / «Assistant menu»). Invented call controls MUST NOT appear.
 
 #### Scenario: Header shows status while agent is busy
 - **WHEN** the agent is processing a turn
 - **THEN** the capsule header status reflects the busy/status line and TalkBack can focus the header as one region
+
+#### Scenario: Overflow menu control is announced
+- **WHEN** TalkBack focuses the three-dots control
+- **THEN** it is announced as the Assistant menu button
 
 ### Requirement: Telegram-style message bubbles on Vox palette
 Outgoing user bubbles SHALL align right on a primary-accent fill with high-contrast text. Incoming assistant bubbles SHALL align left on an elevated Vox surface. Corner radius SHALL be ~18.dp with a reduced ~4–6.dp tail corner on the last bubble of a consecutive same-sender run. Width MUST stay within ~82–85%. Each bubble MUST show compact in-bubble time from `ChatTurn.timestamp`.
@@ -74,15 +78,20 @@ The chat message list MUST keep bottom content padding and an explicit gap (~12�
 #### Scenario: Focusing the message field lifts the composer
 - **WHEN** the user focuses the Chat message field and the IME opens
 - **THEN** the floating pill is hidden and the composer remains fully visible above the keyboard
+
 ### Requirement: Chat header clear-chat confirmation
-The Chat header MAY expose clear-chat, but clearing history MUST require an explicit confirmation dialog. Memory management MUST NOT use a dropdown overlay on the Chat screen.
+Clearing chat history MUST be available from the Assistant overflow menu as «Очистить чат» / «Clear chat» and MUST require an explicit confirmation dialog before deletion. A dedicated clear-chat icon button MUST NOT remain in the Chat header. Memory management MUST NOT use a dropdown overlay for fact CRUD on the Chat screen (Memory opens as a nested destination).
 
 #### Scenario: Clear chat requires confirmation
-- **WHEN** the user activates clear-chat from the Chat header
+- **WHEN** the user activates Clear chat from the Assistant overflow menu
 - **THEN** a confirmation dialog appears before history is deleted
 
+#### Scenario: Header has no duplicate clear icon
+- **WHEN** the Chat header is shown
+- **THEN** only the overflow menu control appears on the trailing side (no DeleteSweep clear button)
+
 ### Requirement: Dedicated Memory screen
-The Memory root screen SHALL list saved facts as compact ≤2-line rows with a trailing delete `IconButton` (≥48.dp, TalkBack including the fact) that requires confirmation. Add MUST be a bottom-end FAB opening a full-screen create page. Tapping a fact MUST open a full-screen editor with Back, Save, and Delete-with-confirmation. Empty state MUST stay clear; layout MUST clear the floating pill; colors MUST use `MaterialTheme.colorScheme` only.
+The Memory root SHALL list saved facts as compact ≤2-line rows with trailing delete (≥48.dp, TalkBack, confirm). Add MUST be a bottom-end FAB that opens `VoxQuickAddSheet` for create. Tapping a fact MUST open a full-screen editor. Empty state MUST stay clear; layout MUST clear the floating pill; colors MUST use `MaterialTheme.colorScheme` only.
 
 #### Scenario: Empty memory is understandable
 - **WHEN** there are no saved facts
@@ -96,15 +105,23 @@ The Memory root screen SHALL list saved facts as compact ≤2-line rows with a t
 - **WHEN** the user taps a memory fact row
 - **THEN** a dedicated editor screen opens (not a dialog) with the fact text editable
 
+#### Scenario: FAB opens Quick-Add create
+- **WHEN** the user activates the Memory Facts add FAB
+- **THEN** `VoxQuickAddSheet` opens and a successful submit creates a fact without navigating to the full-screen create editor
+
 ### Requirement: Memory fact editor page
-Creating or editing a memory fact SHALL use a full-screen page with Back, a text field, Save, and Delete-with-confirmation (edit mode). The store MUST support updating an existing fact by id. Back MUST return to the Memory root.
+Editing a memory fact SHALL use a full-screen page with Back, text field, category, Save, and Delete-with-confirmation. Creating from the FAB MUST use `VoxQuickAddSheet`. The store MUST support updating an existing fact by id. Back MUST return to the Memory root.
 
 #### Scenario: Edit persists fact text
 - **WHEN** the user changes a fact on the editor page and saves
 - **THEN** the Memory list shows the updated text for the same fact id
 
+#### Scenario: Quick-Add create persists fact
+- **WHEN** the user submits a non-blank fact in Quick-Add with an optional category
+- **THEN** `ChatMemoryStore` stores the fact and the Facts list shows it
+
 ### Requirement: Memory Facts and Actions subsections
-The Memory root SHALL show a compact segmented control «Факты» | «Действия» using `MaterialTheme.colorScheme`, touch targets ≥48.dp, and TalkBack `Role.Tab` + `selected`. Facts rows SHALL be ≤2 lines (text; category · source) with delete-with-confirmation and FAB add. Actions rows SHALL be ≤2 lines (title; app · steps · enabled) with delete-with-confirmation, no add FAB, and a clear empty state. Nested fact/recipe editors MUST hide the floating pill.
+The Memory root SHALL show «Факты» | «Действия» segmented control on `MaterialTheme.colorScheme`, ≥48.dp, TalkBack `Role.Tab` + `selected`. Facts rows ≤2 lines with delete-with-confirmation and FAB add via Quick-Add. Actions rows ≤2 lines with delete-with-confirmation, no add FAB. Nested editors MUST hide the floating pill.
 
 #### Scenario: Empty memory facts is understandable
 - **WHEN** there are no saved facts and the Facts tab is selected
@@ -139,3 +156,10 @@ Tapping an action recipe SHALL open a full-screen detail page (pill hidden) with
 #### Scenario: Detail shows stats and disabled-by-errors status
 - **WHEN** the user opens a recipe auto-disabled after repeated replay failures
 - **THEN** detail shows failure stats and «Отключено (ошибки)» while allowing manual re-enable
+
+### Requirement: Assistant overflow menu items
+The Assistant overflow menu SHALL list, in order: (1) Clear chat, (2) Memory, (3) Plan («Планирование» / «Plan»), each with TalkBack-friendly labels matching RU/EN strings.
+
+#### Scenario: Menu lists three actions
+- **WHEN** the user opens the Assistant overflow menu
+- **THEN** they see Clear chat, Memory, and Plan in that order

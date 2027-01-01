@@ -4,8 +4,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.vox.core.data.scenarios.CustomScenarioRow
-import ru.vox.core.data.scenarios.ScenarioType
 import ru.vox.core.data.scenarios.ScenarioStore
+import ru.vox.core.data.scenarios.ScenarioType
 
 /**
  * Merges versioned builtin packs with SQLite enable prefs and custom scenarios.
@@ -17,16 +17,22 @@ class ScenarioRegistry(
     private val _scenarios = MutableStateFlow<List<Scenario>>(emptyList())
     val scenarios: StateFlow<List<Scenario>> = _scenarios.asStateFlow()
 
-    init {
-        refresh()
-    }
-
+    /**
+     * Rebuilds the merged in-memory list from store snapshots (no Compose Main
+     * disk I/O when the store is already bootstrapped after [SqliteScenarioStore.load]
+     * or a suspend mutation).
+     */
     fun refresh(): List<Scenario> {
         val merged = merge(builtins(), store.enablePrefs(), store.listCustom())
         _scenarios.value = merged
         return merged
     }
 
+    /**
+     * Merged snapshot. Empty until [refresh] after store [SqliteScenarioStore.load]
+     * (or a memory-store refresh). Compose must call [refresh] off Main after load —
+     * a cold [refresh] can hit the blocking store bootstrap.
+     */
     fun listAll(): List<Scenario> = _scenarios.value.ifEmpty { refresh() }
 
     fun listByCategory(categoryId: String): List<Scenario> =
@@ -36,7 +42,7 @@ class ScenarioRegistry(
 
     fun get(id: String): Scenario? = listAll().firstOrNull { it.id == id }
 
-    fun setEnabled(scenarioId: String, enabled: Boolean) {
+    suspend fun setEnabled(scenarioId: String, enabled: Boolean) {
         val custom = store.getCustom(scenarioId)
         if (custom != null) {
             store.updateCustom(scenarioId, enabled = enabled)
@@ -46,7 +52,7 @@ class ScenarioRegistry(
         refresh()
     }
 
-    fun createCustom(
+    suspend fun createCustom(
         categoryId: String,
         title: String,
         prompt: String,
@@ -64,7 +70,7 @@ class ScenarioRegistry(
         return get(row.id)!!
     }
 
-    fun updateCustom(
+    suspend fun updateCustom(
         id: String,
         title: String? = null,
         prompt: String? = null,
@@ -84,7 +90,7 @@ class ScenarioRegistry(
         return get(id)
     }
 
-    fun deleteCustom(id: String): Boolean {
+    suspend fun deleteCustom(id: String): Boolean {
         val ok = store.deleteCustom(id)
         if (ok) refresh()
         return ok

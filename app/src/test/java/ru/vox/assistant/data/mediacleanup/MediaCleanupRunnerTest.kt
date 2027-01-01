@@ -31,6 +31,37 @@ class MediaCleanupRunnerTest {
     }
 
     @Test
+    fun firstLateSessionIsPausedEvenWhenTheNextReadIsEmpty() {
+        val fake = FakeMediaCleanupDevice(MediaShadeFixtures.VLC)
+        val session = MediaSessionInfo(MediaSessionId(fake.packageName, "late"), playing = true)
+        val device = object : MediaCleanupDevice by fake {
+            private var reads = 0
+            override fun sessionsFor(packageName: String): List<MediaSessionInfo> =
+                if (++reads == 2) listOf(session) else emptyList()
+        }
+        MediaCleanupRunner(device).cleanup(
+            fake.packageName, MediaCleanupSnapshot.EMPTY, runNotificationControls = false, closeApp = false,
+        )
+        assertEquals(listOf(session.id.key), fake.pausedSessions)
+    }
+
+    @Test
+    fun visiblePauseAfterFailedClick_isNotConfirmedWithoutSessionAccess() {
+        val fake = FakeMediaCleanupDevice(MediaShadeFixtures.VLC).apply {
+            sessionAccess = false
+            appNodes = MediaShadeFixtures.vlcPipPlayer()
+        }
+        val device = object : MediaCleanupDevice by fake {
+            override fun pauseViaA11y(packageName: String) = false
+        }
+        val report = MediaCleanupRunner(device).cleanup(
+            fake.packageName, MediaCleanupSnapshot.EMPTY, runNotificationControls = false, closeApp = false,
+        )
+        assertEquals(MediaTriState.NO, report.mediaPaused)
+        assertTrue(report.failed)
+    }
+
+    @Test
     fun cleanup_doesNotTouchPreexistingMusic() {
         val device = FakeMediaCleanupDevice("com.android.chrome").apply {
             foreground = "com.android.chrome"
