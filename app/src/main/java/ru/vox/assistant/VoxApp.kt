@@ -206,7 +206,10 @@ class VoxApp : Application() {
                         override fun isRunning() = tracker.isRunning()
 
                         override fun report(type: String, description: String) {
-                            val step = tracker.beginStep(type = type, humanDescription = description)
+                            val step = tracker.beginStep(
+                                type = type,
+                                humanDescription = description,
+                            )
                             tracker.completeStep(step)
                         }
                     }
