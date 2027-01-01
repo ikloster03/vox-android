@@ -133,6 +133,18 @@ class VoxTasksAgentBridge(
         }
     }
 
+    suspend fun resolveProject(name: String) =
+        store.findProjectByName(name) ?: name.toLongOrNull()?.let { store.getProject(it) }
+
+    suspend fun deleteBoundProject(id: Long, name: String): ToolResult {
+        if (store.getProject(id)?.name != name) return ToolResult.Err("Проект изменён или удалён.")
+        return if (store.deleteProject(id)) {
+            ToolResult.Ok("Удалён проект «$name»")
+        } else {
+            ToolResult.Err("Не удалось удалить проект")
+        }
+    }
+
     suspend fun projects(action: String, name: String?, newName: String?): ToolResult {
         return when (action.trim().lowercase()) {
             "list" -> {

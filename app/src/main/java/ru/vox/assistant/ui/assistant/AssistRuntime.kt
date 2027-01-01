@@ -1399,10 +1399,10 @@ class DefaultAssistRuntimeHost(private val app: VoxApp) : AssistRuntime.Host {
             },
             forgetFact = { query ->
                 AssistRuntime.actionRecipeRecorder?.onToolUsed(BuiltinTools.FORGET_FACT)
-                if (memory.forgetFact(query)) {
-                    ToolResult.Ok("Забыл факт: $query")
+                if (ru.vox.assistant.ui.assistant.deleteBoundFact(memory, query)) {
+                    ToolResult.Ok("Забыл факт.")
                 } else {
-                    ToolResult.Err("Факт не найден: $query")
+                    ToolResult.Err("Факт не найден.")
                 }
             },
             createNote = { title, body ->
@@ -1674,6 +1674,7 @@ class DefaultAssistRuntimeHost(private val app: VoxApp) : AssistRuntime.Host {
                 )
             },
             delete = { idOrTitle -> bridge.delete(idOrTitle) },
+            deleteBoundProject = bridge::deleteBoundProject,
             projects = { action, name, newName -> bridge.projects(action, name, newName) },
             share = { target, channel ->
                 val shared = bridge.shareText(target)
@@ -1713,6 +1714,7 @@ class DefaultAssistRuntimeHost(private val app: VoxApp) : AssistRuntime.Host {
                 )
             },
             delete = { idOrTitle -> notesBridge.delete(idOrTitle) },
+            deleteBoundNotebook = notesBridge::deleteBoundNotebook,
             notebooks = { action, name, newName ->
                 notesBridge.notebooks(action, name, newName)
             },
@@ -1755,6 +1757,20 @@ class DefaultAssistRuntimeHost(private val app: VoxApp) : AssistRuntime.Host {
             },
             sensitiveCallPreparer = { toolName, arguments, defaultSummary ->
                 when (toolName) {
+                    VoxTasksTools.PROJECTS -> prepareCollectionDeletion(
+                        arguments,
+                        "проект",
+                    ) { name ->
+                        bridge.resolveProject(name)?.let { it.id to it.name }
+                    }
+                    VoxNotesTools.NOTEBOOKS -> prepareCollectionDeletion(
+                        arguments,
+                        "блокнот",
+                    ) { name ->
+                        notesBridge.resolveNotebook(name)?.let { it.id to it.name }
+                    }
+                    BuiltinTools.FORGET_FACT ->
+                        ru.vox.assistant.ui.assistant.prepareFactDeletion(arguments, memory)
                     BuiltinTools.DELETE_PLAN_TASK ->
                         AssistRuntime.actionTransparency
                             ?.prepareDeleteConfirmation(arguments, defaultSummary)

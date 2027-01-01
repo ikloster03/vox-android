@@ -365,6 +365,15 @@ class ChatMemoryStoreTest {
     }
 
     @Test
+    fun editedFactRejectsStaleDeletion() = runBlocking {
+        val s = store()
+        val fact = s.addFact("старый факт")
+        s.editFact(fact.id, "новый факт", nowMs = fact.updatedAt + 1)
+        assertFalse(s.deleteFactById(fact.id, expectedUpdatedAt = fact.updatedAt))
+        assertEquals("новый факт", s.facts.value.single().text)
+    }
+
+    @Test
     fun memoryEditFact_updatesSameId() = runBlocking {
         val s = store()
         val fact = s.addFact("старый факт")
