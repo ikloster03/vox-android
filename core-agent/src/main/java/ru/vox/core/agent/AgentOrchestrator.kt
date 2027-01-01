@@ -316,7 +316,7 @@ class AgentOrchestrator(
         VoxDebugLog.i(TAG, "time fast-path local answer len=${text.length}")
         // Successful local answer: Plan/ActionStep must COMPLETE. ActionMemory still
         // skips recipe persistence when there are no UI steps (success=true path).
-        val failed = result is ToolResult.Err
+        val failed = result?.outcome == vox.domain.ToolOutcome.ERROR
         return TurnResult(
             assistantText = text,
             toolOutputs = listOf(text),

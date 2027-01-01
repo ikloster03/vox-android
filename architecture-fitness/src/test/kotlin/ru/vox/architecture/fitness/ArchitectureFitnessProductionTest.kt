@@ -41,9 +41,7 @@ class ArchitectureFitnessProductionTest {
 
         // Domain rule must not silently pass.
         val domain = byId.getValue(KonsistNoDomainImportsAndroid.CHECK_ID)
-        if (domain.activation == CheckActivation.Inactive) {
-            assertTrue(domain.statusDetail.contains("INACTIVE: no domain"))
-        }
+        assertEquals(CheckActivation.Active, domain.activation)
         assertTrue(domain.violations.isEmpty())
 
         val layer = byId.getValue(KonsistLayerDependencyDirection.CHECK_ID)
@@ -68,6 +66,8 @@ class ArchitectureFitnessProductionTest {
         )
         val edges = ModuleGraphParser.parseFileText(RepoPaths.moduleGraph.toFile().readText())
         assertTrue(edges.any { it.from == ":app" && it.to == ":core-agent" })
+        assertTrue(edges.any { it.from == ":core-agent" && it.to == ":core-domain" })
+        assertTrue(edges.none { it.from == ":core-domain" })
         assertTrue(edges.any { it.from == ":feature-a11y" && it.to == ":core-data" })
         assertTrue(edges.none { it.from.startsWith(":feature-") && it.to == ":app" })
         // Harness module is not a production discovery target and is not a feature.
