@@ -609,6 +609,27 @@ class AppExplorerBatchSession(
         private const val FINAL_SPEECH_MS = 6_000L
         private const val LAUNCH_GRACE_MS = 3_000L
 
+        private fun buildDeviceQueue(
+            appContext: Context,
+            defaultAppsStore: DefaultAppsStore,
+        ): ExplorerBatchQueueBuilder.Result {
+            val launchable = InstalledAppsCatalog.fromContext(appContext)
+                .installedPackageNames()
+            val selections = linkedMapOf<DefaultAppCategory, DefaultAppSelection?>()
+            for (category in DefaultAppCategory.entries) {
+                selections[category] = defaultAppsStore.get(category)
+            }
+            return ExplorerBatchQueueBuilder.build(
+                selections = selections,
+                isInstalled = { pkg ->
+                    pkg.lowercase(Locale.US) in launchable ||
+                        AppPackageVersions.installedVersionCodeOrNull(appContext, pkg) !=
+                        null
+                },
+                isLaunchable = { pkg -> pkg.lowercase(Locale.US) in launchable },
+            )
+        }
+
         fun create(
             appContext: Context,
             destinations: DeviceDestinations,
@@ -632,23 +653,7 @@ class AppExplorerBatchSession(
             return AppExplorerBatchSession(
                 store = store,
                 scope = scope,
-                buildQueue = {
-                    val launchable = InstalledAppsCatalog.fromContext(appContext)
-                        .installedPackageNames()
-                    val selections = linkedMapOf<DefaultAppCategory, DefaultAppSelection?>()
-                    for (category in DefaultAppCategory.entries) {
-                        selections[category] = defaultAppsStore.get(category)
-                    }
-                    ExplorerBatchQueueBuilder.build(
-                        selections = selections,
-                        isInstalled = { pkg ->
-                            pkg.lowercase(Locale.US) in launchable ||
-                                AppPackageVersions.installedVersionCodeOrNull(appContext, pkg) !=
-                                null
-                        },
-                        isLaunchable = { pkg -> pkg.lowercase(Locale.US) in launchable },
-                    )
-                },
+                buildQueue = { buildDeviceQueue(appContext, defaultAppsStore) },
                 openApp = { pkg ->
                     val result = AppLauncher.open(appContext, pkg)
                     // Cold starts can emit text-change events well after the launch call.
