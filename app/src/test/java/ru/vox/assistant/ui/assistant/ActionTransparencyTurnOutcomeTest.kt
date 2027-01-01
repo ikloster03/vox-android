@@ -86,7 +86,8 @@ class ActionTransparencyTurnOutcomeTest {
         withContext(current) { coord.onAgentTurnFinished(AgentTurnOutcome.Completed) }
         coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.CANCELLED, repo.find(id)!!.status)
-        assertTrue(coord.beginUserTask("Повтор", id) is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked)
+        val retry = coord.beginUserTask("Повтор", id)
+        assertTrue(retry is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked)
     }
 
     @Test
