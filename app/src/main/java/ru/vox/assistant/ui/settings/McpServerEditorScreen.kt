@@ -34,17 +34,16 @@ import ru.vox.assistant.mcp.McpResult
 import ru.vox.assistant.mcp.McpServerMeta
 import ru.vox.assistant.mcp.McpStatus
 import ru.vox.assistant.mcp.McpToolBridge
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.navigation.VoxNavigation
 
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
-fun McpServerEditorScreen(
-    serverId: String?,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun McpServerEditorScreen(serverId: String?, onDone: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val store = app.mcpServerStore
+    if (!storageReady(store.loadState, store::load)) return
     val scope = rememberCoroutineScope()
 
     val isNew = serverId.isNullOrBlank() || serverId == VoxNavigation.NEW_ITEM_ID
@@ -152,9 +151,11 @@ fun McpServerEditorScreen(
                             lastError = existing?.lastError,
                             lastCheckedAt = existing?.lastCheckedAt,
                         )
-                        store.upsert(meta, token = token)
-                        savedId = id
-                        onDone()
+                        scope.launch {
+                            store.upsert(meta, token = token)
+                            savedId = id
+                            onDone()
+                        }
                     },
                     enabled = url.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),

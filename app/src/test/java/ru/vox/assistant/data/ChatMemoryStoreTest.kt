@@ -1,6 +1,7 @@
 package ru.vox.assistant.data
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,35 +14,56 @@ class ChatMemoryStoreTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private fun store(): ChatMemoryStore {
+    private fun store(): ChatMemoryStore = runBlocking {
         val dir = tmp.newFolder("vox")
-        return ChatMemoryStore(
+        ChatMemoryStore(
             historyFile = File(dir, ChatMemoryStore.HISTORY_FILE_NAME),
             memoryFile = File(dir, ChatMemoryStore.MEMORY_FILE_NAME),
-        )
+        ).also { it.load() }
     }
 
     @Test
-    fun persistsTurnsAcrossReload() {
+    fun failedFactReadPreservesBothSnapshotsAndDoesNotRewriteHistory() = runBlocking {
+        val history = File(tmp.root, "history")
+        val memory = File(tmp.root, "facts")
+        val store = ChatMemoryStore(history, memory)
+        store.appendTurn("user", "prior")
+        store.addFact("keep")
+        val original = memory.readText()
+        memory.writeText("{invalid")
+        history.writeText("""{"turns":[]}""")
+        store.load()
+        assertTrue(store.loadState.value is ru.vox.core.data.storage.StorageLoadState.Failed)
+        assertEquals("keep", store.facts.value.single().text)
+        assertEquals("prior", store.messages.value.single().text)
+        store.appendTurn("user", "next")
+        assertEquals("""{"turns":[]}""", history.readText())
+        memory.writeText(original)
+        store.load()
+        assertTrue(store.messages.value.isEmpty())
+    }
+
+    @Test
+    fun persistsTurnsAcrossReload() = runBlocking {
         val dir = tmp.newFolder("persist")
         val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
         val memory = File(dir, ChatMemoryStore.MEMORY_FILE_NAME)
-        val first = ChatMemoryStore(history, memory)
+        val first = runBlocking { ChatMemoryStore(history, memory).also { it.load() } }
         first.appendTurn("user", "привет")
         first.appendTurn("assistant", "здравствуйте")
 
-        val second = ChatMemoryStore(history, memory)
+        val second = runBlocking { ChatMemoryStore(history, memory).also { it.load() } }
         assertEquals(2, second.messages.value.size)
         assertEquals("привет", second.messages.value[0].text)
         assertEquals("здравствуйте", second.messages.value[1].text)
     }
 
     @Test
-    fun persistsToolsUsedButDoesNotInjectTagsIntoLlmHistory() {
+    fun persistsToolsUsedButDoesNotInjectTagsIntoLlmHistory() = runBlocking {
         val dir = tmp.newFolder("tools")
         val history = File(dir, ChatMemoryStore.HISTORY_FILE_NAME)
         val memory = File(dir, ChatMemoryStore.MEMORY_FILE_NAME)
-        val first = ChatMemoryStore(history, memory)
+        val first = runBlocking { ChatMemoryStore(history, memory).also { it.load() } }
         first.appendTurn("user", "Позвони маме")
         first.appendTurn(
             role = "assistant",
@@ -55,7 +77,7 @@ class ChatMemoryStoreTest {
         assertFalse(window[1].content!!.contains("[tools_used:"))
         assertFalse(window[1].content!!.contains("past_action_completed"))
 
-        val again = ChatMemoryStore(history, memory)
+        val again = runBlocking { ChatMemoryStore(history, memory).also { it.load() } }
         assertEquals(listOf("call_contact"), again.messages.value.last().toolsUsed)
         assertEquals("Звоню маме.", again.recentMessagesForLlm().last().content)
     }
@@ -92,7 +114,7 @@ class ChatMemoryStoreTest {
             """.trimIndent(),
         )
         memory.writeText("""{"facts":[]}""")
-        val store = ChatMemoryStore(history, memory)
+        val store = runBlocking { ChatMemoryStore(history, memory).also { it.load() } }
         assertEquals(3, store.messages.value.size)
         assertEquals("Звоню маме.", store.messages.value[1].text)
         assertEquals("Открываю Телеграм.", store.messages.value[2].text)
@@ -105,7 +127,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun appendTurnStripsHallucinatedMetaTags() {
+    fun appendTurnStripsHallucinatedMetaTags() = runBlocking {
         val s = store()
         s.appendTurn("user", "открой заметки")
         s.appendTurn(
@@ -117,7 +139,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun appendTurnAndLlmContextSanitizeRawClickCommands() {
+    fun appendTurnAndLlmContextSanitizeRawClickCommands() = runBlocking {
         val s = store()
         s.appendTurn("user", "Поставь будильник на 16:30")
         s.appendTurn(
@@ -133,7 +155,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun appendTurnSanitizesErrorNodeRequiredStepGlue() {
+    fun appendTurnSanitizesErrorNodeRequiredStepGlue() = runBlocking {
         val s = store()
         s.appendTurn("user", "Отмени будильник на 16:30")
         s.appendTurn(
@@ -144,7 +166,9 @@ class ChatMemoryStoreTest {
         assertFalse(stored.contains("error: node required"))
         assertFalse(stored.contains("Прокручиваю экран"))
         assertFalse(stored.contains("Нажимаю Включено"))
-        assertTrue(stored.contains("Часы") || stored.contains("шаги") || stored.contains("устройстве"))
+        assertTrue(
+            stored.contains("Часы") || stored.contains("шаги") || stored.contains("устройстве"),
+        )
     }
 
     @Test
@@ -173,7 +197,7 @@ class ChatMemoryStoreTest {
             """.trimIndent(),
         )
         memory.writeText("""{"facts":[]}""")
-        val store = ChatMemoryStore(history, memory)
+        val store = runBlocking { ChatMemoryStore(history, memory).also { it.load() } }
         assertEquals(2, store.messages.value.size)
         assertFalse(store.messages.value[1].text.contains("click"))
         val llm = store.recentMessagesForLlm(nowMs = 2L)
@@ -183,7 +207,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun contextWindowSlicesLastN() {
+    fun contextWindowSlicesLastN() = runBlocking {
         val s = store()
         repeat(25) { i ->
             s.appendTurn("user", "u$i")
@@ -196,7 +220,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun recentMessagesForLlm_stripsOrphanedUserBeforeAlarmRequest() {
+    fun recentMessagesForLlm_stripsOrphanedUserBeforeAlarmRequest() = runBlocking {
         val s = store()
         val t0 = 1_000_000L
         // Cancelled/timed-out turn left an orphan (0.17.1) — no assistant reply.
@@ -292,7 +316,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun cancelledMarkerPair_doesNotLeaveOrphanForNextSeed() {
+    fun cancelledMarkerPair_doesNotLeaveOrphanForNextSeed() = runBlocking {
         val s = store()
         val t0 = 50_000_000L
         s.appendTurn("user", "Позвони моей жене", timestamp = t0)
@@ -313,7 +337,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun selectTurnsForLlm_preservesUiHistoryIndependently() {
+    fun selectTurnsForLlm_preservesUiHistoryIndependently() = runBlocking {
         val s = store()
         val t0 = 60_000_000L
         s.appendTurn("user", "Позвони моей жене", timestamp = t0)
@@ -331,7 +355,7 @@ class ChatMemoryStoreTest {
     )
 
     @Test
-    fun memoryAddAndDelete() {
+    fun memoryAddAndDelete() = runBlocking {
         val s = store()
         val fact = s.addFact("моя жена Надя")
         assertEquals(1, s.facts.value.size)
@@ -341,7 +365,16 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun memoryEditFact_updatesSameId() {
+    fun editedFactRejectsStaleDeletion() = runBlocking {
+        val s = store()
+        val fact = s.addFact("старый факт")
+        s.editFact(fact.id, "новый факт", nowMs = fact.updatedAt + 1)
+        assertFalse(s.deleteFactById(fact.id, expectedUpdatedAt = fact.updatedAt))
+        assertEquals("новый факт", s.facts.value.single().text)
+    }
+
+    @Test
+    fun memoryEditFact_updatesSameId() = runBlocking {
         val s = store()
         val fact = s.addFact("старый факт")
         val updated = s.editFact(fact.id, "новый факт")
@@ -354,7 +387,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun forgetByTextFragment() {
+    fun forgetByTextFragment() = runBlocking {
         val s = store()
         s.addFact("любимый цвет синий")
         assertTrue(s.forgetFact("синий"))
@@ -362,7 +395,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun clearChatKeepsMemory() {
+    fun clearChatKeepsMemory() = runBlocking {
         val s = store()
         s.appendTurn("user", "раз")
         s.addFact("факт")
@@ -411,7 +444,7 @@ class ChatMemoryStoreTest {
             }
             """.trimIndent(),
         )
-        val store = ChatMemoryStore(history, memory)
+        val store = runBlocking { ChatMemoryStore(history, memory).also { it.load() } }
         val fact = store.facts.value.single()
         assertEquals("legacy-1", fact.id)
         assertEquals("жена Надя", fact.text)
@@ -422,7 +455,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun addFact_dedupesByNormalizedText_andPreservesManualSource() {
+    fun addFact_dedupesByNormalizedText_andPreservesManualSource() = runBlocking {
         val s = store()
         val first = s.addFact(
             text = "Любимый цвет синий",
@@ -443,7 +476,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun updateFactById_bumpsUpdatedAt_andCategory() {
+    fun updateFactById_bumpsUpdatedAt_andCategory() = runBlocking {
         val s = store()
         val fact = s.addFact("старое", createdAt = 1L)
         val updated = s.updateFactById(
@@ -459,7 +492,7 @@ class ChatMemoryStoreTest {
     }
 
     @Test
-    fun memoryFactsForPrompt_sortsByFreshnessAndCaps() {
+    fun memoryFactsForPrompt_sortsByFreshnessAndCaps() = runBlocking {
         val s = store()
         repeat(45) { i ->
             s.addFact("факт $i", createdAt = i.toLong())

@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import android.provider.Settings.Secure
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,57 +31,62 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.appfunctions.AppFunctionsAgentSupport
 import ru.vox.assistant.appfunctions.AppFunctionsCatalog
 import ru.vox.assistant.appfunctions.AppFunctionsStatus
-import ru.vox.assistant.i18n.VoxLocale
+import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
+import ru.vox.assistant.data.defaultapps.DefaultAppCategory
+import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.assistant.data.models.TinyAsrModelPack
+import ru.vox.assistant.data.systemapi.SystemApiKind
+import ru.vox.assistant.data.systemapi.SystemApiStatusResolver
+import ru.vox.assistant.data.systemapi.SystemApiToolGate
+import ru.vox.assistant.device.AppLauncher
+import ru.vox.assistant.device.CalendarRepository
+import ru.vox.assistant.device.CallLogRepository
+import ru.vox.assistant.device.ContactCaller
+import ru.vox.assistant.device.ContactsRepository
+import ru.vox.assistant.device.MediaVolumeController
+import ru.vox.assistant.device.NotesCreator
+import ru.vox.assistant.device.SmsRepository
+import ru.vox.assistant.device.TelegramCaller
+import ru.vox.assistant.device.WeatherProvider
+import ru.vox.assistant.diagnostics.MemoryContextDump
+import ru.vox.assistant.i18n.VoxLocale
+import ru.vox.assistant.mcp.McpToolBridge
+import ru.vox.assistant.mcp.McpToolExecutor
+import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
-import ru.vox.assistant.data.ChatMemoryStore
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import ru.vox.assistant.data.models.SttEngineResolver
-import ru.vox.assistant.data.models.TinyAsrModelPack
-import ru.vox.assistant.data.defaultapps.DefaultAppCategory
-import ru.vox.assistant.device.AppLauncher
-import ru.vox.assistant.device.ContactCaller
-import ru.vox.assistant.device.NotesCreator
-import ru.vox.assistant.device.TelegramCaller
-import ru.vox.assistant.device.WeatherProvider
-import ru.vox.assistant.diagnostics.MemoryContextDump
-import ru.vox.assistant.data.systemapi.SystemApiKind
-import ru.vox.assistant.data.systemapi.SystemApiStatusResolver
-import ru.vox.assistant.data.systemapi.SystemApiToolGate
-import ru.vox.assistant.device.CalendarRepository
-import ru.vox.assistant.device.CallLogRepository
-import ru.vox.assistant.device.ContactsRepository
-import ru.vox.assistant.device.MediaVolumeController
-import ru.vox.assistant.device.SmsRepository
-import ru.vox.assistant.mcp.McpToolBridge
-import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.core.agent.AgentOrchestrator
 import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.audio.SttListener
+import ru.vox.core.data.storage.runCatchingExceptCancel
 import ru.vox.core.debug.DiagnosticReport
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.TelegramAdapter
+import ru.vox.feature.a11y.TelegramRecipientGate
 import ru.vox.feature.a11y.VoxAccessibilityService
 
 @Composable
@@ -126,8 +130,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         logPreview = VoxDebugLog.formatLines()
     }
 
-    fun transparency() =
-        AssistRuntime.actionTransparency ?: app.actionTransparency
+    fun transparency() = AssistRuntime.actionTransparency ?: app.actionTransparency
 
     fun buildOrchestrator(): AgentOrchestrator {
         val config = app.settingsStore.loadConfig()
@@ -148,7 +151,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 coord.noteToolStep(
                     toolName = BuiltinTools.OPEN_APP,
                     argsJson = """{"package":"$query","display":"${preLabel ?: spokenName}"}""",
-                    spokenOverride = ru.vox.core.agent.ActionStepSpeechFormatter.openApp(spokenName),
+                    spokenOverride = ru.vox.core.agent.ActionStepSpeechFormatter.openApp(
+                        spokenName,
+                    ),
                 )
                 val result = AppLauncher.open(context, query)
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
@@ -167,12 +172,35 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
                     )
                 val action = Regex("\"action\"\\s*:\\s*\"(\\w+)\"").find(args)?.groupValues?.get(1)
-                val node = Regex("\"node\"\\s*:\\s*(\\d+)").find(args)?.groupValues?.get(1)?.toIntOrNull()
+                val node = Regex(
+                    "\"node\"\\s*:\\s*(\\d+)",
+                ).find(args)?.groupValues?.get(1)?.toIntOrNull()
                 val text = Regex("\"text\"\\s*:\\s*\"([^\"]*)\"").find(args)?.groupValues?.get(1)
-                val matchedNode = node?.let { id ->
-                    service.currentDistilledNodes().firstOrNull { it.id == id }
+                val nodes = service.currentDistilledNodes()
+                val matchedNode = node?.let { id -> nodes.firstOrNull { it.id == id } }
+                val guardedAction = when (action) {
+                    "click" -> TelegramRecipientGate.Action.CLICK_SEND
+                    "set_text" -> TelegramRecipientGate.Action.SET_TEXT
+                    else -> null
                 }
-                if (action in setOf("click", "tap", "tap_node") && node != null && matchedNode == null) {
+                if (guardedAction != null) {
+                    val gate = TelegramRecipientGate.beforeTypeOrSend(
+                        nodes,
+                        service.lastSnapshotPackage(),
+                        emptyList(),
+                        matchedNode,
+                        guardedAction,
+                    )
+                    if (!gate.allowed) {
+                        return@defaultRegistry ToolResult.Err(
+                            gate.abortMessage ?: TelegramAdapter.MSG_RECIPIENT_REQUIRED,
+                        )
+                    }
+                }
+                if (action in setOf("click", "tap", "tap_node") &&
+                    node != null &&
+                    matchedNode == null
+                ) {
                     return@defaultRegistry ToolResult.Err(
                         "node $node not found — call read_screen again",
                     )
@@ -200,7 +228,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         if (service.performSemanticClick(id)) {
                             ToolResult.Ok(
                                 spoken
-                                    ?: ru.vox.core.agent.ActionStepSpeechFormatter.clickElement(nodeLabel),
+                                    ?: ru.vox.core.agent.ActionStepSpeechFormatter.clickElement(
+                                        nodeLabel,
+                                    ),
                             )
                         } else {
                             ToolResult.Err("click failed")
@@ -359,8 +389,11 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 ToolResult.Ok("Запомнил: ${fact.text}")
             },
             forgetFact = { query ->
-                if (memory.forgetFact(query)) ToolResult.Ok("Забыл факт: $query")
-                else ToolResult.Err("Факт не найден: $query")
+                if (ru.vox.assistant.ui.assistant.deleteBoundFact(memory, query)) {
+                    ToolResult.Ok("Забыл факт.")
+                } else {
+                    ToolResult.Err("Факт не найден.")
+                }
             },
             createNote = { title, body ->
                 coord.noteToolStep(
@@ -385,27 +418,26 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             addPlanTask = { title, details, note ->
                 AssistRuntime.actionTransparency?.addPlanTask(title, details, note)
                     ?: run {
-                        val task = app.planRepository.add(title, details, note)
-                        ToolResult.Ok("Добавил задачу в план: ${task.title}")
+                        when (
+                            val task = app.planRepository.addAsync(title, details, note)
+                        ) {
+                            is ru.vox.assistant.data.PlanMutationResult.Ok ->
+                                ToolResult.Ok("Добавил задачу в план: ${task.value.title}")
+                            else ->
+                                ToolResult.Err("Не удалось сохранить задачу в план.")
+                        }
                     }
             },
             editPlanTask = { idOrTitle, title, details, note ->
                 AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
-                    ?: run {
-                        val updated = app.planRepository.edit(idOrTitle, title, details, note)
-                            ?: return@defaultRegistry ToolResult.Err("Задача не найдена: $idOrTitle")
-                        ToolResult.Ok("Обновил задачу «${updated.title}»")
-                    }
+                    ?: ToolResult.Err("План недоступен.")
             },
-            deletePlanTask = { idOrTitle ->
-                AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
-                    ?: run {
-                        if (app.planRepository.delete(idOrTitle)) {
-                            ToolResult.Ok("Удалил задачу: $idOrTitle")
-                        } else {
-                            ToolResult.Err("Задача не найдена: $idOrTitle")
-                        }
-                    }
+            deletePlanTask = { idOrTitle, confirmedTitle, confirmedDetails ->
+                AssistRuntime.actionTransparency?.deletePlanTask(
+                    idOrTitle,
+                    confirmedTitle,
+                    confirmedDetails,
+                ) ?: ToolResult.Err("План недоступен.")
             },
             pauseCurrentTask = {
                 AssistRuntime.actionTransparency?.pauseCurrentTask(cancel = false)
@@ -511,7 +543,11 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         )
         val mcpExecutor = McpToolExecutor(app.mcpServerStore)
         val mcpTools = McpToolBridge.buildTools(app.mcpServerStore.list(), mcpExecutor.invoker)
-        val merged = SystemApiTools.mergeRegistry(registry, systemApiTools, appFunctionTools + mcpTools)
+        val merged = SystemApiTools.mergeRegistry(
+            registry,
+            systemApiTools,
+            appFunctionTools + mcpTools,
+        )
         return AgentOrchestrator(
             llm = llm,
             registry = merged,
@@ -527,6 +563,17 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             accessibilityAvailableProvider = { VoxAccessibilityService.instance != null },
             agentLocaleProvider = {
                 ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
+            },
+            sensitiveCallPreparer = { toolName, arguments, defaultSummary ->
+                when (toolName) {
+                    BuiltinTools.FORGET_FACT ->
+                        ru.vox.assistant.ui.assistant.prepareFactDeletion(arguments, memory)
+                    BuiltinTools.DELETE_PLAN_TASK ->
+                        AssistRuntime.actionTransparency
+                            ?.prepareDeleteConfirmation(arguments, defaultSummary)
+                            ?: ru.vox.core.agent.SensitiveCallPrep.Fail("План недоступен.")
+                    else -> ru.vox.core.agent.SensitiveCallPrep.Passthrough
+                }
             },
         )
     }
@@ -633,7 +680,10 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     VoxAccessibilityService.instance != null,
                 accessibilityServiceActive = VoxAccessibilityService.instance != null,
                 micPermissionGranted = hasMicPermission(context),
-                sttProvider = SttEngineResolver.diagnosticsStt(app.modelPreferences, app.modelStorage),
+                sttProvider = SttEngineResolver.diagnosticsStt(
+                    app.modelPreferences,
+                    app.modelStorage,
+                ),
                 downloadedSttModels = TinyAsrModelPack.downloadedSttCount(app.modelStorage),
                 llmProvider = "${config.kind}/${config.model}",
                 onDeviceLlm = DiagnosticReport.OnDeviceLlmStatus(
@@ -656,19 +706,22 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    suspend fun runTrackedCommand(text: String): String {
+    suspend fun executeTrackedCommand(text: String): String {
         val trimmed = text.trim()
         val coord = transparency()
-        coord.beginUserTask(trimmed)
+        when (val begun = coord.beginUserTask(trimmed)) {
+            is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked -> {
+                return begun.notice
+            }
+            else -> Unit
+        }
         return try {
             val screen = VoxAccessibilityService.instance?.currentScreenJson()
             val result = buildOrchestrator().handleUserText(trimmed, screenJson = screen)
-            if (!result.awaitingConfirmation) {
-                coord.onAgentTurnFinished(
-                    success = result.error == null &&
-                        !result.stepBudgetExhausted &&
-                        !result.stalled,
-                )
+            if (!result.awaitingConfirmation && !result.awaitingClarification) {
+                coord.onAgentTurnFinished(result.outcome)
+            } else {
+                coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.NeedsInput)
             }
             buildString {
                 appendLine("assistant: ${result.assistantText ?: "—"}")
@@ -680,15 +733,21 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     result.toolOutputs.forEach { line -> appendLine(" - $line") }
                 }
                 result.error?.let { err -> appendLine("error: $err") }
+                coord.consumeUserNotice()?.let { notice -> appendLine("plan: $notice") }
                 appendLine()
                 appendLine("screen:")
                 append(screen ?: VoxAccessibilityService.instance?.lastDistilledJson ?: "[]")
             }
         } catch (t: Throwable) {
-            coord.onAgentTurnFinished(success = false)
+            coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Failed)
             throw t
         }
     }
+
+    suspend fun runTrackedCommand(text: String): String =
+        kotlinx.coroutines.withContext(ru.vox.assistant.ui.assistant.PlanTurn()) {
+            executeTrackedCommand(text)
+        }
 
     Column(
         modifier = modifier
@@ -721,8 +780,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                         if (busy || input.isBlank()) return@Button
                         busy = true
                         scope.launch {
-                            output = runCatching {
-                                runTrackedCommand(input)
+                            output = runCatchingExceptCancel {
+                                withContext(Dispatchers.IO) { runTrackedCommand(input) }
                             }.getOrElse { "Ошибка: ${it.message}" }
                             refreshLogPreview()
                             busy = false
@@ -786,8 +845,10 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                                     sttPending = false
                                     input = text
                                     scope.launch {
-                                        output = runCatching {
-                                            "voice: $text\n" + runTrackedCommand(text)
+                                        output = runCatchingExceptCancel {
+                                            "voice: $text\n" + withContext(Dispatchers.IO) {
+                                                runTrackedCommand(text)
+                                            }
                                         }.getOrElse { "Ошибка: ${it.message}" }
                                         refreshLogPreview()
                                         busy = false
@@ -807,7 +868,9 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     enabled = !busy,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics { contentDescription = "Записать и выполнить голосовую команду" },
+                        .semantics {
+                            contentDescription = "Записать и выполнить голосовую команду"
+                        },
                 ) {
                     Text(stringResource(R.string.test_run_voice))
                 }
@@ -960,11 +1023,16 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 if (logsExpanded) {
                     val previewText = remember(logPreview) {
                         val lines = logPreview.lines()
-                        if (lines.size <= 80) logPreview
-                        else lines.takeLast(80).joinToString("\n")
+                        if (lines.size <= 80) {
+                            logPreview
+                        } else {
+                            lines.takeLast(80).joinToString("\n")
+                        }
                     }
                     Text(
-                        text = previewText.ifBlank { stringResource(R.string.test_debug_logs_empty) },
+                        text = previewText.ifBlank {
+                            stringResource(R.string.test_debug_logs_empty)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -991,7 +1059,10 @@ private fun isAccessibilityEnabled(context: Context): Boolean {
 }
 
 private fun isAccessibilityListedInSettings(context: Context): Boolean {
-    val enabled = Secure.getString(context.contentResolver, Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+    val enabled = Secure.getString(
+        context.contentResolver,
+        Secure.ENABLED_ACCESSIBILITY_SERVICES,
+    ).orEmpty()
     return enabled.contains(context.packageName, ignoreCase = true) &&
         enabled.contains("VoxAccessibilityService", ignoreCase = true)
 }

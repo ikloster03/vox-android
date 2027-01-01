@@ -29,6 +29,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-domain"))
     implementation(project(":core-debug"))
     implementation(project(":core-llm"))
     implementation(libs.kotlinx.serialization.json)

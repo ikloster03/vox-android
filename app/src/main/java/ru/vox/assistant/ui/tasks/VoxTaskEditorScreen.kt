@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.ui.components.VoxCompactListStyle
@@ -50,19 +52,19 @@ import ru.vox.core.data.tasks.TaskPatch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VoxTaskEditorScreen(
-    taskId: String?,
-    onBack: () -> Unit,
-) {
+fun VoxTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val store = remember { app.voxTasksStore }
+    val scope = rememberCoroutineScope()
     val projects by store.projects.collectAsState()
     val tasks by store.tasks.collectAsState()
 
     val isCreate = taskId.isNullOrBlank() || taskId == VoxNavigation.NEW_ITEM_ID
-    val existing = if (isCreate) null else taskId?.toLongOrNull()?.let { id ->
-        tasks.firstOrNull { it.id == id } ?: store.getTask(id)
+    val existing = if (isCreate) {
+        null
+    } else {
+        taskId?.toLongOrNull()?.let { id -> tasks.firstOrNull { it.id == id } }
     }
 
     var fieldTitle by remember(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
@@ -241,38 +243,40 @@ fun VoxTaskEditorScreen(
                     val startMs = TaskDateTimeParser.parse(fieldStart, zone)
                     val endMs = TaskDateTimeParser.parse(fieldEnd, zone)
                     val deadlineMs = TaskDateTimeParser.parse(fieldDeadline, zone)
-                    if (isCreate) {
-                        val created = store.createTask(
-                            title = title,
-                            description = fieldDescription,
-                            projectId = fieldProjectId,
-                            startTimeMs = startMs,
-                            endTimeMs = endMs,
-                            deadlineMs = deadlineMs,
-                        )
-                        if (fieldCompleted) store.setCompleted(created.id, true)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.tasks_announced_created, title),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    } else if (existing != null) {
-                        store.updateTask(
-                            existing.id,
-                            TaskPatch(
+                    scope.launch {
+                        if (isCreate) {
+                            val created = store.createTask(
                                 title = title,
-                                description = OptionalString(
-                                    fieldDescription.trim().ifBlank { null },
+                                description = fieldDescription,
+                                projectId = fieldProjectId,
+                                startTimeMs = startMs,
+                                endTimeMs = endMs,
+                                deadlineMs = deadlineMs,
+                            )
+                            if (fieldCompleted) store.setCompleted(created.id, true)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.tasks_announced_created, title),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else if (existing != null) {
+                            store.updateTask(
+                                existing.id,
+                                TaskPatch(
+                                    title = title,
+                                    description = OptionalString(
+                                        fieldDescription.trim().ifBlank { null },
+                                    ),
+                                    project = OptionalProjectRef(fieldProjectId),
+                                    startTimeMs = OptionalLong(startMs),
+                                    endTimeMs = OptionalLong(endMs),
+                                    deadlineMs = OptionalLong(deadlineMs),
+                                    isCompleted = fieldCompleted,
                                 ),
-                                project = OptionalProjectRef(fieldProjectId),
-                                startTimeMs = OptionalLong(startMs),
-                                endTimeMs = OptionalLong(endMs),
-                                deadlineMs = OptionalLong(deadlineMs),
-                                isCompleted = fieldCompleted,
-                            ),
-                        )
+                            )
+                        }
+                        onBack()
                     }
-                    onBack()
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -322,17 +326,19 @@ fun VoxTaskEditorScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        store.deleteTask(existing.id)
-                        Toast.makeText(
-                            context,
-                            context.getString(
-                                R.string.tasks_announced_deleted,
-                                existing.title,
-                            ),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        pendingDelete = false
-                        onBack()
+                        scope.launch {
+                            store.deleteTask(existing.id)
+                            Toast.makeText(
+                                context,
+                                context.getString(
+                                    R.string.tasks_announced_deleted,
+                                    existing.title,
+                                ),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            pendingDelete = false
+                            onBack()
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.tasks_delete_confirm))

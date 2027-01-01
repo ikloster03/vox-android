@@ -1,8 +1,8 @@
 package ru.vox.assistant.data.actionmemory
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,7 +21,7 @@ class ActionRecipeRecorderTest {
     private fun store() = ActionMemoryStore(File(tmp.root, "action_memory.json"))
 
     @Test
-    fun commit_savesStableSelectorsAndSlots() {
+    fun commit_savesStableSelectorsAndSlots() = runBlocking {
         val store = store()
         val recorder = ActionRecipeRecorder(store)
         recorder.begin("напиши маме привет в телеграме")
@@ -68,7 +68,7 @@ class ActionRecipeRecorderTest {
             success = true,
         )
 
-        val saved = recorder.commitIfSuccessful(turnSuccess = true)
+        val saved = runBlocking { recorder.commitIfSuccessful(turnSuccess = true) }
         assertNotNull(saved)
         assertEquals(3, saved!!.steps.size)
         assertEquals("open_app", saved.steps[0].actionType)
@@ -87,26 +87,26 @@ class ActionRecipeRecorderTest {
     }
 
     @Test
-    fun commit_skipsDestructiveAndInterrupted() {
+    fun commit_skipsDestructiveAndInterrupted() = runBlocking {
         val store = store()
         val recorder = ActionRecipeRecorder(store)
         recorder.begin("удали чат с мамой")
         recorder.onOpenApp("org.telegram.messenger", "Telegram", 1L, true)
-        assertNull(recorder.commitIfSuccessful(true))
+        assertNull(runBlocking { recorder.commitIfSuccessful(true) })
 
         recorder.begin("напиши привет")
         recorder.onOpenApp("org.telegram.messenger", "Telegram", 1L, true)
         recorder.markInterrupted()
-        assertNull(recorder.commitIfSuccessful(true))
+        assertNull(runBlocking { recorder.commitIfSuccessful(true) })
 
         recorder.begin("напиши привет")
         recorder.onUiAction("click", node = null, textArg = null, success = true)
-        assertNull(recorder.commitIfSuccessful(turnSuccess = false))
+        assertNull(runBlocking { recorder.commitIfSuccessful(turnSuccess = false) })
         assertTrue(store.list().isEmpty())
     }
 
     @Test
-    fun click_storesRowContextForAlarmToggle() {
+    fun click_storesRowContextForAlarmToggle() = runBlocking {
         val store = store()
         val recorder = ActionRecipeRecorder(store)
         recorder.begin("Отмени будильник на 16:30")
@@ -129,14 +129,14 @@ class ActionRecipeRecorderTest {
             textArg = null,
             success = true,
         )
-        val saved = recorder.commitIfSuccessful(true)
+        val saved = runBlocking { recorder.commitIfSuccessful(true) }
         assertNotNull(saved)
         assertEquals("{time}, Однократно", saved!!.steps.last().rowContext)
         assertEquals(true, saved.steps.last().selector.checkable)
     }
 
     @Test
-    fun unsafeHealAfterNavigateBack_skipsHeal() {
+    fun unsafeHealAfterNavigateBack_skipsHeal() = runBlocking {
         val store = store()
         store.upsert(
             ActionRecipe(
@@ -179,7 +179,7 @@ class ActionRecipeRecorderTest {
             textArg = null,
             success = true,
         )
-        assertNull(recorder.commitIfSuccessful(true))
+        assertNull(runBlocking { recorder.commitIfSuccessful(true) })
         assertEquals(1, store.findById("heal-me")!!.successCount)
         assertEquals(1, store.findById("heal-me")!!.failCount)
     }

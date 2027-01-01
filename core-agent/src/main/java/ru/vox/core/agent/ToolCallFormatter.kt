@@ -258,8 +258,7 @@ object ToolCallFormatter {
     }
 
     fun confirmationPrompt(toolName: String, argsJson: String): String =
-        "Подтвердите действие: ${describeForUser(toolName, argsJson)}. " +
-            "Скажите «подтверждаю» или «отмена»."
+        AgentUserCopy.confirmationPrompt(AgentLocale.RU, describeForUser(toolName, argsJson))
 
     private fun describeUiAction(args: Map<String, String>, raw: String): String {
         val action = args["action"].orEmpty().lowercase()

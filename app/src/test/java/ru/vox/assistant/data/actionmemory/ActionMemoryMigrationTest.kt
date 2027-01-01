@@ -1,6 +1,7 @@
 package ru.vox.assistant.data.actionmemory
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -70,7 +71,12 @@ class ActionMemoryMigrationTest {
         assertFalse(migrated.first { it.id == "bad-slot" }.enabled)
         assertFalse(migrated.first { it.id == "bad-toggle" }.enabled)
         assertTrue(migrated.first { it.id == "ok" }.enabled)
-        assertEquals(ActionRecipe.CURRENT_SCHEMA_VERSION, migrated.first { it.id == "ok" }.schemaVersion)
+        assertEquals(
+            ActionRecipe.CURRENT_SCHEMA_VERSION,
+            migrated.first {
+                it.id == "ok"
+            }.schemaVersion,
+        )
     }
 
     @Test
@@ -112,14 +118,18 @@ class ActionMemoryMigrationTest {
             }
             """.trimIndent(),
         )
-        val loaded = ActionMemoryStore(file).findById("legacy")
+        val loaded = runBlocking { ActionMemoryStore(file).also { it.load() } }.findById("legacy")
         assertFalse(loaded!!.enabled)
         assertEquals(ActionRecipe.CURRENT_SCHEMA_VERSION, loaded.schemaVersion)
 
-        val reloaded = ActionMemoryStore(file).findById("legacy")
+        val reloaded = runBlocking { ActionMemoryStore(file).also { it.load() } }.findById("legacy")
         assertFalse(reloaded!!.enabled)
         assertNull(
-            ActionRecipeMatcher(ActionMemoryStore(file)).findMatch(
+            ActionRecipeMatcher(
+                runBlocking {
+                    ActionMemoryStore(file).also { it.load() }
+                },
+            ).findMatch(
                 "поставь будильник на 16:30",
             ),
         )

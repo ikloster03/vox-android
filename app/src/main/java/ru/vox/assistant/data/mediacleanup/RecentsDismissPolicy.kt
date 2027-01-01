@@ -15,6 +15,11 @@ object RecentsDismissPolicy {
     const val CLOSED_VIA_RECENTS = "recents_dismiss"
     const val CLOSED_VIA_KILL = "kill_bg"
     const val CLOSED_VIA_NONE = "none"
+    /**
+     * No Recents card after a full scan AND process confirmed not running.
+     * Absence alone (HOME + not foreground) is never enough.
+     */
+    const val CLOSED_VIA_NOT_IN_RECENTS = "not_in_recents"
 
     const val REASON_VOX_SKIPPED = "vox_package_skipped"
     const val REASON_CARD_NOT_FOUND = "recents_card_not_found"
@@ -22,6 +27,9 @@ object RecentsDismissPolicy {
     const val REASON_VERIFY_FAILED = "recents_verify_failed"
     const val REASON_UNAVAILABLE = "recents_unavailable"
     const val REASON_PROCESS_RUNNING = "process_still_running"
+    const val REASON_NOT_IN_RECENTS = "not_in_recents"
+    /** Card missing without positive process-dead + full-scan evidence. */
+    const val REASON_NOT_IN_RECENTS_UNVERIFIED = "not_in_recents_unverified"
 
     data class Card(
         /** Node whose bounds cover the whole task card. */
@@ -90,6 +98,10 @@ object RecentsDismissPolicy {
 
     fun fingerprint(snapshot: RecentsSnapshot): String =
         snapshot.nodes.joinToString("|") { "${it.text}/${it.desc}@${it.left},${it.top}" }
+
+    /** Privacy-safe count of distinct Recents cards (no titles). */
+    fun cardCount(snapshot: RecentsSnapshot): Int =
+        findCards(snapshot) { isTitleNode(it) || CARD_IDS.any { id -> norm(it.viewId).contains(id) } }.size
 
     /** Accessibility dismiss action on the card or one of its members. */
     fun dismissAction(card: Card): Pair<RecentsNode, RecentsAction>? {

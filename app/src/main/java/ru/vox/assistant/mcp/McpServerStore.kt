@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import ru.vox.core.data.storage.StorageDispatchers
+import ru.vox.core.data.storage.StorageLoadState
 import ru.vox.core.debug.VoxDebugLog
 
 data class McpDiagnosticRow(
@@ -26,10 +28,15 @@ data class McpDiagnosticRow(
 class McpServerStore(
     private val file: File,
     private val secrets: McpSecrets,
+    private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
 ) {
-    constructor(context: Context) : this(
+    constructor(
+        context: Context,
+        storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    ) : this(
         File(context.filesDir, FILE_NAME),
         McpSecretStore(context),
+        storageDispatchers,
     )
 
     private val lock = ReentrantLock()
@@ -39,11 +46,38 @@ class McpServerStore(
         encodeDefaults = true
     }
 
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Loading)
+    val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
+
     private val _servers = MutableStateFlow<List<McpServerMeta>>(emptyList())
     val servers: StateFlow<List<McpServerMeta>> = _servers.asStateFlow()
 
-    init {
-        lock.withLock { _servers.value = load() }
+    suspend fun load() = storageDispatchers.onIo {
+        lock.withLock {
+            _loadState.value = StorageLoadState.Loading
+            readLocked()
+        }
+    }
+
+    private fun readLocked() {
+        try {
+            _servers.value = loadFromDisk()
+            _loadState.value = StorageLoadState.Ready
+        } catch (failure: Exception) {
+            _loadState.value = StorageLoadState.Failed(failure.javaClass.simpleName)
+        }
+    }
+
+    private fun ensureBootstrappedLocked() {
+        if (_loadState.value !is StorageLoadState.Ready) readLocked()
+        check(_loadState.value is StorageLoadState.Ready) { "Cannot modify an unreadable store" }
+    }
+
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+        lock.withLock {
+            ensureBootstrappedLocked()
+            block()
+        }
     }
 
     fun list(): List<McpServerMeta> = _servers.value
@@ -59,14 +93,14 @@ class McpServerStore(
     /**
      * Inserts or replaces by id. [token]: null keeps the stored token, blank removes it.
      */
-    fun upsert(meta: McpServerMeta, token: String? = null): McpServerMeta {
+    suspend fun upsert(meta: McpServerMeta, token: String? = null): McpServerMeta {
         val normalized = meta.copy(
             id = meta.id.ifBlank { newId() },
             name = meta.name.trim(),
             url = meta.url.trim(),
             authHeaderName = meta.authHeaderName.trim().ifEmpty { DEFAULT_AUTH_HEADER },
         )
-        lock.withLock {
+        onDiskAsync {
             val current = _servers.value
             val index = current.indexOfFirst { it.id == normalized.id }
             val next = if (index >= 0) {
@@ -76,19 +110,25 @@ class McpServerStore(
             }
             commitLocked(next)
             if (token != null) {
-                if (token.isBlank()) secrets.removeToken(normalized.id) else secrets.setToken(normalized.id, token)
+                if (token.isBlank()) {
+                    secrets.removeToken(
+                        normalized.id,
+                    )
+                } else {
+                    secrets.setToken(normalized.id, token)
+                }
             }
         }
         VoxDebugLog.i(TAG, "upsert id=${normalized.id} host=${hostOnly(normalized.url)}")
         return normalized
     }
 
-    fun delete(serverId: String): Boolean {
-        val removed = lock.withLock {
+    suspend fun delete(serverId: String): Boolean {
+        val removed = onDiskAsync {
             val current = _servers.value
             val next = current.filterNot { it.id == serverId }
             secrets.removeToken(serverId)
-            if (next.size == current.size) return@withLock false
+            if (next.size == current.size) return@onDiskAsync false
             commitLocked(next)
             true
         }
@@ -96,7 +136,7 @@ class McpServerStore(
         return removed
     }
 
-    fun setEnabled(serverId: String, enabled: Boolean): McpServerMeta? = update(serverId) {
+    suspend fun setEnabled(serverId: String, enabled: Boolean): McpServerMeta? = update(serverId) {
         it.copy(
             enabled = enabled,
             lastStatus = if (enabled) McpStatus.UNKNOWN else McpStatus.DISABLED,
@@ -105,7 +145,7 @@ class McpServerStore(
     }
 
     /** [tools] replaces the cache on success; on [error] the previous cache is kept. */
-    fun updateCacheAfterProbe(
+    suspend fun updateCacheAfterProbe(
         serverId: String,
         tools: List<McpCachedTool>?,
         error: String? = null,
@@ -137,35 +177,34 @@ class McpServerStore(
         )
     }
 
-    private fun update(serverId: String, transform: (McpServerMeta) -> McpServerMeta): McpServerMeta? =
-        lock.withLock {
-            val current = _servers.value
-            val index = current.indexOfFirst { it.id == serverId }
-            if (index < 0) return@withLock null
-            val updated = transform(current[index])
-            commitLocked(current.toMutableList().also { it[index] = updated })
-            updated
-        }
+    private suspend fun update(
+        serverId: String,
+        transform: (McpServerMeta) -> McpServerMeta,
+    ): McpServerMeta? = onDiskAsync {
+        val current = _servers.value
+        val index = current.indexOfFirst { it.id == serverId }
+        if (index < 0) return@onDiskAsync null
+        val updated = transform(current[index])
+        commitLocked(current.toMutableList().also { it[index] = updated })
+        updated
+    }
 
     private fun commitLocked(next: List<McpServerMeta>) {
         _servers.value = next
         persist(next)
     }
 
-    private fun load(): List<McpServerMeta> {
+    private fun loadFromDisk(): List<McpServerMeta> {
         if (!file.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString(McpServersFile.serializer(), file.readText()).servers
-        }.getOrElse {
-            VoxDebugLog.w(TAG, "failed to load mcp servers: ${it.message}")
-            emptyList()
-        }
+        return json.decodeFromString(McpServersFile.serializer(), file.readText()).servers
     }
 
     private fun persist(servers: List<McpServerMeta>) {
         runCatching {
             file.parentFile?.mkdirs()
-            file.writeText(json.encodeToString(McpServersFile.serializer(), McpServersFile(servers)))
+            file.writeText(
+                json.encodeToString(McpServersFile.serializer(), McpServersFile(servers)),
+            )
         }.onFailure {
             VoxDebugLog.e(TAG, "failed to persist mcp servers: ${it.message}")
         }
