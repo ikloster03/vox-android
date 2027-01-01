@@ -220,10 +220,14 @@ object VoxTasksTools {
             execute = { args, _ ->
                 val action = Args.string(args, "action")
                     ?: return@AgentTool ToolResult.Err("Нужен action")
-                if (action.trim().equals("delete", ignoreCase = true) && deleteBoundProject != null) {
+                if (action.trim().equals("delete", ignoreCase = true) &&
+                    deleteBoundProject != null
+                ) {
                     val id = Args.string(args, "id")?.toLongOrNull()
                         ?: return@AgentTool ToolResult.Err("Не указан id")
-                    val name = Args.string(args, "name") ?: return@AgentTool ToolResult.Err("Не указано имя")
+                    val name =
+                        Args.string(args, "name")
+                            ?: return@AgentTool ToolResult.Err("Не указано имя")
                     return@AgentTool deleteBoundProject(id, name)
                 }
                 projects(

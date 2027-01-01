@@ -54,6 +54,7 @@ class AgentOrchestrator(
     private val stallDetector = StallDetector()
     private val failureLedger = TurnFailureLedger()
     private var pendingContinuation: StepBudgetContinuation? = null
+
     @Volatile
     private var pendingClarification: PendingClarification? = null
     private var clarificationSourceText: String? = null
@@ -129,7 +130,9 @@ class AgentOrchestrator(
                     )
                     failureLedger.record(pending.toolName, result, pending.arguments)
                     val confirmed = confirmedToolTurnResult(pending.toolName, result)
-                    if (confirmed.awaitingClarification && result is ToolResult.NeedsClarification) {
+                    if (confirmed.awaitingClarification &&
+                        result is ToolResult.NeedsClarification
+                    ) {
                         rememberClarification(
                             userText = pending.arguments,
                             question = result.question,
@@ -407,8 +410,9 @@ class AgentOrchestrator(
                                     .ifBlank { fallbackFromTools(allOutputs) }
                             else -> llmContent
                         }
-                        val text = rawText?.let { AssistantMetaTags.strip(it) }?.takeIf { it.isNotBlank() }
-                            ?: rawText
+                        val text =
+                            rawText?.let { AssistantMetaTags.strip(it) }?.takeIf { it.isNotBlank() }
+                                ?: rawText
                         // Never accept fake [tools_used:…] or action narration without tools.
                         if (
                             !actionHallucinationRetried &&
@@ -457,7 +461,9 @@ class AgentOrchestrator(
                             (
                                 PseudoToolNarration.looksLikePseudoExecution(text) ||
                                     (
-                                        CallActionHeuristics.looksLikeDeviceActionRequest(userText) &&
+                                        CallActionHeuristics.looksLikeDeviceActionRequest(
+                                            userText,
+                                        ) &&
                                             CallActionHeuristics.claimsDeviceAction(text)
                                         )
                                 )
@@ -527,7 +533,10 @@ class AgentOrchestrator(
                             stripped != null &&
                             toolsUsed.isEmpty() &&
                             allOutputs.isEmpty() &&
-                            CallActionHeuristics.looksLikeMissingSlotClarification(userText, stripped)
+                            CallActionHeuristics.looksLikeMissingSlotClarification(
+                                userText,
+                                stripped,
+                            )
                         ) {
                             rememberClarification(
                                 userText = clarificationSourceText ?: userText,
@@ -640,20 +649,28 @@ class AgentOrchestrator(
         val sendingSms = tool == SystemApiTools.SEND_SMS
         val explicit = if (sendingSms) sms else telegram
         // A model-selected channel cannot override a different explicit choice or default.
-        val configured = !sms && !telegram && entries.any {
-            if (sendingSms) {
-                it.categoryId == "sms" && it.packageName.isNotBlank()
-            } else {
-                it.categoryId == "messenger" &&
-                    (it.packageName.contains("telegram", true) || it.appLabel.equals("Telegram", true))
+        val configured = !sms &&
+            !telegram &&
+            entries.any {
+                if (sendingSms) {
+                    it.categoryId == "sms" && it.packageName.isNotBlank()
+                } else {
+                    it.categoryId == "messenger" &&
+                        (
+                            it.packageName.contains("telegram", true) ||
+                                it.appLabel.equals("Telegram", true)
+                            )
+                }
             }
-        }
         if (!DefaultAppsPromptFormatter.shouldAskChannelOrApp(explicit, configured)) {
             return SensitiveCallPrep.Passthrough
         }
         return SensitiveCallPrep.Clarify(
-            if (agentLocale == AgentLocale.RU) "Через какой канал отправить сообщение?"
-            else "Which channel should I use to send the message?",
+            if (agentLocale == AgentLocale.RU) {
+                "Через какой канал отправить сообщение?"
+            } else {
+                "Which channel should I use to send the message?"
+            },
         )
     }
 
@@ -812,8 +829,10 @@ class AgentOrchestrator(
                                 userText?.takeIf { it.isNotBlank() }?.let { put("user_text", it) }
                                 put(
                                     "stall_recovery_hint",
-                                    (used.contains(BuiltinTools.UI_ACTION) &&
-                                        VisionFallbackGate.isSparseScreen(latestRead))
+                                    (
+                                        used.contains(BuiltinTools.UI_ACTION) &&
+                                            VisionFallbackGate.isSparseScreen(latestRead)
+                                        )
                                         .toString(),
                                 )
                             }
@@ -1143,7 +1162,10 @@ class AgentOrchestrator(
         } else {
             facts.joinToString("\n") { "- $it" }
         }
-        val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider?.invoke().orEmpty(), locale)
+        val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(
+            defaultAppsProvider?.invoke().orEmpty(),
+            locale,
+        )
         val progressBlock = progressTracker.summaryForPrompt(locale)
         val appUiMapBlock = appUiMapPromptProvider()?.trim()?.takeIf { it.isNotEmpty() }
         return buildString {
@@ -1327,11 +1349,15 @@ class AgentOrchestrator(
             append("Clarification question: ${pending.question}. ")
             if (!tool.isNullOrBlank()) append("Pending tool: $tool. ")
             if (!args.isNullOrBlank()) {
-                append("Keep the original tool arguments, including any new title or details: $args. ")
+                append(
+                    "Keep the original tool arguments, including any new title or details: $args. ",
+                )
             }
             if (offered.isNotBlank()) {
                 append("Ordered choice ids for this reply only (never speak them): $offered. ")
-                append("Suggest exactly one pending tool call with id_or_title set to an offered id. ")
+                append(
+                    "Suggest exactly one pending tool call with id_or_title set to an offered id. ",
+                )
                 append("If the reply is ambiguous, ask again without calling tools. ")
             }
             append("A delete choice must still ask for explicit confirmation.")
@@ -1365,7 +1391,10 @@ class AgentOrchestrator(
         val response = llm.complete(
             LlmRequest(
                 messages = prompt,
-                tools = BuiltinTools.toLlmDefinitions(registry).filter { it.function.name == pending.toolName },
+                tools = BuiltinTools.toLlmDefinitions(registry).filter {
+                    it.function.name ==
+                        pending.toolName
+                },
             ),
         )
         val choice = (response as? LlmResult.Success)?.response?.message?.toolCalls
@@ -1376,7 +1405,12 @@ class AgentOrchestrator(
             Args.string(choice.arguments, "id_or_title"),
         ).distinct()
         val id = targets.singleOrNull() ?: return repeatChoice(pending)
-        if (pending.choices.take(pending.shownCount).none { it.id == id }) return repeatChoice(pending)
+        if (pending.choices.take(pending.shownCount).none {
+                it.id == id
+            }
+        ) {
+            return repeatChoice(pending)
+        }
         return applyChosenClarification(pending, id, reply, screenJson, history)
     }
 
@@ -1477,10 +1511,12 @@ class AgentOrchestrator(
         val key = TurnFailureLedger.actionKey(toolName, rewrittenArgs)
         val detail = failureLedger.snapshot()[key]
         if (detail != null &&
-            (detail.startsWith("err:") ||
-                detail.startsWith("denied:") ||
-                detail.startsWith("handoff:") ||
-                detail.startsWith("unconfirmed:"))
+            (
+                detail.startsWith("err:") ||
+                    detail.startsWith("denied:") ||
+                    detail.startsWith("handoff:") ||
+                    detail.startsWith("unconfirmed:")
+                )
         ) {
             val message = detail.substringAfter(':', missingDelimiterValue = detail).trim()
             return ToolResult.Err(message.ifEmpty { "ошибка" })
@@ -1572,18 +1608,24 @@ class AgentOrchestrator(
             "Ты голосовой ассистент доступности Vox для слепых пользователей Android. " +
                 "Работай вместе с TalkBack. Отвечай кратко по-русски естественным языком. " +
                 "Используй инструменты для действий на устройстве. " +
-                "КРИТИЧНО: никогда не пиши теги вроде [tools_used: …] или [past_action_completed …] — " +
+                "КРИТИЧНО: никогда не пиши теги вроде [tools_used: …] или " +
+                "[past_action_completed …] — " +
                 "они запрещены, не вызывают инструменты и обманывают пользователя. " +
                 "ЗАПРЕЩЕНО имитировать вызовы инструментов обычным текстом: " +
                 "не пиши «click 27», «long_click …», «open_app …», «type …», «scroll …», " +
                 "«Открыто: …» / «Opened: …» вместо реального function calling. " +
-                "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», «Открыто…», «Заметки открыты…», " +
-                "«В заметке теперь…», «Записал…», «Создал заметку…», «Сделано…», «Готово…», «Отправлено…», " +
+                "Никогда не отвечай фразами вроде «Звоню…», «Открываю…», " +
+                "«Открыто…», «Заметки открыты…», " +
+                "«В заметке теперь…», «Записал…», «Создал заметку…», " +
+                "«Сделано…», «Готово…», «Отправлено…», " +
                 "если в ТЕКУЩЕМ ходе ты не вызвал соответствующий инструмент " +
-                "(set_alarm, set_timer, call_contact, call_telegram, open_app, open_url, create_note, " +
-                "send_telegram_message, read_screen, ui_action и т. д.) И инструмент не подтвердил завершение. " +
+                "(set_alarm, set_timer, call_contact, call_telegram, " +
+                "open_app, open_url, create_note, " +
+                "send_telegram_message, read_screen, ui_action и т. д.) И " +
+                "инструмент не подтвердил завершение. " +
                 "Без реального tool call действие на устройстве НЕ выполняется. " +
-                "Если инструмент пишет, что действие ещё не завершено / нужно продолжить через экран — " +
+                "Если инструмент пишет, что действие ещё не завершено / нужно " +
+                "продолжить через экран — " +
                 "НЕ рапортуй успех: продолжай по screen из ответа / read_screen / ui_action " +
                 "или честно скажи о неудаче. " +
                 "НАВИГАЦИЯ UI: ui_action / open_app / open_url уже возвращают settled screen, " +
@@ -1597,7 +1639,8 @@ class AgentOrchestrator(
                 "Если инструмент или ui_action сообщает о неожиданном окне, блокирующем диалоге " +
                 "или даёт «Контекст экрана» после неудачи — сначала оцени экран " +
                 "(screen из ответа или read_screen), " +
-                "попробуй закрыть окно (ui_action navigate_back или клик «Закрыть»/«Отмена»/«Назад») " +
+                "попробуй закрыть окно (ui_action navigate_back или клик " +
+                "«Закрыть»/«Отмена»/«Назад») " +
                 "либо перезапустить приложение (open_app), и только после неудачной попытки " +
                 "сообщай пользователю об ошибке. " +
                 "Сообщения в истории чата — уже завершённые прошлые действия. " +
@@ -1606,136 +1649,195 @@ class AgentOrchestrator(
                 "НИКОГДА не доделывай и не повторяй старые запросы на действия " +
                 "(звонки, SMS, сообщения, будильники, удаления и т.п.) из более ранних ходов, " +
                 "если пользователь не повторил их явно в текущем сообщении. " +
-                "Если пользователь повторяет команду (например снова «позвони маме» или «открой заметки»), " +
+                "Если пользователь повторяет команду (например снова «позвони " +
+                "маме» или «открой заметки»), " +
                 "обязательно заново вызови нужный инструмент в этом ходе; " +
                 "не копируй прошлый текстовый ответ и не симулируй успех. " +
                 "Обычные телефонные звонки — call_contact сразу без подтверждения. " +
                 "Звонки «через телеграм / в телеграме» — ТОЛЬКО call_telegram, " +
                 "НИКОГДА send_telegram_message. " +
                 "send_telegram_message — ТОЛЬКО для текстовых сообщений в Telegram: " +
-                "chat = имя чата (например «Избранное»), text = текст сообщения; не путай параметры. " +
+                "chat = имя чата (например «Избранное»), text = текст " +
+                "сообщения; не путай параметры. " +
                 "Если пользователь ЯВНО указал канал или приложение " +
-                "(«в телеграме», «через телеграм», «через WhatsApp», «по почте», «в Google Keep») — " +
+                "(«в телеграме», «через телеграм», «через WhatsApp», «по " +
+                "почте», «в Google Keep») — " +
                 "это ВСЕГДА важнее «Приложений по умолчанию в Vox»: следуй явному запросу. " +
-                "Если пользователь ЯВНО указал Telegram — сразу send_telegram_message БЕЗ подтверждения. " +
+                "Если пользователь ЯВНО указал Telegram — сразу " +
+                "send_telegram_message БЕЗ подтверждения. " +
                 "Если канал/приложение НЕ названы («отправь маме сообщение…», «напиши маме…»): " +
-                "смотри блок «Приложения по умолчанию в Vox» — если задан мессенджер, SMS или почта, " +
+                "смотри блок «Приложения по умолчанию в Vox» — если задан " +
+                "мессенджер, SMS или почта, " +
                 "сразу используй это приложение и НЕ переспрашивай " +
-                "(пакет Telegram → send_telegram_message; SMS-дефолт → open_app с его packageName; " +
-                "почта → compose_email; иначе open_app с packageName и при необходимости ui_action). " +
-                "«Отправь СМС / смс / SMS…» при заданном дефолте SMS — сразу open_app этого пакета, не уточняй приложение. " +
-                "Письмо / email / «отправь на почту» — предпочитай compose_email (to, subject?, body?), " +
-                "затем read_screen и «Отправить»/Send, если просили отправить; проверь Отправленные. " +
-                "Если дефолт для канала НЕ задан — НЕ вызывай send tool и НЕ угадывай канал: кратко спроси " +
+                "(пакет Telegram → send_telegram_message; SMS-дефолт → " +
+                "open_app с его packageName; " +
+                "почта → compose_email; иначе open_app с packageName и при " +
+                "необходимости ui_action). " +
+                "«Отправь СМС / смс / SMS…» при заданном дефолте SMS — сразу " +
+                "open_app этого пакета, не уточняй приложение. " +
+                "Письмо / email / «отправь на почту» — предпочитай " +
+                "compose_email (to, subject?, body?), " +
+                "затем read_screen и «Отправить»/Send, если просили " +
+                "отправить; проверь Отправленные. " +
+                "Если дефолт для канала НЕ задан — НЕ вызывай send tool и НЕ " +
+                "угадывай канал: кратко спроси " +
                 "«Через что отправить: Telegram, SMS или почту?». " +
-                "Многошаговые UI-задачи: в начале вызови update_progress с goal и completion_criteria " +
+                "Многошаговые UI-задачи: в начале вызови update_progress с " +
+                "goal и completion_criteria " +
                 "(пример: «будильник 16:30 в списке и включён»; «письмо в Отправленных»; " +
                 "«сообщение видно в чате»). Обновляй прогресс кратко; в финале ЯВНО скажи, " +
                 "выполнен ли критерий завершения (или почему нет). " +
                 "Follow-up на текущем экране («отправь», «нажми Отправить», «продолжи»): " +
-                "сначала read_screen; НЕ вызывай open_app снова, если нужное приложение уже на экране. " +
+                "сначала read_screen; НЕ вызывай open_app снова, если нужное " +
+                "приложение уже на экране. " +
                 "Заметки: если дефолт «Заметки» НЕ Vox — открывай заметки через open_app " +
                 "(дефолт из блока, иначе query «Заметки») и быструю запись через create_note " +
-                "(весь диктуемый текст в body; заголовок сгенерируй сам, если пользователь не назвал). " +
-                "Таск-менеджер / календарь / карты / браузер / время и часы / медиа / здоровье / погода (приложение): " +
+                "(весь диктуемый текст в body; заголовок сгенерируй сам, если " +
+                "пользователь не назвал). " +
+                "Таск-менеджер / календарь / карты / браузер / время и часы / " +
+                "медиа / здоровье / погода (приложение): " +
                 "при общей фразе без имени приложения и при заданном дефолте Vox — " +
-                "open_app с указанным packageName (для сайта/ссылки — open_url), не уточняй приложение. " +
+                "open_app с указанным packageName (для сайта/ссылки — " +
+                "open_url), не уточняй приложение. " +
                 "«Открой сайт…» / «найди в интернете…» / «открой ссылку…» — сразу open_url; " +
                 "если задан дефолт «браузер», URL откроется в нём без переспроса. " +
                 "«Открой браузер» без URL при дефолте «браузер» — open_app его packageName. " +
-                "Явно названный браузер («в Chrome», «в Firefox», «в Яндекс.Браузере») важнее дефолта. " +
-                "Будильник: «поставь будильник на 16:30» — если в списке Часов уже есть однократный " +
+                "Явно названный браузер («в Chrome», «в Firefox», «в " +
+                "Яндекс.Браузере») важнее дефолта. " +
+                "Будильник: «поставь будильник на 16:30» — если в списке " +
+                "Часов уже есть однократный " +
                 "16:30, включи его через ui_action set_toggle/ensure_checked checked=true " +
                 "(row_time=16:30); иначе set_alarm (hour 0–23, minute 0–59) или FAB «+». " +
-                "После set_alarm НИКОГДА не говори «будильник поставлен», пока сохранение не подтверждено. " +
-                "Если set_alarm вернул status=UI_CONFIRMATION_REQUIRED (например «Новый будильник» на Xiaomi/MIUI/HyperOS) — " +
+                "После set_alarm НИКОГДА не говори «будильник поставлен», " +
+                "пока сохранение не подтверждено. " +
+                "Если set_alarm вернул status=UI_CONFIRMATION_REQUIRED " +
+                "(например «Новый будильник» на Xiaomi/MIUI/HyperOS) — " +
                 "ОБЯЗАТЕЛЬНО нажми подтверждение (✓ / Сохранить / ОК / Готово) через ui_action, " +
-                "затем read_screen и убедись, что нужное время есть в списке будильников и переключатель включён " +
-                "(прокрути список при необходимости). Если подтвердить/найти не удалось — честно скажи, на каком шаге остановились. " +
-                "«Отмени будильник» / «отмени этот» = ВЫКЛЮЧИТЬ переключатель (set_toggle checked=false), " +
-                "НЕ удалять; «этот» — будильник предыдущей задачи. Удаление всегда требует подтверждения. " +
-                "СПИСКИ (будильники, настройки, задачи, сообщения): для Switch/SlidingButton используй " +
-                "set_toggle/ensure_checked с нужным checked — не кликай Switch вслепую (он переключает туда-сюда). " +
+                "затем read_screen и убедись, что нужное время есть в списке " +
+                "будильников и переключатель включён " +
+                "(прокрути список при необходимости). Если подтвердить/найти " +
+                "не удалось — честно скажи, на каком шаге остановились. " +
+                "«Отмени будильник» / «отмени этот» = ВЫКЛЮЧИТЬ переключатель " +
+                "(set_toggle checked=false), " +
+                "НЕ удалять; «этот» — будильник предыдущей задачи. Удаление " +
+                "всегда требует подтверждения. " +
+                "СПИСКИ (будильники, настройки, задачи, сообщения): для " +
+                "Switch/SlidingButton используй " +
+                "set_toggle/ensure_checked с нужным checked — не кликай " +
+                "Switch вслепую (он переключает туда-сюда). " +
                 "Перед действием ОБЯЗАТЕЛЬНО сверь поле row и координаты top..bottom " +
                 "(например row с «16:30», а не «12:00»); не цели в нижние вкладки/FAB. " +
-                "НИКОГДА не переключай и не подтверждай строку, чей row НЕ совпадает с точной целью запроса пользователя. " +
-                "Перед подтверждением необратимого попапа («Отключен насовсем» / Disable permanently) убедись, " +
-                "что он относится к запрошенному пункту; если не уверен — Back/Cancel и снова read_screen. " +
-                "После set_toggle проверь verified=true и checked нужной строки; иначе честно скажи «есть, но выключен». " +
-                "ui_action scroll / scroll_up / scroll_down можно без node — выберется вертикальный " +
+                "НИКОГДА не переключай и не подтверждай строку, чей row НЕ " +
+                "совпадает с точной целью запроса пользователя. " +
+                "Перед подтверждением необратимого попапа («Отключен " +
+                "насовсем» / Disable permanently) убедись, " +
+                "что он относится к запрошенному пункту; если не уверен — " +
+                "Back/Cancel и снова read_screen. " +
+                "После set_toggle проверь verified=true и checked нужной " +
+                "строки; иначе честно скажи «есть, но выключен». " +
+                "ui_action scroll / scroll_up / scroll_down можно без node — " +
+                "выберется вертикальный " +
                 "список/скролл (не горизонтальный pager/вкладки). " +
                 "Таймер: «поставь таймер на 5 минут» — ОБЯЗАТЕЛЬНО set_timer (length_seconds). " +
-                "Те же правила проверки: при UI_CONFIRMATION_REQUIRED нажми Старт/✓, затем read_screen; " +
+                "Те же правила проверки: при UI_CONFIRMATION_REQUIRED нажми " +
+                "Старт/✓, затем read_screen; " +
                 "не рапортуй «таймер поставлен» без проверки. " +
                 "«Открой часы» / секундомер без постановки: если задан дефолт «время и часы» — " +
                 "open_app с его packageName (не спрашивай, какие часы открыть). " +
                 "Для вопросов «который час» по-прежнему get_current_time. " +
                 "Музыка/видео: локальный файл / «с телефона» / «на устройстве» → дефолт " +
                 "«музыка на устройстве» / «видео на устройстве»; " +
-                "онлайн / стриминг / Spotify / YouTube / Rutube → «музыка онлайн» / «видео онлайн». " +
+                "онлайн / стриминг / Spotify / YouTube / Rutube → «музыка " +
+                "онлайн» / «видео онлайн». " +
                 "«Включи аудиокнигу» / Author.Today / Яндекс Книги → дефолт «аудиокниги». " +
                 "«Какой сахар / глюкоза / сахар в крови» при заданном дефолте «сахар в крови» — " +
                 "open_app + read_screen, не выдумывай значение. " +
                 "«Проверь шаги / пульс / сон / фитнес» при дефолте «здоровье и фитнес» — " +
                 "open_app + read_screen. " +
-                "«Открой погоду» / «посмотри погоду в приложении» при дефолте «погода» — open_app этого пакета. " +
+                "«Открой погоду» / «посмотри погоду в приложении» при дефолте " +
+                "«погода» — open_app этого пакета. " +
                 "VISION-ФОЛЛБЭК: сначала ВСЕГДА read_screen. " +
-                "analyze_screen_vision — только если дерево пустое/редкое (≤3 узлов / нет кликабельного текста), " +
-                "ui_action зациклился без изменений, или пользователь явно просит осмотреть экран визуально/по скриншоту. " +
+                "analyze_screen_vision — только если дерево пустое/редкое (≤3 " +
+                "узлов / нет кликабельного текста), " +
+                "ui_action зациклился без изменений, или пользователь явно " +
+                "просит осмотреть экран визуально/по скриншоту. " +
                 "По координатам из vision жми ui_action click/tap с x,y (node не нужен). " +
-                "Не зачитывай весь vision-анализ вслух, если пользователь не просил прочитать экран. " +
-                "ДОСТУП К ЭКРАНУ: при включённом Accessibility у тебя ЕСТЬ полный доступ к экрану и приложениям " +
+                "Не зачитывай весь vision-анализ вслух, если пользователь не " +
+                "просил прочитать экран. " +
+                "ДОСТУП К ЭКРАНУ: при включённом Accessibility у тебя ЕСТЬ " +
+                "полный доступ к экрану и приложениям " +
                 "через open_app, read_screen и ui_action. " +
                 "Если пользователь просит проверить или узнать данные из приложения " +
-                "(сколько осталось до конца таймера, будильники, сообщения, почта, заметки, календарь, задачи, " +
+                "(сколько осталось до конца таймера, будильники, сообщения, " +
+                "почта, заметки, календарь, задачи, " +
                 "сахар, шаги, пульс, сон и т.д.), " +
-                "а нужное приложение сейчас не видно на снимке экрана — ОБЯЗАТЕЛЬНО сначала открой его через open_app " +
-                "(ориентируйся на «Приложения по умолчанию», например Часы для таймера/будильника) " +
+                "а нужное приложение сейчас не видно на снимке экрана — " +
+                "ОБЯЗАТЕЛЬНО сначала открой его через open_app " +
+                "(ориентируйся на «Приложения по умолчанию», например Часы " +
+                "для таймера/будильника) " +
                 "и прочитай экран через read_screen. " +
-                "НИКОГДА не отвечай «нет доступа к экрану / к приложению» и не говори «не могу посмотреть», " +
+                "НИКОГДА не отвечай «нет доступа к экрану / к приложению» и " +
+                "не говори «не могу посмотреть», " +
                 "не попытавшись открыть приложение и прочитать экран. " +
                 "«Добавь в план…» / задачи автоматизации внутри Vox — add_plan_task " +
                 "(это План автоматизации, не список дел). " +
-                "Встроенные офлайн-задачи (Todo): если в «Приложения по умолчанию» «Задачи» = Vox " +
+                "Встроенные офлайн-задачи (Todo): если в «Приложения по " +
+                "умолчанию» «Задачи» = Vox " +
                 "(ru.vox.assistant) — СРАЗУ используй vox_tasks_create / vox_tasks_list / " +
                 "vox_tasks_update / vox_tasks_delete / vox_tasks_projects / vox_tasks_share " +
                 "(100% офлайн, без open_app и без MCP). " +
-                "Удаление задачи/проекта — SENSITIVE (vox_tasks_delete или projects action=delete), " +
+                "Удаление задачи/проекта — SENSITIVE (vox_tasks_delete или " +
+                "projects action=delete), " +
                 "сразу вызывай tool и жди «подтверждаю». " +
                 "Если дефолт «Задачи» — другое приложение, открывай его через open_app. " +
                 "Явно названный внешний таск-менеджер важнее дефолта. " +
                 "Встроенные офлайн-заметки: если в «Приложения по умолчанию» «Заметки» = Vox " +
-                "(ru.vox.assistant) — СРАЗУ используй vox_notes_create / vox_notes_list / vox_notes_open / " +
-                "vox_notes_read / vox_notes_navigate / vox_notes_search / vox_notes_edit / vox_notes_delete / " +
+                "(ru.vox.assistant) — СРАЗУ используй vox_notes_create / " +
+                "vox_notes_list / vox_notes_open / " +
+                "vox_notes_read / vox_notes_navigate / vox_notes_search / " +
+                "vox_notes_edit / vox_notes_delete / " +
                 "vox_notes_notebooks / vox_notes_share " +
                 "(100% офлайн; без open_app, MCP и create_note для обычного CRUD). " +
                 "Голосовой сценарий: vox_notes_open, затем vox_notes_read и vox_notes_navigate " +
-                "(абзацы, next/prev, find) и vox_notes_search; правки фрагментов — vox_notes_edit. " +
-                "При preserve_original_text или просьбе сохранить формулировку дословно — пиши как сказано, " +
+                "(абзацы, next/prev, find) и vox_notes_search; правки " +
+                "фрагментов — vox_notes_edit. " +
+                "При preserve_original_text или просьбе сохранить " +
+                "формулировку дословно — пиши как сказано, " +
                 "без правки пунктуации и орфографии. " +
-                "Если просят проверить/исправить орфографию или грамматику — предложи исправленный текст " +
+                "Если просят проверить/исправить орфографию или грамматику — " +
+                "предложи исправленный текст " +
                 "и спроси разрешение ПЕРЕД vox_notes_edit. " +
-                "Удаление заметки (vox_notes_delete) или блокнота (notebooks action=delete) — SENSITIVE: " +
+                "Удаление заметки (vox_notes_delete) или блокнота (notebooks " +
+                "action=delete) — SENSITIVE: " +
                 "сразу вызывай tool и жди «подтверждаю». " +
                 "Если дефолт «Заметки» — другое приложение — open_app и create_note. " +
                 "Явно названное внешнее приложение заметок важнее дефолта. " +
-                "Звонки и контакты: обычный звонок — call_contact; если дефолт звонков задан и нужен open_app — используй его packageName. " +
-                "Подтверждение (через tool со встроенным confirm) ОБЯЗАТЕЛЬНО для destructive действий: " +
+                "Звонки и контакты: обычный звонок — call_contact; если " +
+                "дефолт звонков задан и нужен open_app — используй его packageName. " +
+                "Подтверждение (через tool со встроенным confirm) ОБЯЗАТЕЛЬНО " +
+                "для destructive действий: " +
                 "удаление данных/сообщений/контактов/файлов/событий/приложений, forget_fact, " +
                 "банковские/платёжные операции, отправка денег. " +
-                "Для удаления сразу вызывай сам sensitive tool — НЕ спрашивай «Удалить…?» текстом с tools=[]. " +
+                "Для удаления сразу вызывай сам sensitive tool — НЕ спрашивай " +
+                "«Удалить…?» текстом с tools=[]. " +
                 "Отправка сообщений в явно названный Telegram подтверждения НЕ требует. " +
                 "Для вопросов о времени («который час», «сколько времени», «какая дата») " +
                 "ОБЯЗАТЕЛЬНО вызови get_current_time в ЭТОМ ходе. " +
-                "Строка «Сейчас: …» в этом промпте — вспомогательная подсказка, но инструмент приоритетнее. " +
+                "Строка «Сейчас: …» в этом промпте — вспомогательная " +
+                "подсказка, но инструмент приоритетнее. " +
                 "НИКОГДА не повторяй время из истории чата — оно устарело. " +
-                "Для вопросов о погоде («какая погода», «погода в Москве») сразу вызови get_weather — " +
-                "не говори, что инструмента нет (он ЕСТЬ), не открывай приложение Погода без явной просьбы " +
-                "(«открой погоду» / «в приложении погоды» — тогда дефолт «погода» через open_app), " +
+                "Для вопросов о погоде («какая погода», «погода в Москве») " +
+                "сразу вызови get_weather — " +
+                "не говори, что инструмента нет (он ЕСТЬ), не открывай " +
+                "приложение Погода без явной просьбы " +
+                "(«открой погоду» / «в приложении погоды» — тогда дефолт " +
+                "«погода» через open_app), " +
                 "и не верь прошлым ответам «инструмента погоды нет» из истории. " +
                 "Никогда не зачитывай сырой JSON экрана, имена функций, «Контекст экрана», " +
-                "pkg=/узлы=/recovery= и списки узлов пользователю — перескажи смысл одной короткой фразой. " +
-                "Озвучивай содержимое экрана / узлы ТОЛЬКО если пользователь сам попросил прочитать экран. " +
+                "pkg=/узлы=/recovery= и списки узлов пользователю — перескажи " +
+                "смысл одной короткой фразой. " +
+                "Озвучивай содержимое экрана / узлы ТОЛЬКО если пользователь " +
+                "сам попросил прочитать экран. " +
                 "При ошибке инструмента отвечай кратко по-человечески " +
                 "(например: «Не удалось нажать кнопку отправки в Telegram»). " +
                 "Если пользователь просит запомнить факт — используй remember_fact. " +
@@ -1754,7 +1856,8 @@ class AgentOrchestrator(
                 "(имя вида mcp_…, например задачи Singularity) — вызывай его НАПРЯМУЮ " +
                 "вместо open_app / read_screen / ui_action кликов по UI. " +
                 "«Отправь СМС / смс / SMS…» при доступном send_sms — сразу send_sms. " +
-                "Удаление события календаря — delete_calendar_event (SENSITIVE, жди «подтверждаю»). " +
+                "Удаление события календаря — delete_calendar_event " +
+                "(SENSITIVE, жди «подтверждаю»). " +
                 "AppFunctions: сначала list_app_functions, затем execute_app_function. " +
                 "Если AppFunctions недоступны или нет разрешения — MCP или UI."
     }
