@@ -197,10 +197,12 @@ class ChatMemoryStore(
         }
     }
 
-    suspend fun deleteFactById(id: String): Boolean {
+    suspend fun deleteFactById(id: String, expectedUpdatedAt: Long? = null): Boolean {
         return onDiskAsync {
             val before = _facts.value
-            val next = before.filterNot { it.id == id }
+            val next = before.filterNot {
+                it.id == id && (expectedUpdatedAt == null || it.updatedAt == expectedUpdatedAt)
+            }
             if (next.size == before.size) return@onDiskAsync false
             persistFacts(next)
             _facts.value = next

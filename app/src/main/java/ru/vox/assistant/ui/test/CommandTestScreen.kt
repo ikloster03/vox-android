@@ -389,10 +389,10 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 ToolResult.Ok("Запомнил: ${fact.text}")
             },
             forgetFact = { query ->
-                if (memory.forgetFact(query)) {
-                    ToolResult.Ok("Забыл факт: $query")
+                if (ru.vox.assistant.ui.assistant.deleteBoundFact(memory, query)) {
+                    ToolResult.Ok("Забыл факт.")
                 } else {
-                    ToolResult.Err("Факт не найден: $query")
+                    ToolResult.Err("Факт не найден.")
                 }
             },
             createNote = { title, body ->
@@ -566,6 +566,8 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             },
             sensitiveCallPreparer = { toolName, arguments, defaultSummary ->
                 when (toolName) {
+                    BuiltinTools.FORGET_FACT ->
+                        ru.vox.assistant.ui.assistant.prepareFactDeletion(arguments, memory)
                     BuiltinTools.DELETE_PLAN_TASK ->
                         AssistRuntime.actionTransparency
                             ?.prepareDeleteConfirmation(arguments, defaultSummary)
