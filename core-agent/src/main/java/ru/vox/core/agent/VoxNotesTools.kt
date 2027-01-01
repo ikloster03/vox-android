@@ -102,6 +102,7 @@ object VoxNotesTools {
         ) -> ToolResult = { target, format, _ ->
             ToolResult.Ok("Шеринг заметки: $target ($format)")
         },
+        deleteBoundNotebook: (suspend (Long, String) -> ToolResult)? = null,
     ): List<AgentTool> = listOf(
         AgentTool(
             name = CREATE,
@@ -323,6 +324,12 @@ object VoxNotesTools {
             execute = { args, _ ->
                 val action = Args.string(args, "action")
                     ?: return@AgentTool ToolResult.Err("Нужен action")
+                if (action.trim().equals("delete", ignoreCase = true) && deleteBoundNotebook != null) {
+                    val id = Args.string(args, "id")?.toLongOrNull()
+                        ?: return@AgentTool ToolResult.Err("Не указан id")
+                    val name = Args.string(args, "name") ?: return@AgentTool ToolResult.Err("Не указано имя")
+                    return@AgentTool deleteBoundNotebook(id, name)
+                }
                 notebooks(
                     action,
                     Args.string(args, "name"),

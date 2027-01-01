@@ -1,5 +1,8 @@
 package ru.vox.core.agent
 
+import vox.domain.ActionSafety
+import vox.domain.Authorization
+
 /**
  * Pure helpers for injecting Vox default-app selections into the agent system prompt
  * and for testing clarify-vs-default policy.
@@ -50,9 +53,13 @@ object DefaultAppsPromptFormatter {
         userExplicitlyNamedAppOrChannel: Boolean,
         hasRelevantDefault: Boolean,
     ): Boolean {
-        if (userExplicitlyNamedAppOrChannel) return false
-        if (hasRelevantDefault) return false
-        return true
+        return ActionSafety.decide(
+            sensitive = false,
+            destructive = false,
+            needsChannel = true,
+            explicitChannel = userExplicitlyNamedAppOrChannel,
+            defaultChannel = hasRelevantDefault,
+        ) == Authorization.CLARIFY
     }
 
     fun hasCategory(entries: List<DefaultAppPromptEntry>, categoryId: String): Boolean =
