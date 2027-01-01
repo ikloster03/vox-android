@@ -134,7 +134,8 @@ object BuiltinTools {
             val subj = subject?.takeIf { it.isNotBlank() }?.let { ", тема «$it»" }.orEmpty()
             ToolResult.Ok(
                 "Черновик письма открыт (кому: $to$subj). " +
-                    "Вызови read_screen и нажми «Отправить»/Send, если пользователь просил отправить, " +
+                    "Вызови read_screen и нажми «Отправить»/Send, " +
+                    "если пользователь просил отправить, " +
                     "затем проверь, что письмо ушло (Sent / Отправленные / compose закрыт).",
             )
         },

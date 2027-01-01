@@ -28,7 +28,8 @@ internal class ConfirmedToolOutcome(
             toolOutputs = listOf(logged),
             toolSummary = planSafeSummary(toolName, result, logged),
             toolsUsed = listOf(toolName),
-            voiceCallHandoff = completed && result is ToolResult.Ok &&
+            voiceCallHandoff = completed &&
+                result is ToolResult.Ok &&
                 CallContactHandoffPolicy.isTerminalSuccess(toolName, result),
             error = (result as? ToolResult.Err)?.message,
             awaitingConfirmation = result is ToolResult.NeedsConfirmation,
