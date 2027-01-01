@@ -82,6 +82,5 @@ class AndroidActionRecipeDeviceGateway(
         progress.report(type, phrase)
     }
 
-    override fun isExecutionActive(): Boolean =
-        progress.active()
+    override fun isExecutionActive(): Boolean = progress.active()
 }
