@@ -9,7 +9,6 @@ import kotlinx.serialization.json.put
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
-import ru.vox.core.llm.LlmRequest
 import ru.vox.core.llm.LlmResult
 import ru.vox.core.llm.ToolCall
 import ru.vox.core.llm.ToolFunctionCall
@@ -53,6 +52,13 @@ class AgentOrchestrator(
     private val progressTracker = TaskProgressTracker()
     private val stallDetector = StallDetector()
     private val failureLedger = TurnFailureLedger()
+    private val planTurn = PlanTurn(llm, registry)
+    private val invokeGuardedTool = InvokeGuardedTool(
+        confirmationGuard,
+        progressTracker,
+        visionFallbackEnabledProvider,
+    )
+    private val confirmedToolTurnResult = ConfirmedToolOutcome(failureLedger, agentLocaleProvider)
     private var pendingContinuation: StepBudgetContinuation? = null
 
     @Volatile
@@ -367,18 +373,7 @@ class AgentOrchestrator(
             stepsConsumedInRun = steps
             refreshSystemPrompt(history)
 
-            val llmResult = try {
-                llm.complete(
-                    LlmRequest(
-                        messages = history.toList(),
-                        tools = BuiltinTools.toLlmDefinitions(registry),
-                    ),
-                )
-            } catch (e: CancellationException) {
-                throw e
-            }
-
-            when (llmResult) {
+            when (val llmResult = planTurn(history)) {
                 is LlmResult.Failure -> {
                     VoxDebugLog.e(TAG, "llm failure: ${llmResult.message}")
                     return TurnResult(
@@ -786,8 +781,20 @@ class AgentOrchestrator(
                     )
                 }
             }
-            when (confirmationGuard.beforeExecute(tool, effectiveArgs, summary)) {
-                ConfirmationGuard.Decision.AWAIT_CONFIRMATION -> {
+            val invocation = invokeGuardedTool(
+                tool = tool,
+                arguments = effectiveArgs,
+                summary = summary,
+                context = InvocationContext(
+                    screenJson = screenJson,
+                    latestScreen = { latestReadScreenFromHistory(history) },
+                    userText = userText,
+                    usedUiAction = BuiltinTools.UI_ACTION in used,
+                    visionCallsThisTurn = visionCallsThisTurn,
+                ),
+            )
+            when (invocation) {
+                Invocation.AwaitConfirmation -> {
                     skipRemainingToolCalls(toolCalls, index, history, "confirmation")
                     return TurnResult(
                         assistantText = AgentUserCopy.confirmationPrompt(agentLocale, summary),
@@ -799,7 +806,7 @@ class AgentOrchestrator(
                         outcome = AgentTurnOutcome.NeedsInput,
                     )
                 }
-                ConfirmationGuard.Decision.DENY -> {
+                Invocation.Denied -> {
                     val denied = "Denied: $summary"
                     outputs += denied
                     used += tool.name
@@ -813,37 +820,8 @@ class AgentOrchestrator(
                         ),
                     )
                 }
-                ConfirmationGuard.Decision.ALLOW -> {
-                    val result = try {
-                        if (tool.name == BuiltinTools.UPDATE_PROGRESS) {
-                            applyUpdateProgress(effectiveArgs)
-                        } else {
-                            val latestRead = latestReadScreenFromHistory(history) ?: screenJson
-                            val extras = buildMap {
-                                put("vision_calls_this_turn", visionCallsThisTurn.toString())
-                                put(
-                                    "vision_enabled",
-                                    visionFallbackEnabledProvider().toString(),
-                                )
-                                latestRead?.let { put("latest_read_screen", it) }
-                                userText?.takeIf { it.isNotBlank() }?.let { put("user_text", it) }
-                                put(
-                                    "stall_recovery_hint",
-                                    (
-                                        used.contains(BuiltinTools.UI_ACTION) &&
-                                            VisionFallbackGate.isSparseScreen(latestRead)
-                                        )
-                                        .toString(),
-                                )
-                            }
-                            tool.execute(
-                                effectiveArgs,
-                                ToolContext(screenJson = screenJson, extras = extras),
-                            )
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    }
+                is Invocation.Executed -> {
+                    val result = invocation.result
                     if (tool.name == BuiltinTools.ANALYZE_SCREEN_VISION) {
                         visionCallsThisTurn += 1
                     }
@@ -957,98 +935,6 @@ class AgentOrchestrator(
             toolOutputs = outputs,
             toolsUsed = used.toList(),
             outcome = AgentTurnOutcome.NeedsInput,
-        )
-    }
-
-    private fun confirmedToolTurnResult(toolName: String, result: ToolResult): TurnResult {
-        val logged = result.toLog()
-        val text = formatConfirmedToolResult(result)
-        return when (result) {
-            is ToolResult.Ok -> {
-                val incomplete = CallActionHeuristics.toolOutputNeedsFollowup(result.output)
-                val handoff = CallContactHandoffPolicy.isTerminalSuccess(toolName, result)
-                val unresolved = incomplete || failureLedger.hasUnresolved()
-                TurnResult(
-                    assistantText = text,
-                    toolOutputs = listOf(logged),
-                    toolSummary = planSafeSummary(toolName, result, logged),
-                    toolsUsed = listOf(toolName),
-                    voiceCallHandoff = handoff && !unresolved,
-                    recordActionMemory = !unresolved,
-                    outcome = if (unresolved) {
-                        AgentTurnOutcome.Failed
-                    } else {
-                        AgentTurnOutcome.Completed
-                    },
-                )
-            }
-            is ToolResult.GoalAchieved -> {
-                val unresolved = failureLedger.hasUnresolved()
-                TurnResult(
-                    assistantText = text,
-                    toolOutputs = listOf(logged),
-                    toolSummary = planSafeSummary(toolName, result, logged),
-                    toolsUsed = listOf(toolName),
-                    recordActionMemory = !unresolved,
-                    outcome = if (unresolved) {
-                        AgentTurnOutcome.Failed
-                    } else {
-                        AgentTurnOutcome.Completed
-                    },
-                )
-            }
-            is ToolResult.Err -> TurnResult(
-                assistantText = text,
-                toolOutputs = listOf(logged),
-                toolSummary = planSafeSummary(toolName, result, logged),
-                toolsUsed = listOf(toolName),
-                error = result.message,
-                recordActionMemory = false,
-                outcome = AgentTurnOutcome.Failed,
-            )
-            is ToolResult.NeedsConfirmation -> TurnResult(
-                assistantText = text,
-                toolOutputs = listOf(logged),
-                toolSummary = planSafeSummary(toolName, result, logged),
-                toolsUsed = listOf(toolName),
-                awaitingConfirmation = true,
-                confirmationSummary = result.summary,
-                recordActionMemory = false,
-                outcome = AgentTurnOutcome.NeedsInput,
-            )
-            is ToolResult.NeedsClarification -> TurnResult(
-                assistantText = result.question,
-                toolOutputs = listOf(logged),
-                toolSummary = planSafeSummary(toolName, result, logged),
-                toolsUsed = listOf(toolName),
-                awaitingClarification = true,
-                recordActionMemory = false,
-                outcome = AgentTurnOutcome.NeedsInput,
-            )
-        }
-    }
-
-    private fun applyUpdateProgress(argsJson: String): ToolResult {
-        val goal = Args.string(argsJson, "goal")
-        val criteria = Args.string(argsJson, "completion_criteria")
-            ?: Args.string(argsJson, "criteria")
-        val done = Args.string(argsJson, "done_step")
-            ?: Args.string(argsJson, "done")
-        val remaining = Args.string(argsJson, "remaining")
-            ?: Args.string(argsJson, "remaining_hint")
-        val current = Args.string(argsJson, "current_step")
-            ?: Args.string(argsJson, "current")
-        val state = progressTracker.update(
-            goal = goal,
-            completionCriteria = criteria,
-            doneStep = done,
-            remainingHint = remaining,
-            currentStep = current,
-        )
-        return ToolResult.Ok(
-            "progress ok; goal=${state.goal.ifBlank { "-" }}; " +
-                "criteria=${state.completionCriteria.ifBlank { "-" }}; " +
-                "done=${state.doneSteps.size}",
         )
     }
 
@@ -1249,36 +1135,6 @@ class AgentOrchestrator(
         return outputs.joinToString("; ") { it.take(80) }.take(240)
     }
 
-    private fun ToolResult.toLog(): String = when (this) {
-        is ToolResult.Ok -> output
-        is ToolResult.Err -> "error: $message"
-        is ToolResult.NeedsConfirmation -> "needs_confirmation: $summary"
-        is ToolResult.NeedsClarification -> clarificationLog(this)
-        is ToolResult.GoalAchieved -> summary
-    }
-
-    private fun clarificationLog(
-        result: ToolResult.NeedsClarification,
-        toolName: String? = null,
-    ): String {
-        if (toolName in PLAN_LOOKUP_TOOLS || result.choiceIds.isNotEmpty()) {
-            return "needs_clarification kind=plan count=${result.choiceIds.size}"
-        }
-        return "needs_clarification"
-    }
-
-    private fun planSafeSummary(toolName: String, result: ToolResult, logged: String): String {
-        if (toolName !in PLAN_LOOKUP_TOOLS) return "$toolName: $logged"
-        val kind = when (result) {
-            is ToolResult.NeedsClarification -> "clarify"
-            is ToolResult.Err -> "err"
-            is ToolResult.Ok -> "ok"
-            else -> "result"
-        }
-        val count = (result as? ToolResult.NeedsClarification)?.choiceIds?.size ?: 0
-        return "$toolName kind=$kind count=$count"
-    }
-
     private fun toolLogLine(toolName: String, result: ToolResult, logged: String): String {
         if (toolName in PLAN_LOOKUP_TOOLS) {
             val kind = when (result) {
@@ -1388,15 +1244,7 @@ class AgentOrchestrator(
         ensureSystemPrompt(prompt)
         injectClarificationContext(prompt, pending)
         prompt.add(ChatMessage(role = "user", content = reply))
-        val response = llm.complete(
-            LlmRequest(
-                messages = prompt,
-                tools = BuiltinTools.toLlmDefinitions(registry).filter {
-                    it.function.name ==
-                        pending.toolName
-                },
-            ),
-        )
+        val response = planTurn(prompt, pending.toolName)
         val choice = (response as? LlmResult.Success)?.response?.message?.toolCalls
             ?.singleOrNull()?.function ?: return repeatChoice(pending)
         if (choice.name != pending.toolName) return repeatChoice(pending)
@@ -1562,21 +1410,6 @@ class AgentOrchestrator(
         }
     }
 
-    private fun formatConfirmedToolResult(result: ToolResult): String = when (result) {
-        is ToolResult.Ok -> {
-            if (CallActionHeuristics.toolOutputNeedsFollowup(result.output)) {
-                // Do not prefix incomplete automation with «Готово:» / “Done:”.
-                result.output
-            } else {
-                AgentUserCopy.doneWith(agentLocale, result.output)
-            }
-        }
-        is ToolResult.Err -> AgentUserCopy.errorWith(agentLocale, result.message)
-        is ToolResult.NeedsConfirmation -> result.summary
-        is ToolResult.NeedsClarification -> result.question
-        is ToolResult.GoalAchieved -> AgentUserCopy.doneWith(agentLocale, result.summary)
-    }
-
     companion object {
         private const val TAG = "Agent"
         const val DEFAULT_MAX_REACT_STEPS = 100
@@ -1587,13 +1420,6 @@ class AgentOrchestrator(
             BuiltinTools.WAIT_FOR,
             BuiltinTools.OPEN_APP,
             BuiltinTools.OPEN_URL,
-        )
-
-        private val PLAN_LOOKUP_TOOLS = setOf(
-            BuiltinTools.LIST_PLAN_TASKS,
-            BuiltinTools.EDIT_PLAN_TASK,
-            BuiltinTools.DELETE_PLAN_TASK,
-            BuiltinTools.RESUME_PLAN_TASK,
         )
 
         private const val CLARIFICATION_CONTEXT_PREFIX = "[vox_pending_clarification] "
