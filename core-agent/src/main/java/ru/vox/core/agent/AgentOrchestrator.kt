@@ -53,7 +53,11 @@ class AgentOrchestrator(
     private val stallDetector = StallDetector()
     private val failureLedger = TurnFailureLedger()
     private val planTurn = PlanTurn(llm, registry)
-    private val invokeGuardedTool = InvokeGuardedTool(confirmationGuard, progressTracker, visionFallbackEnabledProvider)
+    private val invokeGuardedTool = InvokeGuardedTool(
+        confirmationGuard,
+        progressTracker,
+        visionFallbackEnabledProvider,
+    )
     private val confirmedToolTurnResult = ConfirmedToolOutcome(failureLedger, agentLocaleProvider)
     private var pendingContinuation: StepBudgetContinuation? = null
 

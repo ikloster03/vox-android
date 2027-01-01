@@ -612,6 +612,7 @@ class AgentSessionPlanChoiceTest {
         // Force free-text path that still uniquely matches status.
         session.submit("та, что на паузе")
         awaitIdle()
+        coord.awaitDurablePlanWritesForTest()
         assertEquals(PlanTaskStatus.COMPLETED, repo.find(paused.id)!!.status)
         // Also cover inject path via edit with non-matching phrase that needs LLM.
     }
