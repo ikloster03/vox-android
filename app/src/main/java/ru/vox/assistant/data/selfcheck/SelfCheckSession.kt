@@ -18,7 +18,11 @@ import ru.vox.core.debug.VoxDebugLog
 class SelfCheckSession(
     private val scope: CoroutineScope,
     private val runnerFactory: () -> SelfCheckRunner,
-    private val launchDispatcher: CoroutineContext = Dispatchers.Main,
+    /**
+     * Self-check probes hit SQLite/file stores; never run the runner on Main
+     * (Settings starts the session from UI, but work must stay off the looper).
+     */
+    private val launchDispatcher: CoroutineContext = Dispatchers.Default,
 ) {
     data class UiState(
         val running: Boolean = false,

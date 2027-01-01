@@ -1,5 +1,6 @@
 package ru.vox.assistant.data.scenarios
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,14 +27,18 @@ class ClockScenarioVerifierFixturesTest {
         val device = FakeClockDevice().apply { alarms += personal }
         assertTrue(V.alarmCards(device.nodes(), label).isEmpty())
         assertTrue(V.alarmMatches(device.nodes(), "10:30", label).isEmpty())
-        BuiltinScenarioExecutor(device).execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
+        BuiltinScenarioExecutor(
+            device,
+        ).execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
         assertTrue(personal in device.alarms)
     }
 
     @Test
     fun cleanup_refusesAmbiguousAlarms() = runTest {
         val device = fixture().apply { alarms += FakeClockDevice.Alarm(680, label, true) }
-        BuiltinScenarioExecutor(device).execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
+        BuiltinScenarioExecutor(
+            device,
+        ).execute(item("clocks.alarm.create", device), confirmed(ScenarioArtifactKind.ALARM))
         assertEquals(2, device.alarms.count { it.label == label })
     }
 
@@ -45,7 +50,11 @@ class ClockScenarioVerifierFixturesTest {
         val result = BuiltinScenarioExecutor(device, leftovers = store)
             .execute(item("clocks.worldclock.add_city", device), context)
         assertEquals("click_failed", result.error)
-        assertTrue(store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY).isEmpty())
+        assertTrue(
+            runBlocking {
+                store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY)
+            }.isEmpty(),
+        )
         assertEquals(null, context.artifacts.get(device.pkg, ScenarioArtifactKind.WORLD_CITY))
     }
 
@@ -102,8 +111,10 @@ class ClockScenarioVerifierFixturesTest {
         return ScenarioQueueBuilder.QueueItem(Scenario(def, true), device.pkg, "Часы", "clocks")
     }
 
-    private fun ctx(cleanup: Boolean = false, ledger: ScenarioArtifactLedger = ScenarioArtifactLedger()) =
-        ScenarioBatchSession.RunContext(ledger, { false }, true, cleanup)
+    private fun ctx(
+        cleanup: Boolean = false,
+        ledger: ScenarioArtifactLedger = ScenarioArtifactLedger(),
+    ) = ScenarioBatchSession.RunContext(ledger, { false }, true, cleanup)
 
     @Test
     fun fullClockPack_passesAndLeavesUserDataIntact() = runTest {
@@ -144,7 +155,9 @@ class ClockScenarioVerifierFixturesTest {
     @Test
     fun delete_withoutRunArtifactIsSkipped() = runTest {
         val device = fixture()
-        val result = BuiltinScenarioExecutor(device).execute(item("clocks.alarm.delete", device), ctx())
+        val result = BuiltinScenarioExecutor(
+            device,
+        ).execute(item("clocks.alarm.delete", device), ctx())
         assertEquals(ScenarioRunStatus.SKIPPED, result.status)
         assertEquals(3, device.alarms.size)
     }
@@ -153,7 +166,9 @@ class ClockScenarioVerifierFixturesTest {
     fun create_skipsWhenLabelAlreadyExists() = runTest {
         val device = fixture()
         val context = ctx()
-        val result = BuiltinScenarioExecutor(device).execute(item("clocks.alarm.create", device), context)
+        val result = BuiltinScenarioExecutor(
+            device,
+        ).execute(item("clocks.alarm.create", device), context)
         assertEquals("artifact_already_exists", result.error)
         assertTrue(context.artifacts.all().isEmpty())
     }
@@ -174,14 +189,18 @@ class ClockScenarioVerifierFixturesTest {
     @Test
     fun missingWorldClock_isUnsupported() = runTest {
         val device = FakeClockDevice().apply { tabs = listOf("Будильник", "Таймер") }
-        val result = BuiltinScenarioExecutor(device).execute(item("clocks.worldclock.add_city", device), ctx())
+        val result = BuiltinScenarioExecutor(
+            device,
+        ).execute(item("clocks.worldclock.add_city", device), ctx())
         assertEquals(ScenarioRunStatus.UNSUPPORTED, result.status)
     }
 
     @Test
     fun runningTimer_isLeftAlone() = runTest {
         val device = FakeClockDevice().apply { timer = "running" }
-        val result = BuiltinScenarioExecutor(device).execute(item("clocks.timer.start", device), ctx())
+        val result = BuiltinScenarioExecutor(
+            device,
+        ).execute(item("clocks.timer.start", device), ctx())
         assertEquals("already_in_use", result.error)
         assertEquals("running", device.timer)
     }
@@ -239,7 +258,9 @@ class ClockScenarioVerifierFixturesTest {
     }
 
     private fun confirmed(vararg kinds: ScenarioArtifactKind) =
-        ScenarioBatchSession.RunContext(ScenarioArtifactLedger(), { false }, true, confirmedKinds = kinds.toSet())
+        ScenarioBatchSession.RunContext(ScenarioArtifactLedger(), {
+            false
+        }, true, confirmedKinds = kinds.toSet())
 
     @Test
     fun staleTestAlarm_isRemovedAtPackStart() = runTest {
@@ -286,7 +307,10 @@ class ClockScenarioVerifierFixturesTest {
         val result = executor.execute(item("clocks.stopwatch.start", device), context)
         assertEquals(result.error, ScenarioRunStatus.PASSED, result.status)
         assertEquals("running", device.stopwatch)
-        val stop = executor.execute(item("clocks.stopwatch.stop", device), ctx(true, context.artifacts))
+        val stop = executor.execute(
+            item("clocks.stopwatch.stop", device),
+            ctx(true, context.artifacts),
+        )
         assertEquals(stop.error, ScenarioRunStatus.PASSED, stop.status)
         assertEquals("idle", device.stopwatch)
     }
@@ -299,23 +323,38 @@ class ClockScenarioVerifierFixturesTest {
         val context = confirmed(ScenarioArtifactKind.WORLD_CITY)
         val add = executor.execute(item("clocks.worldclock.add_city", device), context)
         assertEquals(add.error, ScenarioRunStatus.PASSED, add.status)
-        assertEquals(listOf("Сеул"), store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY))
-        val remove = executor.execute(item("clocks.worldclock.remove_city", device), ctx(true, context.artifacts))
+        assertEquals(
+            listOf("Сеул"),
+            runBlocking {
+                store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY)
+            },
+        )
+        val remove = executor.execute(
+            item("clocks.worldclock.remove_city", device),
+            ctx(true, context.artifacts),
+        )
         assertEquals(remove.error, ScenarioRunStatus.PASSED, remove.status)
         assertEquals(listOf("Лондон", "Токио"), device.cities)
-        assertTrue(store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY).isEmpty())
+        assertTrue(
+            runBlocking {
+                store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY)
+            }.isEmpty(),
+        )
     }
 
     @Test
     fun leftoverCity_isRemovedAtPackStart() = runTest {
         val device = FakeClockDevice().apply { cities += "Токио" }
         val store = InMemoryScenarioLeftoverStore()
-        store.put(device.pkg, ScenarioLeftoverKinds.WORLD_CITY, "Токио", 1L)
+        runBlocking { store.put(device.pkg, ScenarioLeftoverKinds.WORLD_CITY, "Токио", 1L) }
         val executor = BuiltinScenarioExecutor(device, leftovers = store)
         val context = confirmed(ScenarioArtifactKind.WORLD_CITY)
         val add = executor.execute(item("clocks.worldclock.add_city", device), context)
         assertEquals(add.error, ScenarioRunStatus.PASSED, add.status)
-        assertEquals("Токио", context.artifacts.get(device.pkg, ScenarioArtifactKind.WORLD_CITY)?.label)
+        assertEquals(
+            "Токио",
+            context.artifacts.get(device.pkg, ScenarioArtifactKind.WORLD_CITY)?.label,
+        )
         assertEquals(listOf("Лондон", "Токио"), device.cities)
     }
 
@@ -329,8 +368,12 @@ class ClockScenarioVerifierFixturesTest {
         val ledger = ScenarioArtifactLedger()
         ledger.put(
             ScenarioArtifact(
-                ScenarioArtifactKind.ALARM, device.pkg, label, 1L,
-                timeHhMm = time, preCreateKeys = before,
+                ScenarioArtifactKind.ALARM,
+                device.pkg,
+                label,
+                1L,
+                timeHhMm = time,
+                preCreateKeys = before,
             ),
         )
         val result = BuiltinScenarioExecutor(device)
@@ -351,8 +394,12 @@ class ClockScenarioVerifierFixturesTest {
         val ledger = ScenarioArtifactLedger()
         ledger.put(
             ScenarioArtifact(
-                ScenarioArtifactKind.ALARM, device.pkg, label, 1L,
-                timeHhMm = time, preCreateKeys = before,
+                ScenarioArtifactKind.ALARM,
+                device.pkg,
+                label,
+                1L,
+                timeHhMm = time,
+                preCreateKeys = before,
             ),
         )
         val beforeAlarms = device.alarms.map { it.copy() }
@@ -371,8 +418,14 @@ class ClockScenarioVerifierFixturesTest {
         }
         val executor = BuiltinScenarioExecutor(device)
         val context = ctx()
-        assertEquals(ScenarioRunStatus.PASSED, executor.execute(item("clocks.alarm.create", device), context).status)
-        val result = executor.execute(item("clocks.alarm.delete", device), ctx(true, context.artifacts))
+        assertEquals(
+            ScenarioRunStatus.PASSED,
+            executor.execute(item("clocks.alarm.create", device), context).status,
+        )
+        val result = executor.execute(
+            item("clocks.alarm.delete", device),
+            ctx(true, context.artifacts),
+        )
         assertEquals("alarm_enabled", result.leftover)
         assertEquals(2, device.alarms.count { it.label == label && it.on })
     }
@@ -388,7 +441,10 @@ class ClockScenarioVerifierFixturesTest {
         )
         val created = device.alarms.single { it.label == label }
         assertTrue(created.on)
-        val result = executor.execute(item("clocks.alarm.delete", device), ctx(true, context.artifacts))
+        val result = executor.execute(
+            item("clocks.alarm.delete", device),
+            ctx(true, context.artifacts),
+        )
         assertEquals(ScenarioRunStatus.FAILED, result.status)
         assertEquals("alarm_disabled", result.leftover)
         assertTrue(device.alarms.any { it.label == label && !it.on })
@@ -429,7 +485,10 @@ class ClockScenarioVerifierFixturesTest {
             ScenarioRunStatus.PASSED,
             executor.execute(item("clocks.stopwatch.start", device), context).status,
         )
-        val stop = executor.execute(item("clocks.stopwatch.stop", device), ctx(true, context.artifacts))
+        val stop = executor.execute(
+            item("clocks.stopwatch.stop", device),
+            ctx(true, context.artifacts),
+        )
         assertEquals(stop.error, ScenarioRunStatus.PASSED, stop.status)
         assertEquals("idle", device.stopwatch)
     }
@@ -444,9 +503,16 @@ class ClockScenarioVerifierFixturesTest {
         assertEquals(add.error, ScenarioRunStatus.PASSED, add.status)
         val city = context.artifacts.get(device.pkg, ScenarioArtifactKind.WORLD_CITY)!!.label
         assertTrue(city in device.cities)
-        val remove = executor.execute(item("clocks.worldclock.remove_city", device), ctx(true, context.artifacts))
+        val remove = executor.execute(
+            item("clocks.worldclock.remove_city", device),
+            ctx(true, context.artifacts),
+        )
         assertEquals(remove.error, ScenarioRunStatus.PASSED, remove.status)
         assertFalse(city in device.cities)
-        assertTrue(store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY).isEmpty())
+        assertTrue(
+            runBlocking {
+                store.list(device.pkg, ScenarioLeftoverKinds.WORLD_CITY)
+            }.isEmpty(),
+        )
     }
 }

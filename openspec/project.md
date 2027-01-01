@@ -10,13 +10,18 @@ Target: Android 12+ (`minSdk 31`, `targetSdk 35`), ABI `arm64-v8a`.
 
 | Module | Role |
 |--------|------|
-| `:app` | Compose UI (setup, LLM settings, models, chat, command test), overlay session, device bridges (contacts, notes, weather, app launch) |
+| `:app` | Compose UI (setup, LLM settings, models, chat, command test), overlay session, device bridges (contacts, notes, weather, app launch); also hosts Plan file store and several data packages |
+| `:core-data` | Local SQLite notes/tasks/scenarios stores, goal timestamp verifier helpers |
 | `:core-debug` | Ring buffer `VoxDebugLog`, secret redaction, diagnostic export |
 | `:core-llm` | `LlmProvider`, OpenAI-compatible HTTP client, local stub, `FallbackLlmRouter` |
 | `:core-agent` | `AgentOrchestrator`, tool registry, confirmation guard, anti-hallucination heuristics, weather parsers/formatters |
 | `:core-audio-stt` | `SttEngine`, AudioFocus, SpeechRecognizer + RecognitionService ranking/retry, Sherpa-ONNX scaffold |
 | `:feature-voice-assistant` | Digital Assistant (`VoiceInteractionService` / session / recognition stub) |
 | `:feature-a11y` | `VoxAccessibilityService`, `ScreenDistiller`, Telegram adapter, semantic click (+ parent / `dispatchGesture` fallback) |
+
+Architecture decisions (CURRENT vs TARGET graphs, ADRs, fitness-check names):
+[`docs/architecture/`](../docs/architecture/README.md). OpenSpec change in flight:
+`openspec/changes/define-architecture-decisions/`.
 
 ## Stack
 
@@ -50,3 +55,4 @@ Target: Android 12+ (`minSdk 31`, `targetSdk 35`), ABI `arm64-v8a`.
 - `agent-tools` — ReAct loop, confirmation, hallucination guards
 - `telegram-automation` — send / call via Telegram + a11y click paths
 - `weather-notes` — `get_weather` / `create_note` safe tools
+- `architecture-governance` — reviewable ADRs / decision index (delta under `changes/define-architecture-decisions/`; archive after merge)

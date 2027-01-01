@@ -21,6 +21,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -28,24 +29,26 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.MemoryFact
 import ru.vox.assistant.data.MemoryFactCategory
 import ru.vox.assistant.data.MemoryFactSource
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.VoxNavigation
 
+@Suppress("LongMethod")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MemoryFactEditorScreen(
-    factId: String?,
-    onBack: () -> Unit,
-) {
+fun MemoryFactEditorScreen(factId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val memory = remember { app.chatMemoryStore }
+    if (!storageReady(memory.loadState, memory::load)) return
+    val scope = rememberCoroutineScope()
     val facts by memory.facts.collectAsState()
 
     val isCreate = factId.isNullOrBlank() || factId == VoxNavigation.NEW_ITEM_ID
@@ -126,9 +129,10 @@ fun MemoryFactEditorScreen(
                                 categoryExpanded = false
                             },
                             modifier = Modifier.semantics {
-                                contentDescription = MemoryListFormatting.categoryLabel(option) { id ->
-                                    context.getString(id)
-                                }
+                                contentDescription =
+                                    MemoryListFormatting.categoryLabel(option) { id ->
+                                        context.getString(id)
+                                    }
                             },
                         )
                     }
@@ -139,20 +143,22 @@ fun MemoryFactEditorScreen(
                 onClick = {
                     val text = fieldText.trim()
                     if (text.isEmpty()) return@Button
-                    if (isCreate) {
-                        memory.addFact(
-                            text = text,
-                            category = category,
-                            source = MemoryFactSource.MANUAL,
-                        )
-                    } else if (existing != null) {
-                        memory.editFact(
-                            id = existing.id,
-                            text = text,
-                            category = category,
-                        )
+                    scope.launch {
+                        if (isCreate) {
+                            memory.addFact(
+                                text = text,
+                                category = category,
+                                source = MemoryFactSource.MANUAL,
+                            )
+                        } else if (existing != null) {
+                            memory.editFact(
+                                id = existing.id,
+                                text = text,
+                                category = category,
+                            )
+                        }
+                        onBack()
                     }
-                    onBack()
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -183,7 +189,7 @@ fun MemoryFactEditorScreen(
             fact = existing,
             onDismiss = { pendingDelete = false },
             onConfirm = {
-                memory.deleteFactById(existing.id)
+                scope.launch { memory.deleteFactById(existing.id) }
                 pendingDelete = false
                 onBack()
             },

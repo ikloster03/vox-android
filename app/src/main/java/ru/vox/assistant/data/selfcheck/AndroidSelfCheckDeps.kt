@@ -8,16 +8,16 @@ import android.os.Build
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
-import java.io.File
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.appfunctions.AppFunctionManagerBridge
 import ru.vox.assistant.appfunctions.AppFunctionsCatalog
@@ -52,9 +52,7 @@ import ru.vox.feature.a11y.VoxAccessibilityService
  * Production [SelfCheckDeps] wired to live Vox stores and services.
  * Never logs or returns PII — only counts and diagnostic codes.
  */
-class AndroidSelfCheckDeps(
-    private val appContext: Context,
-) : SelfCheckDeps {
+class AndroidSelfCheckDeps(private val appContext: Context) : SelfCheckDeps {
 
     private val app: VoxApp get() = appContext.applicationContext as VoxApp
 
@@ -175,7 +173,7 @@ class AndroidSelfCheckDeps(
         VoxAccessibilityService.instance?.hideHighlightImmediate()
     }
 
-    override fun probeTasks(): CrudProbeResult {
+    override suspend fun probeTasks(): CrudProbeResult {
         val store = app.voxTasksStore
         val title = SelfCheckRunner.syntheticTitle(UUID.randomUUID().toString().take(8))
         var id: Long? = null
@@ -195,14 +193,13 @@ class AndroidSelfCheckDeps(
             CrudProbeResult(false, "exception=${t.javaClass.simpleName}")
         } finally {
             id?.let { runCatching { store.deleteTask(it) } }
-            // Belt-and-suspenders: purge any leftover synthetic titles.
             store.listTasks(TaskListFilter(includeCompleted = true))
                 .filter { it.title.startsWith(SelfCheckRunner.SYNTHETIC_PREFIX) }
                 .forEach { leftover -> runCatching { store.deleteTask(leftover.id) } }
         }
     }
 
-    override fun probeNotes(): CrudProbeResult {
+    override suspend fun probeNotes(): CrudProbeResult {
         val store = app.voxNotesStore
         val title = SelfCheckRunner.syntheticTitle(UUID.randomUUID().toString().take(8))
         var id: Long? = null
@@ -386,7 +383,10 @@ class AndroidSelfCheckDeps(
                     val result = runCatching {
                         engine.generate(prompt, options)
                     }.getOrElse { t ->
-                        VoxDebugLog.e(TAG, "on-device LLM generate failed: ${t.javaClass.simpleName}")
+                        VoxDebugLog.e(
+                            TAG,
+                            "on-device LLM generate failed: ${t.javaClass.simpleName}",
+                        )
                         return@withTimeoutOrNull OnDeviceLlmSmokeProbeResult(
                             downloadedCount = downloaded.size,
                             ok = false,
@@ -474,10 +474,9 @@ class AndroidSelfCheckDeps(
         }
     }
 
-    override suspend fun probeLocalStt(): LocalSttProbeResult =
-        withContext(Dispatchers.Default) {
-            TinyAsrSelfCheckProbe.run(app.modelPreferences, app.modelStorage)
-        }
+    override suspend fun probeLocalStt(): LocalSttProbeResult = withContext(Dispatchers.Default) {
+        TinyAsrSelfCheckProbe.run(app.modelPreferences, app.modelStorage)
+    }
 
     override suspend fun probeSafeNavigation(): NavProbeResult {
         val service = VoxAccessibilityService.instance
@@ -600,7 +599,12 @@ class AndroidSelfCheckDeps(
         returnToVox()
         delay(200)
         val foreground = service.lastSnapshotPackage()
-        if (SelfCheckSafeNavPolicy.shouldPressBack(foreground, backsAlreadyPressed = 0, ownPackage = own)) {
+        if (SelfCheckSafeNavPolicy.shouldPressBack(
+                foreground,
+                backsAlreadyPressed = 0,
+                ownPackage = own,
+            )
+        ) {
             runCatching { service.performGlobalBack() }
         }
     }
@@ -624,7 +628,10 @@ class AndroidSelfCheckDeps(
                             }
                             engineRef.set(engine)
                         } catch (t: Throwable) {
-                            VoxDebugLog.e(TAG, "tts cold construct failed: ${t.javaClass.simpleName}")
+                            VoxDebugLog.e(
+                                TAG,
+                                "tts cold construct failed: ${t.javaClass.simpleName}",
+                            )
                             if (cont.isActive) cont.resume(false)
                         }
                     }
