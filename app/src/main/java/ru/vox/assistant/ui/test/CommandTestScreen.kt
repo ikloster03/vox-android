@@ -706,7 +706,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    suspend fun runTrackedCommand(text: String): String {
+    suspend fun executeTrackedCommand(text: String): String {
         val trimmed = text.trim()
         val coord = transparency()
         when (val begun = coord.beginUserTask(trimmed)) {
@@ -743,6 +743,11 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
             throw t
         }
     }
+
+    suspend fun runTrackedCommand(text: String): String =
+        kotlinx.coroutines.withContext(ru.vox.assistant.ui.assistant.PlanTurn()) {
+            executeTrackedCommand(text)
+        }
 
     Column(
         modifier = modifier

@@ -255,7 +255,11 @@ class AgentSessionController(
             return
         }
         agentJob = appScope.launch {
-            turnMutex.withLock { runTurn(trimmed, planTaskId = planTaskId) }
+            turnMutex.withLock {
+                kotlinx.coroutines.withContext(PlanTurn()) {
+                    runTurn(trimmed, planTaskId = planTaskId)
+                }
+            }
         }
     }
 
@@ -583,7 +587,7 @@ class AgentSessionController(
                         is ActionRecipeReplayer.Outcome.Aborted -> {
                             actionRecipeRecorder?.markInterrupted()
                             actionRecipeRecorder?.clear()
-                            actionTransparency?.interruptActiveRun(reason = outcome.reason)
+                            actionTransparency?.interruptTurn(reason = outcome.reason)
                             // Close the user turn so it cannot poison the next LLM seed.
                             if (recordedUserTurn) {
                                 recordCancelledAssistantMarker()
@@ -778,7 +782,7 @@ class AgentSessionController(
             VoxDebugLog.i(TAG, "agent turn cancelled")
             actionRecipeRecorder?.markInterrupted()
             actionRecipeRecorder?.clear()
-            actionTransparency?.interruptActiveRun(reason = "cancellation")
+            actionTransparency?.interruptTurn(reason = "cancellation")
             actionTransparency?.consumeUserNotice()?.let { notice ->
                 emitSpeak(PlanNoticeSpeech.answerThenNotice("", notice), UTTERANCE_ASSIST)
             }

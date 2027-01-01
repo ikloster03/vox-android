@@ -45,9 +45,8 @@ class ArchitectureFitnessFixtureTest {
     }
 
     @Test
-    fun failingNewDataUiImport_failsEvenWithDifferentLegacyBaselined() {
+    fun failingNewDataUiImport_failsWithProductionBaseline() {
         val files = scanner.scanDirectory(RepoPaths.fixtures.resolve("failing-new-data-ui"))
-        // Baseline contains only production legacy pairs — not this fixture file.
         val report = KonsistNoDataImportsPresentation.evaluate(files, productionBaseline) { path ->
             normalizeFixturePath(path)
         }
