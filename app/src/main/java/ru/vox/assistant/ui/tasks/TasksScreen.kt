@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,8 +47,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.ui.common.StorageLoadStatusBanner
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.components.VoxQuickAddChip
@@ -63,6 +66,8 @@ fun TasksScreen() {
     val store = remember { app.voxTasksStore }
     val allTasks by store.tasks.collectAsState()
     val projects by store.projects.collectAsState()
+    val loadState by store.loadState.collectAsState()
+    val scope = rememberCoroutineScope()
 
     var view by remember { mutableStateOf<TasksViewFilter>(TasksViewFilter.Inbox) }
     var showCompleted by remember { mutableStateOf(false) }
@@ -78,7 +83,7 @@ fun TasksScreen() {
         TasksViewFiltering.toListFilter(view, showCompleted)
     }
     val visible = remember(allTasks, listFilter) {
-        store.listTasks(listFilter)
+        TasksViewFiltering.filterTasks(allTasks, listFilter)
     }
     val headerTitle = TasksViewFiltering.title(view) { context.getString(it) }
 
@@ -171,6 +176,10 @@ fun TasksScreen() {
                 .navigationBarsPadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                StorageLoadStatusBanner(
+                    state = loadState,
+                    onRetry = { scope.launch { store.load() } },
+                )
                 TasksViewChipsRow(
                     projects = projects,
                     selected = view,
@@ -206,19 +215,21 @@ fun TasksScreen() {
                                 task = task,
                                 onOpen = { detailTaskId = task.id },
                                 onToggleComplete = {
-                                    store.setCompleted(task.id, !task.isCompleted)
-                                    val msg = if (!task.isCompleted) {
-                                        context.getString(
-                                            R.string.tasks_announced_completed,
-                                            task.title,
-                                        )
-                                    } else {
-                                        context.getString(
-                                            R.string.tasks_announced_active,
-                                            task.title,
-                                        )
+                                    scope.launch {
+                                        store.setCompleted(task.id, !task.isCompleted)
+                                        val msg = if (!task.isCompleted) {
+                                            context.getString(
+                                                R.string.tasks_announced_completed,
+                                                task.title,
+                                            )
+                                        } else {
+                                            context.getString(
+                                                R.string.tasks_announced_active,
+                                                task.title,
+                                            )
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     }
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
                             )
                         }
@@ -248,21 +259,23 @@ fun TasksScreen() {
         primaryFieldContentDescription = stringResource(R.string.tasks_field_title),
         onSubmit = {
             val payload = VoxQuickAddLogic.buildTaskPayload(quickAdd) ?: return@VoxQuickAddSheet
-            val created = store.createTask(
-                title = payload.title,
-                description = payload.description,
-                projectId = payload.projectId,
-                startTimeMs = payload.startTimeMs,
-                endTimeMs = payload.endTimeMs,
-                deadlineMs = payload.deadlineMs,
-            )
-            Toast.makeText(
-                context,
-                context.getString(R.string.tasks_announced_created, created.title),
-                Toast.LENGTH_SHORT,
-            ).show()
-            showQuickAdd = false
-            quickAdd = VoxQuickAddLogic.TaskQuickAddDraft()
+            scope.launch {
+                val created = store.createTask(
+                    title = payload.title,
+                    description = payload.description,
+                    projectId = payload.projectId,
+                    startTimeMs = payload.startTimeMs,
+                    endTimeMs = payload.endTimeMs,
+                    deadlineMs = payload.deadlineMs,
+                )
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.tasks_announced_created, created.title),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                showQuickAdd = false
+                quickAdd = VoxQuickAddLogic.TaskQuickAddDraft()
+            }
         },
         submitContentDescription = stringResource(R.string.tasks_quick_add_submit_a11y),
         chips = listOf(
@@ -398,19 +411,24 @@ fun TasksScreen() {
                     onClick = {
                         val name = newProjectName.trim()
                         if (name.isNotEmpty()) {
-                            val project = store.createProject(name)
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.tasks_announced_project_created, name),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                            if (showQuickAdd) {
-                                quickAdd = quickAdd.copy(
-                                    projectId = project.id,
-                                    projectLabel = project.name,
-                                )
-                            } else {
-                                view = TasksViewFilter.Project(project)
+                            scope.launch {
+                                val project = store.createProject(name)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(
+                                        R.string.tasks_announced_project_created,
+                                        name,
+                                    ),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                if (showQuickAdd) {
+                                    quickAdd = quickAdd.copy(
+                                        projectId = project.id,
+                                        projectLabel = project.name,
+                                    )
+                                } else {
+                                    view = TasksViewFilter.Project(project)
+                                }
                             }
                         }
                         newProjectName = ""
@@ -491,12 +509,7 @@ private fun TasksViewChipsRow(
 }
 
 @Composable
-private fun ViewChip(
-    selected: Boolean,
-    label: String,
-    a11y: String,
-    onClick: () -> Unit,
-) {
+private fun ViewChip(selected: Boolean, label: String, a11y: String, onClick: () -> Unit) {
     FilterChip(
         selected = selected,
         onClick = onClick,

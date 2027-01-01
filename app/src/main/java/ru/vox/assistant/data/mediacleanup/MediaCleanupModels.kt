@@ -68,7 +68,8 @@ data class MediaCleanupReport(
     val detail: String = "",
     val failed: Boolean = false,
 ) {
-    fun wireDetail(): String = detail.take(120)
+    fun wireDetail(): String =
+        ru.vox.assistant.data.scenarios.ScenarioBatchSummaryFormatter.clipDetail(detail)
 
     companion object {
         fun skipped(reason: String) = MediaCleanupReport(

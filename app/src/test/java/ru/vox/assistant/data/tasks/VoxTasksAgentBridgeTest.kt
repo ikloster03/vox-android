@@ -1,17 +1,19 @@
 package ru.vox.assistant.data.tasks
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import ru.vox.core.agent.ToolResult
 import ru.vox.core.data.tasks.InMemoryVoxTasksStore
+import ru.vox.core.data.tasks.TaskListFilter
 
 class VoxTasksAgentBridgeTest {
     private val store = InMemoryVoxTasksStore(clock = { 1_700_000_000_000L })
     private val bridge = VoxTasksAgentBridge(store)
 
     @Test
-    fun createListUpdateDelete_roundTrip() {
+    fun createListUpdateDelete_roundTrip() = runBlocking {
         val created = bridge.create(
             title = "Купить молоко",
             description = "2л",
@@ -23,7 +25,12 @@ class VoxTasksAgentBridgeTest {
         assertTrue(created is ToolResult.Ok)
         assertEquals(1, store.listProjects().size)
 
-        val listed = bridge.list(project = "Дом", includeCompleted = false, query = "молоко", dueFilter = null)
+        val listed = bridge.list(
+            project = "Дом",
+            includeCompleted = false,
+            query = "молоко",
+            dueFilter = null,
+        )
         assertTrue((listed as ToolResult.Ok).output.contains("Купить молоко"))
 
         val updated = bridge.update(
@@ -39,7 +46,7 @@ class VoxTasksAgentBridgeTest {
         assertTrue(updated is ToolResult.Ok)
         assertTrue(
             store.listTasks(
-                ru.vox.core.data.tasks.TaskListFilter(includeCompleted = true),
+                TaskListFilter(includeCompleted = true),
             ).single().isCompleted,
         )
 
@@ -47,13 +54,13 @@ class VoxTasksAgentBridgeTest {
         assertTrue(deleted is ToolResult.Ok)
         assertTrue(
             store.listTasks(
-                ru.vox.core.data.tasks.TaskListFilter(includeCompleted = true),
+                TaskListFilter(includeCompleted = true),
             ).isEmpty(),
         )
     }
 
     @Test
-    fun projects_createRenameDelete() {
+    fun projects_createRenameDelete() = runBlocking {
         assertTrue(bridge.projects("create", "Work", null) is ToolResult.Ok)
         assertTrue(bridge.projects("rename", "Work", "Office") is ToolResult.Ok)
         assertEquals("Office", store.listProjects().single().name)
@@ -62,7 +69,7 @@ class VoxTasksAgentBridgeTest {
     }
 
     @Test
-    fun shareText_formatsTask() {
+    fun shareText_formatsTask() = runBlocking {
         bridge.create("Call", "Mom", "Inbox", null, null, null)
         val shared = bridge.shareText("Call")
         assertTrue(shared != null)

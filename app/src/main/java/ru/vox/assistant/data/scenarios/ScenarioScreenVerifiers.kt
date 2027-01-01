@@ -126,7 +126,11 @@ object ScenarioScreenVerifiers {
         }
     }
 
-    /** True when the screen content belongs to [tab] even if the tab exposes no selection state. */
+    /**
+     * True when the screen content belongs to [tab].
+     * Content-only matches use evidence unique to that page — never shared
+     * pause/cancel/zero-readout controls that also appear on other Clock tabs.
+     */
     fun clockPageShows(nodes: List<DistilledNode>, tab: ClockTab): Boolean {
         val target = clockTab(nodes, tab)
         if (target != null && isTabSelected(target)) return true
@@ -137,17 +141,22 @@ object ScenarioScreenVerifiers {
         }
         if (header) return true
         return when (tab) {
-            ClockTab.ALARM -> alarmTimes(nodes).isNotEmpty()
-            ClockTab.TIMER -> pickers(nodes).isNotEmpty() && saveControl(nodes) == null
-            ClockTab.STOPWATCH -> nodes.any { n ->
-                viewId(n).contains("stopwatch") || viewId(n).contains("lap") ||
-                    labels(n).any { it == "круг" || it == "lap" }
-            }
+            ClockTab.ALARM -> alarmTimes(nodes).isNotEmpty() &&
+                !hasStopwatchUnique(nodes) && !hasTimerDurationUi(nodes)
+            ClockTab.TIMER -> hasTimerDurationUi(nodes) && saveControl(nodes) == null
+            ClockTab.STOPWATCH -> hasStopwatchUnique(nodes)
             ClockTab.WORLD -> nodes.any { n ->
                 viewId(n).contains("world") || viewId(n).contains("city")
-            }
+            } && alarmTimes(nodes).isEmpty()
         }
     }
+
+    /** Stopwatch-only chrome: lap / stopwatch view ids or «круг»/«lap» labels. */
+    fun hasStopwatchUnique(nodes: List<DistilledNode>): Boolean =
+        nodes.any { n ->
+            viewId(n).contains("stopwatch") || viewId(n).contains("lap") ||
+                labels(n).any { it == "круг" || it == "lap" }
+        }
 
     fun formatTime(minutes: Int): String {
         val m = ((minutes % 1440) + 1440) % 1440
@@ -533,7 +542,7 @@ object ScenarioScreenVerifiers {
 
     /**
      * RUNNING = pause visible; PAUSED = resume/start + cancel/reset without pause;
-     * IDLE = duration UI (or start alone) with no cancel/reset/pause;
+     * IDLE = duration UI, start alone, or positive zero readout with no pause/reset;
      * otherwise UNKNOWN. Paused must never classify as idle.
      */
     fun runState(nodes: List<DistilledNode>): RunState {
@@ -544,10 +553,59 @@ object ScenarioScreenVerifiers {
             pause != null -> RunState.RUNNING
             start != null && cancel != null -> RunState.PAUSED
             cancel != null && !hasTimerDurationUi(nodes) -> RunState.UNKNOWN
-            hasTimerDurationUi(nodes) && pause == null && cancel == null -> RunState.IDLE
-            start != null && cancel == null -> RunState.IDLE
+            hasTimerDurationUi(nodes) -> RunState.IDLE
+            start != null -> RunState.IDLE
+            // Positive stopwatch/timer idle: zero time readout and no active controls.
+            isTimeZeroReadout(nodes) -> RunState.IDLE
             else -> RunState.UNKNOWN
         }
+    }
+
+    /**
+     * Positive stopwatch idle only: a visible zero readout, or a labelled idle
+     * start control on a confirmed stopwatch page, with no pause/reset/cancel.
+     * Blank / loading / unrecognised screens (no readout and no start) are NOT idle.
+     */
+    fun isPositiveStopwatchIdle(nodes: List<DistilledNode>): Boolean {
+        if (pauseControl(nodes) != null) return false
+        val cancel = cancelControlClock(nodes)
+        if (cancel != null) return false
+        // Timer picker zeroes are not a stopwatch readout.
+        if (hasTimerDurationUi(nodes)) return false
+        if (isTimeZeroReadout(nodes)) return true
+        val start = labelledStartControl(nodes) ?: return false
+        // Round unlabeled buttons are not positive idle evidence.
+        if (labels(start).isEmpty()) return false
+        return hasStopwatchUnique(nodes) ||
+            (clockTab(nodes, ClockTab.STOPWATCH)?.let(::isTabSelected) == true)
+    }
+
+    /** Zero time readout (00:00 / 0:00.00), excluding NumberPicker wheels. */
+    fun isTimeZeroReadout(nodes: List<DistilledNode>): Boolean {
+        val texts = nodes.mapNotNull { n ->
+            if (norm(n.cls).contains("numberpicker") || viewId(n).let {
+                    it.contains("hour") || it.contains("minute") || it.contains("second")
+                }
+            ) {
+                return@mapNotNull null
+            }
+            label(n).takeIf { t -> READOUT_ZERO.containsMatchIn(t) && (':' in t || '.' in t || t in setOf("0", "00")) }
+        }
+        return texts.isNotEmpty() && texts.all {
+            READOUT_ZERO.matches(it) || it in setOf("0", "00", "0:00", "00:00")
+        }
+    }
+
+    /** Start / resume labelled explicitly — never an unlabeled round control alone. */
+    fun labelledStartControl(nodes: List<DistilledNode>): DistilledNode? {
+        val labelled = nodes.filter { n ->
+            !isForbidden(n) && labels(n).any { l ->
+                val h = tabHead(l)
+                h in START_WORDS || START_PREFIXES.any { h.startsWith("$it ") }
+            }
+        }
+        (labelled.firstOrNull { it.clickable } ?: labelled.firstOrNull())?.let { return it }
+        return findById(nodes, listOf("start", "btn_play", "play"))
     }
 
     fun verifyRunning(nodes: List<DistilledNode>, running: Boolean): Check {
@@ -861,6 +919,7 @@ object ScenarioScreenVerifiers {
         "стоп", "stop", "остановить", "удалить", "delete", "закрыть", "close",
     )
     private val READOUT_ZERO = Regex("""^0+:?0{1,2}([.:]0+)?$|^0$""")
+    private val READOUT_ANY = Regex("""\d{1,2}[:.,]\d{2}|\d+\s*(сек|sec|мин|min)""")
     private val SCHEDULE_ONLY = setOf(
         "однократно", "once", "без повтора", "не повторять", "every day", "ежедневно",
         "пн", "вт", "ср", "чт", "пт", "сб", "вс", "mon", "tue", "wed", "thu", "fri", "sat", "sun",

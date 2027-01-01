@@ -1,0 +1,8 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CyclomaticComplexMethod:SqliteVoxTasksStore.kt$SqliteVoxTasksStore$override suspend fun updateTask(id: Long, patch: TaskPatch): VoxTask?</ID>
+    <ID>LongMethod:GoalTimestampVerifier.kt$GoalTimestampVerifier$fun correlateLatestMatchingMessage( nodeLabels: List&lt;String?&gt;, messageText: String, taskStartedAt: Instant, editableFlags: List&lt;Boolean&gt; = emptyList(), now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), toleranceMs: Long = DEFAULT_TOLERANCE_MS, neighborRadius: Int = 4, ): CorrelationResult</ID>
+  </CurrentIssues>
+</SmellBaseline>
