@@ -31,6 +31,19 @@ class ConfirmationGuardTest {
     )
 
     @Test
+    fun projectDeletionAfterAppSelectionRequiresFreshApprovalForEachTarget() {
+        val tool = safeTool.copy(name = VoxTasksTools.PROJECTS)
+        val guard = ConfirmationGuard()
+        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.beforeExecute(safeTool.copy(name = "open_app"), "{}", "open"))
+        val args = """{"action":"delete","name":"A","id":"7"}"""
+        assertEquals(ConfirmationGuard.Decision.AWAIT_CONFIRMATION, guard.beforeExecute(tool, args, "delete A"))
+        val first = requireNotNull(guard.pending)
+        guard.beforeExecute(tool, args.replace("7", "8"), "delete B")
+        assertEquals(ConfirmationGuard.Decision.DENY, guard.resolveAndConsume(first, "да"))
+        assertEquals(ConfirmationGuard.Decision.ALLOW, guard.reply("да"))
+    }
+
+    @Test
     fun allowsSafeToolsImmediately() {
         val guard = ConfirmationGuard()
         val decision = guard.beforeExecute(safeTool, "{}", "read_screen")

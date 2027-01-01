@@ -23,7 +23,7 @@ class AgentOrchestrator(
     private val confirmationGuard: ConfirmationGuard = ConfirmationGuard(),
     private val systemPromptBase: String = DEFAULT_SYSTEM_PROMPT,
     private val memoryFactsProvider: () -> List<String> = { emptyList() },
-    private val defaultAppsProvider: () -> List<DefaultAppPromptEntry> = { emptyList() },
+    private val defaultAppsProvider: (() -> List<DefaultAppPromptEntry>)? = null,
     private val accessibilityAvailableProvider: () -> Boolean = { false },
     private val clock: () -> ZonedDateTime = { CurrentTimeFormatter.now() },
     private val maxReactSteps: Int = DEFAULT_MAX_REACT_STEPS,
@@ -318,7 +318,7 @@ class AgentOrchestrator(
         VoxDebugLog.i(TAG, "time fast-path local answer len=${text.length}")
         // Successful local answer: Plan/ActionStep must COMPLETE. ActionMemory still
         // skips recipe persistence when there are no UI steps (success=true path).
-        val failed = result is ToolResult.Err
+        val failed = result.outcome == vox.domain.ToolOutcome.ERROR
         return TurnResult(
             assistantText = text,
             toolOutputs = listOf(text),
@@ -619,6 +619,35 @@ class AgentOrchestrator(
         )
     }
 
+    private fun channelClarification(tool: String, text: String): SensitiveCallPrep {
+        if (tool != BuiltinTools.SEND_TELEGRAM_MESSAGE && tool != SystemApiTools.SEND_SMS) {
+            return SensitiveCallPrep.Passthrough
+        }
+        // Hosts without app preferences supply already routed calls.
+        val entries = defaultAppsProvider?.invoke() ?: return SensitiveCallPrep.Passthrough
+        val normalized = text.lowercase()
+        val telegram = Regex("""\b(telegram|телеграм[а-я]*|тг)\b""").containsMatchIn(normalized)
+        val sms = Regex("""\b(sms|смс)\b""").containsMatchIn(normalized)
+        val sendingSms = tool == SystemApiTools.SEND_SMS
+        val explicit = if (sendingSms) sms else telegram
+        // A model-selected channel cannot override a different explicit choice or default.
+        val configured = !sms && !telegram && entries.any {
+            if (sendingSms) {
+                it.categoryId == "sms" && it.packageName.isNotBlank()
+            } else {
+                it.categoryId == "messenger" &&
+                    (it.packageName.contains("telegram", true) || it.appLabel.equals("Telegram", true))
+            }
+        }
+        if (!DefaultAppsPromptFormatter.shouldAskChannelOrApp(explicit, configured)) {
+            return SensitiveCallPrep.Passthrough
+        }
+        return SensitiveCallPrep.Clarify(
+            if (agentLocale == AgentLocale.RU) "Через какой канал отправить сообщение?"
+            else "Which channel should I use to send the message?",
+        )
+    }
+
     private suspend fun executeToolCalls(
         toolCalls: List<ToolCall>,
         screenJson: String?,
@@ -649,92 +678,86 @@ class AgentOrchestrator(
                 ToolCallFormatter.describeForUser(tool.name, call.function.arguments)
             var effectiveArgs = call.function.arguments
             var summary = defaultSummary
-            if (tool.sensitivity == ToolSensitivity.SENSITIVE ||
-                (tool.name == VoxTasksTools.PROJECTS && VoxTasksTools.isProjectsDelete(call.function.arguments)) ||
-                (tool.name == VoxNotesTools.NOTEBOOKS && VoxNotesTools.isNotebooksDelete(call.function.arguments))
-            ) {
-                when (
-                    val prep = sensitiveCallPreparer.prepare(
+            val prep = when {
+                confirmationGuard.requiresConfirmation(tool, effectiveArgs) ->
+                    sensitiveCallPreparer.prepare(tool.name, effectiveArgs, summary)
+                else -> channelClarification(tool.name, userText.orEmpty())
+            }
+            when (prep) {
+                SensitiveCallPrep.Passthrough -> Unit
+                is SensitiveCallPrep.Ready -> {
+                    effectiveArgs = prep.arguments
+                    summary = prep.summary
+                }
+                is SensitiveCallPrep.Clarify -> {
+                    val logged = clarificationLog(
+                        ToolResult.NeedsClarification(
+                            prep.question,
+                            prep.agentHint,
+                            prep.choiceIds,
+                            prep.choiceTitles,
+                            prep.choiceDetails,
+                            prep.choiceStatuses,
+                        ),
                         tool.name,
-                        call.function.arguments,
-                        defaultSummary,
                     )
-                ) {
-                    SensitiveCallPrep.Passthrough -> Unit
-                    is SensitiveCallPrep.Ready -> {
-                        effectiveArgs = prep.arguments
-                        summary = prep.summary
-                    }
-                    is SensitiveCallPrep.Clarify -> {
-                        val logged = clarificationLog(
-                            ToolResult.NeedsClarification(
-                                prep.question,
-                                prep.agentHint,
-                                prep.choiceIds,
-                                prep.choiceTitles,
-                                prep.choiceDetails,
-                                prep.choiceStatuses,
-                            ),
-                            tool.name,
-                        )
-                        outputs += logged
-                        used += tool.name
-                        history.add(
-                            ChatMessage(
-                                role = "tool",
-                                toolCallId = call.id,
-                                name = tool.name,
-                                content = logged,
-                            ),
-                        )
-                        skipRemainingToolCalls(toolCalls, index, history, "clarification")
-                        rememberClarification(
-                            userText = clarificationSourceText ?: userText.orEmpty(),
-                            question = prep.question,
-                            toolName = tool.name,
-                            toolArguments = call.function.arguments,
+                    outputs += logged
+                    used += tool.name
+                    history.add(
+                        ChatMessage(
+                            role = "tool",
                             toolCallId = call.id,
-                            choiceIds = prep.choiceIds,
-                            choiceTitles = prep.choiceTitles,
-                            choiceDetails = prep.choiceDetails,
-                            choiceStatuses = prep.choiceStatuses,
-                        )
-                        return TurnResult(
-                            assistantText = prep.question,
-                            toolOutputs = outputs,
-                            toolsUsed = used.toList(),
-                            awaitingClarification = true,
-                            recordActionMemory = false,
-                            outcome = AgentTurnOutcome.NeedsInput,
-                        )
-                    }
-                    is SensitiveCallPrep.Fail -> {
-                        val logged = "error: ${prep.message}"
-                        outputs += logged
-                        used += tool.name
-                        failureLedger.record(
-                            tool.name,
-                            ToolResult.Err(prep.message),
-                            call.function.arguments,
-                        )
-                        history.add(
-                            ChatMessage(
-                                role = "tool",
-                                toolCallId = call.id,
-                                name = tool.name,
-                                content = logged,
-                            ),
-                        )
-                        skipRemainingToolCalls(toolCalls, index, history, "failed")
-                        return TurnResult(
-                            assistantText = AgentUserCopy.errorWith(agentLocale, prep.message),
-                            toolOutputs = outputs,
-                            toolsUsed = used.toList(),
-                            error = prep.message,
-                            recordActionMemory = false,
-                            outcome = AgentTurnOutcome.Failed,
-                        )
-                    }
+                            name = tool.name,
+                            content = logged,
+                        ),
+                    )
+                    skipRemainingToolCalls(toolCalls, index, history, "clarification")
+                    rememberClarification(
+                        userText = clarificationSourceText ?: userText.orEmpty(),
+                        question = prep.question,
+                        toolName = tool.name,
+                        toolArguments = call.function.arguments,
+                        toolCallId = call.id,
+                        choiceIds = prep.choiceIds,
+                        choiceTitles = prep.choiceTitles,
+                        choiceDetails = prep.choiceDetails,
+                        choiceStatuses = prep.choiceStatuses,
+                    )
+                    return TurnResult(
+                        assistantText = prep.question,
+                        toolOutputs = outputs,
+                        toolsUsed = used.toList(),
+                        awaitingClarification = true,
+                        recordActionMemory = false,
+                        outcome = AgentTurnOutcome.NeedsInput,
+                    )
+                }
+                is SensitiveCallPrep.Fail -> {
+                    val logged = "error: ${prep.message}"
+                    outputs += logged
+                    used += tool.name
+                    failureLedger.record(
+                        tool.name,
+                        ToolResult.Err(prep.message),
+                        call.function.arguments,
+                    )
+                    history.add(
+                        ChatMessage(
+                            role = "tool",
+                            toolCallId = call.id,
+                            name = tool.name,
+                            content = logged,
+                        ),
+                    )
+                    skipRemainingToolCalls(toolCalls, index, history, "failed")
+                    return TurnResult(
+                        assistantText = AgentUserCopy.errorWith(agentLocale, prep.message),
+                        toolOutputs = outputs,
+                        toolsUsed = used.toList(),
+                        error = prep.message,
+                        recordActionMemory = false,
+                        outcome = AgentTurnOutcome.Failed,
+                    )
                 }
             }
             val invocation = invokeGuardedTool(
@@ -1004,7 +1027,7 @@ class AgentOrchestrator(
         } else {
             facts.joinToString("\n") { "- $it" }
         }
-        val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider(), locale)
+        val defaultsBlock = DefaultAppsPromptFormatter.formatBlock(defaultAppsProvider?.invoke().orEmpty(), locale)
         val progressBlock = progressTracker.summaryForPrompt(locale)
         val appUiMapBlock = appUiMapPromptProvider()?.trim()?.takeIf { it.isNotEmpty() }
         return buildString {

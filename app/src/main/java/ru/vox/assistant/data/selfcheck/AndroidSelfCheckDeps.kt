@@ -22,6 +22,7 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.appfunctions.AppFunctionManagerBridge
 import ru.vox.assistant.appfunctions.AppFunctionsCatalog
 import ru.vox.assistant.appfunctions.AppFunctionsStatus
+import ru.vox.assistant.data.DeviceDestinations
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.PlanTaskStatus
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
@@ -33,7 +34,6 @@ import ru.vox.assistant.data.systemapi.SystemApiToolGate
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.device.ScreenSnapshotWaiter
-import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.core.agent.CurrentTimeFormatter
 import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.RecognitionServiceSelector
@@ -52,7 +52,10 @@ import ru.vox.feature.a11y.VoxAccessibilityService
  * Production [SelfCheckDeps] wired to live Vox stores and services.
  * Never logs or returns PII — only counts and diagnostic codes.
  */
-class AndroidSelfCheckDeps(private val appContext: Context) : SelfCheckDeps {
+class AndroidSelfCheckDeps(
+    private val appContext: Context,
+    private val destinations: DeviceDestinations,
+) : SelfCheckDeps {
 
     private val app: VoxApp get() = appContext.applicationContext as VoxApp
 
@@ -576,18 +579,7 @@ class AndroidSelfCheckDeps(private val appContext: Context) : SelfCheckDeps {
     }
 
     override fun returnToVox() {
-        val intent = Intent(appContext, ru.vox.assistant.MainActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-            )
-            putExtra(
-                ru.vox.assistant.MainActivity.EXTRA_OPEN_ROUTE,
-                VoxNavigation.SELF_CHECK,
-            )
-        }
-        runCatching { appContext.startActivity(intent) }
+        destinations.selfCheck()
     }
 
     /**

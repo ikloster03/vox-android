@@ -365,6 +365,11 @@ class PlanRepository(
         blockedByUnreadableStoreLocked()?.let { return it }
         val index = findIndexByIdLocked(id) ?: return PlanMutationResult.NotFound
         val current = _tasks.value[index]
+        // A queued callback must never reopen a terminal row. Check under the same
+        // lock as commit, including for synchronous compatibility methods.
+        if (status != null && status != current.status && !current.toDomain().status.unfinished) {
+            return PlanMutationResult.Stale
+        }
         val updated = current.copy(
             title = title?.trim()?.takeIf { it.isNotEmpty() } ?: current.title,
             details = details?.trim()?.takeIf { it.isNotEmpty() } ?: current.details,
@@ -518,7 +523,7 @@ class PlanRepository(
      */
     private fun resolveLevel(matches: List<PlanTask>, level: String): PlanLookupResult? {
         if (matches.isEmpty()) return null
-        val unfinished = matches.filter { isUnfinished(it.status) }
+        val unfinished = matches.filter { it.toDomain().status.unfinished }
         val pool = unfinished.ifEmpty { matches }
         return when (pool.size) {
             1 -> {
@@ -531,10 +536,6 @@ class PlanRepository(
             }
         }
     }
-
-    private fun isUnfinished(status: PlanTaskStatus): Boolean = status == PlanTaskStatus.PLANNED ||
-        status == PlanTaskStatus.IN_PROGRESS ||
-        status == PlanTaskStatus.PAUSED
 
     fun latestPaused(): PlanTask? = _tasks.value
         .filter { it.status == PlanTaskStatus.PAUSED }
@@ -650,12 +651,9 @@ class PlanRepository(
     fun markCompleted(
         id: String,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanMutationResult<PlanTask> = edit(
-        id = id,
-        status = PlanTaskStatus.COMPLETED,
-        clearUnconfirmedTelegramSends = true,
-        nowMs = nowMs,
-    )
+    ): PlanMutationResult<PlanTask> = syncBridge("markCompleted") {
+        markCompletedAsync(id, nowMs)
+    }
 
     suspend fun markCompletedAsync(
         id: String,
@@ -665,9 +663,7 @@ class PlanRepository(
         val index = findIndexByIdLocked(id) ?: return@onDiskAsync PlanMutationResult.NotFound
         val current = _tasks.value[index]
         // Stop/pause durable (or optimistic) status must not lose to a late agent COMPLETED.
-        if (current.status == PlanTaskStatus.CANCELLED ||
-            current.status == PlanTaskStatus.PAUSED
-        ) {
+        if (current.status != PlanTaskStatus.IN_PROGRESS) {
             VoxDebugLog.i(
                 TAG,
                 "markCompleted refused — status=${current.status} id=$id",
@@ -730,11 +726,7 @@ class PlanRepository(
     ): PlanMutationResult<PlanTask> = edit(id = id, unconfirmedTelegramSends = sends, nowMs = nowMs)
 
     fun formatListForTool(): String {
-        val items = _tasks.value.filter {
-            it.status == PlanTaskStatus.PLANNED ||
-                it.status == PlanTaskStatus.PAUSED ||
-                it.status == PlanTaskStatus.IN_PROGRESS
-        }
+        val items = _tasks.value.filter { it.toDomain().status.unfinished }
         if (items.isEmpty()) return "В плане нет будущих или запаузенных задач."
         return items.joinToString(separator = "\n") { task ->
             val step = task.lastCompletedStep?.let { " · последний шаг: $it" }.orEmpty()

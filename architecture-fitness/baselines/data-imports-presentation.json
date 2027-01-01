@@ -1,14 +1,1 @@
-[
-  {
-    "sourceFile": "app/src/main/java/ru/vox/assistant/data/selfcheck/AndroidSelfCheckDeps.kt",
-    "importedFqn": "ru.vox.assistant.ui.navigation.VoxNavigation"
-  },
-  {
-    "sourceFile": "app/src/main/java/ru/vox/assistant/data/actionmemory/AndroidActionRecipeDeviceGateway.kt",
-    "importedFqn": "ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator"
-  },
-  {
-    "sourceFile": "app/src/main/java/ru/vox/assistant/data/explorer/AppExplorerSession.kt",
-    "importedFqn": "ru.vox.assistant.ui.navigation.VoxNavigation"
-  }
-]
+[]
