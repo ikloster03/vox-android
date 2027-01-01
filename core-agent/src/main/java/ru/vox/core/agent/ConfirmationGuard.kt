@@ -25,28 +25,24 @@ class ConfirmationGuard {
         AWAIT_CONFIRMATION,
     }
 
-    data class PendingAction(
-        val toolName: String,
-        val arguments: String,
-        val summary: String,
-    )
+    data class PendingAction(val toolName: String, val arguments: String, val summary: String)
 
     private val session = ConsentSession<PendingAction>()
     val pending: PendingAction? get() = session.pending?.payload
 
     fun classify(tool: AgentTool): ToolSensitivity = tool.sensitivity
 
-    fun requiresConfirmation(tool: AgentTool, arguments: String): Boolean =
-        ActionSafety.decide(
-            sensitive = classify(tool) == ToolSensitivity.SENSITIVE,
-            destructive = when (tool.name) {
-                VoxTasksTools.PROJECTS -> VoxTasksTools.isProjectsDelete(arguments)
-                VoxNotesTools.NOTEBOOKS -> VoxNotesTools.isNotebooksDelete(arguments)
-                BuiltinTools.DELETE_PLAN_TASK, BuiltinTools.FORGET_FACT,
-                VoxTasksTools.DELETE, VoxNotesTools.DELETE -> true
-                else -> false
-            },
-        ) == Authorization.CONFIRM
+    fun requiresConfirmation(tool: AgentTool, arguments: String): Boolean = ActionSafety.decide(
+        sensitive = classify(tool) == ToolSensitivity.SENSITIVE,
+        destructive = when (tool.name) {
+            VoxTasksTools.PROJECTS -> VoxTasksTools.isProjectsDelete(arguments)
+            VoxNotesTools.NOTEBOOKS -> VoxNotesTools.isNotebooksDelete(arguments)
+            BuiltinTools.DELETE_PLAN_TASK, BuiltinTools.FORGET_FACT,
+            VoxTasksTools.DELETE, VoxNotesTools.DELETE,
+            -> true
+            else -> false
+        },
+    ) == Authorization.CONFIRM
 
     private fun canonical(element: JsonElement): JsonElement = when (element) {
         is JsonObject -> JsonObject(element.toSortedMap().mapValues { canonical(it.value) })
@@ -61,8 +57,9 @@ class ConfirmationGuard {
             return null
         }
         val normalized = canonical(fields).toString()
-        val target = listOf("id", "id_or_title", "name", "query", "task_id_or_title", "note_id_or_title")
-            .firstNotNullOfOrNull { fields[it]?.toString() } ?: normalized
+        val target =
+            listOf("id", "id_or_title", "name", "query", "task_id_or_title", "note_id_or_title")
+                .firstNotNullOfOrNull { fields[it]?.toString() } ?: normalized
         return ActionIdentity(toolName, target, normalized)
     }
 

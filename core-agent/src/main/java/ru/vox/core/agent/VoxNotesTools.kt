@@ -107,8 +107,10 @@ object VoxNotesTools {
         AgentTool(
             name = CREATE,
             description = "Создать заметку во встроенном офлайн-блокноте Vox (SQLite). SAFE. " +
-                "Когда «Заметки» по умолчанию = Vox — вызывай СРАЗУ вместо create_note и open_app. " +
-                "preserve_original_text — сохранять диктовку дословно (пунктуация/орфография без правок). " +
+                "Когда «Заметки» по умолчанию = Vox — вызывай СРАЗУ вместо " +
+                "create_note и open_app. " +
+                "preserve_original_text — сохранять диктовку дословно " +
+                "(пунктуация/орфография без правок). " +
                 "notebook — имя блокнота (создаст, если нет).",
             sensitivity = ToolSensitivity.SAFE,
             parameters = buildJsonObject {
@@ -141,7 +143,9 @@ object VoxNotesTools {
         ),
         AgentTool(
             name = LIST,
-            description = "Список заметок Vox (офлайн). SAFE. Фильтр notebook и необязательный query по заголовку.",
+            description =
+                "Список заметок Vox (офлайн). SAFE. Фильтр notebook и " +
+                    "необязательный query по заголовку.",
             sensitivity = ToolSensitivity.SAFE,
             parameters = buildJsonObject {
                 put("type", "object")
@@ -156,7 +160,8 @@ object VoxNotesTools {
         ),
         AgentTool(
             name = OPEN,
-            description = "Открыть заметку для голосового чтения/редактирования (курсор с начала). SAFE. " +
+            description =
+            "Открыть заметку для голосового чтения/редактирования (курсор с начала). SAFE. " +
                 "note_id_or_title — id или заголовок.",
             sensitivity = ToolSensitivity.SAFE,
             parameters = buildJsonObject {
@@ -254,10 +259,13 @@ object VoxNotesTools {
         AgentTool(
             name = EDIT,
             description = "Изменить заметку Vox (офлайн). SAFE. " +
-                "operation: append|prepend|insert_after_paragraph|insert_at_cursor|replace_fragment| " +
-                "replace_paragraph|delete_paragraph|set_title|set_notebook|set_preserve_original. " +
+                "operation: " +
+                "append|prepend|insert_after_paragraph|insert_at_cursor|replace_fragment| " +
+                "replace_paragraph|delete_paragraph|set_title|set_notebook|" +
+                "set_preserve_original. " +
                 "preserve_original_text — дословное сохранение при правках. " +
-                "Перед исправлением орфографии/грамматики без явной просьбы — предложи текст и спроси разрешение.",
+                "Перед исправлением орфографии/грамматики без явной просьбы — " +
+                "предложи текст и спроси разрешение.",
             sensitivity = ToolSensitivity.SAFE,
             parameters = buildJsonObject {
                 put("type", "object")
@@ -324,10 +332,14 @@ object VoxNotesTools {
             execute = { args, _ ->
                 val action = Args.string(args, "action")
                     ?: return@AgentTool ToolResult.Err("Нужен action")
-                if (action.trim().equals("delete", ignoreCase = true) && deleteBoundNotebook != null) {
+                if (action.trim().equals("delete", ignoreCase = true) &&
+                    deleteBoundNotebook != null
+                ) {
                     val id = Args.string(args, "id")?.toLongOrNull()
                         ?: return@AgentTool ToolResult.Err("Не указан id")
-                    val name = Args.string(args, "name") ?: return@AgentTool ToolResult.Err("Не указано имя")
+                    val name =
+                        Args.string(args, "name")
+                            ?: return@AgentTool ToolResult.Err("Не указано имя")
                     return@AgentTool deleteBoundNotebook(id, name)
                 }
                 notebooks(
@@ -382,12 +394,11 @@ object VoxNotesTools {
         return action == "delete"
     }
 
-    private fun noteIdOrTitleFrom(args: String): String? =
-        Args.string(args, "note_id_or_title")
-            ?: Args.string(args, "id_or_title")
-            ?: Args.string(args, "id")
-            ?: Args.string(args, "title")
-            ?: Args.string(args, "query")
+    private fun noteIdOrTitleFrom(args: String): String? = Args.string(args, "note_id_or_title")
+        ?: Args.string(args, "id_or_title")
+        ?: Args.string(args, "id")
+        ?: Args.string(args, "title")
+        ?: Args.string(args, "query")
 
     private fun parseBool(args: String, key: String): Boolean? {
         val raw = Args.string(args, key) ?: return null

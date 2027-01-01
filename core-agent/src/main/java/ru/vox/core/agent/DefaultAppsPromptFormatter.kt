@@ -52,15 +52,13 @@ object DefaultAppsPromptFormatter {
     fun shouldAskChannelOrApp(
         userExplicitlyNamedAppOrChannel: Boolean,
         hasRelevantDefault: Boolean,
-    ): Boolean {
-        return ActionSafety.decide(
-            sensitive = false,
-            destructive = false,
-            needsChannel = true,
-            explicitChannel = userExplicitlyNamedAppOrChannel,
-            defaultChannel = hasRelevantDefault,
-        ) == Authorization.CLARIFY
-    }
+    ): Boolean = ActionSafety.decide(
+        sensitive = false,
+        destructive = false,
+        needsChannel = true,
+        explicitChannel = userExplicitlyNamedAppOrChannel,
+        defaultChannel = hasRelevantDefault,
+    ) == Authorization.CLARIFY
 
     fun hasCategory(entries: List<DefaultAppPromptEntry>, categoryId: String): Boolean =
         entries.any { it.categoryId.equals(categoryId, ignoreCase = true) }

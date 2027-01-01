@@ -1757,10 +1757,16 @@ class DefaultAssistRuntimeHost(private val app: VoxApp) : AssistRuntime.Host {
             },
             sensitiveCallPreparer = { toolName, arguments, defaultSummary ->
                 when (toolName) {
-                    VoxTasksTools.PROJECTS -> prepareCollectionDeletion(arguments, "проект") { name ->
+                    VoxTasksTools.PROJECTS -> prepareCollectionDeletion(
+                        arguments,
+                        "проект",
+                    ) { name ->
                         bridge.resolveProject(name)?.let { it.id to it.name }
                     }
-                    VoxNotesTools.NOTEBOOKS -> prepareCollectionDeletion(arguments, "блокнот") { name ->
+                    VoxNotesTools.NOTEBOOKS -> prepareCollectionDeletion(
+                        arguments,
+                        "блокнот",
+                    ) { name ->
                         notesBridge.resolveNotebook(name)?.let { it.id to it.name }
                     }
                     BuiltinTools.FORGET_FACT ->

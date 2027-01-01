@@ -22,6 +22,7 @@ import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanRepository
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.data.PlanTaskStatus
+import ru.vox.assistant.data.toDomain
 import ru.vox.core.agent.ActionExecutionTracker
 import ru.vox.core.agent.ActionRunSnapshot
 import ru.vox.core.agent.ActionRunState
@@ -237,7 +238,7 @@ class ActionTransparencyCoordinator(
         }
 
         if (existing != null) {
-            if (existing.status == PlanTaskStatus.CANCELLED || existing.status == PlanTaskStatus.COMPLETED) {
+            if (!existing.toDomain().status.unfinished) {
                 return BeginUserTaskResult.ResumeBlocked("Задача уже завершена или отменена.")
             }
             val cleanDetails = stripResumeAnnotations(existing.details).ifBlank { existing.details }

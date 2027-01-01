@@ -316,7 +316,9 @@ class VoxNotesAgentBridge(
         store.findNotebookByName(name) ?: name.toLongOrNull()?.let { store.getNotebook(it) }
 
     suspend fun deleteBoundNotebook(id: Long, name: String): ToolResult {
-        if (store.getNotebook(id)?.name != name) return ToolResult.Err("Блокнот изменён или удалён.")
+        if (store.getNotebook(id)?.name != name) {
+            return ToolResult.Err("Блокнот изменён или удалён.")
+        }
         return if (store.deleteNotebook(id)) {
             ToolResult.Ok("Удалён блокнот «$name»")
         } else {
