@@ -12,5 +12,5 @@
 
 ## 3. Acceptance
 
-- [ ] 3.1 Inspect the resolved dependency graph and run JVM policy tests plus existing Android consumer compilation.
+- [x] 3.1 Inspect the resolved dependency graph and run JVM policy tests plus existing Android consumer compilation.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.

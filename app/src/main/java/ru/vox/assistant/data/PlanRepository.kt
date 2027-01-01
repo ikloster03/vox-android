@@ -349,6 +349,9 @@ class PlanRepository(
         )
     }
 
+    private fun PlanTask.acceptsStatus(next: PlanTaskStatus?): Boolean =
+        next == null || next == status || toDomain().status.unfinished
+
     @Suppress("LongParameterList")
     private fun editLocked(
         id: String,
@@ -367,7 +370,7 @@ class PlanRepository(
         val current = _tasks.value[index]
         // A queued callback must never reopen a terminal row. Check under the same
         // lock as commit, including for synchronous compatibility methods.
-        if (status != null && status != current.status && !current.toDomain().status.unfinished) {
+        if (!current.acceptsStatus(status)) {
             return PlanMutationResult.Stale
         }
         val updated = current.copy(

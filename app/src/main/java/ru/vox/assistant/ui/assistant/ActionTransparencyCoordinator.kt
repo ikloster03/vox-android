@@ -1101,54 +1101,7 @@ class ActionTransparencyCoordinator(
         if (!advance(event, owner)) return
         when (effective) {
             AgentTurnOutcome.Completed -> {
-                if (tracker.isRunning()) {
-                    tracker.complete()
-                    if (!id.isNullOrBlank()) {
-                        if (id.startsWith("ephemeral-")) {
-                            // Start already queued the single unsaved notice.
-                        } else if (shouldSuppressCompletedWrite(id)) {
-                            VoxDebugLog.i(
-                                "Plan",
-                                "markCompleted suppressed — terminal override id=$id " +
-                                    "status=${terminalOverrideByPlanId[id]}",
-                            )
-                        } else {
-                            val epoch = nextWriteEpoch(id)
-                            scheduleDurablePlanWrite(id, epoch) {
-                                if (shouldSuppressCompletedWrite(id)) {
-                                    VoxDebugLog.i(
-                                        "Plan",
-                                        "markCompleted skipped after stop/pause id=$id",
-                                    )
-                                    return@scheduleDurablePlanWrite
-                                }
-                                when (val completed = planRepository.markCompletedAsync(id)) {
-                                    is PlanMutationResult.Ok -> {
-                                        TelegramResumeSendGuard.clearForPlan(id)
-                                        AssistRuntime.resumeGuardAllowAsk = false
-                                        VoxDebugLog.i("Plan", "markCompleted id=$id")
-                                    }
-                                    is PlanMutationResult.PersistFailed -> {
-                                        VoxDebugLog.e(
-                                            "Plan",
-                                            "markCompleted not saved id=$id kind=${completed.kind}",
-                                        )
-                                        noteUserNotice(
-                                            "Действие выполнено, но отметку в плане сохранить не удалось.",
-                                        )
-                                    }
-                                    PlanMutationResult.NotFound,
-                                    PlanMutationResult.Stale,
-                                    -> {
-                                        VoxDebugLog.e("Plan", "markCompleted not found id=$id")
-                                        noteUserNotice("Задача не найдена.")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    hideOverlayNow()
-                }
+                completeRunningTask(id)
             }
             AgentTurnOutcome.NeedsInput -> {
                 // Confirmation / clarification — leave Plan IN_PROGRESS; overlay stays.
@@ -1175,6 +1128,51 @@ class ActionTransparencyCoordinator(
                         }
                         hideOverlayNow()
                     }
+                }
+            }
+        }
+    }
+
+    private fun completeRunningTask(id: String?) {
+        if (!tracker.isRunning()) return
+        tracker.complete()
+        if (!id.isNullOrBlank() && !id.startsWith("ephemeral-")) {
+            scheduleCompletion(id)
+        }
+        hideOverlayNow()
+    }
+
+    private fun scheduleCompletion(id: String) {
+        if (shouldSuppressCompletedWrite(id)) {
+            VoxDebugLog.i("Plan", "markCompleted suppressed by terminal override id=$id")
+            return
+        }
+        val epoch = nextWriteEpoch(id)
+        scheduleDurablePlanWrite(id, epoch) {
+            if (shouldSuppressCompletedWrite(id)) {
+                VoxDebugLog.i("Plan", "markCompleted skipped after stop/pause id=$id")
+                return@scheduleDurablePlanWrite
+            }
+            when (val completed = planRepository.markCompletedAsync(id)) {
+                is PlanMutationResult.Ok -> {
+                    TelegramResumeSendGuard.clearForPlan(id)
+                    AssistRuntime.resumeGuardAllowAsk = false
+                    VoxDebugLog.i("Plan", "markCompleted id=$id")
+                }
+                is PlanMutationResult.PersistFailed -> {
+                    VoxDebugLog.e(
+                        "Plan",
+                        "markCompleted not saved id=$id kind=${completed.kind}",
+                    )
+                    noteUserNotice(
+                        "Действие выполнено, но отметку в плане сохранить не удалось.",
+                    )
+                }
+                PlanMutationResult.NotFound,
+                PlanMutationResult.Stale,
+                -> {
+                    VoxDebugLog.e("Plan", "markCompleted not found id=$id")
+                    noteUserNotice("Задача не найдена.")
                 }
             }
         }

@@ -12,5 +12,5 @@
 
 ## 3. Acceptance
 
-- [ ] 3.1 Enumerate legal and forbidden transitions, competing terminal events, old JSON and repeated restart fixtures.
+- [x] 3.1 Enumerate legal and forbidden transitions, competing terminal events, old JSON and repeated restart fixtures.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
