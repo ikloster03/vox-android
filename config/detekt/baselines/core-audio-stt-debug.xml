@@ -1,0 +1,10 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CyclomaticComplexMethod:TinyAsrSttEngine.kt$TinyAsrSttEngine$private fun recognize(run: Run)</ID>
+    <ID>LongMethod:AndroidSpeechRecognizerSttEngine.kt$AndroidSpeechRecognizerSttEngine$private fun createExternalRecognizer(): SpeechRecognizer?</ID>
+    <ID>LongMethod:TinyAsrSttEngine.kt$TinyAsrSttEngine$private fun recognize(run: Run)</ID>
+    <ID>LongParameterList:TinyAsrSttEngine.kt$TinyAsrSttEngine$( private val files: TinyAsrModelFiles, private val language: String, private val holder: TinyAsrModelHolder, private val focus: TinyAsrFocus, private val openCapture: () -&gt; TinyAsrCapture, private val worker: Executor, private val post: (() -&gt; Unit) -&gt; Unit, private val limits: TinyAsrUtterance.Limits = TinyAsrUtterance.Limits(), private val onModelUnavailable: ((SttListener) -&gt; Unit)? = null, )</ID>
+  </CurrentIssues>
+</SmellBaseline>

@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<baseline version="1.0">
+    <file name="src/main/java/ru/vox/core/data/goal/GoalTimestampVerifier.kt">
+        <error line="58" column="13" source="standard:function-signature" />
+        <error line="59" column="13" source="standard:function-signature" />
+        <error line="60" column="13" source="standard:function-signature" />
+        <error line="60" column="36" source="standard:function-signature" />
+        <error line="211" column="9" source="standard:function-signature" />
+        <error line="212" column="9" source="standard:function-signature" />
+        <error line="213" column="9" source="standard:function-signature" />
+        <error line="213" column="37" source="standard:function-signature" />
+        <error line="344" column="9" source="standard:function-signature" />
+        <error line="345" column="9" source="standard:function-signature" />
+        <error line="346" column="9" source="standard:function-signature" />
+        <error line="346" column="24" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/notes/InMemoryVoxNotesStore.kt">
+        <error line="12" column="5" source="standard:class-signature" />
+        <error line="12" column="68" source="standard:class-signature" />
+        <error line="13" column="5" source="standard:class-signature" />
+        <error line="198" column="84" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/notes/NoteModels.kt">
+        <error line="4" column="5" source="standard:class-signature" />
+        <error line="5" column="5" source="standard:class-signature" />
+        <error line="6" column="5" source="standard:class-signature" />
+        <error line="7" column="5" source="standard:class-signature" />
+        <error line="7" column="24" source="standard:class-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/notes/NoteTxtExporter.kt">
+        <error line="22" column="42" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/notes/SqliteVoxNotesStore.kt">
+        <error line="158" column="45" source="standard:multiline-if-else" />
+        <error line="159" column="22" source="standard:multiline-if-else" />
+        <error line="213" column="84" source="standard:function-signature" />
+        <error line="266" column="81" source="standard:function-signature" />
+        <error line="279" column="21" source="standard:argument-list-wrapping" />
+        <error line="279" column="86" source="standard:argument-list-wrapping" />
+        <error line="279" column="90" source="standard:argument-list-wrapping" />
+        <error line="279" column="98" source="standard:function-literal" />
+        <error line="279" column="100" source="standard:function-literal" />
+        <error line="279" column="101" source="standard:max-line-length" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/notes/VoxNotesStore.kt">
+        <error line="18" column="5" source="standard:spacing-between-declarations-with-comments" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/scenarios/ScenarioModels.kt">
+        <error line="24" column="5" source="standard:class-signature" />
+        <error line="25" column="5" source="standard:class-signature" />
+        <error line="25" column="26" source="standard:class-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/scenarios/SqliteScenarioLeftoverStore.kt">
+        <error line="29" column="93" source="standard:function-signature" />
+        <error line="29" column="100" source="standard:max-line-length" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/scenarios/SqliteScenarioStore.kt">
+        <error line="22" column="2" source="standard:colon-spacing" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/tasks/InMemoryVoxTasksStore.kt">
+        <error line="12" column="5" source="standard:class-signature" />
+        <error line="12" column="68" source="standard:class-signature" />
+        <error line="13" column="5" source="standard:class-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/tasks/SqliteVoxTasksStore.kt">
+        <error line="127" column="27" source="standard:multiline-if-else" />
+        <error line="128" column="14" source="standard:multiline-if-else" />
+        <error line="173" column="37" source="standard:binary-expression-wrapping" />
+        <error line="173" column="52" source="standard:argument-list-wrapping" />
+        <error line="173" column="64" source="standard:argument-list-wrapping" />
+        <error line="173" column="75" source="standard:argument-list-wrapping" />
+        <error line="173" column="89" source="standard:argument-list-wrapping" />
+        <error line="173" column="101" source="standard:max-line-length" />
+        <error line="173" column="102" source="standard:argument-list-wrapping" />
+        <error line="248" column="79" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/tasks/TaskDateTimeParser.kt">
+        <error line="38" column="51" source="standard:function-expression-body" />
+        <error line="51" column="68" source="standard:function-expression-body" />
+        <error line="63" column="97" source="standard:function-expression-body" />
+        <error line="79" column="55" source="standard:argument-list-wrapping" />
+        <error line="79" column="58" source="standard:argument-list-wrapping" />
+        <error line="79" column="59" source="standard:argument-list-wrapping" />
+        <error line="79" column="68" source="standard:argument-list-wrapping" />
+        <error line="79" column="74" source="standard:argument-list-wrapping" />
+        <error line="79" column="101" source="standard:max-line-length" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/tasks/TaskDueTime.kt">
+        <error line="37" column="39" source="standard:multiline-if-else" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/tasks/TaskModels.kt">
+        <error line="4" column="5" source="standard:class-signature" />
+        <error line="5" column="5" source="standard:class-signature" />
+        <error line="6" column="5" source="standard:class-signature" />
+        <error line="7" column="5" source="standard:class-signature" />
+        <error line="7" column="24" source="standard:class-signature" />
+        <error line="30" column="5" source="standard:spacing-between-declarations-with-comments" />
+    </file>
+    <file name="src/main/java/ru/vox/core/data/tasks/VoxTasksStore.kt">
+        <error line="33" column="5" source="standard:spacing-between-declarations-with-comments" />
+        <error line="52" column="53" source="standard:function-signature" />
+    </file>
+    <file name="src/test/java/ru/vox/core/data/db/VoxLocalDbUpgradeTest.kt">
+        <error line="35" column="48" source="standard:argument-list-wrapping" />
+        <error line="35" column="86" source="standard:argument-list-wrapping" />
+        <error line="35" column="92" source="standard:argument-list-wrapping" />
+        <error line="35" column="101" source="standard:max-line-length" />
+        <error line="35" column="105" source="standard:argument-list-wrapping" />
+    </file>
+    <file name="src/test/java/ru/vox/core/data/goal/GoalTimestampVerifierTest.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="160" column="22" source="standard:argument-list-wrapping" />
+        <error line="160" column="35" source="standard:argument-list-wrapping" />
+        <error line="160" column="41" source="standard:argument-list-wrapping" />
+        <error line="160" column="45" source="standard:argument-list-wrapping" />
+        <error line="160" column="47" source="standard:argument-list-wrapping" />
+        <error line="160" column="50" source="standard:argument-list-wrapping" />
+        <error line="160" column="88" source="standard:argument-list-wrapping" />
+        <error line="160" column="99" source="standard:argument-list-wrapping" />
+        <error line="160" column="101" source="standard:max-line-length" />
+        <error line="160" column="102" source="standard:argument-list-wrapping" />
+        <error line="160" column="103" source="standard:argument-list-wrapping" />
+        <error line="161" column="22" source="standard:argument-list-wrapping" />
+        <error line="161" column="35" source="standard:argument-list-wrapping" />
+        <error line="161" column="41" source="standard:argument-list-wrapping" />
+        <error line="161" column="45" source="standard:argument-list-wrapping" />
+        <error line="161" column="47" source="standard:argument-list-wrapping" />
+        <error line="161" column="50" source="standard:argument-list-wrapping" />
+        <error line="161" column="88" source="standard:argument-list-wrapping" />
+        <error line="161" column="97" source="standard:argument-list-wrapping" />
+        <error line="161" column="100" source="standard:argument-list-wrapping" />
+        <error line="161" column="101" source="standard:argument-list-wrapping" />
+        <error line="161" column="101" source="standard:max-line-length" />
+        <error line="162" column="22" source="standard:argument-list-wrapping" />
+        <error line="162" column="35" source="standard:argument-list-wrapping" />
+        <error line="162" column="41" source="standard:argument-list-wrapping" />
+        <error line="162" column="45" source="standard:argument-list-wrapping" />
+        <error line="162" column="47" source="standard:argument-list-wrapping" />
+        <error line="162" column="50" source="standard:argument-list-wrapping" />
+        <error line="162" column="88" source="standard:argument-list-wrapping" />
+        <error line="162" column="101" source="standard:max-line-length" />
+        <error line="162" column="102" source="standard:argument-list-wrapping" />
+        <error line="162" column="105" source="standard:argument-list-wrapping" />
+        <error line="162" column="106" source="standard:argument-list-wrapping" />
+        <error line="163" column="22" source="standard:argument-list-wrapping" />
+        <error line="163" column="35" source="standard:argument-list-wrapping" />
+        <error line="163" column="41" source="standard:argument-list-wrapping" />
+        <error line="163" column="45" source="standard:argument-list-wrapping" />
+        <error line="163" column="47" source="standard:argument-list-wrapping" />
+        <error line="163" column="50" source="standard:argument-list-wrapping" />
+        <error line="163" column="88" source="standard:argument-list-wrapping" />
+        <error line="163" column="98" source="standard:argument-list-wrapping" />
+        <error line="163" column="101" source="standard:argument-list-wrapping" />
+        <error line="163" column="101" source="standard:max-line-length" />
+        <error line="163" column="102" source="standard:argument-list-wrapping" />
+        <error line="164" column="22" source="standard:argument-list-wrapping" />
+        <error line="164" column="35" source="standard:argument-list-wrapping" />
+        <error line="164" column="41" source="standard:argument-list-wrapping" />
+        <error line="164" column="45" source="standard:argument-list-wrapping" />
+        <error line="164" column="47" source="standard:argument-list-wrapping" />
+        <error line="164" column="50" source="standard:argument-list-wrapping" />
+        <error line="164" column="88" source="standard:argument-list-wrapping" />
+        <error line="164" column="101" source="standard:max-line-length" />
+        <error line="164" column="102" source="standard:argument-list-wrapping" />
+        <error line="164" column="105" source="standard:argument-list-wrapping" />
+        <error line="164" column="106" source="standard:argument-list-wrapping" />
+    </file>
+    <file name="src/test/java/ru/vox/core/data/notes/NoteFragmentHelperTest.kt">
+        <error line="55" column="58" source="standard:argument-list-wrapping" />
+        <error line="55" column="67" source="standard:argument-list-wrapping" />
+        <error line="55" column="77" source="standard:argument-list-wrapping" />
+        <error line="55" column="89" source="standard:argument-list-wrapping" />
+        <error line="55" column="101" source="standard:max-line-length" />
+        <error line="55" column="107" source="standard:argument-list-wrapping" />
+    </file>
+    <file name="src/test/java/ru/vox/core/data/notes/VoxNotesStoreTest.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="5" column="1" source="standard:no-unused-imports" />
+    </file>
+</baseline>

@@ -33,6 +33,10 @@ data class ScenarioBatchSummary(
     val appsLeftOpen: List<String> = emptyList(),
     /** Run-created clock artifacts still present after the final clock check. */
     val clockLeftovers: List<String> = emptyList(),
+    /** Vox versionName for the build that produced this report. */
+    val voxVersion: String? = null,
+    /** Vox versionCode for the build that produced this report. */
+    val voxVersionCode: Int? = null,
 ) {
     val totalScenarios: Int get() = results.size
     val totalDurationMs: Long get() = (finishedAtMs - startedAtMs).coerceAtLeast(0L)

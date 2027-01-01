@@ -6,35 +6,41 @@ import kotlin.concurrent.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import ru.vox.core.data.storage.StorageLoadState
 
 /** Pure JVM store for unit tests (mirrors SQLite semantics). */
-class InMemoryVoxNotesStore(
-    private val clock: () -> Long = { System.currentTimeMillis() },
-) : VoxNotesStore {
+class InMemoryVoxNotesStore(private val clock: () -> Long = { System.currentTimeMillis() }) :
+    VoxNotesStore {
     private val lock = ReentrantLock()
     private val notebookSeq = AtomicLong(1)
     private val noteSeq = AtomicLong(1)
     private val notebookMap = linkedMapOf<Long, NoteNotebook>()
     private val noteMap = linkedMapOf<Long, VoxNote>()
 
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Ready)
     private val _notebooks = MutableStateFlow<List<NoteNotebook>>(emptyList())
     private val _notes = MutableStateFlow<List<VoxNote>>(emptyList())
+    override val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
     override val notebooks: StateFlow<List<NoteNotebook>> = _notebooks.asStateFlow()
     override val notes: StateFlow<List<VoxNote>> = _notes.asStateFlow()
 
-    override fun listNotebooks(): List<NoteNotebook> = lock.withLock {
+    override suspend fun load() {
+        _loadState.value = StorageLoadState.Ready
+    }
+
+    override suspend fun listNotebooks(): List<NoteNotebook> = lock.withLock {
         notebookMap.values.sortedWith(compareBy({ it.sortOrder }, { it.id }))
     }
 
-    override fun getNotebook(id: Long): NoteNotebook? = lock.withLock { notebookMap[id] }
+    override suspend fun getNotebook(id: Long): NoteNotebook? = lock.withLock { notebookMap[id] }
 
-    override fun findNotebookByName(name: String): NoteNotebook? = lock.withLock {
+    override suspend fun findNotebookByName(name: String): NoteNotebook? = lock.withLock {
         val key = name.trim()
         if (key.isEmpty()) return null
         notebookMap.values.firstOrNull { it.name.equals(key, ignoreCase = true) }
     }
 
-    override fun createNotebook(name: String): NoteNotebook = lock.withLock {
+    override suspend fun createNotebook(name: String): NoteNotebook = lock.withLock {
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "Notebook name must be non-empty" }
         notebookMap.values.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let {
@@ -52,7 +58,7 @@ class InMemoryVoxNotesStore(
         notebook
     }
 
-    override fun renameNotebook(id: Long, newName: String): NoteNotebook? = lock.withLock {
+    override suspend fun renameNotebook(id: Long, newName: String): NoteNotebook? = lock.withLock {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return null
         val existing = notebookMap[id] ?: return null
@@ -68,7 +74,7 @@ class InMemoryVoxNotesStore(
         updated
     }
 
-    override fun deleteNotebook(id: Long): Boolean = lock.withLock {
+    override suspend fun deleteNotebook(id: Long): Boolean = lock.withLock {
         if (notebookMap.remove(id) == null) return false
         noteMap.replaceAll { _, note ->
             if (note.notebookId == id) {
@@ -81,12 +87,12 @@ class InMemoryVoxNotesStore(
         true
     }
 
-    override fun getOrCreateNotebook(name: String): NoteNotebook {
+    override suspend fun getOrCreateNotebook(name: String): NoteNotebook {
         findNotebookByName(name)?.let { return it }
         return createNotebook(name)
     }
 
-    override fun listNotes(filter: NoteListFilter): List<VoxNote> = lock.withLock {
+    override suspend fun listNotes(filter: NoteListFilter): List<VoxNote> = lock.withLock {
         noteMap.values
             .asSequence()
             .filter { matches(it, filter) }
@@ -94,9 +100,9 @@ class InMemoryVoxNotesStore(
             .toList()
     }
 
-    override fun getNote(id: Long): VoxNote? = lock.withLock { noteMap[id] }
+    override suspend fun getNote(id: Long): VoxNote? = lock.withLock { noteMap[id] }
 
-    override fun findNoteByTitle(title: String): VoxNote? = lock.withLock {
+    override suspend fun findNoteByTitle(title: String): VoxNote? = lock.withLock {
         val key = title.trim()
         if (key.isEmpty()) return null
         val exact = noteMap.values.filter { it.title.equals(key, ignoreCase = true) }
@@ -106,7 +112,7 @@ class InMemoryVoxNotesStore(
         matches.maxByOrNull { it.updatedAtMs }
     }
 
-    override fun createNote(
+    override suspend fun createNote(
         title: String,
         content: String?,
         notebookId: Long?,
@@ -131,7 +137,7 @@ class InMemoryVoxNotesStore(
         note
     }
 
-    override fun updateNote(id: Long, patch: NotePatch): VoxNote? = lock.withLock {
+    override suspend fun updateNote(id: Long, patch: NotePatch): VoxNote? = lock.withLock {
         val current = noteMap[id] ?: return null
         val notebook = when (val opt = patch.notebook) {
             null -> current.notebookId?.let { notebookMap[it] }
@@ -157,13 +163,13 @@ class InMemoryVoxNotesStore(
         updated
     }
 
-    override fun deleteNote(id: Long): Boolean = lock.withLock {
+    override suspend fun deleteNote(id: Long): Boolean = lock.withLock {
         if (noteMap.remove(id) == null) return false
         publishLocked()
         true
     }
 
-    override fun searchNotes(query: String, notebookId: Long?): List<NoteSearchMatch> =
+    override suspend fun searchNotes(query: String, notebookId: Long?): List<NoteSearchMatch> =
         lock.withLock {
             val q = query.trim()
             if (q.isEmpty()) return emptyList()
@@ -195,7 +201,7 @@ class InMemoryVoxNotesStore(
                 .toList()
         }
 
-    override fun searchInNote(noteId: Long, query: String): List<NoteSearchMatch> =
+    override suspend fun searchInNote(noteId: Long, query: String): List<NoteSearchMatch> =
         lock.withLock {
             val note = noteMap[noteId] ?: return emptyList()
             NoteFragmentHelper.searchInContent(

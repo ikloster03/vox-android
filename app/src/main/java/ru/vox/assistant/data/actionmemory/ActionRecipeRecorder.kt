@@ -7,16 +7,13 @@ import ru.vox.assistant.data.ActionRecipe
 import ru.vox.assistant.data.ActionRecipeSlot
 import ru.vox.assistant.data.ActionRecipeStep
 import ru.vox.core.agent.ActionStepSpeechFormatter
-import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.ScreenDistiller
 
 /**
  * Buffers successful UI steps for the active user turn and persists a recipe on success.
  */
-class ActionRecipeRecorder(
-    private val store: ActionMemoryStore,
-) {
+class ActionRecipeRecorder(private val store: ActionMemoryStore) {
     data class Buffer(
         val userQuery: String,
         val steps: MutableList<ActionRecipeStep> = mutableListOf(),
@@ -71,12 +68,7 @@ class ActionRecipeRecorder(
 
     fun current(): Buffer? = active.get()
 
-    fun onOpenApp(
-        packageName: String,
-        appLabel: String?,
-        appVersionCode: Long,
-        success: Boolean,
-    ) {
+    fun onOpenApp(packageName: String, appLabel: String?, appVersionCode: Long, success: Boolean) {
         val buf = active.get() ?: return
         if (!success || buf.interrupted || buf.destructive) return
         val pkg = packageName.trim()
@@ -129,7 +121,10 @@ class ActionRecipeRecorder(
                 argValue = textArg,
                 rowContext = rowContext,
             )
-            VoxDebugLog.i(LOG_TAG, "step ui_action=set_toggle desired=$textArg row=${rowContext ?: "-"}")
+            VoxDebugLog.i(
+                LOG_TAG,
+                "step ui_action=set_toggle desired=$textArg row=${rowContext ?: "-"}",
+            )
             return
         }
 
@@ -216,7 +211,7 @@ class ActionRecipeRecorder(
      * Persists or heals a recipe when the turn succeeded.
      * @return saved recipe or null when skipped
      */
-    fun commitIfSuccessful(
+    suspend fun commitIfSuccessful(
         turnSuccess: Boolean,
         nowMs: Long = System.currentTimeMillis(),
     ): ActionRecipe? {
@@ -255,8 +250,9 @@ class ActionRecipeRecorder(
         val healId = buf.healRecipeId
         if (!healId.isNullOrBlank()) {
             // Require rowContext on any ambiguous toggle steps before healing.
-            if (buf.steps.any { ActionMemoryMigration.isAmbiguousToggleStep(it) &&
-                    it.rowContext.isNullOrBlank()
+            if (buf.steps.any {
+                    ActionMemoryMigration.isAmbiguousToggleStep(it) &&
+                        it.rowContext.isNullOrBlank()
                 }
             ) {
                 VoxDebugLog.i(LOG_TAG, "skip heal — ambiguous toggle without rowContext id=$healId")

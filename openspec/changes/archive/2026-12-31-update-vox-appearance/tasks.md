@@ -1,0 +1,3 @@
+- [x] Implement theme and selector
+- [x] Animate root navigation
+- [ ] Verify on Android with TalkBack

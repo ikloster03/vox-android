@@ -1,6 +1,7 @@
 package ru.vox.assistant.ui.assistant
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -37,7 +38,7 @@ class ActionOverlayPauseHideTest {
     }
 
     @Test
-    fun pause_transitionsTrackerToPaused_andLeavesNotRunning() {
+    fun pause_transitionsTrackerToPaused_andLeavesNotRunning() = runBlocking {
         coord.beginUserTask("Сделай шаг")
         assertTrue(coord.tracker.isRunning())
         coord.tracker.pause(reason = "user_intervention")
@@ -51,13 +52,13 @@ class ActionOverlayPauseHideTest {
     }
 
     @Test
-    fun complete_andFail_endInIdleForOverlayHide() {
+    fun complete_andFail_endInIdleForOverlayHide() = runBlocking {
         coord.beginUserTask("Задача")
-        coord.onAgentTurnFinished(success = true)
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Completed)
         assertEquals(ActionRunState.IDLE, coord.tracker.snapshot.value.state)
 
         coord.beginUserTask("Другая")
-        coord.onAgentTurnFinished(success = false)
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Failed)
         assertTrue(
             coord.tracker.snapshot.value.state == ActionRunState.IDLE ||
                 coord.tracker.snapshot.value.state == ActionRunState.PAUSED ||
@@ -77,12 +78,12 @@ class ActionOverlayPauseHideTest {
     }
 
     @Test
-    fun voiceCallHandoff_onAgentTurnFinished_completesAndLeavesNotRunning() {
+    fun voiceCallHandoff_onAgentTurnFinished_completesAndLeavesNotRunning() = runBlocking {
         coord.beginUserTask("Позвони моей жене")
         coord.noteToolStep("call_contact", """{"name":"Жена"}""")
         assertTrue(coord.tracker.isRunning())
-        // Session handoff path: markCompleted=true after successful call_contact.
-        coord.onAgentTurnFinished(success = true)
+        // Session handoff path: Completed after successful call_contact.
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Completed)
         assertFalse(coord.tracker.isRunning())
         assertEquals(ActionRunState.IDLE, coord.tracker.snapshot.value.state)
         assertTrue(
@@ -92,7 +93,7 @@ class ActionOverlayPauseHideTest {
     }
 
     @Test
-    fun explicitDismiss_interruptActiveRun_clearsOrphanedRunningOverlay() {
+    fun explicitDismiss_interruptActiveRun_clearsOrphanedRunningOverlay() = runBlocking {
         var cancelled = false
         val repo = PlanRepository(File(tmp.root, "dismiss-plan.json"))
         val local = ActionTransparencyCoordinator(
@@ -104,6 +105,7 @@ class ActionOverlayPauseHideTest {
         assertTrue(local.tracker.isRunning())
         // Mimics AssistantOverlayActivity.finishCleanly → cancelActive → interruptActiveRun
         local.interruptActiveRun(reason = "session_cancel")
+        local.awaitDurablePlanWritesForTest()
         assertFalse(local.tracker.isRunning())
         assertTrue(
             local.tracker.snapshot.value.state == ActionRunState.PAUSED ||

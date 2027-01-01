@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<baseline version="1.0">
+    <file name="src/main/java/ru/vox/core/llm/ExecutionModeLlmRouter.kt">
+        <error line="18" column="67" source="standard:function-expression-body" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/LlmModels.kt">
+        <error line="118" column="5" source="standard:class-signature" />
+        <error line="119" column="5" source="standard:class-signature" />
+        <error line="119" column="27" source="standard:class-signature" />
+        <error line="135" column="9" source="standard:class-signature" />
+        <error line="136" column="9" source="standard:class-signature" />
+        <error line="136" column="37" source="standard:class-signature" />
+        <error line="137" column="9" source="standard:class-signature" />
+        <error line="142" column="5" source="standard:class-signature" />
+        <error line="143" column="5" source="standard:class-signature" />
+        <error line="144" column="5" source="standard:class-signature" />
+        <error line="144" column="32" source="standard:class-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/LocalLlmStubProvider.kt">
+        <error line="21" column="67" source="standard:function-expression-body" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/OnDeviceLlmProvider.kt">
+        <error line="39" column="69" source="standard:function-signature" />
+        <error line="39" column="81" source="standard:argument-list-wrapping" />
+        <error line="39" column="100" source="standard:argument-list-wrapping" />
+        <error line="39" column="100" source="standard:max-line-length" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/OnDevicePromptBuilder.kt">
+        <error line="49" column="117" source="standard:function-literal" />
+        <error line="49" column="124" source="standard:function-literal" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/OnDeviceToolCallParser.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="9" column="1" source="standard:no-unused-imports" />
+        <error line="35" column="9" source="standard:class-signature" />
+        <error line="36" column="9" source="standard:class-signature" />
+        <error line="36" column="35" source="standard:class-signature" />
+        <error line="84" column="67" source="standard:function-expression-body" />
+        <error line="114" column="59" source="standard:argument-list-wrapping" />
+        <error line="114" column="62" source="standard:argument-list-wrapping" />
+        <error line="114" column="66" source="standard:binary-expression-wrapping" />
+        <error line="114" column="98" source="standard:argument-list-wrapping" />
+        <error line="114" column="101" source="standard:argument-list-wrapping" />
+        <error line="114" column="101" source="standard:max-line-length" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/OpenAiCompatibleProvider.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="138" column="38" source="standard:binary-expression-wrapping" />
+        <error line="138" column="90" source="standard:binary-expression-wrapping" />
+        <error line="138" column="101" source="standard:max-line-length" />
+        <error line="138" column="107" source="standard:binary-expression-wrapping" />
+        <error line="173" column="59" source="standard:function-signature" />
+        <error line="181" column="25" source="standard:function-signature" />
+        <error line="181" column="41" source="standard:function-signature" />
+        <error line="181" column="89" source="standard:function-signature" />
+        <error line="181" column="100" source="standard:max-line-length" />
+        <error line="181" column="118" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/ToolCallParser.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="10" column="1" source="standard:no-unused-imports" />
+        <error line="30" column="9" source="standard:function-signature" />
+        <error line="30" column="30" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/VisionLlmClient.kt">
+        <error line="3" column="1" source="standard:import-ordering" />
+        <error line="41" column="9" source="standard:function-signature" />
+        <error line="42" column="9" source="standard:function-signature" />
+        <error line="43" column="9" source="standard:function-signature" />
+        <error line="44" column="9" source="standard:function-signature" />
+        <error line="44" column="21" source="standard:function-signature" />
+        <error line="45" column="17" source="standard:function-signature" />
+        <error line="159" column="48" source="standard:string-template" />
+        <error line="159" column="101" source="standard:max-line-length" />
+    </file>
+    <file name="src/main/java/ru/vox/core/llm/VisionLlmModels.kt">
+        <error line="21" column="5" source="standard:class-signature" />
+        <error line="22" column="5" source="standard:class-signature" />
+        <error line="22" column="42" source="standard:class-signature" />
+        <error line="34" column="5" source="standard:class-signature" />
+        <error line="35" column="5" source="standard:class-signature" />
+        <error line="35" column="32" source="standard:class-signature" />
+        <error line="40" column="5" source="standard:class-signature" />
+        <error line="40" column="55" source="standard:class-signature" />
+    </file>
+    <file name="src/test/java/ru/vox/core/llm/ExecutionModeLlmRouterTest.kt">
+        <error line="99" column="9" source="standard:class-signature" />
+        <error line="100" column="9" source="standard:class-signature" />
+        <error line="100" column="39" source="standard:class-signature" />
+        <error line="101" column="9" source="standard:class-signature" />
+    </file>
+    <file name="src/test/java/ru/vox/core/llm/FallbackLlmRouterTest.kt">
+        <error line="79" column="9" source="standard:class-signature" />
+        <error line="80" column="9" source="standard:class-signature" />
+        <error line="80" column="39" source="standard:class-signature" />
+        <error line="81" column="9" source="standard:class-signature" />
+    </file>
+    <file name="src/test/java/ru/vox/core/llm/OpenAiCompatibleProviderTest.kt">
+        <error line="244" column="24" source="standard:argument-list-wrapping" />
+        <error line="244" column="55" source="standard:argument-list-wrapping" />
+        <error line="244" column="58" source="standard:argument-list-wrapping" />
+        <error line="244" column="68" source="standard:argument-list-wrapping" />
+        <error line="244" column="101" source="standard:argument-list-wrapping" />
+        <error line="244" column="101" source="standard:max-line-length" />
+        <error line="244" column="102" source="standard:argument-list-wrapping" />
+        <error line="253" column="20" source="standard:binary-expression-wrapping" />
+        <error line="253" column="20" source="standard:argument-list-wrapping" />
+        <error line="253" column="45" source="standard:argument-list-wrapping" />
+        <error line="253" column="55" source="standard:argument-list-wrapping" />
+        <error line="253" column="59" source="standard:binary-expression-wrapping" />
+        <error line="253" column="85" source="standard:argument-list-wrapping" />
+        <error line="253" column="101" source="standard:max-line-length" />
+        <error line="253" column="102" source="standard:argument-list-wrapping" />
+        <error line="253" column="103" source="standard:argument-list-wrapping" />
+        <error line="258" column="24" source="standard:argument-list-wrapping" />
+        <error line="258" column="55" source="standard:argument-list-wrapping" />
+        <error line="258" column="58" source="standard:argument-list-wrapping" />
+        <error line="258" column="68" source="standard:argument-list-wrapping" />
+        <error line="258" column="101" source="standard:argument-list-wrapping" />
+        <error line="258" column="101" source="standard:max-line-length" />
+        <error line="258" column="102" source="standard:argument-list-wrapping" />
+    </file>
+</baseline>

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.util.Locale
+import ru.vox.assistant.BuildConfig
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
@@ -28,11 +29,10 @@ import ru.vox.feature.a11y.VoxActionMarker
 
 object ScenarioBatchFactory {
 
-    fun localeIsRu(app: VoxApp): Boolean =
-        AppLocaleController.resolveEffective(
-            app.languagePreferences.load(),
-            AppLocaleController.deviceLocale(app),
-        ) == EffectiveAppLanguage.RU
+    fun localeIsRu(app: VoxApp): Boolean = AppLocaleController.resolveEffective(
+        app.languagePreferences.load(),
+        AppLocaleController.deviceLocale(app),
+    ) == EffectiveAppLanguage.RU
 
     fun selections(app: VoxApp): Map<DefaultAppCategory, DefaultAppSelection?> =
         DefaultAppCategory.entries.associateWith { app.defaultAppsStore.get(it) }
@@ -77,6 +77,7 @@ object ScenarioBatchFactory {
                         busy = st.busy,
                         completedSeq = st.completedSeq,
                         awaitingConfirmation = st.awaitingConfirmation,
+                        awaitingClarification = st.awaitingClarification,
                         confirmationSummary = st.confirmationSummary,
                         responseText = st.responseText,
                         failed = st.lastTurnFailed,
@@ -84,11 +85,16 @@ object ScenarioBatchFactory {
                     )
                 }
 
-                override fun submit(text: String) = app.agentSession.submit(text, scenarioTurn = true)
+                override fun submit(text: String) =
+                    app.agentSession.submit(text, scenarioTurn = true)
                 override fun end() = app.agentSession.endScenarioTurn()
             },
             hasSendDefault = {
-                listOf(DefaultAppCategory.MESSENGER, DefaultAppCategory.SMS, DefaultAppCategory.MAIL)
+                listOf(
+                    DefaultAppCategory.MESSENGER,
+                    DefaultAppCategory.SMS,
+                    DefaultAppCategory.MAIL,
+                )
                     .any { app.defaultAppsStore.get(it) != null }
             },
         )
@@ -99,7 +105,7 @@ object ScenarioBatchFactory {
             recipes = RecipeSink(app, ActionRecipeRecorder(app.actionMemoryStore)),
             media = mediaDevice,
             profile = romProfile,
-            leftovers = SqliteScenarioLeftoverStore(app),
+            leftovers = SqliteScenarioLeftoverStore(app, app.storageDispatchers),
             agentFallback = { item, ctx, prompt ->
                 val def = item.scenario.definition.copy(prompt = prompt)
                 custom.execute(item.copy(scenario = Scenario(def, enabled = true)), ctx)
@@ -142,6 +148,8 @@ object ScenarioBatchFactory {
             localeIsRu = locale,
             mediaCleanup = mediaRunner,
             deviceProfile = romProfile,
+            voxVersion = BuildConfig.VERSION_NAME,
+            voxVersionCode = BuildConfig.VERSION_CODE,
         )
     }
 
@@ -151,12 +159,17 @@ object ScenarioBatchFactory {
     ) : ScenarioRecipeSink {
         override fun begin(query: String, packageName: String, appLabel: String) {
             recorder.begin(query)
-            recorder.onOpenApp(packageName, appLabel, AppPackageVersions.versionCode(context, packageName), true)
+            recorder.onOpenApp(
+                packageName,
+                appLabel,
+                AppPackageVersions.versionCode(context, packageName),
+                true,
+            )
         }
 
         override fun click(node: DistilledNode) = recorder.onUiAction("click", node, null, true)
 
-        override fun finish(success: Boolean) {
+        override suspend fun finish(success: Boolean) {
             val clicks = recorder.current()?.steps?.count { it.actionType == "click" } ?: 0
             recorder.commitIfSuccessful(success && clicks > 0)
         }
