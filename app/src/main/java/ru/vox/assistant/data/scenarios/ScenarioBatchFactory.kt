@@ -10,7 +10,6 @@ import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.DefaultAppSelection
-import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.ExplorerBatchSpeaker
 import ru.vox.assistant.data.mediacleanup.AndroidMediaCleanupDevice
 import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
@@ -125,7 +124,7 @@ object ScenarioBatchFactory {
             releaseSpeech = speaker::release,
             returnToList = {
                 VoxActionMarker.markVoxAction(durationMs = 3_000L)
-                AppExplorerSession.launchExplorerList(app, "")
+                app.deviceDestinations.explorer("")
             },
             goHome = { VoxAccessibilityService.instance?.performGlobalHome() },
             showOverlay = { label ->
