@@ -31,7 +31,6 @@ class ArchitectureFitnessProductionTest {
             )
         }
 
-        // data→ui baseline must match the three reviewed pairs exactly.
         val dataUi = byId.getValue(KonsistNoDataImportsPresentation.CHECK_ID)
         assertEquals(CheckActivation.Active, dataUi.activation)
         assertTrue(

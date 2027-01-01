@@ -17,11 +17,9 @@ class BaselineStoreTest {
     )
 
     @Test
-    fun loadProductionBaseline_hasExactlyThreeReviewedPairs() {
+    fun loadProductionBaseline_hasNoExceptions() {
         val store = BaselineStore.load(RepoPaths.baseline)
-        assertEquals(3, store.all().size)
-        assertTrue(store.contains(legacy))
-        assertTrue(store.contains(otherLegacy))
+        assertTrue(store.all().isEmpty())
     }
 
     @Test(expected = IllegalArgumentException::class)
