@@ -91,14 +91,39 @@ Target: Xiaomi 17 / Android 16 / HyperOS / TalkBack
 ```bash
 ./gradlew lintDebug testDebugUnitTest assembleDebug
 ./gradlew releaseE2eSmokeTest   # anti-flap release gate (run ≥2× locally when touching voice/agent/STT)
+
+# Kotlin quality ratchet (Detekt complexity + ktlint format; baselined legacy findings)
+./gradlew kotlinQualityCheck
+./gradlew writeQualityCliClasspaths && python3 scripts/test_kotlin_quality_ratchet.py
+
+# Explicit baseline regeneration only (never part of normal check / CI) — review the diff
+./gradlew generateKotlinQualityBaselines
 ```
+
+Pinned versions: Detekt `1.23.8`, ktlint `1.5.0` (via ktlint-gradle `12.1.2`). Compose /
+Gradle DSL naming and Composable long-parameter exceptions live in
+`config/detekt/detekt.yml` + root `.editorconfig` (config, not baseline entries).
+Baselines: `config/detekt/baselines/*-debug.xml`, `config/ktlint/baselines/*.xml`.
+See `config/quality/BASELINE_REGENERATION.md` and `config/quality/fixtures/README.md`.
 
 Release workflow runs `releaseE2eSmokeTest` **before** assembling/publishing the APK. Treat green CI as necessary, not sufficient, for overlay / A11y / STT / messaging / Plan changes — complete the Device Verification Checklist on the PR.
 
 ## Module map (short)
 
-See README / `openspec/project.md`: `:app`, `:core-*`, `:feature-voice-assistant`, `:feature-a11y`.
+See README / `openspec/project.md`: `:app`, `:core-data`, other `:core-*`, `:feature-voice-assistant`, `:feature-a11y`.
+
+## Architecture decisions
+
+Versioned ADRs and the CURRENT vs TARGET dependency index live under
+[`docs/architecture/`](docs/architecture/README.md). Read them before placing new
+execution policy or changing module boundaries. Local/CI review:
+`./scripts/check-architecture-adrs.sh`. Dependency fitness (Konsist + module graph):
+`./scripts/check-architecture-fitness.sh`.
 
 ## Cursor rules
 
 Project rules live under `.cursor/rules/` (OpenSpec + CodeGraph + commits). Keep them in sync with this file.
+
+## Independent model review
+
+For any LLM-generated code, follow [CONTRIBUTING.md](CONTRIBUTING.md) and require a different model family to complete the [review checklist](docs/llm-review.md) on the final diff before merge.

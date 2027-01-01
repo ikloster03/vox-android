@@ -6,35 +6,41 @@ import kotlin.concurrent.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import ru.vox.core.data.storage.StorageLoadState
 
 /** Pure JVM store for unit tests (mirrors SQLite semantics). */
-class InMemoryVoxTasksStore(
-    private val clock: () -> Long = { System.currentTimeMillis() },
-) : VoxTasksStore {
+class InMemoryVoxTasksStore(private val clock: () -> Long = { System.currentTimeMillis() }) :
+    VoxTasksStore {
     private val lock = ReentrantLock()
     private val projectSeq = AtomicLong(1)
     private val taskSeq = AtomicLong(1)
     private val projectMap = linkedMapOf<Long, TaskProject>()
     private val taskMap = linkedMapOf<Long, VoxTask>()
 
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Ready)
     private val _projects = MutableStateFlow<List<TaskProject>>(emptyList())
     private val _tasks = MutableStateFlow<List<VoxTask>>(emptyList())
+    override val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
     override val projects: StateFlow<List<TaskProject>> = _projects.asStateFlow()
     override val tasks: StateFlow<List<VoxTask>> = _tasks.asStateFlow()
 
-    override fun listProjects(): List<TaskProject> = lock.withLock {
+    override suspend fun load() {
+        _loadState.value = StorageLoadState.Ready
+    }
+
+    override suspend fun listProjects(): List<TaskProject> = lock.withLock {
         projectMap.values.sortedWith(compareBy({ it.sortOrder }, { it.id }))
     }
 
-    override fun getProject(id: Long): TaskProject? = lock.withLock { projectMap[id] }
+    override suspend fun getProject(id: Long): TaskProject? = lock.withLock { projectMap[id] }
 
-    override fun findProjectByName(name: String): TaskProject? = lock.withLock {
+    override suspend fun findProjectByName(name: String): TaskProject? = lock.withLock {
         val key = name.trim()
         if (key.isEmpty()) return null
         projectMap.values.firstOrNull { it.name.equals(key, ignoreCase = true) }
     }
 
-    override fun createProject(name: String): TaskProject = lock.withLock {
+    override suspend fun createProject(name: String): TaskProject = lock.withLock {
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "Project name must be non-empty" }
         projectMap.values.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let {
@@ -52,7 +58,7 @@ class InMemoryVoxTasksStore(
         project
     }
 
-    override fun renameProject(id: Long, newName: String): TaskProject? = lock.withLock {
+    override suspend fun renameProject(id: Long, newName: String): TaskProject? = lock.withLock {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return null
         val existing = projectMap[id] ?: return null
@@ -68,7 +74,7 @@ class InMemoryVoxTasksStore(
         updated
     }
 
-    override fun deleteProject(id: Long): Boolean = lock.withLock {
+    override suspend fun deleteProject(id: Long): Boolean = lock.withLock {
         if (projectMap.remove(id) == null) return false
         taskMap.replaceAll { _, task ->
             if (task.projectId == id) {
@@ -81,12 +87,12 @@ class InMemoryVoxTasksStore(
         true
     }
 
-    override fun getOrCreateProject(name: String): TaskProject {
+    override suspend fun getOrCreateProject(name: String): TaskProject {
         findProjectByName(name)?.let { return it }
         return createProject(name)
     }
 
-    override fun listTasks(filter: TaskListFilter): List<VoxTask> = lock.withLock {
+    override suspend fun listTasks(filter: TaskListFilter): List<VoxTask> = lock.withLock {
         taskMap.values
             .asSequence()
             .filter { matches(it, filter) }
@@ -98,25 +104,26 @@ class InMemoryVoxTasksStore(
             .toList()
     }
 
-    override fun getTask(id: Long): VoxTask? = lock.withLock { taskMap[id] }
+    override suspend fun getTask(id: Long): VoxTask? = lock.withLock { taskMap[id] }
 
-    override fun findTaskByTitle(title: String, preferActive: Boolean): VoxTask? = lock.withLock {
-        val key = title.trim()
-        if (key.isEmpty()) return null
-        val matches = taskMap.values.filter { it.title.equals(key, ignoreCase = true) }
-        if (matches.isEmpty()) {
-            return taskMap.values.firstOrNull {
-                it.title.contains(key, ignoreCase = true)
+    override suspend fun findTaskByTitle(title: String, preferActive: Boolean): VoxTask? =
+        lock.withLock {
+            val key = title.trim()
+            if (key.isEmpty()) return null
+            val matches = taskMap.values.filter { it.title.equals(key, ignoreCase = true) }
+            if (matches.isEmpty()) {
+                return taskMap.values.firstOrNull {
+                    it.title.contains(key, ignoreCase = true)
+                }
+            }
+            if (preferActive) {
+                matches.firstOrNull { !it.isCompleted } ?: matches.first()
+            } else {
+                matches.first()
             }
         }
-        if (preferActive) {
-            matches.firstOrNull { !it.isCompleted } ?: matches.first()
-        } else {
-            matches.first()
-        }
-    }
 
-    override fun createTask(
+    override suspend fun createTask(
         title: String,
         description: String?,
         projectId: Long?,
@@ -147,7 +154,7 @@ class InMemoryVoxTasksStore(
         task
     }
 
-    override fun updateTask(id: Long, patch: TaskPatch): VoxTask? = lock.withLock {
+    override suspend fun updateTask(id: Long, patch: TaskPatch): VoxTask? = lock.withLock {
         val current = taskMap[id] ?: return null
         val now = clock()
         var next = current.copy(updatedAtMs = now)
@@ -181,10 +188,10 @@ class InMemoryVoxTasksStore(
         next
     }
 
-    override fun setCompleted(id: Long, completed: Boolean): VoxTask? =
+    override suspend fun setCompleted(id: Long, completed: Boolean): VoxTask? =
         updateTask(id, TaskPatch(isCompleted = completed))
 
-    override fun deleteTask(id: Long): Boolean = lock.withLock {
+    override suspend fun deleteTask(id: Long): Boolean = lock.withLock {
         val removed = taskMap.remove(id) != null
         if (removed) publishLocked()
         removed

@@ -26,7 +26,11 @@ fun PlanTaskRow(
     onStop: (() -> Unit)? = null,
 ) {
     val showResume = onResume != null &&
-        (task.status == PlanTaskStatus.PAUSED || task.status == PlanTaskStatus.PLANNED)
+        (
+            task.status == PlanTaskStatus.PAUSED ||
+                task.status == PlanTaskStatus.PLANNED ||
+                task.status == PlanTaskStatus.IN_PROGRESS
+            )
     val showStop = onStop != null && task.status == PlanTaskStatus.IN_PROGRESS
     val context = LocalContext.current
     val strings: (Int) -> String = { id -> context.getString(id) }

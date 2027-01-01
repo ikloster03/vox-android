@@ -1,5 +1,6 @@
 package ru.vox.assistant.data.scenarios
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,12 +19,12 @@ class ScenarioRegistryTest {
         val rows = linkedMapOf<String, CustomScenarioRow>()
         private var next = 0
         override fun enablePrefs() = prefs.toMap()
-        override fun setEnabled(scenarioId: String, enabled: Boolean) {
+        override suspend fun setEnabled(scenarioId: String, enabled: Boolean) {
             prefs[scenarioId] = enabled
         }
         override fun listCustom() = rows.values.toList()
         override fun getCustom(id: String) = rows[id]
-        override fun createCustom(
+        override suspend fun createCustom(
             categoryId: String,
             title: String,
             prompt: String,
@@ -31,11 +32,21 @@ class ScenarioRegistryTest {
             enabled: Boolean,
             id: String?,
         ): CustomScenarioRow {
-            val row = CustomScenarioRow(id ?: "c${next++}", categoryId, title, prompt, mutating, enabled, 1L, 1L)
+            val row =
+                CustomScenarioRow(
+                    id ?: "c${next++}",
+                    categoryId,
+                    title,
+                    prompt,
+                    mutating,
+                    enabled,
+                    1L,
+                    1L,
+                )
             rows[row.id] = row
             return row
         }
-        override fun updateCustom(
+        override suspend fun updateCustom(
             id: String,
             title: String?,
             prompt: String?,
@@ -54,11 +65,11 @@ class ScenarioRegistryTest {
             rows[id] = row
             return row
         }
-        override fun deleteCustom(id: String) = rows.remove(id) != null
+        override suspend fun deleteCustom(id: String) = rows.remove(id) != null
     }
 
     @Test
-    fun enableFlags_persistAcrossRegistries() {
+    fun enableFlags_persistAcrossRegistries() = runBlocking {
         val store = MemoryStore()
         ScenarioRegistry(store).setEnabled("clocks.alarm.edit", false)
         val reloaded = ScenarioRegistry(store)
@@ -73,11 +84,16 @@ class ScenarioRegistryTest {
     }
 
     @Test
-    fun customCrud() {
+    fun customCrud() = runBlocking {
         val registry = ScenarioRegistry(MemoryStore())
         val created = registry.createCustom("browser", "Мой", "Открой сайт")
         assertEquals(ScenarioType.CUSTOM, created.type)
-        registry.updateCustom(created.id, title = "Новый", prompt = "Открой карты", categoryId = "maps")
+        registry.updateCustom(
+            created.id,
+            title = "Новый",
+            prompt = "Открой карты",
+            categoryId = "maps",
+        )
         val updated = registry.get(created.id)!!
         assertEquals("Новый", updated.definition.titleRu)
         assertEquals("Открой карты", updated.definition.prompt)
@@ -91,7 +107,9 @@ class ScenarioRegistryTest {
     @Test
     fun queue_keepsPackOrderAndAddsCreator() {
         val registry = ScenarioRegistry(MemoryStore())
-        val selections = mapOf(DefaultAppCategory.CLOCKS to DefaultAppSelection("com.android.deskclock", "Часы"))
+        val selections = mapOf(
+            DefaultAppCategory.CLOCKS to DefaultAppSelection("com.android.deskclock", "Часы"),
+        )
         fun queue(id: String? = null) = ScenarioQueueBuilder.build(
             scenarios = registry.listAll(),
             selections = selections,
@@ -103,11 +121,17 @@ class ScenarioRegistryTest {
 
         assertEquals(
             listOf(
-                "clocks.alarm.create", "clocks.alarm.edit", "clocks.alarm.disable",
-                "clocks.alarm.enable", "clocks.alarm.delete",
+                "clocks.alarm.create",
+                "clocks.alarm.edit",
+                "clocks.alarm.disable",
+                "clocks.alarm.enable",
+                "clocks.alarm.delete",
             ),
             queue().take(5),
         )
-        assertEquals(listOf("clocks.alarm.create", "clocks.alarm.delete"), queue("clocks.alarm.delete"))
+        assertEquals(
+            listOf("clocks.alarm.create", "clocks.alarm.delete"),
+            queue("clocks.alarm.delete"),
+        )
     }
 }

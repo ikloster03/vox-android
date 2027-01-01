@@ -1,6 +1,7 @@
 package ru.vox.assistant.ui.assistant
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -32,7 +33,7 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
-    fun beginUserTask_persistsInProgressImmediately() {
+    fun beginUserTask_persistsInProgressImmediately() = runBlocking {
         coord.beginUserTask("Отправь заметку маме")
         assertTrue(coord.tracker.isRunning())
         val tasks = repo.list()
@@ -42,10 +43,11 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
-    fun interruptActiveRun_persistsPausedWithLastStep() {
+    fun interruptActiveRun_persistsPausedWithLastStep() = runBlocking {
         coord.beginUserTask("Создай заметку о встрече")
         coord.noteToolStep("create_note", """{"title":"Встреча","body":"завтра"}""")
         coord.interruptActiveRun(reason = "cancellation")
+        coord.awaitDurablePlanWritesForTest()
         val paused = repo.list().filter { it.status == PlanTaskStatus.PAUSED }
         assertEquals(1, paused.size)
         assertTrue(paused.single().details.contains("заметку"))
@@ -53,16 +55,18 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
-    fun onAgentTurnFinishedError_persistsPaused() {
+    fun onAgentTurnFinishedError_persistsPaused() = runBlocking {
         coord.beginUserTask("Открой заметки")
-        coord.onAgentTurnFinished(success = false)
+        coord.onAgentTurnFinished(ru.vox.core.agent.AgentTurnOutcome.Failed)
+        coord.awaitDurablePlanWritesForTest()
         assertTrue(repo.list().any { it.status == PlanTaskStatus.PAUSED })
     }
 
     @Test
-    fun beginUserTask_whilePaused_startsFreshRun() {
+    fun beginUserTask_whilePaused_startsFreshRun() = runBlocking {
         coord.beginUserTask("Первая задача")
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
         assertTrue(coord.tracker.isPaused() || !coord.tracker.isRunning())
         coord.beginUserTask("Вторая задача про заметку")
         assertTrue(coord.tracker.isRunning())
@@ -70,15 +74,26 @@ class ActionTransparencyPlanPersistTest {
             "Вторая задача про заметку",
             coord.tracker.snapshot.value.instruction,
         )
-        assertTrue(repo.list().any { it.details.contains("Вторая") && it.status == PlanTaskStatus.IN_PROGRESS })
-        assertTrue(repo.list().any { it.details.contains("Первая") && it.status == PlanTaskStatus.PAUSED })
+        assertTrue(
+            repo.list().any {
+                it.details.contains("Вторая") &&
+                    it.status == PlanTaskStatus.IN_PROGRESS
+            },
+        )
+        assertTrue(
+            repo.list().any {
+                it.details.contains("Первая") &&
+                    it.status == PlanTaskStatus.PAUSED
+            },
+        )
     }
 
     @Test
-    fun prepareUiResume_doesNotSupersedeSameTask() {
+    fun prepareUiResume_doesNotSupersedeSameTask() = runBlocking {
         coord.beginUserTask("Задача для продолжения")
         val id = repo.list().single().id
         coord.interruptActiveRun(reason = "user")
+        coord.awaitDurablePlanWritesForTest()
         val resume = coord.prepareUiResume(repo.find(id)!!)
         assertEquals(id, resume.planTaskId)
         // prepareUiResume must not flip the same row PAUSED via superseded_by_ui_resume
@@ -89,7 +104,7 @@ class ActionTransparencyPlanPersistTest {
     }
 
     @Test
-    fun noteToolStep_speaksHumanPhrase() {
+    fun noteToolStep_speaksHumanPhrase() = runBlocking {
         coord.beginUserTask("Сделай заметку")
         spoken.clear()
         coord.noteToolStep("create_note", """{"title":"x","body":"hello"}""")

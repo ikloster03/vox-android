@@ -40,9 +40,8 @@ class AppExplorerSessionTest {
         scope.cancel()
     }
 
-    private class RecordingDriver(
-        private val targetPackage: String = "com.demo",
-    ) : ExplorerTreeDriver {
+    private class RecordingDriver(private val targetPackage: String = "com.demo") :
+        ExplorerTreeDriver {
         var clickCount = 0
         var backCount = 0
         var openAppCount = 0
@@ -60,13 +59,12 @@ class AppExplorerSessionTest {
             ),
         )
 
-        override fun currentSnapshot(): ExplorerScreenSnapshot =
-            ExplorerScreenSnapshot(
-                packageName = targetPackage,
-                title = "Home",
-                nodes = homeNodes,
-                statusBarBottomPx = 100,
-            )
+        override fun currentSnapshot(): ExplorerScreenSnapshot = ExplorerScreenSnapshot(
+            packageName = targetPackage,
+            title = "Home",
+            nodes = homeNodes,
+            statusBarBottomPx = 100,
+        )
 
         override fun click(nodeId: Int): Boolean {
             clickCount += 1
@@ -132,7 +130,10 @@ class AppExplorerSessionTest {
 
         assertTrue(overlays.isNotEmpty())
         assertTrue(overlays.first().visible)
-        assertTrue(overlays.first().label!!.contains("Исследую") || overlays.first().label!!.contains("Demo"))
+        assertTrue(
+            overlays.first().label!!.contains("Исследую") ||
+                overlays.first().label!!.contains("Demo"),
+        )
         assertTrue("overlay must hide in finally", hideCount >= 1)
         assertFalse(session.state.value.running)
         assertNotNull(session.state.value.completionBanner)

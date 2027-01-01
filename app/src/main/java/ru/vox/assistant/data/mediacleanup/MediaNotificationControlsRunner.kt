@@ -49,6 +49,17 @@ class MediaNotificationControlsRunner(
         return strategy.match(nodes, packageName, evidence(packageName))
     }
 
+    /**
+     * When listener access is off, report it as a possible cause while keeping the
+     * unmatched code visible — access off is not a proven root cause (VLC can still pass).
+     */
+    private fun unmatchedReason(): String =
+        if (!device.hasMediaSessionAccess()) {
+            "notification_access_off;package_notification_unmatched"
+        } else {
+            "package_notification_unmatched"
+        }
+
     /** Counts only — never logs titles, session names, or node text. */
     private fun logUnmatched(packageName: String) {
         val nodes = if (inControlCenter) device.controlCenterNodes() else device.shadeNodes()
@@ -121,11 +132,12 @@ class MediaNotificationControlsRunner(
                 device.settle(settleMs / 2)
                 if (!openControlCenter(packageName, settleMs)) {
                     logUnmatched(packageName)
+                    val reason = unmatchedReason()
                     return Result(
                         Outcome.UNSUPPORTED,
-                        "package_notification_unmatched",
+                        reason,
                         listOf(
-                            Step("shade", Outcome.UNSUPPORTED, "package_notification_unmatched"),
+                            Step("shade", Outcome.UNSUPPORTED, reason),
                             Step("dismiss", Outcome.PASSED),
                         ),
                     )
@@ -160,7 +172,7 @@ class MediaNotificationControlsRunner(
         var controls = controlsFor(packageName)
         if (!controls.present) {
             logUnmatched(packageName)
-            return Result(Outcome.UNSUPPORTED, "package_notification_unmatched")
+            return Result(Outcome.UNSUPPORTED, unmatchedReason())
         }
         pass("shade", "pause")
 

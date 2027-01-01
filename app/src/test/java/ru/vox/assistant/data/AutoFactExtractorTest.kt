@@ -57,13 +57,14 @@ class AutoFactExtractorTest {
             extractor.parseOpsJson(
                 """```json
                 {"ops":[{"op":"add","text":"кот Барсик","category":"PEOPLE"}]}
-                ```""".trimIndent(),
+                ```
+                """.trimIndent(),
             ).isNotEmpty(),
         )
     }
 
     @Test
-    fun applyOps_addUpdateDelete_andFiltersTransient() {
+    fun applyOps_addUpdateDelete_andFiltersTransient() = runBlocking {
         val store = memory()
         val existing = store.addFact("цвет синий", createdAt = 1L)
         val extractor = AutoFactExtractor(memory = store, llmProvider = { FakeLlm("{}") })
@@ -78,7 +79,12 @@ class AutoFactExtractorTest {
         )
         assertEquals(2, applied)
         assertEquals(2, store.facts.value.size)
-        assertTrue(store.facts.value.any { it.text == "жена Надя" && it.source == MemoryFactSource.AUTO })
+        assertTrue(
+            store.facts.value.any {
+                it.text == "жена Надя" &&
+                    it.source == MemoryFactSource.AUTO
+            },
+        )
         assertEquals("любимый цвет зелёный", store.facts.value.first { it.id == existing.id }.text)
     }
 
@@ -87,7 +93,12 @@ class AutoFactExtractorTest {
         val store = memory()
         val stubExtractor = AutoFactExtractor(
             memory = store,
-            llmProvider = { FakeLlm(id = "local-stub", body = """{"ops":[{"op":"add","text":"x","category":"OTHER"}]}""") },
+            llmProvider = {
+                FakeLlm(
+                    id = "local-stub",
+                    body = """{"ops":[{"op":"add","text":"x","category":"OTHER"}]}""",
+                )
+            },
         )
         assertEquals(
             ExtractOutcome.Skipped,
@@ -98,7 +109,9 @@ class AutoFactExtractorTest {
         val cloud = AutoFactExtractor(
             memory = store,
             llmProvider = {
-                FakeLlm("""{"ops":[{"op":"add","text":"предпочитаю тихий режим","category":"PREFERENCES"}]}""")
+                FakeLlm(
+                    """{"ops":[{"op":"add","text":"предпочитаю тихий режим","category":"PREFERENCES"}]}""",
+                )
             },
         )
         assertTrue(cloud.shouldRun("Запомни: я люблю тишину", "Хорошо, запомню."))

@@ -73,7 +73,8 @@ class AssistantOverlayActivity : ComponentActivity() {
         performHapticClick()
         setContent {
             val id by sessionId.collectAsState()
-            VoxTheme {
+            // Match the fixed dark sheet and scrim in AssistantOverlayScreen.
+            VoxTheme(dark = true) {
                 key(id) {
                     AssistantOverlayScreen(
                         onDismiss = { finishCleanly() },

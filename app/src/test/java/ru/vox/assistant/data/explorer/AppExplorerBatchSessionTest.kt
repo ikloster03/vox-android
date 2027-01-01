@@ -58,24 +58,23 @@ class AppExplorerBatchSessionTest {
     ) : ExplorerTreeDriver {
         var clicks = 0
 
-        override fun currentSnapshot(): ExplorerScreenSnapshot =
-            ExplorerScreenSnapshot(
-                packageName = targetPackage,
-                title = "Home",
-                nodes = (1..nodeCount).map { id ->
-                    ExplorerNode(
-                        id = id,
-                        text = "Вкладка $id",
-                        isClickable = true,
-                        packageName = targetPackage,
-                        left = 10,
-                        top = 200,
-                        right = 100,
-                        bottom = 280,
-                    )
-                },
-                statusBarBottomPx = 80,
-            )
+        override fun currentSnapshot(): ExplorerScreenSnapshot = ExplorerScreenSnapshot(
+            packageName = targetPackage,
+            title = "Home",
+            nodes = (1..nodeCount).map { id ->
+                ExplorerNode(
+                    id = id,
+                    text = "Вкладка $id",
+                    isClickable = true,
+                    packageName = targetPackage,
+                    left = 10,
+                    top = 200,
+                    right = 100,
+                    bottom = 280,
+                )
+            },
+            statusBarBottomPx = 80,
+        )
 
         override fun click(nodeId: Int): Boolean {
             clicks += 1
@@ -305,7 +304,9 @@ class AppExplorerBatchSessionTest {
     fun onlyOneStopWindowAndOneStopPathExist() {
         assertEquals("VoxActionStop", ActionStopOverlayPolicy.WINDOW_TITLE)
         assertTrue(ActionStopOverlayPolicy.isStopWindowTitle("VoxActionStop"))
-        assertFalse(ActionStopOverlayPolicy.isStopWindowTitle(ActionOverlayWindowPolicy.WINDOW_TITLE))
+        assertFalse(
+            ActionStopOverlayPolicy.isStopWindowTitle(ActionOverlayWindowPolicy.WINDOW_TITLE),
+        )
 
         val sources = listOf(File("src/main/java"), File("../feature-a11y/src/main/java"))
             .onEach { assertTrue("Missing ${it.path}", it.isDirectory) }
@@ -317,7 +318,10 @@ class AppExplorerBatchSessionTest {
             listOf("ActionHighlightOverlay.kt", "ActionStopOverlay.kt"),
             filesMatching(Regex("""windowManager\.addView\(""")),
         )
-        assertEquals(listOf("ActionStopOverlayPolicy.kt"), filesMatching(Regex(""""Vox\w*Stop\w*"""")))
+        assertEquals(
+            listOf("ActionStopOverlayPolicy.kt"),
+            filesMatching(Regex(""""Vox\w*Stop\w*"""")),
+        )
         assertEquals(
             listOf("ActionStopOverlay.kt"),
             filesMatching(Regex("""ActionAutomationHooks\.onStopRequested\(\)""")),
