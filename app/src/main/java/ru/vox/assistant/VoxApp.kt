@@ -21,7 +21,6 @@ import ru.vox.assistant.data.defaultapps.DefaultAppsStore
 import ru.vox.assistant.data.explorer.AppExplorerBatchSession
 import ru.vox.assistant.data.explorer.AppExplorerSession
 import ru.vox.assistant.data.explorer.AppUiMapStore
-import ru.vox.assistant.data.models.ConnectivityNetworkGuard
 import ru.vox.assistant.data.models.FileModelStorage
 import ru.vox.assistant.data.models.ModelDownloadManager
 import ru.vox.assistant.data.models.ModelPreferences
@@ -46,17 +45,18 @@ import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.assistant.OverlayStopDispatcher
-import ru.vox.core.data.db.VoxLocalDbHelper
 import ru.vox.core.data.notes.NoteAutosave
-import ru.vox.core.data.notes.SqliteVoxNotesStore
 import ru.vox.core.data.notes.VoxNotesStore
 import ru.vox.core.data.scenarios.SqliteScenarioStore
 import ru.vox.core.data.storage.StorageDispatchers
-import ru.vox.core.data.tasks.SqliteVoxTasksStore
 import ru.vox.core.data.tasks.VoxTasksStore
 import ru.vox.core.debug.LastCrashStore
 
+@dagger.hilt.android.HiltAndroidApp
 class VoxApp : Application() {
+    @javax.inject.Inject
+    lateinit var bindings: ApplicationBindings
+
     internal val deviceDestinations: DeviceDestinations = deviceNavigation(this)
     lateinit var settingsStore: SecureSettingsStore
         private set
@@ -127,9 +127,7 @@ class VoxApp : Application() {
         // Persist crash stacks before anything else can throw during boot.
         LastCrashStore.installHandler(filesDir)
         enableDebugStrictMode()
-        storageDispatchers = StorageDispatchers(
-            warnOnMainThread = BuildConfig.DEBUG,
-        )
+        storageDispatchers = bindings.dispatchers
         // Application owner: process-level jobs (agent, stores, explorer, scenarios).
         applicationScope = storageDispatchers.newApplicationScope()
         languagePreferences = LanguagePreferences(this)
@@ -137,18 +135,17 @@ class VoxApp : Application() {
         settingsStore = SecureSettingsStore(this)
         modelPreferences = ModelPreferences(this)
         modelStorage = FileModelStorage(this)
-        networkGuard = ConnectivityNetworkGuard(this)
-        chatMemoryStore = ChatMemoryStore(this, storageDispatchers)
-        actionMemoryStore = ActionMemoryStore(this, storageDispatchers)
+        networkGuard = bindings.network
+        chatMemoryStore = bindings.chat
+        actionMemoryStore = bindings.actions
         actionRecipeRecorder = ActionRecipeRecorder(actionMemoryStore)
-        planRepository = PlanRepository(this, storageDispatchers)
+        planRepository = bindings.plan
         defaultAppsStore = DefaultAppsStore(this)
-        val localDb = VoxLocalDbHelper(this)
-        voxTasksStore = SqliteVoxTasksStore(localDb, storageDispatchers)
+        voxTasksStore = bindings.tasks
         voxTasksAgentBridge = VoxTasksAgentBridge(voxTasksStore)
-        voxNotesStore = SqliteVoxNotesStore(localDb, storageDispatchers)
+        voxNotesStore = bindings.notes
         voxNotesAgentBridge = VoxNotesAgentBridge(voxNotesStore)
-        scenarioStore = SqliteScenarioStore(localDb, storageDispatchers)
+        scenarioStore = bindings.scenarios
         scenarioRegistry = ScenarioRegistry(scenarioStore)
         systemApiPreferences = SystemApiPreferences(this)
         mcpServerStore = McpServerStore(this, storageDispatchers)

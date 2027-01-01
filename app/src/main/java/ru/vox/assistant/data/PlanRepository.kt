@@ -66,13 +66,15 @@ data class PlanTask(
  * and publish to [tasks] only after the commit succeeds.
  */
 @Suppress("LargeClass") // Dual sync/async until roadmap 11 owns session scopes.
+@javax.inject.Singleton
 class PlanRepository(
     private val file: File,
     private val fs: PlanFileSystem = RealPlanFileSystem,
     private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
 ) {
+    @javax.inject.Inject
     constructor(
-        context: Context,
+        @dagger.hilt.android.qualifiers.ApplicationContext context: Context,
         storageDispatchers: StorageDispatchers = StorageDispatchers(),
     ) : this(File(context.filesDir, FILE_NAME), storageDispatchers = storageDispatchers)
 

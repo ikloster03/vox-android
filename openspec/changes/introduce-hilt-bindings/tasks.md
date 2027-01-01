@@ -2,13 +2,13 @@
 
 ## 1. Contract
 
-- [ ] 1.1 Capture the case where an accessibility service starts before any activity. Verify that it resolves required bindings and later screens observe the same committed data.
-- [ ] 1.2 Cover the case where tests replace network and speech dependencies. Verify that the application graph resolves without opening a real microphone or sending network requests.
+- [x] 1.1 Capture the case where an accessibility service starts before any activity. Verify that it resolves required bindings and later screens observe the same committed data.
+- [x] 1.2 Cover the case where tests replace network and speech dependencies. Verify that the application graph resolves without opening a real microphone or sending network requests.
 
 ## 2. Implementation
 
-- [ ] 2.1 Introduce Hilt using compatible pinned plugins and constructor injection for repositories, providers and dispatchers.
-- [ ] 2.2 Migrate VoxApp in slices and route temporary accessors to the same application instances.
+- [x] 2.1 Introduce Hilt using compatible pinned plugins and constructor injection for repositories, providers and dispatchers.
+- [x] 2.2 Migrate VoxApp in slices and route temporary accessors to the same application instances.
 
 ## 3. Acceptance
 

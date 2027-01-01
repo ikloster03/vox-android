@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
 }
 
 fun resolveVoxVersionName(): String {
@@ -166,6 +168,10 @@ afterEvaluate {
 }
 
 dependencies {
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    testImplementation(libs.hilt.testing)
+    kspTest(libs.hilt.compiler)
     implementation(project(":core-domain"))
     implementation(project(":core-debug"))
     implementation(project(":core-data"))

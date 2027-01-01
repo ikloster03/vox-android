@@ -1,4 +1,6 @@
 plugins {
+    alias(libs.plugins.ksp) apply false
+    alias(libs.plugins.hilt) apply false
     // --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
     // Keep separate from architecture-fitness (PR #89) plugin wiring.
     alias(libs.plugins.detekt) apply false

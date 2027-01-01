@@ -21,13 +21,15 @@ import ru.vox.core.llm.ChatMessage
  * Persistent conversation history and durable user memory facts.
  * Thread-safe; backed by JSON files under the app files directory.
  */
+@javax.inject.Singleton
 class ChatMemoryStore(
     private val historyFile: File,
     private val memoryFile: File,
     private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
 ) {
+    @javax.inject.Inject
     constructor(
-        context: Context,
+        @dagger.hilt.android.qualifiers.ApplicationContext context: Context,
         storageDispatchers: StorageDispatchers = StorageDispatchers(),
     ) : this(
         historyFile = File(context.filesDir, HISTORY_FILE_NAME),

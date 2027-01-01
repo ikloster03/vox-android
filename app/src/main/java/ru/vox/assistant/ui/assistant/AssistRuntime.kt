@@ -48,7 +48,6 @@ import ru.vox.core.agent.TurnFailureLedger
 import ru.vox.core.agent.VisionFallbackGate
 import ru.vox.core.agent.VoxNotesTools
 import ru.vox.core.agent.VoxTasksTools
-import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
 import ru.vox.core.audio.SttEngine
 import ru.vox.core.audio.SwitchingSttEngine
 import ru.vox.core.audio.tinyasr.TinyAsrSttEngine
@@ -176,10 +175,9 @@ class DefaultAssistRuntimeHost(private val app: VoxApp) : AssistRuntime.Host {
 
     override fun createStt(context: Context): SttEngine {
         val appContext = context.applicationContext
-        fun system(choice: SttChoice): SttEngine = AndroidSpeechRecognizerSttEngine(
-            context = appContext,
-            preferredRecognitionService = choice.preferredService,
-            language = choice.languageTag,
+        fun system(choice: SttChoice): SttEngine = app.bindings.speech.create(
+            choice.preferredService,
+            choice.languageTag,
         )
         fun choice() = SttChoice(
             modelId = SttEngineResolver.resolveActiveSttModelId(
