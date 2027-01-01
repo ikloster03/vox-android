@@ -39,8 +39,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -71,6 +73,8 @@ fun VoxQuickAddSheet(
     submitContentDescription: String,
     chips: List<VoxQuickAddChip>,
     modifier: Modifier = Modifier,
+    errorText: String? = null,
+    errorAnnounceSeq: Int = 0,
     secondaryContent: (@Composable () -> Unit)? = null,
 ) {
     if (!visible) return
@@ -150,6 +154,20 @@ fun VoxQuickAddSheet(
             )
 
             secondaryContent?.invoke()
+
+            if (!errorText.isNullOrBlank()) {
+                androidx.compose.runtime.key(errorAnnounceSeq) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics {
+                            contentDescription = errorText
+                            liveRegion = LiveRegionMode.Assertive
+                        },
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

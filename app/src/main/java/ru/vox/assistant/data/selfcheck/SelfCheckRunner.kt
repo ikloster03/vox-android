@@ -1,6 +1,7 @@
 package ru.vox.assistant.data.selfcheck
 
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -9,7 +10,6 @@ import ru.vox.core.debug.SelfCheckItem
 import ru.vox.core.debug.SelfCheckStatus
 import ru.vox.core.debug.SelfCheckSummary
 import ru.vox.core.debug.VoxDebugLog
-import kotlin.coroutines.coroutineContext
 
 /**
  * Runs the on-device Self-Check suite with cancellation and guaranteed cleanup.
@@ -87,10 +87,7 @@ class SelfCheckRunner(
         return _state.value
     }
 
-    private data class CheckOutcome(
-        val status: SelfCheckStatus,
-        val note: String,
-    )
+    private data class CheckOutcome(val status: SelfCheckStatus, val note: String)
 
     private suspend fun execute(id: String): CheckOutcome = when (id) {
         ID_PERMISSIONS -> checkPermissions()
@@ -112,9 +109,12 @@ class SelfCheckRunner(
     private fun checkMediaSessions(): CheckOutcome {
         val probe = deps.probeMediaSessions()
         val status = if (probe.listenerEnabled) SelfCheckStatus.PASS else SelfCheckStatus.WARN
-        return CheckOutcome(status, probe.note.ifBlank {
-            if (probe.listenerEnabled) "listener=yes" else "listener=no session_pause_limited"
-        })
+        return CheckOutcome(
+            status,
+            probe.note.ifBlank {
+                if (probe.listenerEnabled) "listener=yes" else "listener=no session_pause_limited"
+            },
+        )
     }
 
     private fun checkDefaultApps(): CheckOutcome {
@@ -173,14 +173,20 @@ class SelfCheckRunner(
         }
     }
 
-    private fun checkTasks(): CheckOutcome {
+    private suspend fun checkTasks(): CheckOutcome {
         val result = deps.probeTasks()
-        return CheckOutcome(if (result.ok) SelfCheckStatus.PASS else SelfCheckStatus.FAIL, result.note)
+        return CheckOutcome(
+            if (result.ok) SelfCheckStatus.PASS else SelfCheckStatus.FAIL,
+            result.note,
+        )
     }
 
-    private fun checkNotes(): CheckOutcome {
+    private suspend fun checkNotes(): CheckOutcome {
         val result = deps.probeNotes()
-        return CheckOutcome(if (result.ok) SelfCheckStatus.PASS else SelfCheckStatus.FAIL, result.note)
+        return CheckOutcome(
+            if (result.ok) SelfCheckStatus.PASS else SelfCheckStatus.FAIL,
+            result.note,
+        )
     }
 
     private fun checkPlan(): CheckOutcome {
@@ -334,12 +340,7 @@ class SelfCheckRunner(
         }
     }
 
-    private fun setStatus(
-        id: String,
-        status: SelfCheckStatus,
-        durationMs: Long?,
-        note: String,
-    ) {
+    private fun setStatus(id: String, status: SelfCheckStatus, durationMs: Long?, note: String) {
         val items = _state.value.items.map { item ->
             if (item.id == id) {
                 item.copy(status = status, durationMs = durationMs, note = note)
@@ -355,7 +356,12 @@ class SelfCheckRunner(
             if (index >= fromIndex &&
                 (item.status == SelfCheckStatus.PENDING || item.status == SelfCheckStatus.RUNNING)
             ) {
-                item.copy(status = SelfCheckStatus.SKIP, note = reason, durationMs = item.durationMs ?: 0L)
+                item.copy(
+                    status = SelfCheckStatus.SKIP,
+                    note = reason,
+                    durationMs =
+                    item.durationMs ?: 0L,
+                )
             } else {
                 item
             }
