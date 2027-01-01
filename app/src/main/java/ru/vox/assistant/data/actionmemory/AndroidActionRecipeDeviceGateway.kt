@@ -2,16 +2,16 @@ package ru.vox.assistant.data.actionmemory
 
 import android.content.Context
 import kotlinx.coroutines.delay
+import ru.vox.assistant.data.RecipeProgressPort
 import ru.vox.assistant.device.AppLauncher
 import ru.vox.assistant.device.ScreenSnapshotWaiter
-import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.core.agent.ActionStepSpeechFormatter
 import ru.vox.feature.a11y.ScreenDistiller
 import ru.vox.feature.a11y.VoxAccessibilityService
 
 class AndroidActionRecipeDeviceGateway(
     private val context: Context,
-    private val transparency: () -> ActionTransparencyCoordinator?,
+    private val progress: RecipeProgressPort,
 ) : ActionRecipeDeviceGateway {
     override suspend fun openApp(packageName: String): Boolean {
         val result = AppLauncher.open(context, packageName)
@@ -76,15 +76,11 @@ class AndroidActionRecipeDeviceGateway(
     }
 
     override fun noteStep(type: String, humanLabel: String) {
-        val tracker = transparency()?.tracker ?: return
-        if (!tracker.isRunning()) return
         val phrase = ActionStepSpeechFormatter.forSpeech(humanLabel).ifBlank {
             ActionStepSpeechFormatter.forSpeech(type)
         }
-        val step = tracker.beginStep(type = type, humanDescription = phrase)
-        tracker.completeStep(step)
+        progress.report(type, phrase)
     }
 
-    override fun isExecutionActive(): Boolean =
-        transparency()?.tracker?.isRunning() == true
+    override fun isExecutionActive(): Boolean = progress.active()
 }

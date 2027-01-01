@@ -7,8 +7,11 @@ import kotlinx.coroutines.launch
 import ru.vox.assistant.data.ActionMemoryStore
 import ru.vox.assistant.data.AutoFactExtractor
 import ru.vox.assistant.data.ChatMemoryStore
+import ru.vox.assistant.data.DeviceDestinations
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.PlanRepository
+import ru.vox.assistant.data.RecipeProgress
+import ru.vox.assistant.data.RecipeProgressPort
 import ru.vox.assistant.data.SecureSettingsStore
 import ru.vox.assistant.data.actionmemory.ActionRecipeMatcher
 import ru.vox.assistant.data.actionmemory.ActionRecipeRecorder
@@ -54,6 +57,7 @@ import ru.vox.core.data.tasks.VoxTasksStore
 import ru.vox.core.debug.LastCrashStore
 
 class VoxApp : Application() {
+    internal val deviceDestinations: DeviceDestinations = deviceNavigation(this)
     lateinit var settingsStore: SecureSettingsStore
         private set
     lateinit var languagePreferences: LanguagePreferences
@@ -150,11 +154,13 @@ class VoxApp : Application() {
         mcpServerStore = McpServerStore(this, storageDispatchers)
         appUiMapStore = AppUiMapStore(this, storageDispatchers)
         appExplorerSession = AppExplorerSession(
+            destinations = deviceDestinations,
             appContext = this,
             store = appUiMapStore,
             scope = applicationScope,
         )
         appExplorerBatchSession = AppExplorerBatchSession.create(
+            destinations = deviceDestinations,
             appContext = this,
             store = appUiMapStore,
             defaultAppsStore = defaultAppsStore,
@@ -163,7 +169,7 @@ class VoxApp : Application() {
         selfCheckSession = SelfCheckSession(
             scope = applicationScope,
             runnerFactory = {
-                SelfCheckRunner(AndroidSelfCheckDeps(this@VoxApp))
+                SelfCheckRunner(AndroidSelfCheckDeps(this@VoxApp, deviceDestinations))
             },
         )
         modelDownloadManager = ModelDownloadManager(
@@ -193,8 +199,20 @@ class VoxApp : Application() {
         val recipeReplayer = ActionRecipeReplayer(
             device = AndroidActionRecipeDeviceGateway(
                 context = this,
-                transparency = {
-                    if (::actionTransparency.isInitialized) actionTransparency else null
+                progress = RecipeProgressPort {
+                    if (!::actionTransparency.isInitialized) return@RecipeProgressPort null
+                    val tracker = actionTransparency.tracker
+                    object : RecipeProgress {
+                        override fun isRunning() = tracker.isRunning()
+
+                        override fun report(type: String, description: String) {
+                            val step = tracker.beginStep(
+                                type = type,
+                                humanDescription = description,
+                            )
+                            tracker.completeStep(step)
+                        }
+                    }
                 },
             ),
             store = actionMemoryStore,
