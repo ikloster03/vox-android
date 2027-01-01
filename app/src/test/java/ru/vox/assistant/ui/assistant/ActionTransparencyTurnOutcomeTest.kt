@@ -2,6 +2,7 @@ package ru.vox.assistant.ui.assistant
 
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,5 +66,48 @@ class ActionTransparencyTurnOutcomeTest {
         coord.onAgentTurnFinished(AgentTurnOutcome.NeedsInput)
         assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(before.id)!!.status)
         assertTrue(coord.tracker.isRunning())
+    }
+
+    @Test
+    fun lateSuccessOrCancellationCannotFinishNewGeneration() = runBlocking {
+        val old = PlanTurn()
+        withContext(old) { coord.beginUserTask("Продолжить работу") }
+        val id = repo.list().single().id
+        coord.pauseCurrentTask(cancel = false)
+        val current = PlanTurn()
+        withContext(current) { coord.beginUserTask("Продолжить работу", id) }
+        withContext(old) {
+            coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
+            coord.interruptTurn("late")
+        }
+        assertTrue(coord.isLiveRun(id))
+        assertEquals(PlanTaskStatus.IN_PROGRESS, repo.find(id)!!.status)
+        coord.cancelFromOverlayStop()
+        withContext(current) { coord.onAgentTurnFinished(AgentTurnOutcome.Completed) }
+        coord.awaitDurablePlanWritesForTest()
+        assertEquals(PlanTaskStatus.CANCELLED, repo.find(id)!!.status)
+        assertTrue(coord.beginUserTask("Повтор", id) is ActionTransparencyCoordinator.BeginUserTaskResult.ResumeBlocked)
+    }
+
+    @Test
+    fun legacyRowSurvivesRepeatedRestartsWithOneStepContext() = runBlocking {
+        val file = File(tmp.root, PlanRepository.FILE_NAME)
+        file.writeText(
+            """[{"id":"legacy","title":"Дело","details":"Сделай дело",
+               "status":"IN_PROGRESS","lastCompletedStep":"Открыто"}]""",
+        )
+        repeat(2) { PlanRepository(file).load() }
+        val restored = PlanRepository(file).also { it.load() }
+        val row = restored.list().single()
+        assertEquals(PlanTaskStatus.PAUSED, row.status)
+        val resumed = ActionTransparencyCoordinator(restored, {}, {})
+        val text = resumed.buildResumeInstruction(row)
+        assertEquals(1, Regex("Открыто").findAll(text).count())
+        assertEquals(1, Regex.fromLiteral(PlanRepository.ORPHAN_RESTART_NOTE).findAll(text).count())
+        resumed.beginUserTask(text, row.id)
+        val running = restored.list().single()
+        assertEquals("legacy", running.id)
+        assertEquals("Сделай дело", running.details)
+        assertEquals(PlanTaskStatus.IN_PROGRESS, running.status)
     }
 }

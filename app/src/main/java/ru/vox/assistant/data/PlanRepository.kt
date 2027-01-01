@@ -365,6 +365,11 @@ class PlanRepository(
         blockedByUnreadableStoreLocked()?.let { return it }
         val index = findIndexByIdLocked(id) ?: return PlanMutationResult.NotFound
         val current = _tasks.value[index]
+        // A queued callback must never reopen a terminal row. Check under the same
+        // lock as commit, including for synchronous compatibility methods.
+        if (status != null && status != current.status && !current.toDomain().status.unfinished) {
+            return PlanMutationResult.Stale
+        }
         val updated = current.copy(
             title = title?.trim()?.takeIf { it.isNotEmpty() } ?: current.title,
             details = details?.trim()?.takeIf { it.isNotEmpty() } ?: current.details,
@@ -650,12 +655,9 @@ class PlanRepository(
     fun markCompleted(
         id: String,
         nowMs: Long = System.currentTimeMillis(),
-    ): PlanMutationResult<PlanTask> = edit(
-        id = id,
-        status = PlanTaskStatus.COMPLETED,
-        clearUnconfirmedTelegramSends = true,
-        nowMs = nowMs,
-    )
+    ): PlanMutationResult<PlanTask> = syncBridge("markCompleted") {
+        markCompletedAsync(id, nowMs)
+    }
 
     suspend fun markCompletedAsync(
         id: String,
@@ -665,9 +667,7 @@ class PlanRepository(
         val index = findIndexByIdLocked(id) ?: return@onDiskAsync PlanMutationResult.NotFound
         val current = _tasks.value[index]
         // Stop/pause durable (or optimistic) status must not lose to a late agent COMPLETED.
-        if (current.status == PlanTaskStatus.CANCELLED ||
-            current.status == PlanTaskStatus.PAUSED
-        ) {
+        if (current.status != PlanTaskStatus.IN_PROGRESS) {
             VoxDebugLog.i(
                 TAG,
                 "markCompleted refused — status=${current.status} id=$id",

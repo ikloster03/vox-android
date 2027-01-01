@@ -3,6 +3,7 @@ package ru.vox.assistant.ui.assistant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,6 +34,12 @@ import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.ActionAutomationHooks
 import ru.vox.feature.a11y.OverlayHighlightState
 import ru.vox.feature.a11y.VoxAccessibilityService
+import vox.domain.PlanEvent
+import vox.domain.PlanExecution
+import vox.domain.PlanRun
+import vox.domain.PlanStatus
+import vox.domain.TaskId
+import vox.domain.TaskState
 
 /**
  * Wires [ActionExecutionTracker] to overlay, Plan persistence, and step TTS.
@@ -85,6 +92,27 @@ class ActionTransparencyCoordinator(
 
     @Volatile
     private var ephemeralSourceId: String? = null
+
+    private var execution: PlanExecution? = null
+
+    /** Caller holds the coordinator monitor through tracker publication. */
+    private fun startExecution(id: String, turn: PlanTurn?) {
+        val task = TaskId(id)
+        val owner = PlanRun(task, generation.incrementAndGet())
+        val state = execution?.takeIf { it.task.id == task && it.task.status.unfinished }
+            ?: PlanExecution(TaskState(task, PlanStatus.IN_PROGRESS))
+        execution = checkNotNull(state.transition(owner, PlanEvent.START))
+        turn?.owner = owner
+        pausedPersistAttempted = false
+        clearTerminalOverride(id)
+        nextWriteEpoch(id)
+    }
+
+    private fun advance(event: PlanEvent, owner: PlanRun? = execution?.run): Boolean {
+        if (owner == null) return false
+        execution = execution?.transition(owner, event) ?: return false
+        return true
+    }
 
     private val durableJobsLock = Any()
     private val durableJobs = mutableListOf<Job>()
@@ -209,6 +237,9 @@ class ActionTransparencyCoordinator(
         }
 
         if (existing != null) {
+            if (existing.status == PlanTaskStatus.CANCELLED || existing.status == PlanTaskStatus.COMPLETED) {
+                return BeginUserTaskResult.ResumeBlocked("Задача уже завершена или отменена.")
+            }
             val cleanDetails = stripResumeAnnotations(existing.details).ifBlank { existing.details }
             if (cleanDetails != existing.details) {
                 when (
@@ -313,27 +344,29 @@ class ActionTransparencyCoordinator(
             }
         }
 
-        val priorId = tracker.snapshot.value.planTaskId
-        if (tracker.isActive() && priorId == resolvedId) {
-            VoxDebugLog.i(
-                "Plan",
-                "resume same planTaskId=$resolvedId — clear tracker without supersede",
-            )
-            tracker.clear()
-        } else if (existing != null) {
-            settlePriorRunBeforeNewTask()
-        }
+        val turn = coroutineContext[PlanTurn]
+        synchronized(this) {
+            val priorId = tracker.snapshot.value.planTaskId
+            if (tracker.isActive() && priorId == resolvedId) {
+                VoxDebugLog.i(
+                    "Plan",
+                    "resume same planTaskId=$resolvedId — clear tracker without supersede",
+                )
+                tracker.clear()
+            } else if (existing != null) {
+                settlePriorRunBeforeNewTask()
+            }
 
-        lastPlanTaskId = resolvedId
-        pausedPersistAttempted = false
-        clearTerminalOverride(resolvedId)
-        VoxDebugLog.i("Plan", "beginUserTask planTaskId=$resolvedId saved=$savedToPlan")
-        AssistRuntime.toggleFlapGuard.reset()
-        tracker.start(
-            instruction = trackerInstruction,
-            title = trackerTitle,
-            planTaskId = resolvedId,
-        )
+            startExecution(resolvedId, turn)
+            lastPlanTaskId = resolvedId
+            VoxDebugLog.i("Plan", "beginUserTask planTaskId=$resolvedId saved=$savedToPlan")
+            AssistRuntime.toggleFlapGuard.reset()
+            tracker.start(
+                instruction = trackerInstruction,
+                title = trackerTitle,
+                planTaskId = resolvedId,
+            )
+        }
         return BeginUserTaskResult.Started(resolvedId, savedToPlan, startNotice)
     }
 
@@ -357,6 +390,7 @@ class ActionTransparencyCoordinator(
         pendingUserNotice = text
     }
 
+    @Synchronized
     private fun settlePriorRunBeforeNewTask() {
         when {
             tracker.isPaused() -> {
@@ -387,6 +421,7 @@ class ActionTransparencyCoordinator(
         }
     }
 
+    @Synchronized
     fun pauseFromUserIntervention() {
         if (!tracker.isRunning()) return
         if (userOverlayStopInFlight) {
@@ -405,12 +440,14 @@ class ActionTransparencyCoordinator(
      *
      * @return true when a running/paused run was cancelled
      */
+    @Synchronized
     fun cancelFromOverlayStop(): Boolean {
         if (!tracker.isRunning() && !tracker.isPaused()) {
             VoxDebugLog.d("ActionStep", "cancelFromOverlayStop noop — idle")
             hideOverlayNow()
             return false
         }
+        if (!advance(PlanEvent.STOP)) return false
         userOverlayStopInFlight = true
         return try {
             VoxDebugLog.i("ActionStep", "agent stopped by user (overlay button)")
@@ -488,6 +525,7 @@ class ActionTransparencyCoordinator(
         userOverlayStopInFlight = false
     }
 
+    @Synchronized
     fun pauseCurrentTask(cancel: Boolean = true): ToolResult {
         if (!tracker.isRunning() && !tracker.isPaused()) {
             return ToolResult.Err("Сейчас нет выполняемой задачи для паузы.")
@@ -503,6 +541,7 @@ class ActionTransparencyCoordinator(
      * Persist the active run as PAUSED and clear the tracker.
      * Used for CancellationException / explicit cancelActive.
      */
+    @Synchronized
     fun interruptActiveRun(reason: String) {
         if (userOverlayStopInFlight) {
             VoxDebugLog.d(
@@ -900,7 +939,6 @@ class ActionTransparencyCoordinator(
                 else -> Unit
             }
         }
-        clearTerminalOverride(clean.id)
         val merged = mergeTelegramGuard(clean)
         when (
             val marked = planRepository.markInProgressAsync(
@@ -918,22 +956,27 @@ class ActionTransparencyCoordinator(
             is PlanMutationResult.PersistFailed ->
                 return ToolResult.Err("Не удалось сохранить продолжение задачи.")
         }
-        if (tracker.isPaused() && tracker.snapshot.value.planTaskId == clean.id) {
-            tracker.resume()
-        } else {
-            if (tracker.isActive() && tracker.snapshot.value.planTaskId != clean.id) {
-                persistPaused(tracker.snapshot.value, reason = "superseded_by_resume")
-                tracker.clear()
-            } else if (tracker.isActive() && tracker.snapshot.value.planTaskId == clean.id) {
-                tracker.clear()
+        val turn = coroutineContext[PlanTurn]
+        synchronized(this) {
+            if (tracker.isPaused() && tracker.snapshot.value.planTaskId == clean.id) {
+                startExecution(clean.id, turn)
+                tracker.resume()
+            } else {
+                if (tracker.isActive() && tracker.snapshot.value.planTaskId != clean.id) {
+                    persistPaused(tracker.snapshot.value, reason = "superseded_by_resume")
+                    tracker.clear()
+                } else if (tracker.isActive() && tracker.snapshot.value.planTaskId == clean.id) {
+                    tracker.clear()
+                }
+                startExecution(clean.id, turn)
+                tracker.start(
+                    instruction = clean.details,
+                    title = clean.title,
+                    planTaskId = clean.id,
+                )
             }
-            tracker.start(
-                instruction = clean.details,
-                title = clean.title,
-                planTaskId = clean.id,
-            )
+            lastPlanTaskId = clean.id
         }
-        lastPlanTaskId = clean.id
         return ToolResult.Ok(buildResumeMessage(clean))
     }
 
@@ -975,6 +1018,7 @@ class ActionTransparencyCoordinator(
             ?: lastPlanTaskId?.let { planRepository.find(it)?.details }
 
     suspend fun rearmCurrentRun(): BeginUserTaskResult {
+        val turn = coroutineContext[PlanTurn]
         val snapId = tracker.snapshot.value.planTaskId
         val id = listOf(snapId, lastPlanTaskId).firstOrNull {
             !it.isNullOrBlank() && !it.startsWith("ephemeral-")
@@ -982,6 +1026,7 @@ class ActionTransparencyCoordinator(
             ?: return BeginUserTaskResult.Skipped
         if (id.startsWith("ephemeral-")) {
             if (tracker.isRunning() && tracker.snapshot.value.planTaskId == id) {
+                synchronized(this) { startExecution(id, turn) }
                 return BeginUserTaskResult.Started(id, savedToPlan = false)
             }
             val bound = boundPlanId(id)
@@ -994,13 +1039,15 @@ class ActionTransparencyCoordinator(
             val instruction = tracker.snapshot.value.instruction
                 ?: return BeginUserTaskResult.Skipped
             // Still unsaved: restart the same ephemeral run, do not add a row.
-            tracker.start(
-                instruction = instruction,
-                title = tracker.snapshot.value.title,
-                planTaskId = id,
-            )
+            synchronized(this) {
+                startExecution(id, turn)
+                tracker.start(
+                    instruction = instruction,
+                    title = tracker.snapshot.value.title,
+                    planTaskId = id,
+                )
+            }
             lastPlanTaskId = id
-            pausedPersistAttempted = false
             return BeginUserTaskResult.Started(id, savedToPlan = false)
         }
         val task =
@@ -1012,6 +1059,7 @@ class ActionTransparencyCoordinator(
             return BeginUserTaskResult.Skipped
         }
         if (tracker.isRunning() && tracker.snapshot.value.planTaskId == id) {
+            synchronized(this) { startExecution(id, turn) }
             return BeginUserTaskResult.Started(id, savedToPlan = true)
         }
         return beginUserTask(task.details, planTaskId = id)
@@ -1020,13 +1068,36 @@ class ActionTransparencyCoordinator(
     fun hasUnconfirmedTelegramSend(): Boolean =
         activePlanTaskId()?.let { TelegramResumeSendGuard.snapshotForPlan(it).isNotEmpty() } == true
 
+    internal suspend fun interruptTurn(reason: String) {
+        val turn = coroutineContext[PlanTurn]
+        synchronized(this) {
+            if (turn != null && turn.owner == execution?.run && turn.owner != null) {
+                interruptActiveRun(reason)
+            }
+        }
+    }
+
     suspend fun onAgentTurnFinished(outcome: AgentTurnOutcome) {
+        val turn = coroutineContext[PlanTurn]
+        synchronized(this) {
+            val owner = if (turn == null) execution?.run else turn.owner
+            if (owner != null) finishTurn(outcome, owner)
+        }
+    }
+
+    private fun finishTurn(outcome: AgentTurnOutcome, owner: PlanRun) {
         val id = boundPlanId(tracker.snapshot.value.planTaskId)
         val effective = if (outcome == AgentTurnOutcome.Completed && hasUnconfirmedTelegramSend()) {
             AgentTurnOutcome.Failed
         } else {
             outcome
         }
+        val event = when (effective) {
+            AgentTurnOutcome.Completed -> PlanEvent.VERIFIED
+            AgentTurnOutcome.NeedsInput -> PlanEvent.ASK
+            else -> PlanEvent.INTERRUPT
+        }
+        if (!advance(event, owner)) return
         when (effective) {
             AgentTurnOutcome.Completed -> {
                 if (tracker.isRunning()) {
@@ -1129,7 +1200,10 @@ class ActionTransparencyCoordinator(
         }
     }
 
+    @Synchronized
     private fun persistPaused(snapshot: ActionRunSnapshot, reason: String) {
+        if (snapshot.planTaskId != execution?.run?.task?.value) return
+        if (execution?.task?.status != PlanStatus.PAUSED && !advance(PlanEvent.INTERRUPT)) return
         val instruction = snapshot.instruction
         if (instruction.isNullOrBlank()) {
             VoxDebugLog.w("Plan", "persistPaused skipped — empty instruction reason=$reason")
@@ -1263,10 +1337,12 @@ class ActionTransparencyCoordinator(
         }
     }
 
+    @Synchronized
     private fun cancelRunIfMatches(taskId: String) {
         val snap = tracker.snapshot.value
         if (snap.planTaskId == taskId && tracker.isActive()) {
             VoxDebugLog.i("Plan", "delete cancels active run id=$taskId")
+            execution = null
             // Clear without persisting PAUSED — the row is about to be removed.
             tracker.clear()
             cancelAgent()
@@ -1388,6 +1464,7 @@ class ActionTransparencyCoordinator(
     }
 
     companion object {
+        private val generation = AtomicLong()
         private const val RESUME_MARKER = "Уже сделано ранее"
 
         /** Removes nested resume hints so details stay the original user instruction. */
