@@ -16,7 +16,8 @@ class PlanMappingTest {
             val state = Json.decodeFromString<PlanTask>(persisted).toDomain()
             assertEquals(row.id, state.id.value)
             assertEquals(status.name, state.status.name)
-            assertEquals(persisted, Json.encodeToString(row.copy(status = PlanTaskStatus.PLANNED).withState(state)))
+            val restored = row.copy(status = PlanTaskStatus.PLANNED).withState(state)
+            assertEquals(persisted, Json.encodeToString(restored))
         }
     }
 }
