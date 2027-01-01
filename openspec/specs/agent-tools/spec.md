@@ -940,3 +940,27 @@ Vox SHALL use a single explicit outcome to drive Plan completion, overlay feedba
 #### Scenario: Queued send after a verified screen read
 - **WHEN** a Telegram screen read confirms delivery and the same turn requests the same message for that Plan row and recipient
 - **THEN** Vox MUST reuse the verified result without invoking the adapter again
+
+### Requirement: Shared action authorization
+
+Vox SHALL apply the same consent rules across voice, text and resumed actions and bind approval to one immutable action target.
+
+#### Scenario: A project deletion follows explicit app selection
+- **WHEN** a project deletion follows explicit app selection
+- **THEN** Vox still asks for deletion confirmation and rejects consent for a changed target
+
+#### Scenario: A normal message names a channel or has a configured default
+- **WHEN** a normal message names a channel or has a configured default
+- **THEN** Vox uses that channel without redundant confirmation while a missing default triggers clarification
+
+### Requirement: Stable tool dispatch contracts
+
+Vox SHALL preserve public tool schemas, authorization, execution budgets and result semantics across independently registered tool groups.
+
+#### Scenario: The same mocked provider requests a sensitive tool before and after extraction
+- **WHEN** the same mocked provider requests a sensitive tool before and after extraction
+- **THEN** both paths expose the same arguments, prompt once and produce identical verified outcomes
+
+#### Scenario: Two groups register the same tool name
+- **WHEN** two groups register the same tool name
+- **THEN** assembly fails with the duplicate name before either handler runs
