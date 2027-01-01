@@ -2,13 +2,13 @@
 
 ## 1. Contract
 
-- [ ] 1.1 Capture the case where a consumer tests consent or Plan transition rules on a plain JVM. Verify that the domain artifact resolves without an Android runtime or provider implementation.
-- [ ] 1.2 Cover the case where an existing task identifier crosses the storage boundary. Verify that its identity and supported status survive a round trip unchanged.
+- [x] 1.1 Capture the case where a consumer tests consent or Plan transition rules on a plain JVM. Verify that the domain artifact resolves without an Android runtime or provider implementation.
+- [x] 1.2 Cover the case where an existing task identifier crosses the storage boundary. Verify that its identity and supported status survive a round trip unchanged.
 
 ## 2. Implementation
 
-- [ ] 2.1 Create :core-domain as a Kotlin JVM leaf and move typed identifiers, outcome values and deterministic policies behind stable contracts.
-- [ ] 2.2 Adapt persistence and tool DTOs at module boundaries and preserve external values.
+- [x] 2.1 Create :core-domain as a Kotlin JVM leaf and move typed identifiers, outcome values and deterministic policies behind stable contracts.
+- [x] 2.2 Adapt persistence and tool DTOs at module boundaries and preserve external values.
 
 ## 3. Acceptance
 
