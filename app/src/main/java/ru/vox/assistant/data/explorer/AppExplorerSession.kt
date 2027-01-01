@@ -1,7 +1,6 @@
 package ru.vox.assistant.data.explorer
 
 import android.content.Context
-import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,13 +17,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ru.vox.assistant.MainActivity
+import ru.vox.assistant.data.DeviceDestinations
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
 import ru.vox.assistant.data.mediacleanup.MediaCleanupCopy
 import ru.vox.assistant.data.mediacleanup.MediaCleanupRunner
 import ru.vox.assistant.data.mediacleanup.MediaCleanupSnapshot
 import ru.vox.assistant.device.AppLauncher
-import ru.vox.assistant.ui.navigation.VoxNavigation
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.feature.a11y.OverlayHighlightState
 import ru.vox.feature.a11y.VoxAccessibilityService
@@ -61,6 +59,7 @@ class AppExplorerSession(
 ) {
     constructor(
         appContext: Context,
+        destinations: DeviceDestinations,
         store: AppUiMapStore,
         scope: CoroutineScope,
     ) : this(
@@ -77,7 +76,7 @@ class AppExplorerSession(
             VoxAccessibilityService.instance?.hideHighlightImmediate()
         },
         speakCompletion = { text -> speakOneShot(appContext, text) },
-        returnToExplorerList = { banner -> launchExplorerList(appContext, banner) },
+        returnToExplorerList = { banner -> destinations.explorer(banner) },
         versionCodeOf = { pkg -> AppPackageVersions.versionCode(appContext, pkg) },
         versionNameOf = { pkg -> AppPackageVersions.versionName(appContext, pkg) },
         explorerConfig = {
@@ -291,19 +290,6 @@ class AppExplorerSession(
 
     companion object {
         private const val TAG = "AppExplorerSession"
-
-        fun launchExplorerList(context: Context, banner: String) {
-            val intent = Intent(context, MainActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP,
-                )
-                putExtra(MainActivity.EXTRA_OPEN_ROUTE, VoxNavigation.APP_EXPLORER)
-                putExtra(MainActivity.EXTRA_EXPLORER_COMPLETION_BANNER, banner)
-            }
-            context.startActivity(intent)
-        }
 
         private fun speakOneShot(context: Context, text: String) {
             if (text.isBlank()) return

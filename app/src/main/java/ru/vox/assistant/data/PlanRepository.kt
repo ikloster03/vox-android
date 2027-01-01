@@ -523,7 +523,7 @@ class PlanRepository(
      */
     private fun resolveLevel(matches: List<PlanTask>, level: String): PlanLookupResult? {
         if (matches.isEmpty()) return null
-        val unfinished = matches.filter { isUnfinished(it.status) }
+        val unfinished = matches.filter { it.toDomain().status.unfinished }
         val pool = unfinished.ifEmpty { matches }
         return when (pool.size) {
             1 -> {
@@ -536,10 +536,6 @@ class PlanRepository(
             }
         }
     }
-
-    private fun isUnfinished(status: PlanTaskStatus): Boolean = status == PlanTaskStatus.PLANNED ||
-        status == PlanTaskStatus.IN_PROGRESS ||
-        status == PlanTaskStatus.PAUSED
 
     fun latestPaused(): PlanTask? = _tasks.value
         .filter { it.status == PlanTaskStatus.PAUSED }
@@ -730,11 +726,7 @@ class PlanRepository(
     ): PlanMutationResult<PlanTask> = edit(id = id, unconfirmedTelegramSends = sends, nowMs = nowMs)
 
     fun formatListForTool(): String {
-        val items = _tasks.value.filter {
-            it.status == PlanTaskStatus.PLANNED ||
-                it.status == PlanTaskStatus.PAUSED ||
-                it.status == PlanTaskStatus.IN_PROGRESS
-        }
+        val items = _tasks.value.filter { it.toDomain().status.unfinished }
         if (items.isEmpty()) return "В плане нет будущих или запаузенных задач."
         return items.joinToString(separator = "\n") { task ->
             val step = task.lastCompletedStep?.let { " · последний шаг: $it" }.orEmpty()

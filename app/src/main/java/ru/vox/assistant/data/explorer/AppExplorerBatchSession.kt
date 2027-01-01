@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.DeviceDestinations
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.DefaultAppSelection
@@ -610,6 +611,7 @@ class AppExplorerBatchSession(
 
         fun create(
             appContext: Context,
+            destinations: DeviceDestinations,
             store: AppUiMapStore,
             defaultAppsStore: DefaultAppsStore,
             scope: CoroutineScope,
@@ -666,7 +668,7 @@ class AppExplorerBatchSession(
                 },
                 speak = speaker::speak,
                 returnToExplorerList = { banner ->
-                    AppExplorerSession.launchExplorerList(appContext, banner)
+                    destinations.explorer(banner)
                 },
                 writeSummaryFile = { summary ->
                     ExplorerBatchReportExporter.write(
