@@ -24,11 +24,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,10 +36,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.ZoneId
-import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.assistant.VoxApp
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.VoxNavigation
@@ -49,16 +47,16 @@ import ru.vox.core.data.tasks.OptionalProjectRef
 import ru.vox.core.data.tasks.OptionalString
 import ru.vox.core.data.tasks.TaskDateTimeParser
 import ru.vox.core.data.tasks.TaskPatch
+import ru.vox.core.data.tasks.TaskShareFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoxTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
-    val app = context.applicationContext as VoxApp
-    val store = remember { app.voxTasksStore }
-    val scope = rememberCoroutineScope()
-    val projects by store.projects.collectAsState()
-    val tasks by store.tasks.collectAsState()
+    val model = tasksRoute(onBack)
+    val state by model.state.collectAsStateWithLifecycle()
+    val projects = state.projects
+    val tasks = state.tasks
 
     val isCreate = taskId.isNullOrBlank() || taskId == VoxNavigation.NEW_ITEM_ID
     val existing = if (isCreate) {
@@ -67,27 +65,27 @@ fun VoxTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
         taskId?.toLongOrNull()?.let { id -> tasks.firstOrNull { it.id == id } }
     }
 
-    var fieldTitle by remember(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
-    var fieldDescription by remember(existing?.id) {
+    var fieldTitle by rememberSaveable(existing?.id) { mutableStateOf(existing?.title.orEmpty()) }
+    var fieldDescription by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.description.orEmpty())
     }
-    var fieldProjectId by remember(existing?.id) { mutableStateOf(existing?.projectId) }
-    var fieldStart by remember(existing?.id) {
+    var fieldProjectId by rememberSaveable(existing?.id) { mutableStateOf(existing?.projectId) }
+    var fieldStart by rememberSaveable(existing?.id) {
         mutableStateOf(
             existing?.startTimeMs?.let { TasksListFormatting.formatEditable(it) }.orEmpty(),
         )
     }
-    var fieldEnd by remember(existing?.id) {
+    var fieldEnd by rememberSaveable(existing?.id) {
         mutableStateOf(
             existing?.endTimeMs?.let { TasksListFormatting.formatEditable(it) }.orEmpty(),
         )
     }
-    var fieldDeadline by remember(existing?.id) {
+    var fieldDeadline by rememberSaveable(existing?.id) {
         mutableStateOf(
             existing?.deadlineMs?.let { TasksListFormatting.formatEditable(it) }.orEmpty(),
         )
     }
-    var fieldCompleted by remember(existing?.id) {
+    var fieldCompleted by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.isCompleted == true)
     }
     var projectMenuExpanded by remember { mutableStateOf(false) }
@@ -243,25 +241,10 @@ fun VoxTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
                     val startMs = TaskDateTimeParser.parse(fieldStart, zone)
                     val endMs = TaskDateTimeParser.parse(fieldEnd, zone)
                     val deadlineMs = TaskDateTimeParser.parse(fieldDeadline, zone)
-                    scope.launch {
-                        if (isCreate) {
-                            val created = store.createTask(
-                                title = title,
-                                description = fieldDescription,
-                                projectId = fieldProjectId,
-                                startTimeMs = startMs,
-                                endTimeMs = endMs,
-                                deadlineMs = deadlineMs,
-                            )
-                            if (fieldCompleted) store.setCompleted(created.id, true)
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.tasks_announced_created, title),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        } else if (existing != null) {
-                            store.updateTask(
-                                existing.id,
+                    if (isCreate || existing != null) {
+                        model.dispatch(
+                            TasksAction.Save(
+                                existing?.id,
                                 TaskPatch(
                                     title = title,
                                     description = OptionalString(
@@ -273,9 +256,8 @@ fun VoxTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
                                     deadlineMs = OptionalLong(deadlineMs),
                                     isCompleted = fieldCompleted,
                                 ),
-                            )
-                        }
-                        onBack()
+                            ),
+                        )
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -286,7 +268,7 @@ fun VoxTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
             if (!isCreate && existing != null) {
                 OutlinedButton(
                     onClick = {
-                        shareText(context, store.formatTaskShareText(existing))
+                        shareText(context, TaskShareFormatter.formatTask(existing))
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -326,19 +308,8 @@ fun VoxTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch {
-                            store.deleteTask(existing.id)
-                            Toast.makeText(
-                                context,
-                                context.getString(
-                                    R.string.tasks_announced_deleted,
-                                    existing.title,
-                                ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                            pendingDelete = false
-                            onBack()
-                        }
+                        pendingDelete = false
+                        model.dispatch(TasksAction.Delete(existing, exit = true))
                     },
                 ) {
                     Text(stringResource(R.string.tasks_delete_confirm))

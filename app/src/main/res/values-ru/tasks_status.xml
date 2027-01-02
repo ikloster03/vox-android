@@ -1,0 +1,5 @@
+<resources>
+    <string name="tasks_write_failed">Не удалось сохранить изменения задач.</string>
+    <string name="tasks_remove_project">Удалить проект</string>
+    <string name="tasks_remove_body">Удалить «%1$s»? Задачи переместятся во «Входящие».</string>
+</resources>
