@@ -12,5 +12,7 @@
 
 ## 3. Acceptance
 
-- [ ] 3.1 Verify list filtering, completed count, stale dialog rejection, recreation and repeated resume using a fake execution owner.
+- [x] 3.1 Verify list filtering, completed count, stale dialog rejection, recreation and repeated resume using a fake execution owner.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+
+[CI run 53278146000](https://github.com/ikloster03/vox-android/actions/runs/53278146000) passed unit tests, Android lint and the debug build. Dedicated smoke repeats and device checks remain pending.
