@@ -100,6 +100,12 @@ android {
                 signingConfigs.getByName("debug")
             }
         }
+        create("benchmark") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
         debug {
             // Optional: -PvoxSignDebugWithRelease=true to exercise the release keystore on debug.
             val signDebugWithRelease =
@@ -141,6 +147,12 @@ android {
             it.systemProperty("robolectric.dependency.repo.id", "google-maven-central")
         }
     }
+}
+
+// Measure the launcher on x86_64 without packaging arm64-only speech binaries.
+// Neither debug nor release changes ABI, signing, or packaging.
+androidComponents.onVariants(androidComponents.selector().withBuildType("benchmark")) {
+    it.packaging.jniLibs.excludes.add("**/*.so")
 }
 
 // Anti-flap Release E2E smoke suite (deterministic; gate for release.yml).
