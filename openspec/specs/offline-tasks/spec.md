@@ -76,3 +76,15 @@ Task rows SHALL be rounded cards with a circular checkbox, title ≤2 lines, opt
 #### Scenario: FAB clears pill and opens Quick-Add
 - **WHEN** the user is on the Tasks tab with the floating pill visible
 - **THEN** the primary FAB sits above the pill and opens `VoxQuickAddSheet`
+
+### Requirement: Personal task presentation continuity
+
+Vox SHALL preserve task filters, draft state and single execution of user actions across lifecycle changes.
+
+#### Scenario: The user submits quick add and rotates before the write finishes
+- **WHEN** the user submits quick add and rotates before the write finishes
+- **THEN** one task appears in the intended project with the original due time
+
+#### Scenario: A filtered view resumes after a voice edit
+- **WHEN** a filtered view resumes after a voice edit
+- **THEN** the list reflects the latest stored state without replaying deletion or resetting the chosen filter

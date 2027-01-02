@@ -14,3 +14,7 @@
 
 - [ ] 3.1 Verify rotation, text mode, hide, dialer handoff, confirmation and TalkBack focus with fake speech callbacks and on device.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+
+## Archive verification
+
+All eight GitHub checks passed on the implementation PR. The integrated stage 6 tree matched main at 8e44cba. Both releaseE2eSmokeTest runs passed all 20 tests. Device checks remain open because no Android device was connected.
