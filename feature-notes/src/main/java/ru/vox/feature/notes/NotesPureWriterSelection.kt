@@ -1,4 +1,4 @@
-package ru.vox.assistant.ui.notes
+package ru.vox.feature.notes
 
 import ru.vox.core.data.notes.NoteListFilter
 import ru.vox.core.data.notes.NoteNotebook
@@ -38,8 +38,9 @@ object NotesPureWriterSelection {
                 }
             }
             .filter { note ->
-                if (q == null) true
-                else {
+                if (q == null) {
+                    true
+                } else {
                     note.title.lowercase().contains(q) ||
                         note.content.lowercase().contains(q)
                 }
@@ -47,13 +48,12 @@ object NotesPureWriterSelection {
             .toList()
     }
 
-    fun sortNotes(notes: List<VoxNote>, sort: NotesDrawerSort): List<VoxNote> =
-        when (sort) {
-            NotesDrawerSort.UpdatedNewest -> notes.sortedByDescending { it.updatedAtMs }
-            NotesDrawerSort.TitleAsc -> notes.sortedWith(
-                compareBy(String.CASE_INSENSITIVE_ORDER) { it.title },
-            )
-        }
+    fun sortNotes(notes: List<VoxNote>, sort: NotesDrawerSort): List<VoxNote> = when (sort) {
+        NotesDrawerSort.UpdatedNewest -> notes.sortedByDescending { it.updatedAtMs }
+        NotesDrawerSort.TitleAsc -> notes.sortedWith(
+            compareBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+        )
+    }
 
     fun drawerNotes(
         notes: List<VoxNote>,
@@ -65,10 +65,7 @@ object NotesPureWriterSelection {
     /**
      * Prefer [lastOpenedId] when it still exists in [filtered], else most recently updated.
      */
-    fun resolveActiveNoteId(
-        filtered: List<VoxNote>,
-        lastOpenedId: Long?,
-    ): Long? {
+    fun resolveActiveNoteId(filtered: List<VoxNote>, lastOpenedId: Long?): Long? {
         if (filtered.isEmpty()) return null
         if (lastOpenedId != null && filtered.any { it.id == lastOpenedId }) {
             return lastOpenedId

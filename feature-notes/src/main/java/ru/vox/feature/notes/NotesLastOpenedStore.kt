@@ -1,11 +1,9 @@
-package ru.vox.assistant.ui.notes
+package ru.vox.feature.notes
 
 import android.content.Context
 
 /** Persists the last-opened note id for the Pure Writer Notes tab. */
-class NotesLastOpenedStore(
-    context: Context,
-) {
+class NotesLastOpenedStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun getLastOpenedNoteId(): Long? {
