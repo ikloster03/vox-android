@@ -74,7 +74,6 @@ object StorageBindings {
 
 @Singleton
 class ApplicationBindings @Inject constructor(
-    val dispatchers: StorageDispatchers,
     val plan: PlanRepository,
     val chat: ChatMemoryStore,
     val actions: ActionMemoryStore,

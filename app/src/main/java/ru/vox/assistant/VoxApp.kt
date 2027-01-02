@@ -55,6 +55,9 @@ import ru.vox.core.debug.LastCrashStore
 @dagger.hilt.android.HiltAndroidApp
 class VoxApp : Application() {
     @javax.inject.Inject
+    lateinit var storageDispatchers: StorageDispatchers
+
+    @javax.inject.Inject
     lateinit var bindings: ApplicationBindings
 
     internal val deviceDestinations: DeviceDestinations = deviceNavigation(this)
@@ -118,8 +121,6 @@ class VoxApp : Application() {
         private set
     lateinit var actionTransparency: ActionTransparencyCoordinator
         private set
-    lateinit var storageDispatchers: StorageDispatchers
-        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -127,7 +128,6 @@ class VoxApp : Application() {
         // Persist crash stacks before anything else can throw during boot.
         LastCrashStore.installHandler(filesDir)
         enableDebugStrictMode()
-        storageDispatchers = bindings.dispatchers
         // Application owner: process-level jobs (agent, stores, explorer, scenarios).
         applicationScope = storageDispatchers.newApplicationScope()
         languagePreferences = LanguagePreferences(this)
