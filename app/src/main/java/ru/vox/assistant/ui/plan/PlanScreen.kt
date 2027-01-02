@@ -17,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,9 +32,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanLoadHealth
 import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
@@ -55,11 +54,8 @@ fun PlanScreen(
     onOpenCompleted: () -> Unit,
 ) {
     val context = LocalContext.current
-    val app = context.applicationContext as VoxApp
-    val plan = remember { app.planRepository }
-    val tasks by plan.tasks.collectAsState()
-    val agentSession = app.agentSession
-    val transparency = app.actionTransparency
+    val plan = planViewModel()
+    val state by plan.state.collectAsStateWithLifecycle()
 
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
     var showQuickAdd by remember { mutableStateOf(false) }
@@ -70,9 +66,8 @@ fun PlanScreen(
     var sheetErrorSeq by remember { mutableIntStateOf(0) }
     var mutationInFlight by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val health by plan.loadHealth.collectAsState()
-    val runSnapshot by transparency.tracker.snapshot.collectAsState()
-    val liveRunningId = PlanRunActions.liveRunningTaskId(runSnapshot)
+    val health = state.health
+    val liveRunningId = state.liveId
 
     LaunchedEffect(health) {
         if (health is PlanLoadHealth.IoError) {
@@ -85,8 +80,8 @@ fun PlanScreen(
         errorSeq += 1
     }
 
-    val open = remember(tasks) { PlanListFormatting.openTasks(tasks) }
-    val doneCount = remember(tasks) { PlanListFormatting.completedTasks(tasks).size }
+    val open = state.open
+    val doneCount = state.completed.size
     val healthMessage = when (val h = health) {
         PlanLoadHealth.Loading -> context.getString(R.string.plan_load_loading)
         PlanLoadHealth.Ok -> null
@@ -177,17 +172,13 @@ fun PlanScreen(
                             onDelete = { pendingDelete = task },
                             onResume = if (canResume) {
                                 {
-                                    val resume = transparency.prepareUiResume(task)
-                                    agentSession.submit(
-                                        resume.agentText,
-                                        planTaskId = resume.planTaskId,
-                                    )
+                                    plan.commands.resume(task.id)
                                 }
                             } else {
                                 null
                             },
                             onStop = if (canStop) {
-                                { transparency.pauseCurrentTask(cancel = true) }
+                                { plan.commands.pause(task.id) }
                             } else {
                                 null
                             },
@@ -319,7 +310,7 @@ fun PlanScreen(
                 if (mutationInFlight) return@PlanDeleteConfirmDialog
                 mutationInFlight = true
                 scope.launch {
-                    val deleted = transparency.deletePlanTaskFromUiAsync(consent.id, consent)
+                    val deleted = plan.commands.delete(consent)
                     mutationInFlight = false
                     pendingDelete = null
                     when (deleted) {

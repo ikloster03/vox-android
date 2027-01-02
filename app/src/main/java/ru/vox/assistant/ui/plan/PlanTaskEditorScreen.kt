@@ -14,7 +14,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,9 +28,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.ui.components.VoxCompactListStyle
@@ -42,16 +41,12 @@ import ru.vox.assistant.ui.navigation.VoxNavigation
 @Composable
 fun PlanTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
     val context = LocalContext.current
-    val app = context.applicationContext as VoxApp
-    val plan = remember { app.planRepository }
-    val tasks by plan.tasks.collectAsState()
-    val agentSession = app.agentSession
-    val transparency = app.actionTransparency
-    val runSnapshot by transparency.tracker.snapshot.collectAsState()
-    val liveRunningId = PlanRunActions.liveRunningTaskId(runSnapshot)
+    val plan = planViewModel()
+    val state by plan.state.collectAsStateWithLifecycle()
+    val liveRunningId = state.liveId
 
     val isCreate = taskId.isNullOrBlank() || taskId == VoxNavigation.NEW_ITEM_ID
-    val existing: PlanTask? = if (isCreate) null else tasks.firstOrNull { it.id == taskId }
+    val existing: PlanTask? = if (isCreate) null else state.task(taskId)
 
     var fieldTitle by remember(existing?.id) {
         mutableStateOf(existing?.title.orEmpty())
@@ -202,8 +197,7 @@ fun PlanTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
                 if (canResume) {
                     Button(
                         onClick = {
-                            val resume = transparency.prepareUiResume(existing)
-                            agentSession.submit(resume.agentText, planTaskId = resume.planTaskId)
+                            plan.commands.resume(existing.id)
                             onBack()
                         },
                         modifier = Modifier
@@ -219,7 +213,7 @@ fun PlanTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
                 } else if (canStop) {
                     Button(
                         onClick = {
-                            transparency.pauseCurrentTask(cancel = true)
+                            plan.commands.pause(existing.id)
                             onBack()
                         },
                         modifier = Modifier
@@ -259,7 +253,7 @@ fun PlanTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
                 if (mutationInFlight) return@PlanDeleteConfirmDialog
                 mutationInFlight = true
                 scope.launch {
-                    val deleted = transparency.deletePlanTaskFromUiAsync(consent.id, consent)
+                    val deleted = plan.commands.delete(consent)
                     mutationInFlight = false
                     pendingDelete = null
                     when (deleted) {
