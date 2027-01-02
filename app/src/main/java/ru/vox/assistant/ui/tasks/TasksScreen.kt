@@ -1,7 +1,6 @@
 package ru.vox.assistant.ui.tasks
 
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,11 +33,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,9 +44,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.vox.assistant.R
-import ru.vox.assistant.VoxApp
 import ru.vox.assistant.ui.common.StorageLoadStatusBanner
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
@@ -57,34 +53,25 @@ import ru.vox.assistant.ui.components.VoxQuickAddChip
 import ru.vox.assistant.ui.components.VoxQuickAddLogic
 import ru.vox.assistant.ui.components.VoxQuickAddSheet
 import ru.vox.core.data.tasks.TaskProject
+import ru.vox.core.data.tasks.TaskShareFormatter
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun TasksScreen() {
+    val model = tasksRoute()
+    val state by model.state.collectAsStateWithLifecycle()
+    val dispatch = model::dispatch
     val context = LocalContext.current
-    val app = context.applicationContext as VoxApp
-    val store = remember { app.voxTasksStore }
-    val allTasks by store.tasks.collectAsState()
-    val projects by store.projects.collectAsState()
-    val loadState by store.loadState.collectAsState()
-    val scope = rememberCoroutineScope()
-
-    var view by remember { mutableStateOf<TasksViewFilter>(TasksViewFilter.Inbox) }
-    var showCompleted by remember { mutableStateOf(false) }
+    val selection = state.selection
+    val projects = state.projects
+    val view = selection.view
+    val showCompleted = selection.showCompleted
+    val quickAdd = selection.quick ?: VoxQuickAddLogic.TaskQuickAddDraft()
+    val newProjectName = selection.projectName.orEmpty()
+    val visible = state.visible
     var menuOpen by remember { mutableStateOf(false) }
-    var showAddProject by remember { mutableStateOf(false) }
-    var newProjectName by remember { mutableStateOf("") }
-    var showQuickAdd by remember { mutableStateOf(false) }
-    var quickAdd by remember { mutableStateOf(VoxQuickAddLogic.TaskQuickAddDraft()) }
-    var detailTaskId by remember { mutableStateOf<Long?>(null) }
     var showProjectPicker by remember { mutableStateOf(false) }
-
-    val listFilter = remember(view, showCompleted, allTasks) {
-        TasksViewFiltering.toListFilter(view, showCompleted)
-    }
-    val visible = remember(allTasks, listFilter) {
-        TasksViewFiltering.filterTasks(allTasks, listFilter)
-    }
+    fun change(draft: VoxQuickAddLogic.TaskQuickAddDraft?) = dispatch(TasksAction.Quick(draft))
     val headerTitle = TasksViewFiltering.title(view) { context.getString(it) }
 
     Scaffold(
@@ -116,7 +103,7 @@ fun TasksScreen() {
                                 )
                             },
                             onClick = {
-                                showCompleted = !showCompleted
+                                dispatch(TasksAction.ToggleCompleted)
                                 menuOpen = false
                             },
                             leadingIcon = {
@@ -134,17 +121,26 @@ fun TasksScreen() {
                             text = { Text(stringResource(R.string.tasks_share_list_a11y)) },
                             onClick = {
                                 menuOpen = false
-                                val text = store.formatTasksShareText(
+                                val text = TaskShareFormatter.formatList(
                                     visible,
                                     heading = headerTitle,
                                 )
                                 shareText(context, text)
                             },
                         )
+                        if (view is TasksViewFilter.Project) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.tasks_remove_project)) },
+                                onClick = {
+                                    menuOpen = false
+                                    dispatch(TasksAction.RequestRemoval(view.project))
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.tasks_filter_all)) },
                             onClick = {
-                                view = TasksViewFilter.All
+                                dispatch(TasksAction.Filter(TasksViewFilter.All))
                                 menuOpen = false
                             },
                         )
@@ -159,11 +155,14 @@ fun TasksScreen() {
         floatingActionButton = {
             VoxAbovePillFab(
                 onClick = {
-                    quickAdd = VoxQuickAddLogic.TaskQuickAddDraft(
-                        projectId = (view as? TasksViewFilter.Project)?.project?.id,
-                        projectLabel = (view as? TasksViewFilter.Project)?.project?.name.orEmpty(),
+                    val project = (view as? TasksViewFilter.Project)?.project
+                    change(
+
+                        VoxQuickAddLogic.TaskQuickAddDraft(
+                            projectId = project?.id,
+                            projectLabel = project?.name.orEmpty(),
+                        ),
                     )
-                    showQuickAdd = true
                 },
                 contentDescription = stringResource(R.string.tasks_add_fab_a11y),
             )
@@ -177,14 +176,14 @@ fun TasksScreen() {
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 StorageLoadStatusBanner(
-                    state = loadState,
-                    onRetry = { scope.launch { store.load() } },
+                    state = state.loadState,
+                    onRetry = { dispatch(TasksAction.Retry) },
                 )
                 TasksViewChipsRow(
                     projects = projects,
                     selected = view,
-                    onSelect = { view = it },
-                    onAddProject = { showAddProject = true },
+                    onSelect = { dispatch(TasksAction.Filter(it)) },
+                    onAddProject = { dispatch(TasksAction.ProjectName("")) },
                 )
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -213,23 +212,9 @@ fun TasksScreen() {
                         items(visible, key = { it.id }) { task ->
                             VoxTaskRow(
                                 task = task,
-                                onOpen = { detailTaskId = task.id },
+                                onOpen = { dispatch(TasksAction.Detail(task.id)) },
                                 onToggleComplete = {
-                                    scope.launch {
-                                        store.setCompleted(task.id, !task.isCompleted)
-                                        val msg = if (!task.isCompleted) {
-                                            context.getString(
-                                                R.string.tasks_announced_completed,
-                                                task.title,
-                                            )
-                                        } else {
-                                            context.getString(
-                                                R.string.tasks_announced_active,
-                                                task.title,
-                                            )
-                                        }
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                    }
+                                    dispatch(TasksAction.Complete(task))
                                 },
                             )
                         }
@@ -239,44 +224,37 @@ fun TasksScreen() {
         }
     }
 
-    // Prefer in-tab detail sheet over navigating away.
-    detailTaskId?.let { id ->
-        VoxTaskDetailSheet(
-            taskId = id,
-            onDismiss = { detailTaskId = null },
+    selection.removal?.let { project ->
+        AlertDialog(
+            onDismissRequest = { dispatch(TasksAction.RequestRemoval(null)) },
+            title = { Text(stringResource(R.string.tasks_remove_project)) },
+            text = { Text(stringResource(R.string.tasks_remove_body, project.name)) },
+            confirmButton = {
+                TextButton(onClick = { dispatch(TasksAction.RemoveProject(project)) }) {
+                    Text(stringResource(R.string.tasks_delete_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dispatch(TasksAction.RequestRemoval(null)) }) {
+                    Text(stringResource(R.string.tasks_cancel))
+                }
+            },
         )
     }
 
+    // Prefer in-tab detail sheet over navigating away.
+    selection.detailId?.let { id ->
+        VoxTaskDetailSheet(id) { dispatch(TasksAction.Detail(null)) }
+    }
+
     VoxQuickAddSheet(
-        visible = showQuickAdd,
-        onDismiss = {
-            showQuickAdd = false
-            quickAdd = VoxQuickAddLogic.TaskQuickAddDraft()
-        },
+        visible = selection.quick != null && !selection.saving,
+        onDismiss = { change(null) },
         primaryText = quickAdd.title,
-        onPrimaryTextChange = { quickAdd = quickAdd.copy(title = it) },
+        onPrimaryTextChange = { change(quickAdd.copy(title = it)) },
         placeholder = stringResource(R.string.tasks_quick_add_placeholder),
         primaryFieldContentDescription = stringResource(R.string.tasks_field_title),
-        onSubmit = {
-            val payload = VoxQuickAddLogic.buildTaskPayload(quickAdd) ?: return@VoxQuickAddSheet
-            scope.launch {
-                val created = store.createTask(
-                    title = payload.title,
-                    description = payload.description,
-                    projectId = payload.projectId,
-                    startTimeMs = payload.startTimeMs,
-                    endTimeMs = payload.endTimeMs,
-                    deadlineMs = payload.deadlineMs,
-                )
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.tasks_announced_created, created.title),
-                    Toast.LENGTH_SHORT,
-                ).show()
-                showQuickAdd = false
-                quickAdd = VoxQuickAddLogic.TaskQuickAddDraft()
-            }
-        },
+        onSubmit = { dispatch(TasksAction.Submit) },
         submitContentDescription = stringResource(R.string.tasks_quick_add_submit_a11y),
         chips = listOf(
             VoxQuickAddChip(
@@ -285,7 +263,7 @@ fun TasksScreen() {
                 contentDescription = stringResource(R.string.tasks_quick_add_description_a11y),
                 selected = quickAdd.showDescription,
                 onClick = {
-                    quickAdd = quickAdd.copy(showDescription = !quickAdd.showDescription)
+                    change(quickAdd.copy(showDescription = !quickAdd.showDescription))
                 },
             ),
             VoxQuickAddChip(
@@ -302,14 +280,14 @@ fun TasksScreen() {
                 label = stringResource(R.string.tasks_quick_add_date_chip),
                 contentDescription = stringResource(R.string.tasks_quick_add_date_a11y),
                 selected = quickAdd.showDates,
-                onClick = { quickAdd = quickAdd.copy(showDates = !quickAdd.showDates) },
+                onClick = { change(quickAdd.copy(showDates = !quickAdd.showDates)) },
             ),
         ),
         secondaryContent = {
             if (quickAdd.showDescription) {
                 OutlinedTextField(
                     value = quickAdd.description,
-                    onValueChange = { quickAdd = quickAdd.copy(description = it) },
+                    onValueChange = { change(quickAdd.copy(description = it)) },
                     label = { Text(stringResource(R.string.tasks_field_description)) },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -321,21 +299,21 @@ fun TasksScreen() {
             if (quickAdd.showDates) {
                 OutlinedTextField(
                     value = quickAdd.startText,
-                    onValueChange = { quickAdd = quickAdd.copy(startText = it) },
+                    onValueChange = { change(quickAdd.copy(startText = it)) },
                     label = { Text(stringResource(R.string.tasks_field_start)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = quickAdd.endText,
-                    onValueChange = { quickAdd = quickAdd.copy(endText = it) },
+                    onValueChange = { change(quickAdd.copy(endText = it)) },
                     label = { Text(stringResource(R.string.tasks_field_end)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = quickAdd.deadlineText,
-                    onValueChange = { quickAdd = quickAdd.copy(deadlineText = it) },
+                    onValueChange = { change(quickAdd.copy(deadlineText = it)) },
                     label = { Text(stringResource(R.string.tasks_field_deadline)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -352,7 +330,7 @@ fun TasksScreen() {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
                         onClick = {
-                            quickAdd = quickAdd.copy(projectId = null, projectLabel = "")
+                            change(quickAdd.copy(projectId = null, projectLabel = ""))
                             showProjectPicker = false
                         },
                     ) {
@@ -361,9 +339,11 @@ fun TasksScreen() {
                     projects.forEach { project ->
                         TextButton(
                             onClick = {
-                                quickAdd = quickAdd.copy(
-                                    projectId = project.id,
-                                    projectLabel = project.name,
+                                change(
+                                    quickAdd.copy(
+                                        projectId = project.id,
+                                        projectLabel = project.name,
+                                    ),
                                 )
                                 showProjectPicker = false
                             },
@@ -374,7 +354,7 @@ fun TasksScreen() {
                     TextButton(
                         onClick = {
                             showProjectPicker = false
-                            showAddProject = true
+                            dispatch(TasksAction.ProjectName(""))
                         },
                     ) {
                         Text(stringResource(R.string.tasks_project_add_title))
@@ -389,14 +369,14 @@ fun TasksScreen() {
         )
     }
 
-    if (showAddProject) {
+    if (selection.projectName != null) {
         AlertDialog(
-            onDismissRequest = { showAddProject = false },
+            onDismissRequest = { dispatch(TasksAction.ProjectName(null)) },
             title = { Text(stringResource(R.string.tasks_project_add_title)) },
             text = {
                 OutlinedTextField(
                     value = newProjectName,
-                    onValueChange = { newProjectName = it },
+                    onValueChange = { dispatch(TasksAction.ProjectName(it)) },
                     singleLine = true,
                     label = { Text(stringResource(R.string.tasks_field_project)) },
                     modifier = Modifier
@@ -409,30 +389,7 @@ fun TasksScreen() {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val name = newProjectName.trim()
-                        if (name.isNotEmpty()) {
-                            scope.launch {
-                                val project = store.createProject(name)
-                                Toast.makeText(
-                                    context,
-                                    context.getString(
-                                        R.string.tasks_announced_project_created,
-                                        name,
-                                    ),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                if (showQuickAdd) {
-                                    quickAdd = quickAdd.copy(
-                                        projectId = project.id,
-                                        projectLabel = project.name,
-                                    )
-                                } else {
-                                    view = TasksViewFilter.Project(project)
-                                }
-                            }
-                        }
-                        newProjectName = ""
-                        showAddProject = false
+                        dispatch(TasksAction.CreateProject)
                     },
                 ) {
                     Text(stringResource(R.string.tasks_save))
@@ -441,8 +398,7 @@ fun TasksScreen() {
             dismissButton = {
                 TextButton(
                     onClick = {
-                        newProjectName = ""
-                        showAddProject = false
+                        dispatch(TasksAction.ProjectName(null))
                     },
                 ) {
                     Text(stringResource(R.string.tasks_cancel))
