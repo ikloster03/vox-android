@@ -1,7 +1,6 @@
 package ru.vox.assistant.ui.tasks
 
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,7 +31,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,39 +46,35 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.vox.assistant.R
-import ru.vox.assistant.VoxApp
 import ru.vox.assistant.ui.components.VoxCompactListStyle
+import ru.vox.core.data.tasks.TaskShareFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VoxTaskDetailSheet(
-    taskId: Long,
-    onDismiss: () -> Unit,
-) {
+fun VoxTaskDetailSheet(taskId: Long, onDismiss: () -> Unit) {
+    val model = androidx.lifecycle.viewmodel.compose.viewModel<TasksViewModel>()
+    val state by model.state.collectAsStateWithLifecycle()
+    val dispatch = model::dispatch
     val context = LocalContext.current
-    val app = context.applicationContext as VoxApp
-    val store = remember { app.voxTasksStore }
-    val tasks by store.tasks.collectAsState()
-    val projects by store.projects.collectAsState()
-    val task = tasks.firstOrNull { it.id == taskId } ?: store.getTask(taskId)
+    val tasks = state.tasks
+    val projects = state.projects
+    val task = tasks.firstOrNull { it.id == taskId }
 
     if (task == null) {
         LaunchedEffect(taskId) { onDismiss() }
         return
     }
 
-    var draft by remember(task.id) { mutableStateOf(VoxTaskDetailLogic.draftFrom(task)) }
+    val draft = state.selection.detail ?: VoxTaskDetailLogic.draftFrom(task)
     var menuOpen by remember { mutableStateOf(false) }
     var projectMenuOpen by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun persist(next: VoxTaskDetailLogic.Draft) {
-        draft = next
-        val latest = store.getTask(task.id) ?: return
-        val patch = VoxTaskDetailLogic.buildPatch(latest, next) ?: return
-        store.updateTask(task.id, patch)
+        dispatch(TasksAction.Edit(task.id, next))
     }
 
     ModalBottomSheet(
@@ -159,8 +153,7 @@ fun VoxTaskDetailSheet(
                         text = { Text(stringResource(R.string.tasks_share)) },
                         onClick = {
                             menuOpen = false
-                            val latest = store.getTask(task.id) ?: task
-                            shareText(context, store.formatTaskShareText(latest))
+                            shareText(context, TaskShareFormatter.formatTask(task))
                         },
                     )
                     DropdownMenuItem(
@@ -186,12 +179,6 @@ fun VoxTaskDetailSheet(
                     onClick = {
                         val next = draft.copy(isCompleted = !draft.isCompleted)
                         persist(next)
-                        val msg = if (next.isCompleted) {
-                            context.getString(R.string.tasks_announced_completed, draft.title)
-                        } else {
-                            context.getString(R.string.tasks_announced_active, draft.title)
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.semantics {
                         role = Role.Checkbox
@@ -271,7 +258,7 @@ fun VoxTaskDetailSheet(
             ) {
                 FilterChip(
                     selected = draft.showDescription,
-                    onClick = { draft = draft.copy(showDescription = !draft.showDescription) },
+                    onClick = { persist(draft.copy(showDescription = !draft.showDescription)) },
                     label = { Text(stringResource(R.string.tasks_field_description)) },
                     modifier = Modifier.semantics {
                         contentDescription = context.getString(
@@ -282,8 +269,7 @@ fun VoxTaskDetailSheet(
                 FilterChip(
                     selected = false,
                     onClick = {
-                        val latest = store.getTask(task.id) ?: task
-                        shareText(context, store.formatTaskShareText(latest))
+                        shareText(context, TaskShareFormatter.formatTask(task))
                     },
                     label = { Text(stringResource(R.string.tasks_share)) },
                     modifier = Modifier.semantics {
@@ -332,14 +318,8 @@ fun VoxTaskDetailSheet(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        store.deleteTask(task.id)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.tasks_announced_deleted, draft.title),
-                            Toast.LENGTH_SHORT,
-                        ).show()
                         pendingDelete = false
-                        onDismiss()
+                        dispatch(TasksAction.Delete(task))
                     },
                 ) {
                     Text(stringResource(R.string.tasks_delete_confirm))

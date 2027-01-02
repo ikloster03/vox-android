@@ -106,7 +106,11 @@ class BuiltinScenarioExecutorTest {
         val notes = InMemoryVoxNotesStore()
         tasks.createTask(BuiltinScenarioPacks.VOX_TEST_LABEL)
         notes.createNote(BuiltinScenarioPacks.VOX_TEST_LABEL)
-        val executor = BuiltinScenarioExecutor(ScriptedDevice { emptyList() }, tasks, notes)
+        val executor = BuiltinScenarioExecutor(
+            ScriptedDevice { emptyList() },
+            tasks = tasks,
+            notes = notes,
+        )
         val context = ctx()
         for (cat in listOf("tasks", "notes")) {
             for (op in listOf("create", "edit", "delete")) {
@@ -132,7 +136,7 @@ class BuiltinScenarioExecutorTest {
         val sink = object : ScenarioRecipeSink {
             override fun begin(query: String, packageName: String, appLabel: String) = Unit
             override fun click(node: DistilledNode) = Unit
-            override fun finish(success: Boolean) {
+            override suspend fun finish(success: Boolean) {
                 saved = success
             }
         }

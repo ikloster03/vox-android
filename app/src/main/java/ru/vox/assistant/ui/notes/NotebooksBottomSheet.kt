@@ -16,9 +16,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,6 +53,8 @@ import ru.vox.assistant.R
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.core.data.notes.NoteNotebook
 import ru.vox.core.data.notes.VoxNote
+import ru.vox.feature.notes.NotesNotebookFilter
+import ru.vox.feature.notes.NotesPureWriterSelection
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -134,7 +136,10 @@ fun NotebooksBottomSheet(
                         .padding(vertical = 4.dp),
                 ) {
                     notebooks.forEach { notebook ->
-                        val count = NotesPureWriterSelection.noteCountForNotebook(notes, notebook.id)
+                        val count = NotesPureWriterSelection.noteCountForNotebook(
+                            notes,
+                            notebook.id,
+                        )
                         val isSelected =
                             (selected as? NotesNotebookFilter.Notebook)?.id == notebook.id
                         NotebookSheetRow(
@@ -156,10 +161,7 @@ fun NotebooksBottomSheet(
 }
 
 @Composable
-private fun AllNotebooksPill(
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun AllNotebooksPill(selected: Boolean, onClick: () -> Unit) {
     val a11y = stringResource(R.string.notes_filter_all_a11y)
     val selectedState = if (selected) {
         stringResource(R.string.notes_preserve_on)

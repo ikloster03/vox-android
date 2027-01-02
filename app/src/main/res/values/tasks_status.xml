@@ -1,0 +1,5 @@
+<resources>
+    <string name="tasks_write_failed">Could not save task changes.</string>
+    <string name="tasks_remove_project">Delete project</string>
+    <string name="tasks_remove_body">Delete “%1$s”? Tasks will move to Inbox.</string>
+</resources>

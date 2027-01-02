@@ -2,10 +2,10 @@ package ru.vox.core.data.scenarios
 
 interface ScenarioStore {
     fun enablePrefs(): Map<String, Boolean>
-    fun setEnabled(scenarioId: String, enabled: Boolean)
+    suspend fun setEnabled(scenarioId: String, enabled: Boolean)
     fun listCustom(): List<CustomScenarioRow>
     fun getCustom(id: String): CustomScenarioRow?
-    fun createCustom(
+    suspend fun createCustom(
         categoryId: String,
         title: String,
         prompt: String,
@@ -13,7 +13,7 @@ interface ScenarioStore {
         enabled: Boolean = true,
         id: String? = null,
     ): CustomScenarioRow
-    fun updateCustom(
+    suspend fun updateCustom(
         id: String,
         title: String? = null,
         prompt: String? = null,
@@ -21,5 +21,5 @@ interface ScenarioStore {
         mutating: Boolean? = null,
         enabled: Boolean? = null,
     ): CustomScenarioRow?
-    fun deleteCustom(id: String): Boolean
+    suspend fun deleteCustom(id: String): Boolean
 }

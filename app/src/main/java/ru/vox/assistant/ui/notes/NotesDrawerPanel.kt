@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import ru.vox.assistant.R
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.core.data.notes.VoxNote
+import ru.vox.feature.notes.NotesDrawerSort
+import ru.vox.feature.notes.NotesPureWriterSelection
 
 @Composable
 fun NotesDrawerPanel(

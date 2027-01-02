@@ -2,12 +2,22 @@ package ru.vox.assistant.ui.assistant
 
 import android.content.Context
 import android.content.Intent
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.appfunctions.AppFunctionsAgentSupport
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.LlmFactory
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
+import ru.vox.assistant.data.models.SttEngineResolver
+import ru.vox.assistant.data.models.TinyAsrModelPack
+import ru.vox.assistant.data.notes.VoxNotesAgentBridge
 import ru.vox.assistant.data.systemapi.SystemApiKind
 import ru.vox.assistant.data.systemapi.SystemApiToolGate
 import ru.vox.assistant.data.tasks.VoxTasksAgentBridge
@@ -18,11 +28,13 @@ import ru.vox.assistant.device.ContactCaller
 import ru.vox.assistant.device.ContactsRepository
 import ru.vox.assistant.device.InstalledAppsCatalog
 import ru.vox.assistant.device.MediaVolumeController
+import ru.vox.assistant.device.NavigationToolSupport
 import ru.vox.assistant.device.NotesCreator
 import ru.vox.assistant.device.ScreenSnapshotWaiter
 import ru.vox.assistant.device.SmsRepository
 import ru.vox.assistant.device.TelegramCaller
 import ru.vox.assistant.device.WeatherProvider
+import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.assistant.mcp.McpToolBridge
 import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.core.agent.ActionStepSpeechFormatter
@@ -32,24 +44,17 @@ import ru.vox.core.agent.AppFunctionsTools
 import ru.vox.core.agent.BuiltinTools
 import ru.vox.core.agent.SystemApiTools
 import ru.vox.core.agent.ToolResult
+import ru.vox.core.agent.TurnFailureLedger
 import ru.vox.core.agent.VisionFallbackGate
 import ru.vox.core.agent.VoxNotesTools
 import ru.vox.core.agent.VoxTasksTools
-import ru.vox.assistant.data.notes.VoxNotesAgentBridge
-import ru.vox.core.audio.AndroidSpeechRecognizerSttEngine
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import ru.vox.assistant.data.models.SttEngineResolver
-import ru.vox.assistant.data.models.TinyAsrModelPack
-import ru.vox.assistant.i18n.VoxLocale
+import ru.vox.core.audio.SttEngine
 import ru.vox.core.audio.SwitchingSttEngine
 import ru.vox.core.audio.tinyasr.TinyAsrSttEngine
-import ru.vox.core.audio.SttEngine
 import ru.vox.core.debug.VoxDebugLog
 import ru.vox.core.llm.ChatMessage
 import ru.vox.core.llm.LlmProvider
 import ru.vox.core.llm.VisionLlmClient
-import ru.vox.assistant.device.NavigationToolSupport
 import ru.vox.feature.a11y.AlarmGoalTurnGate
 import ru.vox.feature.a11y.AlarmGoalVerifier
 import ru.vox.feature.a11y.AlarmSessionContext
@@ -62,6 +67,9 @@ import ru.vox.feature.a11y.ScreenSettleMode
 import ru.vox.feature.a11y.ScrollTargetPolicy
 import ru.vox.feature.a11y.ScrollUntilTextPolicy
 import ru.vox.feature.a11y.TelegramAdapter
+import ru.vox.feature.a11y.TelegramRecipientGate
+import ru.vox.feature.a11y.TelegramSendClickPolicy
+import ru.vox.feature.a11y.TelegramSendPlanner
 import ru.vox.feature.a11y.ToggleFlapGuard
 import ru.vox.feature.a11y.ToggleSetPolicy
 import ru.vox.feature.a11y.UiActionArgsParser
@@ -70,14 +78,29 @@ import ru.vox.feature.a11y.UiNodeSelectorMatcher
 import ru.vox.feature.a11y.VoxAccessibilityService
 import ru.vox.feature.a11y.WaitForPolicy
 import ru.vox.feature.a11y.vision.SecureScreenshotCapturer
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Runtime bridge so the assistant overlay (and voice-interaction entry points)
  * can build STT / LLM / agent without hard-wiring UI to every module graph edge.
  */
-object AssistRuntime {
+class AssistRuntime(generation: Long = 0) {
+    val resources = SessionResources(generation)
+    internal val presentation = AssistantPresentation()
+
+    internal fun dismissAssistant() {
+        agentSession?.cancelActive()
+    }
+
+    internal fun close() {
+        resources.close()
+        agentSession?.destroy()
+        host = null
+        agentSession = null
+        actionTransparency = null
+        actionRecipeRecorder = null
+        resumeGuardAllowAsk = false
+    }
+
     @Volatile
     var host: Host? = null
 
@@ -86,6 +109,14 @@ object AssistRuntime {
 
     @Volatile
     var actionTransparency: ActionTransparencyCoordinator? = null
+
+    /**
+     * When true, [TelegramResumeSendGuard.evaluateScreenCheck] may return AskUser
+     * for ambiguous / untied screens. Set only while resuming a Plan row that
+     * restored unconfirmed sends — never during unrelated navigation.
+     */
+    @Volatile
+    var resumeGuardAllowAsk: Boolean = false
 
     /** Per-task anti-flap guard for alarm/list switches. */
     val toggleFlapGuard: ToggleFlapGuard = ToggleFlapGuard()
@@ -96,6 +127,28 @@ object AssistRuntime {
     @Volatile
     var actionRecipeRecorder: ru.vox.assistant.data.actionmemory.ActionRecipeRecorder? = null
 
+    /** Per-turn only. Replay, a new turn and a cancelled runner cannot share a recipient. */
+    internal class TelegramTurn : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<TelegramTurn>
+
+        val receipts = TelegramResumeSendGuard.TurnReceipts()
+        var queries: List<String> = emptyList()
+
+        /** Handoff identity for structured [ToolResult.GoalAchieved] after UI Send. */
+        var pendingChat: String? = null
+        var pendingText: String? = null
+        var beforeMessageCount: Int = 0
+        var sendStartedAt: java.time.Instant? = null
+
+        fun clearPendingHandoff() {
+            queries = emptyList()
+            pendingChat = null
+            pendingText = null
+            beforeMessageCount = 0
+            sendStartedAt = null
+        }
+    }
+
     interface Host {
         fun createStt(context: Context): SttEngine
         fun createLlm(context: Context): LlmProvider
@@ -103,7 +156,7 @@ object AssistRuntime {
         fun currentScreenJson(): String?
         fun chatMemory(): ChatMemoryStore
         fun seedHistory(): MutableList<ChatMessage>
-        fun recordTurn(
+        suspend fun recordTurn(
             role: String,
             text: String,
             toolSummary: String? = null,
@@ -111,10 +164,10 @@ object AssistRuntime {
         )
     }
 
-    const val OVERLAY_ACTIVITY_CLASS = "ru.vox.assistant.ui.assistant.AssistantOverlayActivity"
+    val overlayActivityClass = "ru.vox.assistant.ui.assistant.AssistantOverlayActivity"
 
     fun overlayIntent(context: Context): Intent =
-        Intent().setClassName(context.packageName, OVERLAY_ACTIVITY_CLASS).apply {
+        Intent().setClassName(context.packageName, overlayActivityClass).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -137,21 +190,26 @@ private data class SttChoice(
 
 class DefaultAssistRuntimeHost(
     private val app: VoxApp,
+    private val runtime: AssistRuntime = app.runtime,
 ) : AssistRuntime.Host {
 
     override fun createStt(context: Context): SttEngine {
         val appContext = context.applicationContext
-        fun system(choice: SttChoice): SttEngine = AndroidSpeechRecognizerSttEngine(
-            context = appContext,
-            preferredRecognitionService = choice.preferredService,
-            language = choice.languageTag,
+        fun system(choice: SttChoice): SttEngine = app.bindings.speech.create(
+            choice.preferredService,
+            choice.languageTag,
         )
         fun choice() = SttChoice(
-            modelId = SttEngineResolver.resolveActiveSttModelId(app.modelPreferences, app.modelStorage),
+            modelId = SttEngineResolver.resolveActiveSttModelId(
+                app.modelPreferences,
+                app.modelStorage,
+            ),
             languageTag = VoxLocale.sttLanguageTag(app),
-            preferredService = app.modelPreferences.preferredRecognitionService.takeIf { it.isNotBlank() },
+            preferredService = app.modelPreferences.preferredRecognitionService.takeIf {
+                it.isNotBlank()
+            },
         )
-        return SwitchingSttEngine(
+        val engine = SwitchingSttEngine(
             select = ::choice,
             create = { selected, fallBack ->
                 if (selected.modelId == TinyAsrModelPack.MODEL_ID) {
@@ -166,8 +224,11 @@ class DefaultAssistRuntimeHost(
                 }
             },
             createFallback = { system(choice()) },
-            fallbackScope = CoroutineScope(app.applicationScope.coroutineContext + Dispatchers.Main.immediate),
+            fallbackScope = CoroutineScope(
+                app.applicationScope.coroutineContext + Dispatchers.Main.immediate,
+            ),
         )
+        return runtime.resources.own(engine)
     }
 
     override fun createLlm(context: Context): LlmProvider {
@@ -180,7 +241,7 @@ class DefaultAssistRuntimeHost(
     override fun seedHistory(): MutableList<ChatMessage> =
         chatMemory().recentMessagesForLlm(ChatMemoryStore.DEFAULT_CONTEXT_WINDOW).toMutableList()
 
-    override fun recordTurn(
+    override suspend fun recordTurn(
         role: String,
         text: String,
         toolSummary: String?,
@@ -212,12 +273,12 @@ class DefaultAssistRuntimeHost(
                     ?: query.takeUnless { it.contains('.') && !it.contains(' ') }
                     ?: "приложение"
                 val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     toolName = BuiltinTools.OPEN_APP,
                     argsJson = """{"package":"$query","display":"${preLabel ?: spokenName}"}""",
                     spokenOverride = ActionStepSpeechFormatter.openApp(spokenName, agentLocale),
                 )
-                val tracker = AssistRuntime.actionTransparency?.tracker
+                val tracker = runtime.actionTransparency?.tracker
                 val service = VoxAccessibilityService.instance
                 val before = NavigationToolSupport.capture(service)
                 val result = AppLauncher.open(appContext, query)
@@ -233,7 +294,7 @@ class DefaultAssistRuntimeHost(
                     !label.equals(spokenName, ignoreCase = true)
                 ) {
                     // Chip only — TTS already spoke; avoid repeating.
-                    AssistRuntime.actionTransparency?.tracker?.updateTarget(
+                    runtime.actionTransparency?.tracker?.updateTarget(
                         bounds = null,
                         packageName = resolvedPkg,
                         label = ActionStepSpeechFormatter.openApp(label, agentLocale),
@@ -241,7 +302,7 @@ class DefaultAssistRuntimeHost(
                 }
                 val version = ru.vox.assistant.data.actionmemory.AppPackageVersions
                     .versionCode(appContext, resolvedPkg)
-                AssistRuntime.actionRecipeRecorder?.onOpenApp(
+                runtime.actionRecipeRecorder?.onOpenApp(
                     packageName = resolvedPkg,
                     appLabel = label,
                     appVersionCode = version,
@@ -266,19 +327,81 @@ class DefaultAssistRuntimeHost(
                 )
             },
             sendTelegram = { chat, text ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.SEND_TELEGRAM_MESSAGE,
                     """{"chat":"$chat","text":"$text"}""",
                 )
-                val result = telegram.sendMessage(chat, text)
-                if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
+                val turn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
+                turn?.clearPendingHandoff()
+                val planId = runtime.actionTransparency?.activePlanTaskId()
+                TelegramResumeSendGuard.dispatch(chat, text, planId, turn?.receipts) {
+                    val normalized = TelegramSendPlanner.normalizeChatAndText(chat, text)
+                    val result = telegram.sendMessage(chat, text)
+                    // Only recover a pre-send navigation failure. Never authorize a second
+                    // generic Send after success, an ambiguous selection or an uncertain click.
+                    if (!result.ok &&
+                        TelegramSendRecoveryPolicy.shouldArmUiRecovery(result.message)
+                    ) {
+                        val recipient = normalized.chat
+                        turn?.queries = TelegramSendPlanner.chatSearchQueries(recipient)
+                        turn?.pendingChat = recipient
+                        turn?.pendingText = normalized.text
+                        turn?.beforeMessageCount = telegram.countVisibleMessages(
+                            turn?.pendingText.orEmpty(),
+                        )
+                        turn?.sendStartedAt = java.time.Instant.now()
+                    }
+                    if (!result.ok &&
+                        (
+                            result.message.contains(
+                                TelegramSendClickPolicy.MSG_DO_NOT_RESEND_BLINDLY,
+                            ) ||
+                                TurnFailureLedger.isUnconfirmedGoal(result.message)
+                            )
+                    ) {
+                        val before = result.beforeMessageCount
+                            ?: turn?.beforeMessageCount
+                            ?: telegram.countVisibleMessages(
+                                normalized.text,
+                            )
+                        val started =
+                            result.sendStartedAtEpochMs?.let { java.time.Instant.ofEpochMilli(it) }
+                                ?: turn?.sendStartedAt
+                                ?: java.time.Instant.now()
+                        TelegramResumeSendGuard.noteUnconfirmed(
+                            chat = normalized.chat,
+                            text = normalized.text,
+                            planTaskId = planId,
+                            beforeMessageCount = before,
+                            sendStartedAt = started,
+                        )
+                        runtime.actionTransparency?.persistUnconfirmedTelegramSends()
+                    }
+                    when {
+                        result.ok -> {
+                            turn?.receipts?.remember(planId, normalized.chat, normalized.text)
+                            TelegramResumeSendGuard.noteVerified(
+                                normalized.chat,
+                                normalized.text,
+                                planId,
+                            )
+                            turn?.clearPendingHandoff()
+                            runtime.actionTransparency?.persistUnconfirmedTelegramSends()
+                            ToolResult.Ok(result.message)
+                        }
+                        result.message.contains(TelegramAdapter.MSG_RECIPIENT_AMBIGUOUS) ||
+                            result.message.contains(TelegramAdapter.MSG_RECIPIENT_REQUIRED) ->
+                            ToolResult.NeedsClarification(result.message)
+                        else -> ToolResult.Err(result.message)
+                    }
+                }
             },
             uiAction = { args ->
                 val service = VoxAccessibilityService.instance
                     ?: return@defaultRegistry ToolResult.Err(
                         ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
                     )
-                val tracker = AssistRuntime.actionTransparency?.tracker
+                val tracker = runtime.actionTransparency?.tracker
                 val parsed = UiActionArgsParser.parse(args)
                 val action = parsed.action
                 val node = parsed.nodeId
@@ -289,11 +412,14 @@ class DefaultAssistRuntimeHost(
                 val settleMode = parsed.settle
                 val before = NavigationToolSupport.capture(service)
                 val distilled = before.nodes
+                val telegramTurn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
+                var telegramSendClickAllowed = false
                 val scrollBackward = isScrollBackward(action, direction)
                 val isScrollUntil = action in setOf("scroll_until_text", "scroll_until")
                 val isScrollAction = !isScrollUntil && isScrollAction(action, direction)
                 val isPointTap = action in setOf("click", "tap", "tap_node") &&
-                    tapX != null && tapY != null
+                    tapX != null &&
+                    tapY != null
                 val isClick = action in setOf("click", "tap", "tap_node")
                 val clickSelector = when {
                     parsed.selector != null -> parsed.selector
@@ -337,13 +463,34 @@ class DefaultAssistRuntimeHost(
                     includeScreen = NavigationToolSupport.includeScreen(settleMode, tracker),
                     ok = false,
                 )
-                if (isClick && !isPointTap && baseNode == null && (node != null || clickSelector != null)) {
+                if (isPointTap &&
+                    (
+                        TelegramRecipientGate.isTelegramPackage(before.packageName) ||
+                            distilled.any {
+                                TelegramRecipientGate.isTelegramPackage(it.packageName)
+                            }
+                        )
+                ) {
                     return@defaultRegistry refuse(
-                        if (node != null) "node $node not found — call read_screen again"
-                        else "selector not found — call read_screen again",
+                        "В Telegram выберите элемент через read_screen вместо координат.",
                     )
                 }
-                if (isClick && node == null && clickSelector != null &&
+                if (isClick &&
+                    !isPointTap &&
+                    baseNode == null &&
+                    (node != null || clickSelector != null)
+                ) {
+                    return@defaultRegistry refuse(
+                        if (node != null) {
+                            "node $node not found — call read_screen again"
+                        } else {
+                            "selector not found — call read_screen again"
+                        },
+                    )
+                }
+                if (isClick &&
+                    node == null &&
+                    clickSelector != null &&
                     ClickOcclusionPolicy.selectorCollidesWithTab(distilled, clickSelector)
                 ) {
                     return@defaultRegistry refuse(
@@ -353,16 +500,23 @@ class DefaultAssistRuntimeHost(
                 val isClockScreen = ru.vox.assistant.device.AlarmClockUiClassifier
                     .isLikelyClockPackage(before.packageName)
                 // A blind click on an alarm switch that this task targets becomes set_toggle.
-                val goalForClick = if (isClick && !isPointTap && isClockScreen &&
+                val goalForClick = if (isClick &&
+                    !isPointTap &&
+                    isClockScreen &&
                     ToggleSetPolicy.isToggleLike(baseNode)
                 ) {
-                    AssistRuntime.alarmContext.goalFor(ToggleSetPolicy.timeOf(baseNode))
+                    runtime.alarmContext.goalFor(ToggleSetPolicy.timeOf(baseNode))
                 } else {
                     null
                 }
-                val isToggleSet = ToggleSetPolicy.isToggleAction(action) || goalForClick != null ||
-                    (isClick && !isPointTap && parsed.desiredChecked != null &&
-                        ToggleSetPolicy.isToggleLike(baseNode))
+                val isToggleSet = ToggleSetPolicy.isToggleAction(action) ||
+                    goalForClick != null ||
+                    (
+                        isClick &&
+                            !isPointTap &&
+                            parsed.desiredChecked != null &&
+                            ToggleSetPolicy.isToggleLike(baseNode)
+                        )
                 val desiredChecked = parsed.desiredChecked ?: goalForClick?.desiredChecked
                 var toggleTarget: ScreenDistiller.DistilledNode? = null
                 if (isToggleSet) {
@@ -371,7 +525,10 @@ class DefaultAssistRuntimeHost(
                     }
                     val timeHint = parsed.rowTime
                         ?: text?.takeIf { ToggleSetPolicy.isToggleAction(action) }
-                        ?: parsed.selector?.textContains?.takeIf { ToggleSetPolicy.extractTime(it) != null }
+                        ?: parsed.selector?.textContains?.takeIf {
+                            ToggleSetPolicy.extractTime(it) !=
+                                null
+                        }
                         ?: parsed.selector?.text?.takeIf { ToggleSetPolicy.extractTime(it) != null }
                     val resolution = ToggleSetPolicy.resolveTarget(
                         nodes = distilled,
@@ -382,29 +539,45 @@ class DefaultAssistRuntimeHost(
                     )
                     toggleTarget = resolution.node
                         ?: return@defaultRegistry refuse(
-                            resolution.error ?: "set_toggle target not found — call read_screen again",
+                            resolution.error
+                                ?: "set_toggle target not found — call read_screen again",
                         )
                 }
                 var matchedNode = toggleTarget ?: baseNode
-                if ((isClick || isToggleSet) && !isPointTap && matchedNode != null &&
+                if ((isClick || isToggleSet) &&
+                    !isPointTap &&
+                    matchedNode != null &&
                     ToggleSetPolicy.isToggleLike(matchedNode)
                 ) {
                     val target = matchedNode
-                    val alreadyDesired = isToggleSet && ToggleSetPolicy.resolveChecked(target) == desiredChecked
-                    val occlusion = if (alreadyDesired) null else ClickOcclusionPolicy.shouldRefuse(
-                        target,
-                        distilled,
-                        service.occludingWindowBounds(),
-                        service.isDistilledNodeVisible(target.id),
-                    )
+                    val alreadyDesired =
+                        isToggleSet && ToggleSetPolicy.resolveChecked(target) == desiredChecked
+                    val occlusion = if (alreadyDesired) {
+                        null
+                    } else {
+                        ClickOcclusionPolicy.shouldRefuse(
+                            target,
+                            distilled,
+                            service.occludingWindowBounds(),
+                            service.isDistilledNodeVisible(target.id),
+                        )
+                    }
                     if (occlusion != null) {
-                        VoxDebugLog.w("A11y", "click occluded — ${occlusion.reason}; scrolling into view")
+                        VoxDebugLog.w(
+                            "A11y",
+                            "click occluded — ${occlusion.reason}; scrolling into view",
+                        )
                         val device = alarmDevice(service, app, tracker)
                         val revealed = if (device.scroll(down = true)) {
                             device.settle()
                             val moved = device.read()
                             ToggleSetPolicy.rematch(target, moved)?.takeIf {
-                                ClickOcclusionPolicy.shouldRefuse(it, moved, device.occludingWindows()) == null
+                                ClickOcclusionPolicy.shouldRefuse(
+                                    it,
+                                    moved,
+                                    device.occludingWindows(),
+                                ) ==
+                                    null
                             }
                         } else {
                             null
@@ -418,7 +591,11 @@ class DefaultAssistRuntimeHost(
                 val nodeLabel = matchedNode?.text?.takeIf { it.isNotBlank() }
                     ?: matchedNode?.desc?.takeIf { it.isNotBlank() }
                 val spoken = when {
-                    isToggleSet -> ClickTargetLabelPolicy.overlayAndSpeechLabel(matchedNode, desiredChecked, localeRu)
+                    isToggleSet -> ClickTargetLabelPolicy.overlayAndSpeechLabel(
+                        matchedNode,
+                        desiredChecked,
+                        localeRu,
+                    )
                     isClick && ToggleSetPolicy.isToggleLike(matchedNode) ->
                         ClickTargetLabelPolicy.overlayAndSpeechLabel(matchedNode, null, localeRu)
                     isClick -> ActionStepSpeechFormatter.clickElement(nodeLabel, agentLocale)
@@ -440,15 +617,18 @@ class DefaultAssistRuntimeHost(
                 }
                 val argsForSpeech = if (nodeLabel != null) {
                     val escaped = nodeLabel.replace("\"", "'")
-                    if (args.contains("\"label\"")) args
-                    else args.trim().removeSuffix("}").let { base ->
-                        val sep = if (base.endsWith("{") || base.isBlank()) "" else ","
-                        """$base$sep"label":"$escaped"}"""
+                    if (args.contains("\"label\"")) {
+                        args
+                    } else {
+                        args.trim().removeSuffix("}").let { base ->
+                            val sep = if (base.endsWith("{") || base.isBlank()) "" else ","
+                            """$base$sep"label":"$escaped"}"""
+                        }
                     }
                 } else {
                     args
                 }
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     toolName = BuiltinTools.UI_ACTION,
                     argsJson = argsForSpeech,
                     spokenOverride = spoken,
@@ -538,9 +718,9 @@ class DefaultAssistRuntimeHost(
                         endOfList = scrollResult.endOfList,
                     )
                     if (scrollResult.matched && isClockScreen) {
-                        AssistRuntime.alarmContext.noteTouched(ToggleSetPolicy.extractTime(text))
+                        runtime.alarmContext.noteTouched(ToggleSetPolicy.extractTime(text))
                     }
-                    AssistRuntime.actionRecipeRecorder?.onUiAction(
+                    runtime.actionRecipeRecorder?.onUiAction(
                         action = action.orEmpty(),
                         node = scrollResult.matchedNodeId?.let { id ->
                             distilled.firstOrNull { it.id == id }
@@ -565,24 +745,38 @@ class DefaultAssistRuntimeHost(
                     isToggleSet -> {
                         val target = matchedNode!!
                         val desired = desiredChecked!!
-                        val toggleSettle = if (settleMode == ScreenSettleMode.NONE) ScreenSettleMode.FAST else settleMode
+                        val toggleSettle = if (settleMode ==
+                            ScreenSettleMode.NONE
+                        ) {
+                            ScreenSettleMode.FAST
+                        } else {
+                            settleMode
+                        }
                         val result = ToggleSetPolicy.execute(
                             target = target,
                             desired = desired,
-                            guard = AssistRuntime.toggleFlapGuard,
+                            guard = runtime.toggleFlapGuard,
                             read = { service.currentDistilledNodes() },
                             click = { n ->
-                                service.performSemanticClick(n.id, highlightLabel = spoken, toggleOnly = true)
+                                service.performSemanticClick(
+                                    n.id,
+                                    highlightLabel = spoken,
+                                    toggleOnly = true,
+                                )
                             },
                             settle = {
-                                NavigationToolSupport.settleAndCapture(service, toggleSettle, tracker)
+                                NavigationToolSupport.settleAndCapture(
+                                    service,
+                                    toggleSettle,
+                                    tracker,
+                                )
                                 Unit
                             },
                             localeRu = localeRu,
                             log = { VoxDebugLog.i("A11y", it) },
                         )
                         if (result.verified && desired && isClockScreen) {
-                            AssistRuntime.alarmContext.noteTouched(ToggleSetPolicy.timeOf(target))
+                            runtime.alarmContext.noteTouched(ToggleSetPolicy.timeOf(target))
                         }
                         RawUi(
                             ok = result.verified,
@@ -618,41 +812,108 @@ class DefaultAssistRuntimeHost(
                             }
                             resolvedNodeId != null -> {
                                 val toggle = ToggleSetPolicy.isToggleLike(matchedNode)
-                                val rowKey = if (toggle) ToggleSetPolicy.rowIdentity(matchedNode).orEmpty() else ""
-                                if (toggle && !AssistRuntime.toggleFlapGuard.tryRecordFlip(rowKey)) {
-                                    VoxDebugLog.w("A11y", ToggleFlapGuard.BLOCKED_LOG + " key=$rowKey")
+                                val rowKey = if (toggle) {
+                                    ToggleSetPolicy.rowIdentity(
+                                        matchedNode,
+                                    ).orEmpty()
+                                } else {
+                                    ""
+                                }
+                                if (toggle &&
+                                    !runtime.toggleFlapGuard.tryRecordFlip(rowKey)
+                                ) {
+                                    VoxDebugLog.w(
+                                        "A11y",
+                                        ToggleFlapGuard.BLOCKED_LOG + " key=$rowKey",
+                                    )
                                     val fresh = ToggleSetPolicy.resolveChecked(
-                                        ToggleSetPolicy.rematch(matchedNode!!, service.currentDistilledNodes()),
+                                        ToggleSetPolicy.rematch(
+                                            matchedNode!!,
+                                            service.currentDistilledNodes(),
+                                        ),
                                     )
                                     RawUi(
                                         ok = false,
                                         message = ToggleFlapGuard.BLOCKED_MESSAGE,
                                         targetFound = true,
-                                        extra = mapOf("after" to (fresh?.let { JsonPrimitive(it) } ?: JsonNull)),
+                                        extra = mapOf(
+                                            "after" to
+                                                (fresh?.let { JsonPrimitive(it) } ?: JsonNull),
+                                        ),
                                     )
                                 } else {
-                                    val ok = service.performSemanticClick(
-                                        resolvedNodeId,
-                                        highlightLabel = spoken,
-                                        toggleOnly = toggle,
+                                    val sendGate = TelegramRecipientGate.beforeTypeOrSend(
+                                        nodes = distilled,
+                                        packageName = before.packageName,
+                                        expectedChatQueries =
+                                        telegramTurn?.queries.orEmpty(),
+                                        targetNode = matchedNode,
+                                        action = TelegramRecipientGate.Action.CLICK_SEND,
                                     )
-                                    if (ok && toggle && isClockScreen &&
-                                        ToggleSetPolicy.resolveChecked(matchedNode) == false
-                                    ) {
-                                        AssistRuntime.alarmContext.noteTouched(ToggleSetPolicy.timeOf(matchedNode))
+                                    if (!sendGate.allowed || sendGate.evidence != null) {
+                                        telegramTurn?.queries = emptyList()
                                     }
-                                    RawUi(
-                                        ok = ok,
-                                        message = if (ok) {
-                                            spoken ?: ActionStepSpeechFormatter.clickElement(
-                                                nodeLabel,
-                                                agentLocale,
+                                    if (!sendGate.allowed) {
+                                        RawUi(
+                                            ok = false,
+                                            message = sendGate.abortMessage
+                                                ?: TelegramAdapter.MSG_RECIPIENT_UNVERIFIED,
+                                            targetFound = true,
+                                        )
+                                    } else {
+                                        val uiBlock = if (sendGate.evidence !=
+                                            null
+                                        ) {
+                                            TelegramUiSendDecision.blockUiSendIfNeeded(
+                                                telegramTurn?.pendingChat,
+                                                telegramTurn?.pendingText,
+                                                runtime.actionTransparency
+                                                    ?.activePlanTaskId()
+                                                    .orEmpty(),
                                             )
                                         } else {
-                                            "click failed"
-                                        },
-                                        targetFound = true,
-                                    )
+                                            null
+                                        }
+                                        if (uiBlock != null) {
+                                            RawUi(
+                                                ok = false,
+                                                message = uiBlock,
+                                                targetFound = true,
+                                            )
+                                        } else {
+                                            // Gate evaluated a Send target (evidence present).
+                                            if (sendGate.evidence != null) {
+                                                telegramSendClickAllowed = true
+                                            }
+                                            val ok = service.performSemanticClick(
+                                                resolvedNodeId,
+                                                highlightLabel = spoken,
+                                                toggleOnly = toggle,
+                                            )
+                                            if (ok &&
+                                                toggle &&
+                                                isClockScreen &&
+                                                ToggleSetPolicy.resolveChecked(matchedNode) == false
+                                            ) {
+                                                runtime.alarmContext.noteTouched(
+                                                    ToggleSetPolicy.timeOf(matchedNode),
+                                                )
+                                            }
+                                            RawUi(
+                                                ok = ok,
+                                                message = if (ok) {
+                                                    spoken
+                                                        ?: ActionStepSpeechFormatter.clickElement(
+                                                            nodeLabel,
+                                                            agentLocale,
+                                                        )
+                                                } else {
+                                                    "click failed"
+                                                },
+                                                targetFound = true,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             else -> RawUi(
@@ -665,18 +926,44 @@ class DefaultAssistRuntimeHost(
                     action in setOf("set_text", "input_text", "type") -> {
                         val id = resolvedNodeId
                         if (id == null) {
-                            RawUi(ok = false, message = "node or selector required", targetFound = false)
-                        } else {
-                            val ok = service.performSetText(id, text.orEmpty())
                             RawUi(
-                                ok = ok,
-                                message = if (ok) {
-                                    spoken ?: ActionStepSpeechFormatter.enterText(text, agentLocale)
-                                } else {
-                                    "set_text failed"
-                                },
-                                targetFound = true,
+                                ok = false,
+                                message = "node or selector required",
+                                targetFound = false,
                             )
+                        } else {
+                            val target = distilled.firstOrNull { it.id == id }
+                            val gate = TelegramRecipientGate.beforeTypeOrSend(
+                                nodes = distilled,
+                                packageName = before.packageName,
+                                expectedChatQueries = telegramTurn?.queries.orEmpty(),
+                                targetNode = target,
+                                action = TelegramRecipientGate.Action.SET_TEXT,
+                            )
+                            if (!gate.allowed) {
+                                telegramTurn?.queries = emptyList()
+                                RawUi(
+                                    ok = false,
+                                    message = gate.abortMessage
+                                        ?: TelegramAdapter.MSG_RECIPIENT_UNVERIFIED,
+                                    targetFound = true,
+                                )
+                            } else {
+                                val ok = service.performSetText(id, text.orEmpty())
+                                RawUi(
+                                    ok = ok,
+                                    message = if (ok) {
+                                        spoken
+                                            ?: ActionStepSpeechFormatter.enterText(
+                                                text,
+                                                agentLocale,
+                                            )
+                                    } else {
+                                        "set_text failed"
+                                    },
+                                    targetFound = true,
+                                )
+                            }
                         }
                     }
                     else -> {
@@ -690,7 +977,10 @@ class DefaultAssistRuntimeHost(
                                         targetFound = false,
                                     )
                                 } else {
-                                    val result = service.performVerticalScroll(id, down = !scrollBackward)
+                                    val result = service.performVerticalScroll(
+                                        id,
+                                        down = !scrollBackward,
+                                    )
                                     RawUi(
                                         ok = result.ok,
                                         message = if (result.ok) {
@@ -741,24 +1031,26 @@ class DefaultAssistRuntimeHost(
                                     targetFound = guarded.nodeId != null || guarded.attempts > 0,
                                 )
                             }
-                        } else when (action) {
-                            "navigate_back", "back" -> {
-                                val ok = service.performGlobalBack()
-                                RawUi(
-                                    ok = ok,
-                                    message = if (ok) {
-                                        spoken ?: ActionStepSpeechFormatter.goBack(agentLocale)
-                                    } else {
-                                        "navigate_back failed"
-                                    },
-                                    targetFound = true,
+                        } else {
+                            when (action) {
+                                "navigate_back", "back" -> {
+                                    val ok = service.performGlobalBack()
+                                    RawUi(
+                                        ok = ok,
+                                        message = if (ok) {
+                                            spoken ?: ActionStepSpeechFormatter.goBack(agentLocale)
+                                        } else {
+                                            "navigate_back failed"
+                                        },
+                                        targetFound = true,
+                                    )
+                                }
+                                else -> RawUi(
+                                    ok = false,
+                                    message = "Unknown action: $action",
+                                    targetFound = false,
                                 )
                             }
-                            else -> RawUi(
-                                ok = false,
-                                message = "Unknown action: $action",
-                                targetFound = false,
-                            )
                         }
                     }
                 }
@@ -783,21 +1075,26 @@ class DefaultAssistRuntimeHost(
                     extra = raw.extra,
                 )
                 if (isToggleSet) {
-                    AssistRuntime.actionRecipeRecorder?.onUiAction(
+                    runtime.actionRecipeRecorder?.onUiAction(
                         action = "set_toggle",
                         node = matchedNode,
                         textArg = desiredChecked.toString(),
                         success = raw.ok,
                     )
                 } else {
-                    AssistRuntime.actionRecipeRecorder?.onUiAction(
+                    runtime.actionRecipeRecorder?.onUiAction(
                         action = action.orEmpty(),
                         node = matchedNode,
                         textArg = text,
                         success = raw.ok,
                     )
                 }
-                toolResult
+                val settled = runtime.settleTelegramUiSendClick(
+                    telegram = telegram,
+                    turn = telegramTurn,
+                    sendClickSucceeded = raw.ok && telegramSendClickAllowed,
+                )
+                settled ?: toolResult
             },
             analyzeScreenVision = { question, ctx ->
                 val agentLocale = ru.vox.assistant.i18n.VoxLocale.agentLocale(app)
@@ -823,9 +1120,13 @@ class DefaultAssistRuntimeHost(
                 }
                 val service = VoxAccessibilityService.instance
                     ?: return@defaultRegistry ToolResult.Err(
-                        if (localeIsRu) "A11y сервис не активен" else "Accessibility service inactive",
+                        if (localeIsRu) {
+                            "A11y сервис не активен"
+                        } else {
+                            "Accessibility service inactive"
+                        },
                     )
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.ANALYZE_SCREEN_VISION,
                     """{"question":"${question.take(80).replace("\"", "'")}"}""",
                 )
@@ -873,7 +1174,7 @@ class DefaultAssistRuntimeHost(
                 }
             },
             readScreen = { ctx ->
-                AssistRuntime.actionTransparency?.noteToolStep(BuiltinTools.READ_SCREEN, "{}")
+                runtime.actionTransparency?.noteToolStep(BuiltinTools.READ_SCREEN, "{}")
                 val service = VoxAccessibilityService.instance
                 if (service == null) {
                     return@defaultRegistry ToolResult.Err(
@@ -888,16 +1189,56 @@ class DefaultAssistRuntimeHost(
                     },
                 )
                 val nodeCount = ScreenSnapshotWaiter.nodeCount(json)
+                val pkg = service.lastSnapshotPackage()
                 VoxDebugLog.d(
                     "A11y",
-                    "read_screen pkg=${service.lastSnapshotPackage() ?: "?"} " +
+                    "read_screen pkg=${pkg ?: "?"} " +
                         "windows=${service.interactiveWindowCount()} " +
                         "nodes≈$nodeCount bytes=${json.length}",
                 )
+                if (TelegramRecipientGate.isTelegramPackage(pkg)) {
+                    val nodes = service.currentDistilledNodes()
+                    when (
+                        val check = TelegramResumeSendGuard.evaluateScreenCheck(
+                            nodes = nodes,
+                            packageName = pkg,
+                            allowAskUser = runtime.resumeGuardAllowAsk,
+                            planTaskId = runtime.actionTransparency
+                                ?.activePlanTaskId()
+                                .orEmpty(),
+                        )
+                    ) {
+                        is TelegramResumeSendGuard.ScreenCheckResult.AlreadySent -> {
+                            val turn = currentCoroutineContext()[AssistRuntime.TelegramTurn]
+                            turn?.receipts?.remember(
+                                runtime.actionTransparency?.activePlanTaskId(),
+                                check.chat,
+                                check.text,
+                            )
+                            turn?.clearPendingHandoff()
+                            runtime.actionTransparency?.persistUnconfirmedTelegramSends()
+                            return@defaultRegistry ToolResult.GoalAchieved(
+                                identityTool = BuiltinTools.SEND_TELEGRAM_MESSAGE,
+                                identityArgsJson = TurnFailureLedger.telegramIdentityArgsJson(
+                                    check.chat,
+                                ),
+                                summary = "Сообщение уже в чате «${check.chat}» — " +
+                                    "повторная отправка не нужна.",
+                            )
+                        }
+                        is TelegramResumeSendGuard.ScreenCheckResult.AskUser -> {
+                            return@defaultRegistry ToolResult.NeedsClarification(check.question)
+                        }
+                        is TelegramResumeSendGuard.ScreenCheckResult.TargetChatOpen -> {
+                            runtime.actionTransparency?.persistUnconfirmedTelegramSends()
+                        }
+                        TelegramResumeSendGuard.ScreenCheckResult.NoMatch -> Unit
+                    }
+                }
                 ToolResult.Ok(json)
             },
             callContact = { nameOrNumber ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.CALL_CONTACT,
                     """{"name":"$nameOrNumber"}""",
                 )
@@ -905,7 +1246,7 @@ class DefaultAssistRuntimeHost(
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             callTelegram = { nameOrNumber ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.CALL_TELEGRAM,
                     """{"name":"$nameOrNumber"}""",
                 )
@@ -917,7 +1258,7 @@ class DefaultAssistRuntimeHost(
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             setAlarm = { hour, minute, message ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.SET_ALARM,
                     """{"hour":$hour,"minute":$minute,"message":"${message.orEmpty()}"}""",
                 )
@@ -926,44 +1267,80 @@ class DefaultAssistRuntimeHost(
                 val clocksDefault = app.defaultAppsStore
                     .get(DefaultAppCategory.CLOCKS)
                     ?.packageName
-                val alarmTime = ru.vox.core.data.goal.GoalTimestampVerifier.formatClockTime(hour, minute)
+                val alarmTime = ru.vox.core.data.goal.GoalTimestampVerifier.formatClockTime(
+                    hour,
+                    minute,
+                )
                 if (alarmTime != null) {
-                    AssistRuntime.alarmContext.noteSetAlarm(alarmTime)
+                    runtime.alarmContext.noteSetAlarm(alarmTime)
                     if (service != null) {
                         val nodes = service.currentDistilledNodes()
                         val pkg = service.lastSnapshotPackage()
-                        val clockOpen = ru.vox.assistant.device.AlarmClockUiClassifier.isLikelyClockPackage(pkg) ||
-                            (clocksDefault != null && pkg.equals(clocksDefault, ignoreCase = true))
-                        val existing = if (clockOpen) AlarmGoalVerifier.existingOneOff(nodes, alarmTime, message) else null
-                        if (existing != null && ClickOcclusionPolicy.shouldRefuse(existing, nodes) == null) {
+                        val clockOpen =
+                            ru.vox.assistant.device.AlarmClockUiClassifier.isLikelyClockPackage(
+                                pkg,
+                            ) ||
+                                (
+                                    clocksDefault != null &&
+                                        pkg.equals(clocksDefault, ignoreCase = true)
+                                    )
+                        val existing = if (clockOpen) {
+                            AlarmGoalVerifier.existingOneOff(
+                                nodes,
+                                alarmTime,
+                                message,
+                            )
+                        } else {
+                            null
+                        }
+                        if (existing != null &&
+                            ClickOcclusionPolicy.shouldRefuse(existing, nodes) == null
+                        ) {
                             val localeRu = locale == AgentLocale.RU
-                            val label = ClickTargetLabelPolicy.overlayAndSpeechLabel(existing, true, localeRu)
+                            val label = ClickTargetLabelPolicy.overlayAndSpeechLabel(
+                                existing,
+                                true,
+                                localeRu,
+                            )
                             val result = ToggleSetPolicy.execute(
                                 target = existing,
                                 desired = true,
-                                guard = AssistRuntime.toggleFlapGuard,
+                                guard = runtime.toggleFlapGuard,
                                 read = { service.currentDistilledNodes() },
                                 click = { n ->
-                                    service.performSemanticClick(n.id, highlightLabel = label, toggleOnly = true)
+                                    service.performSemanticClick(
+                                        n.id,
+                                        highlightLabel = label,
+                                        toggleOnly = true,
+                                    )
                                 },
                                 settle = {
                                     NavigationToolSupport.settleAndCapture(
                                         service,
                                         ScreenSettleMode.NORMAL,
-                                        AssistRuntime.actionTransparency?.tracker,
+                                        runtime.actionTransparency?.tracker,
                                     )
                                     Unit
                                 },
                                 localeRu = localeRu,
                                 log = { VoxDebugLog.i("A11y", it) },
                             )
-                            VoxDebugLog.i("AlarmClock", "reuse existing one-off $alarmTime verified=${result.verified}")
+                            VoxDebugLog.i(
+                                "AlarmClock",
+                                "reuse existing one-off $alarmTime verified=${result.verified}",
+                            )
                             val summary = AlarmGoalVerifier.verify(
                                 service.currentDistilledNodes(),
                                 AlarmGoalVerifier.Goal(alarmTime, true),
                                 localeRu,
                             ).honestMessage
-                            return@defaultRegistry if (result.verified) ToolResult.Ok(summary) else ToolResult.Err(summary)
+                            return@defaultRegistry if (result.verified) {
+                                ToolResult.Ok(
+                                    summary,
+                                )
+                            } else {
+                                ToolResult.Err(summary)
+                            }
                         }
                     }
                 }
@@ -993,7 +1370,7 @@ class DefaultAssistRuntimeHost(
                 )
             },
             setTimer = { lengthSeconds, message ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.SET_TIMER,
                     """{"length_seconds":$lengthSeconds,"message":"${message.orEmpty()}"}""",
                 )
@@ -1026,7 +1403,7 @@ class DefaultAssistRuntimeHost(
                 )
             },
             getWeather = { city ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.GET_WEATHER,
                     """{"city":"${city.orEmpty()}"}""",
                 )
@@ -1040,12 +1417,15 @@ class DefaultAssistRuntimeHost(
                 ToolResult.Ok("Запомнил: ${fact.text}")
             },
             forgetFact = { query ->
-                AssistRuntime.actionRecipeRecorder?.onToolUsed(BuiltinTools.FORGET_FACT)
-                if (memory.forgetFact(query)) ToolResult.Ok("Забыл факт: $query")
-                else ToolResult.Err("Факт не найден: $query")
+                runtime.actionRecipeRecorder?.onToolUsed(BuiltinTools.FORGET_FACT)
+                if (ru.vox.assistant.ui.assistant.deleteBoundFact(memory, query)) {
+                    ToolResult.Ok("Забыл факт.")
+                } else {
+                    ToolResult.Err("Факт не найден.")
+                }
             },
             createNote = { title, body ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.CREATE_NOTE,
                     """{"title":"${title.orEmpty()}","body":"$body"}""",
                 )
@@ -1061,7 +1441,7 @@ class DefaultAssistRuntimeHost(
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             composeEmail = { to, subject, body ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.COMPOSE_EMAIL,
                     """{"to":"$to","subject":"${subject.orEmpty()}","body":"${body.orEmpty()}"}""",
                 )
@@ -1078,11 +1458,11 @@ class DefaultAssistRuntimeHost(
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             openUrl = { url ->
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.OPEN_URL,
                     """{"url":"$url"}""",
                 )
-                val tracker = AssistRuntime.actionTransparency?.tracker
+                val tracker = runtime.actionTransparency?.tracker
                 val service = VoxAccessibilityService.instance
                 val before = NavigationToolSupport.capture(service)
                 val browserDefault = app.defaultAppsStore
@@ -1135,7 +1515,7 @@ class DefaultAssistRuntimeHost(
                     ?: return@defaultRegistry ToolResult.Err(
                         ru.vox.feature.a11y.AccessibilityServiceMessages.DISCONNECTED,
                     )
-                val tracker = AssistRuntime.actionTransparency?.tracker
+                val tracker = runtime.actionTransparency?.tracker
                 val parsed = UiActionArgsParser.parse(args)
                 val selector = UiActionArgsParser.selectorForScrollOrWait(parsed)
                     ?: parsed.selector
@@ -1146,7 +1526,7 @@ class DefaultAssistRuntimeHost(
                         "wait_for requires package_name and/or text/text_contains/content_desc/resource_id",
                     )
                 }
-                AssistRuntime.actionTransparency?.noteToolStep(
+                runtime.actionTransparency?.noteToolStep(
                     BuiltinTools.WAIT_FOR,
                     args,
                 )
@@ -1168,33 +1548,36 @@ class DefaultAssistRuntimeHost(
                 ToolResult.Ok(payload)
             },
             listPlanTasks = {
-                AssistRuntime.actionTransparency?.listPlanTasks()
+                runtime.actionTransparency?.listPlanTasks()
                     ?: ToolResult.Ok("План недоступен.")
             },
             addPlanTask = { title, details, note ->
-                AssistRuntime.actionTransparency?.addPlanTask(title, details, note)
+                runtime.actionTransparency?.addPlanTask(title, details, note)
                     ?: ToolResult.Err("План недоступен.")
             },
             editPlanTask = { idOrTitle, title, details, note ->
-                AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
+                runtime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
                     ?: ToolResult.Err("План недоступен.")
             },
-            deletePlanTask = { idOrTitle ->
-                AssistRuntime.actionRecipeRecorder?.onToolUsed(BuiltinTools.DELETE_PLAN_TASK)
-                AssistRuntime.actionTransparency?.deletePlanTask(idOrTitle)
-                    ?: ToolResult.Err("План недоступен.")
+            deletePlanTask = { idOrTitle, confirmedTitle, confirmedDetails ->
+                runtime.actionRecipeRecorder?.onToolUsed(BuiltinTools.DELETE_PLAN_TASK)
+                runtime.actionTransparency?.deletePlanTask(
+                    idOrTitle,
+                    confirmedTitle,
+                    confirmedDetails,
+                ) ?: ToolResult.Err("План недоступен.")
             },
             pauseCurrentTask = {
-                AssistRuntime.actionRecipeRecorder?.markInterrupted()
-                AssistRuntime.actionTransparency?.pauseCurrentTask(cancel = true)
+                runtime.actionRecipeRecorder?.markInterrupted()
+                runtime.actionTransparency?.pauseCurrentTask(cancel = true)
                     ?: ToolResult.Err("План недоступен.")
             },
             getLastAction = {
-                AssistRuntime.actionTransparency?.getLastAction()
+                runtime.actionTransparency?.getLastAction()
                     ?: ToolResult.Ok("Последний шаг неизвестен.")
             },
             resumePlanTask = { idOrTitle ->
-                AssistRuntime.actionTransparency?.resumePlanTask(idOrTitle)
+                runtime.actionTransparency?.resumePlanTask(idOrTitle)
                     ?: ToolResult.Err("План недоступен.")
             },
         )
@@ -1310,6 +1693,7 @@ class DefaultAssistRuntimeHost(
                 )
             },
             delete = { idOrTitle -> bridge.delete(idOrTitle) },
+            deleteBoundProject = bridge::deleteBoundProject,
             projects = { action, name, newName -> bridge.projects(action, name, newName) },
             share = { target, channel ->
                 val shared = bridge.shareText(target)
@@ -1349,6 +1733,7 @@ class DefaultAssistRuntimeHost(
                 )
             },
             delete = { idOrTitle -> notesBridge.delete(idOrTitle) },
+            deleteBoundNotebook = notesBridge::deleteBoundNotebook,
             notebooks = { action, name, newName ->
                 notesBridge.notebooks(action, name, newName)
             },
@@ -1389,8 +1774,31 @@ class DefaultAssistRuntimeHost(
             visionFallbackEnabledProvider = {
                 app.settingsStore.loadVisionSettings().enabled
             },
+            sensitiveCallPreparer = { toolName, arguments, defaultSummary ->
+                when (toolName) {
+                    VoxTasksTools.PROJECTS -> prepareCollectionDeletion(
+                        arguments,
+                        "проект",
+                    ) { name ->
+                        bridge.resolveProject(name)?.let { it.id to it.name }
+                    }
+                    VoxNotesTools.NOTEBOOKS -> prepareCollectionDeletion(
+                        arguments,
+                        "блокнот",
+                    ) { name ->
+                        notesBridge.resolveNotebook(name)?.let { it.id to it.name }
+                    }
+                    BuiltinTools.FORGET_FACT ->
+                        ru.vox.assistant.ui.assistant.prepareFactDeletion(arguments, memory)
+                    BuiltinTools.DELETE_PLAN_TASK ->
+                        runtime.actionTransparency
+                            ?.prepareDeleteConfirmation(arguments, defaultSummary)
+                            ?: ru.vox.core.agent.SensitiveCallPrep.Fail("План недоступен.")
+                    else -> ru.vox.core.agent.SensitiveCallPrep.Passthrough
+                }
+            },
             sessionContextPromptProvider = {
-                AssistRuntime.alarmContext.promptBlock(
+                runtime.alarmContext.promptBlock(
                     localeRu = VoxLocale.agentLocale(app) == AgentLocale.RU,
                 )
             },
@@ -1450,7 +1858,10 @@ private fun alarmDevice(
         ru.vox.assistant.device.AlarmClockPostLaunch.awaitClockOrTimeout(
             readScreen = {
                 val json = service.currentScreenJson()
-                ru.vox.assistant.device.AlarmClockPostLaunch.ScreenRead(service.lastSnapshotPackage(), json)
+                ru.vox.assistant.device.AlarmClockPostLaunch.ScreenRead(
+                    service.lastSnapshotPackage(),
+                    json,
+                )
             },
             knownClockPackages = ru.vox.assistant.device.AlarmClockUiClassifier.knownClockPackages +
                 listOfNotNull(clockPackage),
@@ -1459,7 +1870,11 @@ private fun alarmDevice(
     }
 
     override suspend fun scroll(down: Boolean): Boolean = ScrollTargetPolicy.scrollWithTabGuard(
-        direction = if (down) ScrollTargetPolicy.Direction.DOWN else ScrollTargetPolicy.Direction.UP,
+        direction = if (down) {
+            ScrollTargetPolicy.Direction.DOWN
+        } else {
+            ScrollTargetPolicy.Direction.UP
+        },
         excludedIds = excluded,
         readNodes = { service.currentDistilledNodes() },
         scrollNode = { id, d ->
@@ -1493,26 +1908,25 @@ private fun alarmDevice(
  * End-of-turn alarm list verification. Returns the reply and whether Plan may
  * mark COMPLETED. Failed goals get one idempotent set_toggle recovery.
  */
-internal suspend fun applyAlarmGoalGate(
+internal suspend fun AssistRuntime.applyAlarmGoalGate(
     context: Context,
     toolsUsed: List<String>,
     proposedReply: String,
     proposedMarkCompleted: Boolean,
     clockPackage: String? = null,
 ): Pair<String, Boolean> {
-    val goals = AssistRuntime.alarmContext.currentGoals()
+    val goals = alarmContext.currentGoals()
     val service = VoxAccessibilityService.instance
-    val mutated = toolsUsed.any { it == BuiltinTools.SET_ALARM || it == BuiltinTools.UI_ACTION }
-    val acted = toolsUsed.any { it in ALARM_GATE_TOOLS } &&
-        (mutated || !proposedReply.trimEnd().endsWith("?"))
+    val acted = AlarmGoalGatePolicy.shouldEvaluate(toolsUsed, proposedReply)
     if (goals.isEmpty() || service == null || !acted) {
-        AssistRuntime.alarmContext.finishTask(null)
+        alarmContext.finishTask(null)
         return proposedReply to proposedMarkCompleted
     }
     val localeRu = VoxLocale.agentLocale(context) == AgentLocale.RU
-    val device = alarmDevice(service, context, AssistRuntime.actionTransparency?.tracker, clockPackage)
-    val decision = AlarmGoalTurnGate.run(goals, device, AssistRuntime.toggleFlapGuard, localeRu)
-    AssistRuntime.alarmContext.finishTask(decision.verification)
+    val device =
+        alarmDevice(service, context, actionTransparency?.tracker, clockPackage)
+    val decision = AlarmGoalTurnGate.run(goals, device, toggleFlapGuard, localeRu)
+    alarmContext.finishTask(decision.verification)
     val verified = decision.spokenOverride ?: proposedReply
     val mixed = toolsUsed.any { it !in ALARM_GATE_TOOLS && it !in ALARM_GATE_NEUTRAL_TOOLS }
     val reply = if (mixed && decision.markCompleted) "$verified. $proposedReply" else verified
@@ -1533,6 +1947,49 @@ private val ALARM_GATE_TOOLS = setOf(
     BuiltinTools.READ_SCREEN,
     "action_memory_replay",
 )
+
+/**
+ * After a gated Telegram Send click: GoalAchieved, or unconfirmed (records the
+ * resume guard so a second adapter/`ui_action` Send cannot fire blindly).
+ */
+internal suspend fun AssistRuntime.settleTelegramUiSendClick(
+    telegram: TelegramAdapter,
+    turn: AssistRuntime.TelegramTurn?,
+    sendClickSucceeded: Boolean,
+): ToolResult? {
+    val decision = TelegramUiSendDecision.afterGuardedSendClick(
+        sendClickSucceeded = sendClickSucceeded,
+        chat = turn?.pendingChat,
+        text = turn?.pendingText,
+        beforeMessageCount = turn?.beforeMessageCount ?: 0,
+        sendStartedAt = turn?.sendStartedAt,
+        planTaskId = actionTransparency?.activePlanTaskId(),
+        verifyConfirmed = { messageText, beforeCount, started ->
+            telegram.verifyUiPathSend(
+                messageText = messageText,
+                beforeCount = beforeCount,
+                sendStartedAt = started,
+            )
+        },
+    )
+    return when (decision) {
+        is TelegramUiSendDecision.Outcome.Achieved -> {
+            turn?.receipts?.remember(
+                actionTransparency?.activePlanTaskId(),
+                turn.pendingChat.orEmpty(),
+                turn.pendingText.orEmpty(),
+            )
+            turn?.clearPendingHandoff()
+            actionTransparency?.persistUnconfirmedTelegramSends()
+            decision.result
+        }
+        is TelegramUiSendDecision.Outcome.Unconfirmed -> {
+            actionTransparency?.persistUnconfirmedTelegramSends()
+            decision.result
+        }
+        TelegramUiSendDecision.Outcome.NotApplicable -> null
+    }
+}
 
 internal fun isScrollAction(action: String?, direction: String?): Boolean {
     val a = action?.lowercase().orEmpty()

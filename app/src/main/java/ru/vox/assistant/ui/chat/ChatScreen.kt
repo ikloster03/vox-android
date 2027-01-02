@@ -72,8 +72,8 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.ChatTurn
-import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.SttListenGate
+import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.navigation.AssistantMenu
 import ru.vox.assistant.ui.navigation.AssistantMenuAction
 import ru.vox.core.audio.SttListener
@@ -88,18 +88,17 @@ private val ComposerShape = RoundedCornerShape(28.dp)
 private val DatePillShape = RoundedCornerShape(percent = 50)
 private val StatusPillShape = RoundedCornerShape(16.dp)
 
+@Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
-fun ChatScreen(
-    onOpenMemory: () -> Unit = {},
-    onOpenPlan: () -> Unit = {},
-) {
+fun ChatScreen(onOpenMemory: () -> Unit = {}, onOpenPlan: () -> Unit = {}) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val app = context.applicationContext as VoxApp
-    val host = remember { AssistRuntime.host }
-    val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
+    val host = app.runtime.host
+    val agentSession = app.agentSession
     val memory = remember { app.chatMemoryStore }
+    if (!storageReady(memory.loadState, memory::load)) return
 
     val turns by memory.messages.collectAsState()
     val agentState by agentSession.state.collectAsState()
@@ -155,7 +154,13 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(agentState.busy, agentState.awaitingConfirmation, agentState.statusLine, listening) {
+    LaunchedEffect(
+        agentState.busy,
+        agentState.awaitingConfirmation,
+        agentState.awaitingClarification,
+        agentState.statusLine,
+        listening,
+    ) {
         if (listening) return@LaunchedEffect
         status = when {
             agentState.busy -> agentState.statusLine.ifBlank {
@@ -163,6 +168,8 @@ fun ChatScreen(
             }
             agentState.awaitingConfirmation ->
                 context.getString(R.string.chat_status_need_confirmation)
+            agentState.awaitingClarification ->
+                context.getString(R.string.chat_status_need_clarification)
             else -> ""
         }
     }
@@ -170,11 +177,13 @@ fun ChatScreen(
     val listeningStatus = stringResource(R.string.chat_status_listening)
     val thinkingStatus = stringResource(R.string.chat_status_thinking)
     val awaitingStatus = stringResource(R.string.chat_status_awaiting_confirmation)
+    val awaitingClarificationStatus = stringResource(R.string.chat_status_awaiting_clarification)
     val readyStatus = stringResource(R.string.chat_status_ready)
     val headerStatus = when {
         listening -> status.ifBlank { listeningStatus }
         agentState.busy -> agentState.statusLine.ifBlank { thinkingStatus }
         agentState.awaitingConfirmation -> awaitingStatus
+        agentState.awaitingClarification -> awaitingClarificationStatus
         status.isNotBlank() -> status
         else -> readyStatus
     }
@@ -204,7 +213,7 @@ fun ChatScreen(
         // Phrase accepted → mic off immediately; never listen during/after the turn.
         releaseMic(reason = "phrase-accepted")
         agentSession.stopSpeaking()
-        if (AssistRuntime.host == null) {
+        if (app.runtime.host == null) {
             status = context.getString(R.string.chat_runtime_missing)
             return
         }
@@ -360,8 +369,10 @@ fun ChatScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        memory.clearChat()
-                        status = context.getString(R.string.chat_cleared)
+                        scope.launch {
+                            memory.clearChat()
+                            status = context.getString(R.string.chat_cleared)
+                        }
                         pendingClearChat = false
                     },
                     modifier = Modifier.semantics {
@@ -491,10 +502,7 @@ private fun ChatHeaderCapsule(
 }
 
 @Composable
-private fun DateSeparatorPill(
-    label: String,
-    modifier: Modifier = Modifier,
-) {
+private fun DateSeparatorPill(label: String, modifier: Modifier = Modifier) {
     val dateA11y = stringResource(R.string.chat_a11y_date, label)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Text(
@@ -511,10 +519,7 @@ private fun DateSeparatorPill(
 }
 
 @Composable
-private fun StatusPill(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
+private fun StatusPill(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
@@ -526,12 +531,9 @@ private fun StatusPill(
     )
 }
 
+@Suppress("LongMethod")
 @Composable
-private fun ChatBubble(
-    turn: ChatTurn,
-    isLastInGroup: Boolean,
-    modifier: Modifier = Modifier,
-) {
+private fun ChatBubble(turn: ChatTurn, isLastInGroup: Boolean, modifier: Modifier = Modifier) {
     val isUser = turn.role == ChatMemoryStore.ROLE_USER
     val label = if (isUser) {
         stringResource(R.string.chat_a11y_you)

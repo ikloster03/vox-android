@@ -31,6 +31,11 @@ include(":core-debug")
 include(":core-data")
 include(":core-llm")
 include(":core-agent")
+include(":core-domain")
 include(":core-audio-stt")
 include(":feature-voice-assistant")
 include(":feature-a11y")
+include(":feature-notes")
+
+// Architecture fitness (PR #89) — JVM Konsist + module-graph checks; keep apart from PR #90
+include(":architecture-fitness")
