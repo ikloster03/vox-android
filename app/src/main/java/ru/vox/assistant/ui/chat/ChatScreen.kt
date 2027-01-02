@@ -72,7 +72,6 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.ChatMemoryStore
 import ru.vox.assistant.data.ChatTurn
-import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.SttListenGate
 import ru.vox.assistant.ui.common.storageReady
 import ru.vox.assistant.ui.navigation.AssistantMenu
@@ -96,8 +95,8 @@ fun ChatScreen(onOpenMemory: () -> Unit = {}, onOpenPlan: () -> Unit = {}) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val app = context.applicationContext as VoxApp
-    val host = remember { AssistRuntime.host }
-    val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
+    val host = app.runtime.host
+    val agentSession = app.agentSession
     val memory = remember { app.chatMemoryStore }
     if (!storageReady(memory.loadState, memory::load)) return
 
@@ -214,7 +213,7 @@ fun ChatScreen(onOpenMemory: () -> Unit = {}, onOpenPlan: () -> Unit = {}) {
         // Phrase accepted → mic off immediately; never listen during/after the turn.
         releaseMic(reason = "phrase-accepted")
         agentSession.stopSpeaking()
-        if (AssistRuntime.host == null) {
+        if (app.runtime.host == null) {
             status = context.getString(R.string.chat_runtime_missing)
             return
         }

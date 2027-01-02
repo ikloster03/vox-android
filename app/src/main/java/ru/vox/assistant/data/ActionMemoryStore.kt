@@ -79,12 +79,14 @@ data class ActionRecipe(
  * Persistent action-recipe store with Stage 2 auto-record / auto-run counters.
  * Thread-safe JSON file under app filesDir.
  */
+@javax.inject.Singleton
 class ActionMemoryStore(
     private val file: File,
     private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
 ) {
+    @javax.inject.Inject
     constructor(
-        context: Context,
+        @dagger.hilt.android.qualifiers.ApplicationContext context: Context,
         storageDispatchers: StorageDispatchers = StorageDispatchers(),
     ) : this(File(context.filesDir, FILE_NAME), storageDispatchers)
 

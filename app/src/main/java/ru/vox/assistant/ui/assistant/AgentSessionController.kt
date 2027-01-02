@@ -37,6 +37,7 @@ class AgentSessionController(
     private val appScope: CoroutineScope,
     private val appContext: Context,
     private val host: AssistRuntime.Host,
+    private val runtime: AssistRuntime = AssistRuntime(),
     private val autoFactExtractor: AutoFactExtractor? = null,
     private val actionRecipeRecorder: ActionRecipeRecorder? = null,
     private val actionRecipeMatcher: ActionRecipeMatcher? = null,
@@ -152,11 +153,13 @@ class AgentSessionController(
     }
 
     fun ensureTts() {
+        if (runtime.resources.closed) return
         if (tts != null) {
             applyTtsLanguage()
             return
         }
         tts = TextToSpeech(appContext.applicationContext) { code ->
+            if (runtime.resources.closed) return@TextToSpeech
             if (code == TextToSpeech.SUCCESS) {
                 applyTtsLanguage()
                 ttsReady = true
@@ -174,6 +177,7 @@ class AgentSessionController(
     }
 
     private fun attachUtteranceListener() {
+        val finish = runtime.resources.guard(::markSpeakDone)
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 VoxDebugLog.d(TAG, "TTS onStart id=$utteranceId")
@@ -181,32 +185,32 @@ class AgentSessionController(
 
             override fun onDone(utteranceId: String?) {
                 VoxDebugLog.d(TAG, "TTS onDone id=$utteranceId")
-                markSpeakDone(utteranceId)
+                finish(utteranceId)
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
                 VoxDebugLog.w(TAG, "TTS onError id=$utteranceId")
-                markSpeakDone(utteranceId)
+                finish(utteranceId)
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
                 VoxDebugLog.w(TAG, "TTS onError id=$utteranceId code=$errorCode")
-                markSpeakDone(utteranceId)
+                finish(utteranceId)
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
                 VoxDebugLog.d(TAG, "TTS onStop id=$utteranceId interrupted=$interrupted")
                 // Interrupted stop (user typed / listen-again) must not trigger auto-listen.
                 if (!interrupted) {
-                    markSpeakDone(utteranceId)
+                    finish(utteranceId)
                 }
             }
         })
     }
 
     private fun markSpeakDone(utteranceId: String?) {
-        if (suppressSpeakDone) return
+        if (runtime.resources.closed || suppressSpeakDone) return
         // Step narration must never complete the final-reply auto-listen contract.
         if (StepTtsDispatch.shouldIgnoreUtteranceForAutoListen(utteranceId)) {
             VoxDebugLog.d(TAG, "TTS step done ignored for auto-listen id=$utteranceId")
@@ -233,6 +237,7 @@ class AgentSessionController(
 
     @Synchronized
     fun submit(userText: String, planTaskId: String? = null, scenarioTurn: Boolean = false) {
+        if (runtime.resources.closed) return
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
         ensureTts()
@@ -475,8 +480,8 @@ class AgentSessionController(
                     }
                     else -> Unit
                 }
-                AssistRuntime.toggleFlapGuard.reset()
-                AssistRuntime.alarmContext.beginTask(
+                runtime.toggleFlapGuard.reset()
+                runtime.alarmContext.beginTask(
                     ActionTransparencyCoordinator.stripResumeAnnotations(text),
                 )
             } else if (
@@ -503,10 +508,10 @@ class AgentSessionController(
                         TelegramResumeSendGuard.noteUserText(text, it)
                     }
                 }
-                AssistRuntime.toggleFlapGuard.reset()
+                runtime.toggleFlapGuard.reset()
                 val resumeText = actionTransparency?.currentRunInstruction()
                     ?: text
-                AssistRuntime.alarmContext.beginTask(
+                runtime.alarmContext.beginTask(
                     ActionTransparencyCoordinator.stripResumeAnnotations(resumeText),
                 )
             }
@@ -532,7 +537,7 @@ class AgentSessionController(
                     ) {
                         is ActionRecipeReplayer.Outcome.Success -> {
                             actionRecipeRecorder?.clear()
-                            val (rawReply, replayCompleted) = applyAlarmGoalGate(
+                            val (rawReply, replayCompleted) = runtime.applyAlarmGoalGate(
                                 context = appContext,
                                 toolsUsed = listOf("action_memory_replay"),
                                 proposedReply = "Готово.",
@@ -701,10 +706,10 @@ class AgentSessionController(
                 val (rawReply, gatedCompleted) = if (uncertainSend &&
                     result.outcome == AgentTurnOutcome.Completed
                 ) {
-                    AssistRuntime.alarmContext.finishTask(null)
+                    runtime.alarmContext.finishTask(null)
                     "Отправка в Telegram не подтверждена. Проверьте чат." to false
                 } else if (applyGoalGate) {
-                    applyAlarmGoalGate(
+                    runtime.applyAlarmGoalGate(
                         context = appContext,
                         toolsUsed = result.toolsUsed,
                         proposedReply = modelReply,
@@ -713,7 +718,7 @@ class AgentSessionController(
                     )
                 } else {
                     if (!isPendingReply || resumePendingRun) {
-                        AssistRuntime.alarmContext.finishTask(null)
+                        runtime.alarmContext.finishTask(null)
                     }
                     modelReply to handoff.markCompleted
                 }
@@ -831,6 +836,7 @@ class AgentSessionController(
     }
 
     private fun emitSpeak(text: String, utteranceId: String) {
+        if (runtime.resources.closed) return
         if (text.isBlank()) return
         val sanitized = ru.vox.core.agent.UserFacingSpeechSanitizer.forSpeech(text)
         if (sanitized.isBlank()) return

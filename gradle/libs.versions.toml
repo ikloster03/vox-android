@@ -1,4 +1,6 @@
 [versions]
+hilt = "2.52"
+ksp = "2.0.21-1.0.28"
 # --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
 # Keep this block separate from architecture-fitness (PR #89) catalog edits.
 detekt = "1.23.8"
@@ -28,6 +30,9 @@ mediapipeTasksGenai = "0.10.35"
 konsist = "0.17.3"
 
 [libraries]
+hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
+hilt-compiler = { module = "com.google.dagger:hilt-compiler", version.ref = "hilt" }
+hilt-testing = { module = "com.google.dagger:hilt-android-testing", version.ref = "hilt" }
 # --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
 detekt-cli = { group = "io.gitlab.arturbosch.detekt", name = "detekt-cli", version.ref = "detekt" }
 ktlint-cli = { group = "com.pinterest.ktlint", name = "ktlint-cli", version.ref = "ktlint" }
@@ -63,6 +68,8 @@ mediapipe-tasks-genai = { group = "com.google.mediapipe", name = "tasks-genai", 
 konsist = { group = "com.lemonappdev", name = "konsist", version.ref = "konsist" }
 
 [plugins]
+hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 # --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
 detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
 ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlintGradle" }

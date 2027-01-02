@@ -72,7 +72,6 @@ import ru.vox.assistant.i18n.VoxLocale
 import ru.vox.assistant.mcp.McpToolBridge
 import ru.vox.assistant.mcp.McpToolExecutor
 import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
-import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.settings.SettingsChrome
 import ru.vox.assistant.ui.settings.SettingsGroupCard
@@ -102,7 +101,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
     var logStatus by remember { mutableStateOf("") }
     var logsExpanded by remember { mutableStateOf(true) }
 
-    val stt = remember {
+    val stt = remember(app.runtime) {
         DefaultAssistRuntimeHost(app).createStt(context.applicationContext)
     }
     var sttPending by remember { mutableStateOf(false) }
@@ -115,7 +114,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, stt) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && sttPending) releaseMic()
         }
@@ -130,7 +129,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
         logPreview = VoxDebugLog.formatLines()
     }
 
-    fun transparency() = AssistRuntime.actionTransparency ?: app.actionTransparency
+    fun transparency() = app.runtime.actionTransparency ?: app.actionTransparency
 
     fun buildOrchestrator(): AgentOrchestrator {
         val config = app.settingsStore.loadConfig()
@@ -412,11 +411,11 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                 if (result.ok) ToolResult.Ok(result.message) else ToolResult.Err(result.message)
             },
             listPlanTasks = {
-                AssistRuntime.actionTransparency?.listPlanTasks()
+                app.runtime.actionTransparency?.listPlanTasks()
                     ?: ToolResult.Ok(app.planRepository.formatListForTool())
             },
             addPlanTask = { title, details, note ->
-                AssistRuntime.actionTransparency?.addPlanTask(title, details, note)
+                app.runtime.actionTransparency?.addPlanTask(title, details, note)
                     ?: run {
                         when (
                             val task = app.planRepository.addAsync(title, details, note)
@@ -429,26 +428,26 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     }
             },
             editPlanTask = { idOrTitle, title, details, note ->
-                AssistRuntime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
+                app.runtime.actionTransparency?.editPlanTask(idOrTitle, title, details, note)
                     ?: ToolResult.Err("План недоступен.")
             },
             deletePlanTask = { idOrTitle, confirmedTitle, confirmedDetails ->
-                AssistRuntime.actionTransparency?.deletePlanTask(
+                app.runtime.actionTransparency?.deletePlanTask(
                     idOrTitle,
                     confirmedTitle,
                     confirmedDetails,
                 ) ?: ToolResult.Err("План недоступен.")
             },
             pauseCurrentTask = {
-                AssistRuntime.actionTransparency?.pauseCurrentTask(cancel = false)
+                app.runtime.actionTransparency?.pauseCurrentTask(cancel = false)
                     ?: ToolResult.Ok("Поставил текущую задачу на паузу.")
             },
             getLastAction = {
-                AssistRuntime.actionTransparency?.getLastAction()
+                app.runtime.actionTransparency?.getLastAction()
                     ?: ToolResult.Ok("Последний шаг неизвестен.")
             },
             resumePlanTask = { idOrTitle ->
-                AssistRuntime.actionTransparency?.resumePlanTask(idOrTitle)
+                app.runtime.actionTransparency?.resumePlanTask(idOrTitle)
                     ?: ToolResult.Err("План недоступен.")
             },
         )
@@ -569,7 +568,7 @@ fun CommandTestScreen(modifier: Modifier = Modifier) {
                     BuiltinTools.FORGET_FACT ->
                         ru.vox.assistant.ui.assistant.prepareFactDeletion(arguments, memory)
                     BuiltinTools.DELETE_PLAN_TASK ->
-                        AssistRuntime.actionTransparency
+                        app.runtime.actionTransparency
                             ?.prepareDeleteConfirmation(arguments, defaultSummary)
                             ?: ru.vox.core.agent.SensitiveCallPrep.Fail("План недоступен.")
                     else -> ru.vox.core.agent.SensitiveCallPrep.Passthrough

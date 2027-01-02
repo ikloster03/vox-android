@@ -29,7 +29,6 @@ class ActionTransparencyPersistFailureTest {
     @Before
     fun setUp() {
         TelegramResumeSendGuard.reset()
-        AssistRuntime.resumeGuardAllowAsk = false
         fs = ControllablePlanFileSystem()
         repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME), fs)
         coord = ActionTransparencyCoordinator(
