@@ -100,6 +100,12 @@ android {
                 signingConfigs.getByName("debug")
             }
         }
+        create("benchmark") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
         debug {
             // Optional: -PvoxSignDebugWithRelease=true to exercise the release keystore on debug.
             val signDebugWithRelease =
@@ -143,6 +149,12 @@ android {
     }
 }
 
+// Measure the launcher on x86_64 without packaging arm64-only speech binaries.
+// Neither debug nor release changes ABI, signing, or packaging.
+androidComponents.onVariants(androidComponents.selector().withBuildType("benchmark")) {
+    it.packaging.jniLibs.excludes.add("**/*.so")
+}
+
 // Anti-flap Release E2E smoke suite (deterministic; gate for release.yml).
 afterEvaluate {
     val debugUnitTest = tasks.named<Test>("testDebugUnitTest").get()
@@ -167,7 +179,17 @@ afterEvaluate {
     }
 }
 
+// Emulator fixtures use fake device actions and never load the ARM speech libraries.
+if (providers.gradleProperty("voxDeviceTest").orNull == "true") {
+    androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.excludes.add("**/*.so")
+    }
+}
+
 dependencies {
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     testImplementation(libs.hilt.testing)

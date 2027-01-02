@@ -27,6 +27,7 @@ dependencyResolutionManagement {
 rootProject.name = "vox-android"
 
 include(":app")
+include(":macrobenchmark")
 include(":core-debug")
 include(":core-data")
 include(":core-llm")

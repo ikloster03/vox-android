@@ -23,7 +23,13 @@ permissions:
   contents: write
 
 jobs:
+  performance:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/startup.yml
+
   release:
+    needs: performance
     runs-on: ubuntu-latest
     permissions:
       contents: write
