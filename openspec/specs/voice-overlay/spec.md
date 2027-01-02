@@ -85,3 +85,15 @@ Before TTS and before committing the overlay `responseText` for a finished agent
 #### Scenario: Tool error dump is not spoken
 - **WHEN** the agent reply contains a `ScreenFailureContext` dump
 - **THEN** `emitSpeak` / spoken text omits `Контекст экрана` / node lists while a brief human summary remains
+
+### Requirement: Assistant presentation lifecycle
+
+Vox SHALL keep rendering independent of ongoing execution and restrict listening to an active input or confirmation window.
+
+#### Scenario: The screen reattaches during a pending confirmation
+- **WHEN** the screen reattaches during a pending confirmation
+- **THEN** the current prompt remains available without executing the tool or replaying an already consumed effect
+
+#### Scenario: The user switches to text input or dismisses the overlay during speech
+- **WHEN** the user switches to text input or dismisses the overlay during speech
+- **THEN** the microphone closes and a late TTS callback cannot start listening again

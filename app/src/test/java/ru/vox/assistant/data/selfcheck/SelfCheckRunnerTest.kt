@@ -196,7 +196,8 @@ class SelfCheckRunnerTest {
                 engineId = "mediapipe-tasks-genai",
                 latencyMs = 250,
                 responseLen = 3,
-                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai latencyMs=250 responseLen=3",
+                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai " +
+                    "latencyMs=250 responseLen=3",
             ),
         )
         val runner = SelfCheckRunner(deps, clockMs = tickingClock())
@@ -217,7 +218,8 @@ class SelfCheckRunnerTest {
                 engineId = "mediapipe-tasks-genai",
                 timedOut = true,
                 errorClass = "timeout",
-                note = "reason=timeout error=timeout model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai",
+                note = "reason=timeout error=timeout model=qwen25-1.5b-instruct-q8 " +
+                    "engine=mediapipe-tasks-genai",
             ),
             throwOnOnDeviceLlm = true,
         )
@@ -244,7 +246,9 @@ class SelfCheckRunnerTest {
         val item = state.items.first { it.id == SelfCheckRunner.ID_LOCAL_STT }
         assertEquals(SelfCheckStatus.SKIP, item.status)
         val voice = state.items.first { it.id == SelfCheckRunner.ID_VOICE }
-        assertTrue(voice.note.contains("com.google.android.tts") || voice.status == SelfCheckStatus.PASS)
+        assertTrue(
+            voice.note.contains("com.google.android.tts") || voice.status == SelfCheckStatus.PASS,
+        )
     }
 
     @Test
@@ -277,7 +281,8 @@ class SelfCheckRunnerTest {
                 engineId = "sherpa-onnx",
                 errorClass = "file_invalid",
                 released = true,
-                note = "reason=file_invalid error=file_invalid model=whisper-small-int8 engine=sherpa-onnx",
+                note = "reason=file_invalid error=file_invalid model=whisper-small-int8 " +
+                    "engine=sherpa-onnx",
             ),
         )
         val runner = SelfCheckRunner(deps, clockMs = tickingClock())
@@ -304,7 +309,8 @@ class SelfCheckRunnerTest {
                 engineId = "mediapipe-tasks-genai",
                 latencyMs = 100,
                 responseLen = 2,
-                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai latencyMs=100 responseLen=2",
+                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai " +
+                    "latencyMs=100 responseLen=2",
             ),
         )
         val runner = SelfCheckRunner(deps, clockMs = tickingClock())
@@ -390,20 +396,16 @@ class SelfCheckRunnerTest {
             hideCount.incrementAndGet()
         }
 
-        override fun probeTasks(): CrudProbeResult {
-            return try {
-                CrudProbeResult(true, "crud=ok")
-            } finally {
-                tasksCleaned.set(true)
-            }
+        override suspend fun probeTasks(): CrudProbeResult = try {
+            CrudProbeResult(true, "crud=ok")
+        } finally {
+            tasksCleaned.set(true)
         }
 
-        override fun probeNotes(): CrudProbeResult {
-            return try {
-                CrudProbeResult(true, "crud=ok")
-            } finally {
-                notesCleaned.set(true)
-            }
+        override suspend fun probeNotes(): CrudProbeResult = try {
+            CrudProbeResult(true, "crud=ok")
+        } finally {
+            notesCleaned.set(true)
         }
 
         override fun probePlan(): PlanProbeResult =
@@ -412,28 +414,26 @@ class SelfCheckRunnerTest {
         override fun probeMemory(): MemoryProbeResult =
             MemoryProbeResult(factCount = 3, recipeCount = 1)
 
-        override suspend fun probeVoice(): VoiceProbeResult =
-            voice ?: VoiceProbeResult(
-                ttsOk = true,
-                ttsLocale = "ru_RU",
-                ttsNote = "source=session init=ok",
-                sttResolvedPackage = "com.google.android.tts",
-                sttIsSelfPackage = false,
-                sttNote = "candidates=2 resolved=com.google.android.tts",
-            )
+        override suspend fun probeVoice(): VoiceProbeResult = voice ?: VoiceProbeResult(
+            ttsOk = true,
+            ttsLocale = "ru_RU",
+            ttsNote = "source=session init=ok",
+            sttResolvedPackage = "com.google.android.tts",
+            sttIsSelfPackage = false,
+            sttNote = "candidates=2 resolved=com.google.android.tts",
+        )
 
-        override fun probeLlm(): LlmProbeResult =
-            llm ?: LlmProbeResult(
-                provider = "deepseek",
-                model = "deepseek-chat",
-                apiKeyConfigured = true,
-                onDeviceMode = "HYBRID_FALLBACK",
-                onDeviceEngine = "mediapipe-tasks-genai",
-                onDeviceActiveModel = "qwen25-1.5b-instruct-q8",
-                downloadedCount = 1,
-                lastError = null,
-                connectivity = "skipped_offline_safe",
-            )
+        override fun probeLlm(): LlmProbeResult = llm ?: LlmProbeResult(
+            provider = "deepseek",
+            model = "deepseek-chat",
+            apiKeyConfigured = true,
+            onDeviceMode = "HYBRID_FALLBACK",
+            onDeviceEngine = "mediapipe-tasks-genai",
+            onDeviceActiveModel = "qwen25-1.5b-instruct-q8",
+            downloadedCount = 1,
+            lastError = null,
+            connectivity = "skipped_offline_safe",
+        )
 
         override suspend fun probeOnDeviceLlmSmoke(): OnDeviceLlmSmokeProbeResult {
             if (throwOnOnDeviceLlm) error("llm_boom")
@@ -444,24 +444,23 @@ class SelfCheckRunnerTest {
                 engineId = "mediapipe-tasks-genai",
                 latencyMs = 100,
                 responseLen = 2,
-                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai latencyMs=100 responseLen=2",
+                note = "model=qwen25-1.5b-instruct-q8 engine=mediapipe-tasks-genai " +
+                    "latencyMs=100 responseLen=2",
             )
         }
 
-        override suspend fun probeLocalStt(): LocalSttProbeResult {
-            return try {
-                localStt ?: LocalSttProbeResult(
-                    downloadedCount = 1,
-                    ok = true,
-                    modelSlug = "whisper-small-int8",
-                    engineId = "sherpa-onnx",
-                    initMs = 8,
-                    released = true,
-                    note = "engine=sherpa-onnx model=whisper-small-int8 initMs=8",
-                )
-            } finally {
-                localSttReleased.set(true)
-            }
+        override suspend fun probeLocalStt(): LocalSttProbeResult = try {
+            localStt ?: LocalSttProbeResult(
+                downloadedCount = 1,
+                ok = true,
+                modelSlug = "whisper-small-int8",
+                engineId = "sherpa-onnx",
+                initMs = 8,
+                released = true,
+                note = "engine=sherpa-onnx model=whisper-small-int8 initMs=8",
+            )
+        } finally {
+            localSttReleased.set(true)
         }
 
         override suspend fun probeSafeNavigation(): NavProbeResult {

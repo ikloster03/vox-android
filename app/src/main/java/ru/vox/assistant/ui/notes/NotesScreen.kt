@@ -6,9 +6,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,11 +43,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,8 +55,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -69,17 +68,19 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.ui.common.StorageLoadStatusBanner
 import ru.vox.assistant.ui.components.VoxCompactListStyle
+import ru.vox.core.data.notes.NoteAutosave
 import ru.vox.core.data.notes.NoteFragmentHelper
 import ru.vox.core.data.notes.NoteNotebook
-import ru.vox.core.data.notes.NotePatch
-import ru.vox.core.data.notes.OptionalBool
-import ru.vox.core.data.notes.OptionalNoteString
-import ru.vox.core.data.notes.VoxNote
+import ru.vox.core.data.storage.StorageLoadState
+import ru.vox.feature.notes.NotesAction
+import ru.vox.feature.notes.NotesPureWriterSelection
+import ru.vox.feature.notes.NotesRoute
+import ru.vox.feature.notes.Notice
 
 @OptIn(
     androidx.compose.material3.ExperimentalMaterial3Api::class,
@@ -89,506 +90,394 @@ import ru.vox.core.data.notes.VoxNote
 fun NotesScreen() {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
-    val store = remember { app.voxNotesStore }
-    val lastOpenedStore = remember { NotesLastOpenedStore(context) }
-    val allNotes by store.notes.collectAsState()
-    val notebooks by store.notebooks.collectAsState()
-    val scope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val imeVisible = WindowInsets.isImeVisible
-
-    var notebookFilter by remember { mutableStateOf<NotesNotebookFilter>(NotesNotebookFilter.All) }
-    var drawerSort by remember { mutableStateOf(NotesDrawerSort.UpdatedNewest) }
-    var drawerQuery by remember { mutableStateOf("") }
-    var showNotebooksSheet by remember { mutableStateOf(false) }
-    var showAddNotebook by remember { mutableStateOf(false) }
-    var newNotebookName by remember { mutableStateOf("") }
-    var renameNotebook by remember { mutableStateOf<NoteNotebook?>(null) }
-    var renameValue by remember { mutableStateOf("") }
-    var pendingDeleteNote by remember { mutableStateOf<VoxNote?>(null) }
-    var pendingDeleteNotebook by remember { mutableStateOf<NoteNotebook?>(null) }
-    var overflowOpen by remember { mutableStateOf(false) }
-    var cursorParagraph by remember { mutableIntStateOf(1) }
-
-    val untitled = stringResource(R.string.notes_untitled)
-    val allNotesLabel = stringResource(R.string.notes_notebooks_all_label)
-
-    val filteredForEditor = remember(allNotes, notebookFilter) {
-        NotesPureWriterSelection.filterNotes(allNotes, notebookFilter)
-    }
-    var activeNoteId by remember {
-        mutableStateOf(lastOpenedStore.getLastOpenedNoteId())
-    }
-
-    LaunchedEffect(filteredForEditor, notebookFilter) {
-        val resolved = NotesPureWriterSelection.resolveActiveNoteId(
-            filteredForEditor,
-            activeNoteId,
-        )
-        if (resolved != activeNoteId) {
-            activeNoteId = resolved
+    NotesRoute(app.voxNotesStore, app.noteAutosave, announce = { notice, name ->
+        val message = when (notice) {
+            Notice.Created -> R.string.notes_announced_created
+            Notice.Deleted -> R.string.notes_announced_deleted
+            Notice.NotebookCreated -> R.string.notes_announced_notebook_created
+            Notice.NotebookRenamed -> R.string.notes_announced_notebook_renamed
+            Notice.NotebookDeleted -> R.string.notes_announced_notebook_deleted
         }
-    }
+        Toast.makeText(context, context.getString(message, name), Toast.LENGTH_SHORT).show()
+    }) { state, send ->
+        val allNotes = state.notes
+        val notebooks = state.notebooks
+        val loadState = state.load
+        val notebookFilter = state.filter
+        val drawerSort = state.sort
+        val drawerQuery = state.query
+        val pendingDeleteNote = state.pendingDelete
+        val scope = rememberCoroutineScope()
+        val drawerState = rememberDrawerState(DrawerValue.Closed)
+        val imeVisible = WindowInsets.isImeVisible
 
-    val activeNote = activeNoteId?.let { id -> allNotes.firstOrNull { it.id == id } }
-    var titleValue by remember { mutableStateOf(TextFieldValue("")) }
-    var bodyValue by remember { mutableStateOf(TextFieldValue("")) }
-    var preserveOriginal by remember { mutableStateOf(false) }
-    var loadedNoteId by remember { mutableLongStateOf(-1L) }
-    var dirty by remember { mutableStateOf(false) }
+        var showNotebooksSheet by remember { mutableStateOf(false) }
+        var showAddNotebook by remember { mutableStateOf(false) }
+        var newNotebookName by remember { mutableStateOf("") }
+        var renameNotebook by remember { mutableStateOf<NoteNotebook?>(null) }
+        var renameValue by remember { mutableStateOf("") }
+        var pendingDeleteNotebook by remember { mutableStateOf<NoteNotebook?>(null) }
+        var overflowOpen by remember { mutableStateOf(false) }
+        var cursorParagraph by remember(state.editorKey) { mutableIntStateOf(1) }
 
-    LaunchedEffect(activeNote?.id) {
-        val note = activeNote
-        if (note == null) {
-            if (loadedNoteId != -2L) {
-                titleValue = TextFieldValue("")
-                bodyValue = TextFieldValue("")
-                preserveOriginal = false
-                loadedNoteId = -2L
-                dirty = false
-                cursorParagraph = 1
+        val untitled = stringResource(R.string.notes_untitled)
+        val allNotesLabel = stringResource(R.string.notes_notebooks_all_label)
+        val retryLabel = stringResource(R.string.storage_retry)
+
+        if (loadState != StorageLoadState.Ready && allNotes.isEmpty()) {
+            Column {
+                StorageLoadStatusBanner(loadState) { send(NotesAction.Reload) }
             }
-            return@LaunchedEffect
+            return@NotesRoute
         }
-        if (note.id == loadedNoteId) return@LaunchedEffect
-        if (dirty) {
-            // Local typing already created/switched this id — keep the in-progress text.
-            loadedNoteId = note.id
-            lastOpenedStore.setLastOpenedNoteId(note.id)
-            return@LaunchedEffect
+        val editor = state.editorKey
+        val activeNoteId = state.selected
+        val saveFailed = state.failed
+        val activeNote = allNotes.firstOrNull { it.id == activeNoteId }
+        var titleValue by remember(editor) {
+            mutableStateOf(TextFieldValue(state.text.title.takeUnless { it == untitled }.orEmpty()))
         }
-        titleValue = TextFieldValue(
-            if (note.title == untitled) "" else note.title,
-        )
-        bodyValue = TextFieldValue(note.content)
-        preserveOriginal = note.preserveOriginalText
-        loadedNoteId = note.id
-        cursorParagraph = 1
-        lastOpenedStore.setLastOpenedNoteId(note.id)
-    }
-
-    fun persistActive(force: Boolean = false) {
-        val id = activeNoteId ?: return
-        if (!dirty && !force) return
-        val title = titleValue.text.trim().ifEmpty { untitled }
-        store.updateNote(
-            id,
-            NotePatch(
-                title = title,
-                content = OptionalNoteString(bodyValue.text),
-                preserveOriginalText = OptionalBool(preserveOriginal),
-            ),
-        )
-        dirty = false
-    }
-
-    LaunchedEffect(titleValue.text, bodyValue.text, preserveOriginal, activeNoteId) {
-        if (activeNoteId == null || !dirty) return@LaunchedEffect
-        delay(450)
-        persistActive()
-    }
-
-    fun createBlankNote(announce: Boolean = true): VoxNote {
-        persistActive()
-        val notebookId = (notebookFilter as? NotesNotebookFilter.Notebook)?.id
-        val note = store.createNote(
-            title = untitled,
-            content = "",
-            notebookId = notebookId,
-            preserveOriginalText = false,
-        )
-        titleValue = TextFieldValue("")
-        bodyValue = TextFieldValue("")
-        preserveOriginal = false
-        cursorParagraph = 1
-        dirty = false
-        loadedNoteId = note.id
-        activeNoteId = note.id
-        lastOpenedStore.setLastOpenedNoteId(note.id)
-        if (announce) {
-            Toast.makeText(
-                context,
-                context.getString(R.string.notes_announced_created, note.title),
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
-        return note
-    }
-
-    fun ensureNoteForTyping(): Long {
-        activeNoteId?.let { return it }
-        val note = createBlankNote(announce = false)
-        dirty = true
-        return note.id
-    }
-
-    val drawerNotes = remember(allNotes, notebookFilter, drawerQuery, drawerSort) {
-        NotesPureWriterSelection.drawerNotes(
-            notes = allNotes,
-            filter = notebookFilter,
-            query = drawerQuery,
-            sort = drawerSort,
-        )
-    }
-    val notebookPillLabel = NotesPureWriterSelection.notebookLabel(
-        filter = notebookFilter,
-        notebooks = notebooks,
-        allLabel = allNotesLabel,
-    )
-    val totalWords = PureWriterWordCounter.countWords(bodyValue.text)
-    val currentWord = PureWriterWordCounter.wordIndexAtCursor(
-        bodyValue.text,
-        bodyValue.selection.start,
-    )
-    val paragraphs = remember(bodyValue.text) { NoteFragmentHelper.paragraphs(bodyValue.text) }
-
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = true,
-        drawerContent = {
-            NotesDrawerPanel(
-                notes = drawerNotes,
-                activeNoteId = activeNoteId,
-                notebookSubtitle = notebookPillLabel,
-                sort = drawerSort,
-                query = drawerQuery,
-                onQueryChange = { drawerQuery = it },
-                onToggleSort = {
-                    drawerSort = when (drawerSort) {
-                        NotesDrawerSort.UpdatedNewest -> NotesDrawerSort.TitleAsc
-                        NotesDrawerSort.TitleAsc -> NotesDrawerSort.UpdatedNewest
-                    }
-                },
-                onOpenNote = { note ->
-                    persistActive()
-                    activeNoteId = note.id
-                    lastOpenedStore.setLastOpenedNoteId(note.id)
-                    dirty = false
-                    scope.launch { drawerState.close() }
-                },
-                onDeleteNote = { pendingDeleteNote = it },
+        var bodyValue by remember(editor) { mutableStateOf(TextFieldValue(state.text.body)) }
+        var preserveOriginal by remember(editor) { mutableStateOf(state.text.preserve) }
+        fun queuePersist() {
+            val text = NoteAutosave.Text(
+                titleValue.text.trim().ifEmpty { untitled },
+                bodyValue.text,
+                preserveOriginal,
             )
-        },
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .imePadding(),
+            send(NotesAction.Edit(editor, text))
+        }
+
+        val drawerNotes = remember(allNotes, notebookFilter, drawerQuery, drawerSort) {
+            state.drawerNotes
+        }
+        val notebookPillLabel = NotesPureWriterSelection.notebookLabel(
+            filter = notebookFilter,
+            notebooks = notebooks,
+            allLabel = allNotesLabel,
+        )
+        val totalWords = PureWriterWordCounter.countWords(bodyValue.text)
+        val currentWord = PureWriterWordCounter.wordIndexAtCursor(
+            bodyValue.text,
+            bodyValue.selection.start,
+        )
+        val paragraphs = remember(bodyValue.text) { NoteFragmentHelper.paragraphs(bodyValue.text) }
+
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = true,
+            drawerContent = {
+                NotesDrawerPanel(
+                    notes = drawerNotes,
+                    activeNoteId = activeNoteId,
+                    notebookSubtitle = notebookPillLabel,
+                    sort = drawerSort,
+                    query = drawerQuery,
+                    onQueryChange = { send(NotesAction.Search(it)) },
+                    onToggleSort = { send(NotesAction.ToggleSort) },
+                    onOpenNote = { note ->
+                        send(NotesAction.Select(note.id))
+                        scope.launch { drawerState.close() }
+                    },
+                    onDeleteNote = { send(NotesAction.RequestDelete(it)) },
+                )
+            },
         ) {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 12.dp)
-                    .padding(
-                        bottom = if (imeVisible) {
-                            12.dp
-                        } else {
-                            (VoxCompactListStyle.FAB_SIZE_DP +
-                                VoxCompactListStyle.FAB_ABOVE_PILL_GAP_DP + 8).dp
-                        },
-                    ),
+                    .background(MaterialTheme.colorScheme.background)
+                    .imePadding(),
             ) {
-                NotesTopBar(
-                    titleValue = titleValue,
-                    onTitleChange = { value ->
-                        ensureNoteForTyping()
-                        titleValue = value
-                        dirty = true
-                    },
-                    onOpenDrawer = { scope.launch { drawerState.open() } },
-                    onShare = {
-                        val note = activeNote ?: return@NotesTopBar
-                        persistActive(force = true)
-                        val fresh = store.getNote(note.id) ?: note
-                        shareNoteAsTxt(context, fresh)
-                    },
-                    overflowOpen = overflowOpen,
-                    onOverflowOpenChange = { overflowOpen = it },
-                    preserveOriginal = preserveOriginal,
-                    onTogglePreserve = {
-                        ensureNoteForTyping()
-                        preserveOriginal = !preserveOriginal
-                        dirty = true
-                    },
-                    onPrevParagraph = {
-                        cursorParagraph = NoteFragmentHelper.prevIndex(
-                            bodyValue.text,
-                            cursorParagraph,
-                        )
-                    },
-                    onNextParagraph = {
-                        cursorParagraph = NoteFragmentHelper.nextIndex(
-                            bodyValue.text,
-                            cursorParagraph,
-                        )
-                    },
-                    fragmentStatus = stringResource(
-                        R.string.notes_fragment_status,
-                        cursorParagraph,
-                        paragraphs.size.coerceAtLeast(0),
-                    ),
-                    canShareOrDelete = activeNote != null,
-                    onDelete = { pendingDeleteNote = activeNote },
-                    wordCurrent = currentWord,
-                    wordTotal = totalWords,
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val bodyA11y = stringResource(R.string.notes_field_content)
-                val bodyPlaceholder = stringResource(R.string.notes_body_placeholder)
-                Box(
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    BasicTextField(
-                        value = bodyValue,
-                        onValueChange = { value ->
-                            ensureNoteForTyping()
-                            bodyValue = value
-                            dirty = true
-                        },
-                        textStyle = TextStyle(
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontSize = 17.sp,
-                            lineHeight = 28.sp,
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 12.dp)
+                        .padding(
+                            bottom = if (imeVisible) {
+                                12.dp
+                            } else {
+                                (
+                                    VoxCompactListStyle.FAB_SIZE_DP +
+                                        VoxCompactListStyle.FAB_ABOVE_PILL_GAP_DP + 8
+                                    ).dp
+                            },
                         ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = bodyA11y },
-                        decorationBox = { inner ->
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                if (bodyValue.text.isEmpty()) {
-                                    Text(
-                                        text = bodyPlaceholder,
-                                        style = TextStyle(
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                .copy(alpha = 0.55f),
-                                            fontSize = 17.sp,
-                                            lineHeight = 28.sp,
-                                        ),
-                                    )
-                                }
-                                inner()
-                            }
+                ) {
+                    StorageLoadStatusBanner(loadState) { send(NotesAction.Reload) }
+                    if (saveFailed) {
+                        Text(
+                            text = stringResource(R.string.notes_save_error),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                        )
+                        TextButton(onClick = { send(NotesAction.Retry) }) {
+                            Text(retryLabel)
+                        }
+                    }
+
+                    NotesTopBar(
+                        titleValue = titleValue,
+                        onTitleChange = { value ->
+                            titleValue = value
+                            queuePersist()
                         },
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onShare = {
+                            val note = activeNote ?: return@NotesTopBar
+                            val snapshot = note.copy(
+                                title = titleValue.text.trim().ifEmpty { untitled },
+                                content = bodyValue.text,
+                                preserveOriginalText = preserveOriginal,
+                            )
+                            scope.launch { shareNoteAsTxt(context, snapshot) }
+                        },
+                        overflowOpen = overflowOpen,
+                        onOverflowOpenChange = { overflowOpen = it },
+                        preserveOriginal = preserveOriginal,
+                        onTogglePreserve = {
+                            preserveOriginal = !preserveOriginal
+                            queuePersist()
+                        },
+                        onPrevParagraph = {
+                            cursorParagraph = NoteFragmentHelper.prevIndex(
+                                bodyValue.text,
+                                cursorParagraph,
+                            )
+                        },
+                        onNextParagraph = {
+                            cursorParagraph = NoteFragmentHelper.nextIndex(
+                                bodyValue.text,
+                                cursorParagraph,
+                            )
+                        },
+                        fragmentStatus = stringResource(
+                            R.string.notes_fragment_status,
+                            cursorParagraph,
+                            paragraphs.size.coerceAtLeast(0),
+                        ),
+                        canShareOrDelete = activeNote != null,
+                        onDelete = { send(NotesAction.RequestDelete(activeNote)) },
+                        wordCurrent = currentWord,
+                        wordTotal = totalWords,
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val bodyA11y = stringResource(R.string.notes_field_content)
+                    val bodyPlaceholder = stringResource(R.string.notes_body_placeholder)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        BasicTextField(
+                            value = bodyValue,
+                            onValueChange = { value ->
+                                bodyValue = value
+                                queuePersist()
+                            },
+                            textStyle = TextStyle(
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontSize = 17.sp,
+                                lineHeight = 28.sp,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = bodyA11y },
+                            decorationBox = { inner ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (bodyValue.text.isEmpty()) {
+                                        Text(
+                                            text = bodyPlaceholder,
+                                            style = TextStyle(
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    .copy(alpha = 0.55f),
+                                                fontSize = 17.sp,
+                                                lineHeight = 28.sp,
+                                            ),
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                        )
+                    }
+                }
+
+                if (!imeVisible) {
+                    NotesBottomChrome(
+                        notebookLabel = notebookPillLabel,
+                        onOpenNotebooks = { showNotebooksSheet = true },
+                        onNewNote = { send(NotesAction.New(untitled)) },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(
+                                start = 16.dp,
+                                end = 16.dp,
+                                bottom = VoxCompactListStyle.FAB_ABOVE_PILL_GAP_DP.dp,
+                            ),
                     )
                 }
             }
-
-            if (!imeVisible) {
-                NotesBottomChrome(
-                    notebookLabel = notebookPillLabel,
-                    onOpenNotebooks = { showNotebooksSheet = true },
-                    onNewNote = { createBlankNote() },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            bottom = VoxCompactListStyle.FAB_ABOVE_PILL_GAP_DP.dp,
-                        ),
-                )
-            }
         }
-    }
 
-    if (showNotebooksSheet) {
-        NotebooksBottomSheet(
-            notebooks = notebooks,
-            notes = allNotes,
-            selected = notebookFilter,
-            onSelect = { filter ->
-                persistActive()
-                notebookFilter = filter
-            },
-            onAddNotebook = {
-                showNotebooksSheet = false
-                showAddNotebook = true
-            },
-            onRenameNotebook = { notebook ->
-                showNotebooksSheet = false
-                renameNotebook = notebook
-                renameValue = notebook.name
-            },
-            onDeleteNotebook = { notebook ->
-                showNotebooksSheet = false
-                pendingDeleteNotebook = notebook
-            },
-            onDismiss = { showNotebooksSheet = false },
-        )
-    }
+        if (showNotebooksSheet) {
+            NotebooksBottomSheet(
+                notebooks = notebooks,
+                notes = allNotes,
+                selected = notebookFilter,
+                onSelect = { filter ->
+                    send(NotesAction.Filter(filter))
+                },
+                onAddNotebook = {
+                    showNotebooksSheet = false
+                    showAddNotebook = true
+                },
+                onRenameNotebook = { notebook ->
+                    showNotebooksSheet = false
+                    renameNotebook = notebook
+                    renameValue = notebook.name
+                },
+                onDeleteNotebook = { notebook ->
+                    showNotebooksSheet = false
+                    pendingDeleteNotebook = notebook
+                },
+                onDismiss = { showNotebooksSheet = false },
+            )
+        }
 
-    pendingDeleteNote?.let { note ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteNote = null },
-            title = { Text(stringResource(R.string.notes_delete_confirm_title)) },
-            text = {
-                Text(stringResource(R.string.notes_delete_confirm_body, note.title))
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        store.deleteNote(note.id)
-                        if (activeNoteId == note.id) {
-                            activeNoteId = null
-                            lastOpenedStore.setLastOpenedNoteId(null)
-                            dirty = false
-                        }
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.notes_announced_deleted, note.title),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        pendingDeleteNote = null
-                    },
-                ) {
-                    Text(stringResource(R.string.notes_delete_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteNote = null }) {
-                    Text(stringResource(R.string.notes_cancel))
-                }
-            },
-        )
-    }
+        pendingDeleteNote?.let { note ->
+            AlertDialog(
+                onDismissRequest = { send(NotesAction.RequestDelete(null)) },
+                title = { Text(stringResource(R.string.notes_delete_confirm_title)) },
+                text = {
+                    Text(stringResource(R.string.notes_delete_confirm_body, note.title))
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            send(NotesAction.ConfirmDelete(note.id))
+                        },
+                    ) {
+                        Text(stringResource(R.string.notes_delete_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { send(NotesAction.RequestDelete(null)) }) {
+                        Text(stringResource(R.string.notes_cancel))
+                    }
+                },
+            )
+        }
 
-    pendingDeleteNotebook?.let { notebook ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteNotebook = null },
-            title = { Text(stringResource(R.string.notes_notebook_delete_confirm_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.notes_notebook_delete_confirm_body,
-                        notebook.name,
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        store.deleteNotebook(notebook.id)
-                        if ((notebookFilter as? NotesNotebookFilter.Notebook)?.id == notebook.id) {
-                            notebookFilter = NotesNotebookFilter.All
-                        }
-                        Toast.makeText(
-                            context,
-                            context.getString(
-                                R.string.notes_announced_notebook_deleted,
-                                notebook.name,
-                            ),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        pendingDeleteNotebook = null
-                    },
-                ) {
-                    Text(stringResource(R.string.notes_delete_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteNotebook = null }) {
-                    Text(stringResource(R.string.notes_cancel))
-                }
-            },
-        )
-    }
+        pendingDeleteNotebook?.let { notebook ->
+            AlertDialog(
+                onDismissRequest = { pendingDeleteNotebook = null },
+                title = { Text(stringResource(R.string.notes_notebook_delete_confirm_title)) },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.notes_notebook_delete_confirm_body,
+                            notebook.name,
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            send(NotesAction.DeleteNotebook(notebook.id))
+                            pendingDeleteNotebook = null
+                        },
+                    ) {
+                        Text(stringResource(R.string.notes_delete_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteNotebook = null }) {
+                        Text(stringResource(R.string.notes_cancel))
+                    }
+                },
+            )
+        }
 
-    if (showAddNotebook) {
-        AlertDialog(
-            onDismissRequest = { showAddNotebook = false },
-            title = { Text(stringResource(R.string.notes_notebook_add_title)) },
-            text = {
-                OutlinedTextField(
-                    value = newNotebookName,
-                    onValueChange = { newNotebookName = it },
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.notes_field_notebook)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val name = newNotebookName.trim()
-                        if (name.isNotEmpty()) {
-                            store.createNotebook(name)
-                            Toast.makeText(
-                                context,
-                                context.getString(
-                                    R.string.notes_announced_notebook_created,
-                                    name,
-                                ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                        newNotebookName = ""
-                        showAddNotebook = false
-                    },
-                ) {
-                    Text(stringResource(R.string.notes_save))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        newNotebookName = ""
-                        showAddNotebook = false
-                    },
-                ) {
-                    Text(stringResource(R.string.notes_cancel))
-                }
-            },
-        )
-    }
+        if (showAddNotebook) {
+            AlertDialog(
+                onDismissRequest = { showAddNotebook = false },
+                title = { Text(stringResource(R.string.notes_notebook_add_title)) },
+                text = {
+                    OutlinedTextField(
+                        value = newNotebookName,
+                        onValueChange = { newNotebookName = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.notes_field_notebook)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val name = newNotebookName.trim()
+                            if (name.isNotEmpty()) {
+                                send(NotesAction.SaveNotebook(null, name))
+                            }
+                            newNotebookName = ""
+                            showAddNotebook = false
+                        },
+                    ) {
+                        Text(stringResource(R.string.notes_save))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            newNotebookName = ""
+                            showAddNotebook = false
+                        },
+                    ) {
+                        Text(stringResource(R.string.notes_cancel))
+                    }
+                },
+            )
+        }
 
-    renameNotebook?.let { notebook ->
-        AlertDialog(
-            onDismissRequest = { renameNotebook = null },
-            title = { Text(stringResource(R.string.notes_notebook_rename_title)) },
-            text = {
-                OutlinedTextField(
-                    value = renameValue,
-                    onValueChange = { renameValue = it },
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.notes_field_notebook)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val name = renameValue.trim()
-                        if (name.isNotEmpty()) {
-                            store.renameNotebook(notebook.id, name)
-                            Toast.makeText(
-                                context,
-                                context.getString(
-                                    R.string.notes_announced_notebook_renamed,
-                                    name,
-                                ),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                        renameNotebook = null
-                    },
-                ) {
-                    Text(stringResource(R.string.notes_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameNotebook = null }) {
-                    Text(stringResource(R.string.notes_cancel))
-                }
-            },
-        )
+        renameNotebook?.let { notebook ->
+            AlertDialog(
+                onDismissRequest = { renameNotebook = null },
+                title = { Text(stringResource(R.string.notes_notebook_rename_title)) },
+                text = {
+                    OutlinedTextField(
+                        value = renameValue,
+                        onValueChange = { renameValue = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.notes_field_notebook)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val name = renameValue.trim()
+                            if (name.isNotEmpty()) {
+                                send(NotesAction.SaveNotebook(notebook.id, name))
+                            }
+                            renameNotebook = null
+                        },
+                    ) {
+                        Text(stringResource(R.string.notes_save))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renameNotebook = null }) {
+                        Text(stringResource(R.string.notes_cancel))
+                    }
+                },
+            )
+        }
     }
 }
 

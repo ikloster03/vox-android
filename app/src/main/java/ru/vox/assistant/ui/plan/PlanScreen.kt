@@ -2,6 +2,7 @@ package ru.vox.assistant.ui.plan
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,23 +16,29 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.PlanLoadHealth
+import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
-import ru.vox.assistant.data.PlanTaskStatus
-import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.assistant.PlanTargetSpeech
 import ru.vox.assistant.ui.components.CompactNavLinkRow
 import ru.vox.assistant.ui.components.VoxAbovePillFab
 import ru.vox.assistant.ui.components.VoxCompactListStyle
@@ -47,18 +54,42 @@ fun PlanScreen(
     onOpenCompleted: () -> Unit,
 ) {
     val context = LocalContext.current
-    val app = context.applicationContext as VoxApp
-    val plan = remember { app.planRepository }
-    val tasks by plan.tasks.collectAsState()
-    val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
-    val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
+    val plan = planViewModel()
+    val state by plan.state.collectAsStateWithLifecycle()
 
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
     var showQuickAdd by remember { mutableStateOf(false) }
     var quickAdd by remember { mutableStateOf(VoxQuickAddLogic.PlanQuickAddDraft()) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+    var errorSeq by remember { mutableIntStateOf(0) }
+    var sheetError by remember { mutableStateOf<String?>(null) }
+    var sheetErrorSeq by remember { mutableIntStateOf(0) }
+    var mutationInFlight by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val health = state.health
+    val liveRunningId = state.liveId
 
-    val open = remember(tasks) { PlanListFormatting.openTasks(tasks) }
-    val doneCount = remember(tasks) { PlanListFormatting.completedTasks(tasks).size }
+    LaunchedEffect(health) {
+        if (health is PlanLoadHealth.IoError) {
+            plan.retryLoadAsync()
+        }
+    }
+
+    fun announce(message: String) {
+        actionError = message
+        errorSeq += 1
+    }
+
+    val open = state.open
+    val doneCount = state.completed.size
+    val healthMessage = when (val h = health) {
+        PlanLoadHealth.Loading -> context.getString(R.string.plan_load_loading)
+        PlanLoadHealth.Ok -> null
+        PlanLoadHealth.RestoredFromBackup -> context.getString(R.string.plan_restored_from_backup)
+        PlanLoadHealth.Unrecoverable -> context.getString(R.string.plan_load_unrecoverable)
+        is PlanLoadHealth.IoError -> context.getString(R.string.plan_load_io_error)
+    }
+    val showRetry = health is PlanLoadHealth.IoError
 
     SettingsSubScreenScaffold(
         title = stringResource(R.string.plan_title),
@@ -80,6 +111,46 @@ fun PlanScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(VoxCompactListStyle.ROW_SPACING_DP.dp),
             ) {
+                val banner = if (showQuickAdd) null else (actionError ?: healthMessage)
+                if (banner != null) {
+                    item(key = "plan-banner-$errorSeq") {
+                        Column {
+                            Text(
+                                text = banner,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (health is PlanLoadHealth.Loading) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription = banner
+                                    liveRegion = if (health is PlanLoadHealth.Loading) {
+                                        LiveRegionMode.Polite
+                                    } else {
+                                        LiveRegionMode.Assertive
+                                    }
+                                },
+                            )
+                            if (showRetry) {
+                                val retry = stringResource(R.string.plan_retry)
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            plan.retryLoadAsync()
+                                        }
+                                    },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = retry
+                                    },
+                                ) {
+                                    Text(retry)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (open.isEmpty()) {
                     item {
                         Text(
@@ -93,26 +164,21 @@ fun PlanScreen(
                     }
                 } else {
                     items(open, key = { it.id }) { task ->
-                        val canResume = task.status == PlanTaskStatus.PAUSED ||
-                            task.status == PlanTaskStatus.PLANNED
-                        val canStop = task.status == PlanTaskStatus.IN_PROGRESS
+                        val canResume = PlanRunActions.canResume(task, liveRunningId)
+                        val canStop = PlanRunActions.canStop(task, liveRunningId)
                         PlanTaskRow(
                             task = task,
                             onOpen = { onOpenTask(task.id) },
                             onDelete = { pendingDelete = task },
                             onResume = if (canResume) {
                                 {
-                                    val resume = transparency.prepareUiResume(task)
-                                    agentSession.submit(
-                                        resume.agentText,
-                                        planTaskId = resume.planTaskId,
-                                    )
+                                    plan.commands.resume(task.id)
                                 }
                             } else {
                                 null
                             },
                             onStop = if (canStop) {
-                                { transparency.pauseCurrentTask(cancel = true) }
+                                { plan.commands.pause(task.id) }
                             } else {
                                 null
                             },
@@ -153,21 +219,39 @@ fun PlanScreen(
         visible = showQuickAdd,
         onDismiss = {
             showQuickAdd = false
+            sheetError = null
             quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
         },
         primaryText = quickAdd.title,
         onPrimaryTextChange = { quickAdd = quickAdd.copy(title = it) },
         placeholder = stringResource(R.string.plan_quick_add_placeholder),
         primaryFieldContentDescription = stringResource(R.string.plan_field_title),
+        errorText = sheetError,
+        errorAnnounceSeq = sheetErrorSeq,
         onSubmit = {
+            if (mutationInFlight) return@VoxQuickAddSheet
             val payload = VoxQuickAddLogic.buildPlanPayload(quickAdd) ?: return@VoxQuickAddSheet
-            plan.add(
-                title = payload.title,
-                details = payload.details,
-                scheduledNote = payload.scheduledNote,
-            )
-            showQuickAdd = false
-            quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+            mutationInFlight = true
+            scope.launch {
+                val result = plan.addAsync(
+                    title = payload.title,
+                    details = payload.details,
+                    scheduledNote = payload.scheduledNote,
+                )
+                mutationInFlight = false
+                when (result) {
+                    is PlanMutationResult.Ok -> {
+                        sheetError = null
+                        actionError = null
+                        showQuickAdd = false
+                        quickAdd = VoxQuickAddLogic.PlanQuickAddDraft()
+                    }
+                    else -> {
+                        sheetError = context.getString(R.string.plan_persist_failed)
+                        sheetErrorSeq += 1
+                    }
+                }
+            }
         },
         submitContentDescription = stringResource(R.string.plan_quick_add_submit_a11y),
         chips = listOf(
@@ -218,12 +302,25 @@ fun PlanScreen(
     )
 
     pendingDelete?.let { task ->
+        val consent = ru.vox.assistant.data.PlanConsentSnapshot.of(task)
         PlanDeleteConfirmDialog(
             task = task,
             onDismiss = { pendingDelete = null },
             onConfirm = {
-                transparency.deletePlanTaskFromUi(task.id)
-                pendingDelete = null
+                if (mutationInFlight) return@PlanDeleteConfirmDialog
+                mutationInFlight = true
+                scope.launch {
+                    val deleted = plan.commands.delete(consent)
+                    mutationInFlight = false
+                    pendingDelete = null
+                    when (deleted) {
+                        is PlanMutationResult.Ok -> actionError = null
+                        PlanMutationResult.Stale,
+                        PlanMutationResult.NotFound,
+                        -> announce(context.getString(R.string.plan_delete_stale))
+                        else -> announce(context.getString(R.string.plan_delete_persist_failed))
+                    }
+                }
             },
         )
     }
@@ -235,14 +332,15 @@ internal fun PlanDeleteConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    val label = PlanTargetSpeech.deletionLabel(task)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.plan_delete_confirm_title)) },
         text = {
-            Text(stringResource(R.string.plan_delete_confirm_body, task.title))
+            Text(stringResource(R.string.plan_delete_confirm_body, label))
         },
         confirmButton = {
-            val confirmA11y = "${stringResource(R.string.plan_delete_confirm)} ${task.title}"
+            val confirmA11y = "${stringResource(R.string.plan_delete_confirm)} $label"
             TextButton(
                 onClick = onConfirm,
                 modifier = Modifier.semantics {
@@ -265,4 +363,3 @@ internal fun PlanDeleteConfirmDialog(
         },
     )
 }
-

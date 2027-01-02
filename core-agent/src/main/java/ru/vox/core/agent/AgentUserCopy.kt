@@ -42,6 +42,12 @@ object AgentUserCopy {
         AgentLocale.EN -> "No saved facts about the user yet."
     }
 
+    fun confirmationPrompt(locale: AgentLocale, summary: String): String =
+        when (locale) {
+            AgentLocale.RU -> "Подтвердите действие: $summary"
+            AgentLocale.EN -> "Confirm action: $summary"
+        } + confirmHintSuffix(locale)
+
     fun confirmHintSuffix(locale: AgentLocale): String = when (locale) {
         AgentLocale.RU -> ". Скажите «подтверждаю» или «отмена»."
         AgentLocale.EN -> ". Say “confirm” or “cancel”."

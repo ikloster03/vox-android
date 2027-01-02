@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import ru.vox.feature.a11y.RecentsNode
 import ru.vox.assistant.data.mediacleanup.profile.HyperOsRecentsStrategy
 import ru.vox.assistant.data.scenarios.profile.ScenarioStrategyTier
 import ru.vox.assistant.data.mediacleanup.HyperOsRecentsFixtures as F
@@ -16,6 +17,24 @@ class MediaCleanupCloseAppTest {
         recentsPackages.clear()
         recentsPackages += listOf(F.VOX, F.VLC, F.YOUTUBE)
         recentsDismiss = mode
+    }
+
+    @Test
+    fun lostOverviewDuringVerification_isNotAConfirmedClose() {
+        val fake = device()
+        val device = object : MediaCleanupDevice by fake {
+            private var lostOverview = false
+            override fun scrollRecents(container: RecentsNode, forward: Boolean): Boolean {
+                lostOverview = fake.recentsOpens >= 2
+                return lostOverview
+            }
+
+            override fun recentsSnapshot() =
+                if (lostOverview) F.homeScreen() else fake.recentsSnapshot()
+        }
+        val report = MediaCleanupRunner(device).closeApp(F.VLC)
+        assertEquals(MediaTriState.NO, report.appClosed)
+        assertTrue(report.detail.contains(P.REASON_VERIFY_FAILED))
     }
 
     @Test
@@ -35,14 +54,47 @@ class MediaCleanupCloseAppTest {
     }
 
     @Test
-    fun missingCard_isFailure() {
-        val d = device().apply { recentsPackages.remove(F.VLC) }
+    fun missingCard_withoutProcessConfirm_isUnverified() {
+        val d = device().apply {
+            recentsPackages.remove(F.VLC)
+            processRunning = null
+        }
         val report = MediaCleanupRunner(d).closeApp(F.VLC)
         assertEquals(MediaTriState.NO, report.appClosed)
         assertEquals(P.CLOSED_VIA_NONE, report.closedVia)
-        assertTrue(report.wireDetail().startsWith(P.REASON_CARD_NOT_FOUND))
+        assertTrue(report.wireDetail().contains(P.REASON_NOT_IN_RECENTS_UNVERIFIED))
+        assertTrue(report.wireDetail().contains("process=unknown"))
+        assertTrue(report.wireDetail().contains("scan_end="))
         assertTrue(report.failed)
         assertTrue(d.recentsActions.isEmpty())
+    }
+
+    @Test
+    fun missingCard_fullScanAndProcessDead_isNotInRecents() {
+        val d = device().apply {
+            recentsPackages.remove(F.VLC)
+            processRunning = false
+        }
+        val report = MediaCleanupRunner(d).closeApp(F.VLC)
+        assertEquals(MediaTriState.YES, report.appClosed)
+        assertEquals(P.CLOSED_VIA_NOT_IN_RECENTS, report.closedVia)
+        assertTrue(report.wireDetail().contains(P.REASON_NOT_IN_RECENTS))
+        assertTrue(report.wireDetail().contains("process=no"))
+        assertFalse(report.failed)
+    }
+
+    @Test
+    fun missingCard_withWindow_isUnverified() {
+        val d = device().apply {
+            recentsPackages.remove(F.VLC)
+            windows += MediaWindowInfo(F.VLC, isPip = false, isFloating = true)
+            processRunning = null
+        }
+        val report = MediaCleanupRunner(d).closeApp(F.VLC)
+        assertEquals(MediaTriState.NO, report.appClosed)
+        assertEquals(P.CLOSED_VIA_NONE, report.closedVia)
+        assertTrue(report.wireDetail().contains(P.REASON_NOT_IN_RECENTS_UNVERIFIED))
+        assertTrue(report.failed)
     }
 
     @Test

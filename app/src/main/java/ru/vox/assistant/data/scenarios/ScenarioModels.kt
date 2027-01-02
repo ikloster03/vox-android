@@ -126,4 +126,9 @@ data class ScenarioResult(
     val strategy: String? = null,
     /** True when a non-verified profile failed a step that may need OEM calibration. */
     val needsCalibration: Boolean = false,
+    /**
+     * Privacy-safe machine diagnostics for non-passed scenarios (view ids, classes,
+     * control states, clock state, tab counts). Never personal text.
+     */
+    val diag: String? = null,
 )
