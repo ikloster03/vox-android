@@ -27,7 +27,7 @@ class VoxNotesAgentBridge(
     val cursor: NoteVoiceCursorState = NoteVoiceCursorState(),
     private val cacheDirProvider: () -> File? = { null },
 ) {
-    fun create(
+    suspend fun create(
         title: String,
         content: String?,
         notebook: String?,
@@ -51,7 +51,7 @@ class VoxNotesAgentBridge(
         )
     }
 
-    fun list(notebook: String?, query: String?): ToolResult {
+    suspend fun list(notebook: String?, query: String?): ToolResult {
         val notebookId = resolveNotebookId(notebook)
         if (notebook != null && notebook.isNotBlank() && notebookId == null) {
             return ToolResult.Err("Блокнот не найден: $notebook")
@@ -78,7 +78,7 @@ class VoxNotesAgentBridge(
         return ToolResult.Ok(lines.joinToString("\n") + more + "\n$notebookLine")
     }
 
-    fun open(noteIdOrTitle: String): ToolResult {
+    suspend fun open(noteIdOrTitle: String): ToolResult {
         val note = resolveNote(noteIdOrTitle)
             ?: return ToolResult.Err("Заметка не найдена: $noteIdOrTitle")
         cursor.open(note.id)
@@ -92,7 +92,7 @@ class VoxNotesAgentBridge(
         )
     }
 
-    fun read(
+    suspend fun read(
         noteIdOrTitle: String?,
         mode: String,
         paragraphIndex: Int?,
@@ -145,11 +145,7 @@ class VoxNotesAgentBridge(
         }
     }
 
-    fun navigate(
-        target: String,
-        paragraphIndex: Int?,
-        query: String?,
-    ): ToolResult {
+    suspend fun navigate(target: String, paragraphIndex: Int?, query: String?): ToolResult {
         val note = resolveActiveOrNamed(null)
             ?: return ToolResult.Err("Нет активной заметки. Откройте через vox_notes_open.")
         ensureCursor(note.id)
@@ -178,7 +174,7 @@ class VoxNotesAgentBridge(
         return ToolResult.Ok("Курсор → абзац ${p.index}/${paras.size}: ${p.text}")
     }
 
-    fun search(query: String, noteIdOrTitle: String?, notebook: String?): ToolResult {
+    suspend fun search(query: String, noteIdOrTitle: String?, notebook: String?): ToolResult {
         val q = query.trim()
         if (q.isEmpty()) return ToolResult.Err("Нужен query")
         val named = noteIdOrTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { resolveNote(it) }
@@ -202,7 +198,7 @@ class VoxNotesAgentBridge(
         return ToolResult.Ok(lines.joinToString("\n") + more)
     }
 
-    fun edit(
+    suspend fun edit(
         noteIdOrTitle: String?,
         operation: String,
         text: String?,
@@ -224,7 +220,8 @@ class VoxNotesAgentBridge(
             }
             "set_notebook" -> {
                 val patch = when {
-                    text.isNullOrBlank() || text.equals("none", true) ||
+                    text.isNullOrBlank() ||
+                        text.equals("none", true) ||
                         text.equals("null", true) -> OptionalNotebookRef(null)
                     else -> OptionalNotebookRef(store.getOrCreateNotebook(text).id)
                 }
@@ -265,7 +262,8 @@ class VoxNotesAgentBridge(
                         NoteFragmentHelper.insertAtCursor(body, cursor.getParagraphIndex(), t)
                     }
                     "replace_fragment" -> {
-                        val target = targetFragment ?: return ToolResult.Err("Нужен target_fragment")
+                        val target =
+                            targetFragment ?: return ToolResult.Err("Нужен target_fragment")
                         val t = text ?: return ToolResult.Err("Нужен text")
                         NoteFragmentHelper.replaceFragment(body, target, t)
                     }
@@ -303,7 +301,7 @@ class VoxNotesAgentBridge(
         }
     }
 
-    fun delete(noteIdOrTitle: String): ToolResult {
+    suspend fun delete(noteIdOrTitle: String): ToolResult {
         val note = resolveNote(noteIdOrTitle)
             ?: return ToolResult.Err("Заметка не найдена: $noteIdOrTitle")
         return if (store.deleteNote(note.id)) {
@@ -314,12 +312,29 @@ class VoxNotesAgentBridge(
         }
     }
 
-    fun notebooks(action: String, name: String?, newName: String?): ToolResult {
+    suspend fun resolveNotebook(name: String) =
+        store.findNotebookByName(name) ?: name.toLongOrNull()?.let { store.getNotebook(it) }
+
+    suspend fun deleteBoundNotebook(id: Long, name: String): ToolResult {
+        if (store.getNotebook(id)?.name != name) {
+            return ToolResult.Err("Блокнот изменён или удалён.")
+        }
+        return if (store.deleteNotebook(id)) {
+            ToolResult.Ok("Удалён блокнот «$name»")
+        } else {
+            ToolResult.Err("Не удалось удалить блокнот")
+        }
+    }
+
+    suspend fun notebooks(action: String, name: String?, newName: String?): ToolResult {
         return when (action.trim().lowercase()) {
             "list" -> {
                 val list = store.listNotebooks()
-                if (list.isEmpty()) ToolResult.Ok("Блокнотов нет.")
-                else ToolResult.Ok(list.joinToString("\n") { "#${it.id} ${it.name}" })
+                if (list.isEmpty()) {
+                    ToolResult.Ok("Блокнотов нет.")
+                } else {
+                    ToolResult.Ok(list.joinToString("\n") { "#${it.id} ${it.name}" })
+                }
             }
             "create" -> {
                 val n = name?.trim().orEmpty()
@@ -355,15 +370,15 @@ class VoxNotesAgentBridge(
         }
     }
 
-    fun shareNote(noteIdOrTitle: String): VoxNote? = resolveNote(noteIdOrTitle)
+    suspend fun shareNote(noteIdOrTitle: String): VoxNote? = resolveNote(noteIdOrTitle)
 
-    private fun resolveNote(idOrTitle: String): VoxNote? {
+    private suspend fun resolveNote(idOrTitle: String): VoxNote? {
         val raw = idOrTitle.trim()
         raw.toLongOrNull()?.let { id -> store.getNote(id)?.let { return it } }
         return store.findNoteByTitle(raw)
     }
 
-    private fun resolveActiveOrNamed(noteIdOrTitle: String?): VoxNote? {
+    private suspend fun resolveActiveOrNamed(noteIdOrTitle: String?): VoxNote? {
         val named = noteIdOrTitle?.trim()?.takeIf { it.isNotEmpty() }
         if (named != null) {
             val note = resolveNote(named) ?: return null
@@ -374,7 +389,7 @@ class VoxNotesAgentBridge(
         return store.getNote(id)
     }
 
-    private fun resolveNotebookId(notebook: String?): Long? {
+    private suspend fun resolveNotebookId(notebook: String?): Long? {
         val raw = notebook?.trim().orEmpty()
         if (raw.isEmpty()) return null
         raw.toLongOrNull()?.let { id -> store.getNotebook(id)?.let { return it.id } }

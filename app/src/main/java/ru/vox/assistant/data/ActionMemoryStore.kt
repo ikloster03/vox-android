@@ -12,6 +12,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import ru.vox.assistant.data.actionmemory.ActionMemoryMigration
+import ru.vox.core.data.storage.StorageDispatchers
+import ru.vox.core.data.storage.StorageLoadState
 import ru.vox.core.debug.VoxDebugLog
 
 @Serializable
@@ -77,10 +79,16 @@ data class ActionRecipe(
  * Persistent action-recipe store with Stage 2 auto-record / auto-run counters.
  * Thread-safe JSON file under app filesDir.
  */
+@javax.inject.Singleton
 class ActionMemoryStore(
     private val file: File,
+    private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
 ) {
-    constructor(context: Context) : this(File(context.filesDir, FILE_NAME))
+    @javax.inject.Inject
+    constructor(
+        @dagger.hilt.android.qualifiers.ApplicationContext context: Context,
+        storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    ) : this(File(context.filesDir, FILE_NAME), storageDispatchers)
 
     private val lock = ReentrantLock()
     private val json = Json {
@@ -89,17 +97,46 @@ class ActionMemoryStore(
         encodeDefaults = true
     }
 
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Loading)
+    val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
+
     private val _recipes = MutableStateFlow<List<ActionRecipe>>(emptyList())
     val recipes: StateFlow<List<ActionRecipe>> = _recipes.asStateFlow()
 
-    init {
+    suspend fun load() = storageDispatchers.onIo {
         lock.withLock {
-            val loaded = load()
-            val migrated = ActionMemoryMigration.migrate(loaded)
-            _recipes.value = migrated
-            if (migrated != loaded) {
-                persist(migrated)
-            }
+            _loadState.value = StorageLoadState.Loading
+            readLocked()
+        }
+    }
+
+    private fun bootstrapLocked() {
+        val loaded = loadFromDisk()
+        val migrated = ActionMemoryMigration.migrate(loaded)
+        _recipes.value = migrated
+        if (migrated != loaded) {
+            persist(migrated)
+        }
+    }
+
+    private fun readLocked() {
+        try {
+            bootstrapLocked()
+            _loadState.value = StorageLoadState.Ready
+        } catch (failure: Exception) {
+            _loadState.value = StorageLoadState.Failed(failure.javaClass.simpleName)
+        }
+    }
+
+    private fun ensureBootstrappedLocked() {
+        if (_loadState.value !is StorageLoadState.Ready) readLocked()
+        check(_loadState.value is StorageLoadState.Ready) { "Cannot modify an unreadable store" }
+    }
+
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+        lock.withLock {
+            ensureBootstrappedLocked()
+            block()
         }
     }
 
@@ -107,15 +144,14 @@ class ActionMemoryStore(
 
     fun listEnabled(): List<ActionRecipe> = _recipes.value.filter { it.enabled }
 
-    fun findById(id: String): ActionRecipe? =
-        _recipes.value.firstOrNull { it.id == id }
+    fun findById(id: String): ActionRecipe? = _recipes.value.firstOrNull { it.id == id }
 
-    fun upsert(
+    suspend fun upsert(
         recipe: ActionRecipe,
         nowMs: Long = System.currentTimeMillis(),
     ): ActionRecipe {
         val cleanedTitle = recipe.title.trim().ifBlank { "Сценарий" }
-            val toSave = recipe.copy(
+        val toSave = recipe.copy(
             title = cleanedTitle,
             packageName = recipe.packageName.trim(),
             appLabel = recipe.appLabel.trim(),
@@ -129,7 +165,7 @@ class ActionMemoryStore(
             createdAt = if (recipe.createdAt <= 0L) nowMs else recipe.createdAt,
             lastUsedAt = if (recipe.lastUsedAt <= 0L) recipe.lastUsedAt else recipe.lastUsedAt,
         )
-        return lock.withLock {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == toSave.id }
             val next = if (index >= 0) {
                 val merged = toSave.copy(createdAt = _recipes.value[index].createdAt)
@@ -157,11 +193,11 @@ class ActionMemoryStore(
         }
     }
 
-    fun deleteById(id: String): Boolean {
-        return lock.withLock {
+    suspend fun deleteById(id: String): Boolean {
+        return onDiskAsync {
             val before = _recipes.value
             val next = before.filterNot { it.id == id }
-            if (next.size == before.size) return@withLock false
+            if (next.size == before.size) return@onDiskAsync false
             _recipes.value = next
             persist(next)
             VoxDebugLog.i(TAG, "delete id=$id")
@@ -169,10 +205,14 @@ class ActionMemoryStore(
         }
     }
 
-    fun setEnabled(id: String, enabled: Boolean, nowMs: Long = System.currentTimeMillis()): ActionRecipe? {
-        return lock.withLock {
+    suspend fun setEnabled(
+        id: String,
+        enabled: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ActionRecipe? {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == id }
-            if (index < 0) return@withLock null
+            if (index < 0) return@onDiskAsync null
             val updated = _recipes.value[index].copy(
                 enabled = enabled,
                 // Manual re-enable clears consecutive failure streak so auto-run can try again.
@@ -187,12 +227,16 @@ class ActionMemoryStore(
         }
     }
 
-    fun rename(id: String, title: String, nowMs: Long = System.currentTimeMillis()): ActionRecipe? {
+    suspend fun rename(
+        id: String,
+        title: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ActionRecipe? {
         val cleaned = title.trim()
         if (cleaned.isEmpty()) return null
-        return lock.withLock {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == id }
-            if (index < 0) return@withLock null
+            if (index < 0) return@onDiskAsync null
             val updated = _recipes.value[index].copy(title = cleaned, updatedAt = nowMs)
             val next = _recipes.value.toMutableList().also { it[index] = updated }
             _recipes.value = next
@@ -205,13 +249,10 @@ class ActionMemoryStore(
     /**
      * Marks a successful local replay or healed run.
      */
-    fun recordSuccess(
-        id: String,
-        nowMs: Long = System.currentTimeMillis(),
-    ): ActionRecipe? {
-        return lock.withLock {
+    suspend fun recordSuccess(id: String, nowMs: Long = System.currentTimeMillis()): ActionRecipe? {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == id }
-            if (index < 0) return@withLock null
+            if (index < 0) return@onDiskAsync null
             val current = _recipes.value[index]
             val updated = current.copy(
                 successCount = current.successCount + 1,
@@ -231,14 +272,14 @@ class ActionMemoryStore(
     /**
      * Increments [ActionRecipe.failCount]; disables auto-run when threshold is reached.
      */
-    fun recordFailure(
+    suspend fun recordFailure(
         id: String,
         nowMs: Long = System.currentTimeMillis(),
         disableAt: Int = FAIL_DISABLE_THRESHOLD,
     ): ActionRecipe? {
-        return lock.withLock {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == id }
-            if (index < 0) return@withLock null
+            if (index < 0) return@onDiskAsync null
             val current = _recipes.value[index]
             val fails = current.failCount + 1
             val updated = current.copy(
@@ -261,7 +302,7 @@ class ActionMemoryStore(
     /**
      * Replaces steps/selectors after a successful LLM heal and resets failure streak.
      */
-    fun heal(
+    suspend fun heal(
         id: String,
         steps: List<ActionRecipeStep>,
         slots: List<ActionRecipeSlot>,
@@ -272,9 +313,9 @@ class ActionMemoryStore(
         title: String? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): ActionRecipe? {
-        return lock.withLock {
+        return onDiskAsync {
             val index = _recipes.value.indexOfFirst { it.id == id }
-            if (index < 0) return@withLock null
+            if (index < 0) return@onDiskAsync null
             val current = _recipes.value[index]
             val updated = current.copy(
                 title = title?.trim()?.ifBlank { current.title } ?: current.title,
@@ -299,14 +340,9 @@ class ActionMemoryStore(
         }
     }
 
-    private fun load(): List<ActionRecipe> {
+    private fun loadFromDisk(): List<ActionRecipe> {
         if (!file.exists()) return emptyList()
-        return runCatching {
-            json.decodeFromString<ActionMemoryFile>(file.readText()).recipes
-        }.getOrElse {
-            VoxDebugLog.w(TAG, "failed to load action memory: ${it.message}")
-            emptyList()
-        }
+        return json.decodeFromString<ActionMemoryFile>(file.readText()).recipes
     }
 
     private fun persist(recipes: List<ActionRecipe>) {

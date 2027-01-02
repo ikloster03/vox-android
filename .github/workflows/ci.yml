@@ -30,6 +30,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -43,6 +45,19 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Verify release smoke determinism when the suite changes
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- app/src/test/java/ru/vox/assistant/releasee2e/; then
+            exit 0
+          fi
+          # Five stability runs and two final checks. Fail on the first failure.
+          for pass in 1 2 3 4 5 6 7; do
+            echo "Release E2E smoke run $pass/7"
+            ./gradlew :app:releaseE2eSmokeTest --no-build-cache --stacktrace
+          done
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -51,6 +66,8 @@ jobs:
           path: |
             **/build/test-results/testDebugUnitTest/*.xml
             **/build/reports/tests/testDebugUnitTest/**
+            app/build/test-results/releaseE2eSmokeTest/*.xml
+            app/build/reports/tests/releaseE2eSmokeTest/**
           if-no-files-found: warn
 
   android-lint:
@@ -81,6 +98,51 @@ jobs:
             **/build/reports/lint-results-debug.*
           if-no-files-found: warn
 
+  # --- Kotlin quality ratchet (PR #90 / roadmap 08) ---
+  # Keep separate from architecture-fitness (PR #89) job wiring.
+  kotlin-quality:
+    name: Kotlin quality ratchet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Detekt complexity + ktlint format (baselined ratchet)
+        run: ./gradlew kotlinQualityCheck --continue --stacktrace
+
+      - name: Fixture proofs (legacy / new complexity / format / Compose / fix)
+        run: |
+          ./gradlew writeQualityCliClasspaths --stacktrace
+          python3 -B scripts/test_quality_fixture_failures.py
+          python3 scripts/test_kotlin_quality_ratchet.py
+
+      - name: Upload Detekt SARIF / HTML reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotlin-quality-detekt-reports
+          path: |
+            **/build/reports/detekt/**
+          if-no-files-found: warn
+
+      - name: Upload ktlint SARIF / checkstyle reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kotlin-quality-ktlint-reports
+          path: |
+            **/build/reports/ktlint/**
+          if-no-files-found: warn
+
   build-check:
     name: Build Check
     runs-on: ubuntu-latest
@@ -104,3 +166,35 @@ jobs:
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+  architecture-adr-review:
+    name: Architecture ADR review
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate ADR front-matter and relative links
+        run: ./scripts/check-architecture-adrs.sh
+
+      - name: Test ADR validation and negative fixtures
+        run: python3 scripts/test_check_architecture_adrs.py
+
+  architecture-fitness:
+    name: Architecture fitness
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run architecture fitness checks
+        run: ./scripts/check-architecture-fitness.sh
