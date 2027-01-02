@@ -8,6 +8,18 @@ import org.junit.Test
 
 class ActionSafetyTest {
     @Test
+    fun ordinarySensitiveAndRejectedActionsStayDistinct() {
+        assertEquals(Authorization.ALLOW, ActionSafety.decide(false, false))
+        assertEquals(Authorization.CONFIRM, ActionSafety.decide(true, false))
+        val session = ConsentSession<String>()
+        val action = ActionIdentity("delete_plan_task", "7", "{}")
+        session.publish(action, "delete")
+        val request = requireNotNull(session.pending)
+        assertEquals(Authorization.DENY, session.consume(request, action, false))
+        assertEquals(Authorization.DENY, session.consume(request, action, true))
+    }
+
+    @Test
     fun routingCannotBypassDeletionConsent() {
         for (explicit in listOf(false, true)) {
             for (default in listOf(false, true)) {
