@@ -43,7 +43,6 @@ class PlanMutationDisambiguationTest {
     fun setUp() {
         cancelCount = 0
         TelegramResumeSendGuard.reset()
-        AssistRuntime.resumeGuardAllowAsk = false
         fs = ControllablePlanFileSystem()
         repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME), fs)
         coord = ActionTransparencyCoordinator(

@@ -49,8 +49,16 @@ class AssistantOverlayActivity : ComponentActivity() {
         super.attachBaseContext(wrapped)
     }
 
+    private lateinit var boundRuntime: AssistRuntime
+    private var detach: (() -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        boundRuntime = (application as VoxApp).runtime
+        detach = boundRuntime.resources.attach {
+            stopActiveMedia(bargeIn = false)
+            finish()
+        }
         ru.vox.feature.a11y.VoxAccessibilityService.instance?.captureSnapshotNow()
         val invocationId = readInvocationId(intent)
         lastInvocationId = invocationId
@@ -80,6 +88,8 @@ class AssistantOverlayActivity : ComponentActivity() {
                         onDismiss = { finishCleanly() },
                         onBindStopMedia = { stopper -> stopMedia = stopper },
                         bargeInOnStart = true,
+                        runtime = boundRuntime,
+                        restoring = savedInstanceState != null && id == invocationId,
                     )
                 }
             }
@@ -125,6 +135,8 @@ class AssistantOverlayActivity : ComponentActivity() {
         stopMedia = null
         audioFocusController?.abandon()
         audioFocusController = null
+        detach?.invoke()
+        detach = null
         super.onDestroy()
     }
 
@@ -135,7 +147,7 @@ class AssistantOverlayActivity : ComponentActivity() {
      */
     private fun finishCleanly() {
         stopActiveMedia(bargeIn = true)
-        AssistRuntime.agentSession?.cancelActive()
+        boundRuntime.agentSession?.cancelActive()
         finish()
     }
 

@@ -70,6 +70,7 @@ class ActionTransparencyCoordinator(
      */
     private val appScope: CoroutineScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+    internal val runtime: AssistRuntime = AssistRuntime(),
 ) {
     private val locale: ru.vox.core.agent.AgentLocale get() = localeProvider()
 
@@ -281,7 +282,7 @@ class ActionTransparencyCoordinator(
             trackerInstruction = cleanDetails
             trackerTitle = existing.title
         } else {
-            AssistRuntime.resumeGuardAllowAsk = false
+            runtime.resumeGuardAllowAsk = false
             settlePriorRunBeforeNewTask()
             val matchInProgress = planRepository.list().firstOrNull {
                 it.status == PlanTaskStatus.IN_PROGRESS &&
@@ -361,7 +362,7 @@ class ActionTransparencyCoordinator(
             startExecution(resolvedId, turn)
             lastPlanTaskId = resolvedId
             VoxDebugLog.i("Plan", "beginUserTask planTaskId=$resolvedId saved=$savedToPlan")
-            AssistRuntime.toggleFlapGuard.reset()
+            runtime.toggleFlapGuard.reset()
             tracker.start(
                 instruction = trackerInstruction,
                 title = trackerTitle,
@@ -498,7 +499,7 @@ class ActionTransparencyCoordinator(
         ) {
             is PlanMutationResult.Ok -> {
                 TelegramResumeSendGuard.clearForPlan(id)
-                AssistRuntime.resumeGuardAllowAsk = false
+                runtime.resumeGuardAllowAsk = false
                 VoxDebugLog.i("Plan", "markCancelled id=$id reason=overlay_stop")
             }
             is PlanMutationResult.PersistFailed -> {
@@ -831,7 +832,7 @@ class ActionTransparencyCoordinator(
         task: PlanTask,
     ): List<ru.vox.assistant.data.UnconfirmedTelegramSend> {
         val merged = TelegramResumeSendGuard.mergeWithPlan(task.id, task.unconfirmedTelegramSends)
-        AssistRuntime.resumeGuardAllowAsk = merged.isNotEmpty()
+        runtime.resumeGuardAllowAsk = merged.isNotEmpty()
         return merged
     }
 
@@ -1156,7 +1157,7 @@ class ActionTransparencyCoordinator(
             when (val completed = planRepository.markCompletedAsync(id)) {
                 is PlanMutationResult.Ok -> {
                     TelegramResumeSendGuard.clearForPlan(id)
-                    AssistRuntime.resumeGuardAllowAsk = false
+                    runtime.resumeGuardAllowAsk = false
                     VoxDebugLog.i("Plan", "markCompleted id=$id")
                 }
                 is PlanMutationResult.PersistFailed -> {

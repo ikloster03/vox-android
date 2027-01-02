@@ -29,7 +29,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.SttListenGate
 import ru.vox.assistant.ui.components.CompactActionIconButton
 import ru.vox.core.audio.SttEngine
@@ -54,11 +53,12 @@ class ScenarioDictation internal constructor() {
 @Composable
 fun rememberScenarioDictation(): ScenarioDictation {
     val context = LocalContext.current
+    val runtime = (context.applicationContext as ru.vox.assistant.VoxApp).runtime
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val dictation = remember { ScenarioDictation() }
     val gate = remember { SttListenGate() }
-    val engineHolder = remember { arrayOfNulls<SttEngine>(1) }
+    val engineHolder = remember(runtime) { arrayOfNulls<SttEngine>(1) }
 
     fun release(reason: String) {
         gate.invalidate(reason)
@@ -94,12 +94,14 @@ fun rememberScenarioDictation(): ScenarioDictation {
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return@toggle
         }
-        val engine = engineHolder[0] ?: AssistRuntime.host?.createStt(context)?.also { engineHolder[0] = it }
+        val engine = engineHolder[0] ?: runtime.host?.createStt(context)?.also {
+            engineHolder[0] = it
+        }
         if (engine == null) {
             dictation.status = context.getString(R.string.chat_stt_unavailable)
             return@toggle
         }
-        AssistRuntime.agentSession?.stopSpeaking()
+        runtime.agentSession?.stopSpeaking()
         val token = gate.begin("scenario-dictation")
         dictation.activeField = field
         dictation.status = context.getString(R.string.chat_status_listening)
@@ -129,7 +131,7 @@ fun rememberScenarioDictation(): ScenarioDictation {
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, runtime) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 release("scenario-${event.name.lowercase()}")

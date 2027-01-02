@@ -51,7 +51,6 @@ class TelegramResumeNoBlindResendTest {
     @Before
     fun setUp() {
         TelegramResumeSendGuard.reset()
-        AssistRuntime.resumeGuardAllowAsk = false
     }
 
     @Test
@@ -593,7 +592,7 @@ class TelegramResumeNoBlindResendTest {
 
         coord.beginUserTask(paused.details, planTaskId = id)
         assertNotNull(TelegramResumeSendGuard.blockReason("мама", "привет"))
-        assertTrue(AssistRuntime.resumeGuardAllowAsk)
+        assertTrue(coord.runtime.resumeGuardAllowAsk)
 
         coord.onAgentTurnFinished(AgentTurnOutcome.Completed)
         assertEquals(PlanTaskStatus.PAUSED, repo.find(id)!!.status)

@@ -29,6 +29,7 @@ import ru.vox.feature.a11y.vision.VisionSecurityGuard
  */
 class VoxAccessibilityService : AccessibilityService() {
 
+    private var releaseAssistant: (() -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val distiller = ScreenDistiller()
     /** Larger budget for deterministic scenarios so lower controls are not cut off. */
@@ -52,7 +53,11 @@ class VoxAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        instance = this
+        if (instance !== this) {
+            instance?.disconnect()
+            instance = this
+            releaseAssistant = (application as? AssistantServiceLifecycle)?.bindAssistant()
+        }
         VoxDebugLog.i(TAG, "onServiceConnected")
         ensureOverlay()
         TalkBackBridge.announce(this, "Сервис доступности Vox подключён")
@@ -91,21 +96,25 @@ class VoxAccessibilityService : AccessibilityService() {
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
     }
 
-    override fun onUnbind(intent: android.content.Intent?): Boolean {
+    private fun disconnect() {
+        if (instance !== this) return
+        instance = null
+        debounceRunnable?.let { mainHandler.removeCallbacks(it) }
         tearDownOverlay()
-        // Clear live bind state immediately — Settings may still show Accessibility on.
-        if (instance === this) instance = null
-        VoxDebugLog.i(TAG, "onUnbind — service instance cleared")
         runCatching { ActionAutomationHooks.onAccessibilityDisconnected() }
             .onFailure { VoxDebugLog.e(TAG, "disconnect hook failed: ${it.stackTraceToString()}") }
+        val release = releaseAssistant
+        releaseAssistant = null
+        release?.invoke()
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        disconnect()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        tearDownOverlay()
-        if (instance === this) instance = null
-        runCatching { ActionAutomationHooks.onAccessibilityDisconnected() }
-            .onFailure { VoxDebugLog.e(TAG, "disconnect hook failed: ${it.stackTraceToString()}") }
+        disconnect()
         super.onDestroy()
     }
 

@@ -67,7 +67,6 @@ class AgentSessionPlanChoiceTest {
     @Before
     fun setUp() {
         TelegramResumeSendGuard.reset()
-        AssistRuntime.resumeGuardAllowAsk = false
         VoxDebugLog.clear()
         weatherResult = ToolResult.Ok("ясно")
         callContactInvoked = false

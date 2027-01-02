@@ -68,7 +68,6 @@ class AssistantSafetyLateSttE2eTest {
     @Before
     fun setUp() {
         TelegramResumeSendGuard.reset()
-        AssistRuntime.resumeGuardAllowAsk = false
         deletes.set(0)
         repo = PlanRepository(File(tmp.root, PlanRepository.FILE_NAME))
         chat = ChatMemoryStore(

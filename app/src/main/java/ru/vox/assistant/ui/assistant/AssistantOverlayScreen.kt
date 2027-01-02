@@ -88,6 +88,8 @@ enum class AssistUiPhase {
 
 @Composable
 fun AssistantOverlayScreen(
+    runtime: AssistRuntime,
+    restoring: Boolean,
     onDismiss: () -> Unit,
     onBindStopMedia: (((bargeIn: Boolean) -> Unit) -> Unit)? = null,
     /** When true (new assist session), stop TTS then start a single clean STT. */
@@ -95,8 +97,8 @@ fun AssistantOverlayScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val host = remember { AssistRuntime.host }
-    val agentSession = remember { AssistRuntime.agentSession }
+    val host = remember { runtime.host }
+    val agentSession = remember { runtime.agentSession }
     val keyboardController = LocalSoftwareKeyboardController.current
     val textFieldFocus = remember { FocusRequester() }
 
@@ -123,7 +125,8 @@ fun AssistantOverlayScreen(
             scope = scope,
             stt = stt,
             canListen = {
-                !textMode &&
+                !runtime.resources.closed &&
+                    !textMode &&
                     lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
@@ -365,6 +368,7 @@ fun AssistantOverlayScreen(
     }
 
     LaunchedEffect(Unit) {
+        if (restoring || runtime.resources.closed) return@LaunchedEffect
         if (bargeInOnStart) {
             agentSession?.stopSpeaking()
             voiceSession.clearAutoListenAfterTts()
