@@ -78,9 +78,14 @@ class ApplicationBindings @Inject constructor(
     val plan: PlanRepository,
     val chat: ChatMemoryStore,
     val actions: ActionMemoryStore,
+    val stores: DatabaseStores,
+    val network: NetworkGuard,
+    val speech: SpeechFactory,
+)
+
+@Singleton
+class DatabaseStores @Inject constructor(
     val tasks: VoxTasksStore,
     val notes: VoxNotesStore,
     val scenarios: SqliteScenarioStore,
-    val network: NetworkGuard,
-    val speech: SpeechFactory,
 )
