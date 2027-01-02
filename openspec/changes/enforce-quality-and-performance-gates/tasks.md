@@ -14,3 +14,13 @@
 
 - [x] 3.1 Trial passing and failing PR fixtures, missing reports and synthetic timing samples and verify release signing inputs remain untouched.
 - [x] 3.2 Check the review workflow on a clean checkout and a failing fixture. Record commands and expected diagnostics.
+
+## Calibration evidence
+
+[First API 35 measurement](https://github.com/ikloster03/vox-android/actions/runs/53325210490/job/165142874287)
+recorded ten comparable cold launches with a median time to initial display of
+2658.22 ms. The emulator image was
+`google/sdk_gphone64_x86_64/emu64xa:15/AE3A.240806.043/12960925:userdebug/dev-keys`.
+Keep the latency limit pending review of additional independent samples as described
+in docs/quality-gates.md. Both missing evidence and repeated over-budget fixtures
+were verified to block the gate.
