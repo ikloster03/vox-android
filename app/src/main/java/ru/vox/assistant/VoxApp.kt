@@ -141,11 +141,11 @@ class VoxApp : Application() {
         actionRecipeRecorder = ActionRecipeRecorder(actionMemoryStore)
         planRepository = bindings.plan
         defaultAppsStore = DefaultAppsStore(this)
-        voxTasksStore = bindings.tasks
+        voxTasksStore = bindings.stores.tasks
         voxTasksAgentBridge = VoxTasksAgentBridge(voxTasksStore)
-        voxNotesStore = bindings.notes
+        voxNotesStore = bindings.stores.notes
         voxNotesAgentBridge = VoxNotesAgentBridge(voxNotesStore)
-        scenarioStore = bindings.scenarios
+        scenarioStore = bindings.stores.scenarios
         scenarioRegistry = ScenarioRegistry(scenarioStore)
         systemApiPreferences = SystemApiPreferences(this)
         mcpServerStore = McpServerStore(this, storageDispatchers)
