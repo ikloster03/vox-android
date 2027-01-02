@@ -2,13 +2,13 @@
 
 ## 1. Contract
 
-- [ ] 1.1 Capture the case where the user types in note A then selects B before debounce expires. Verify that only A receives the pending text and B retains its own body.
-- [ ] 1.2 Cover the case where the screen rotates during a failed save. Verify that the draft stays editable, a retry is offered and no duplicate note appears.
+- [x] 1.1 Capture the case where the user types in note A then selects B before debounce expires. Verify that only A receives the pending text and B retains its own body.
+- [x] 1.2 Cover the case where the screen rotates during a failed save. Verify that the draft stays editable, a retry is offered and no duplicate note appears.
 
 ## 2. Implementation
 
-- [ ] 2.1 Extract :feature-notes with a route, NotesViewModel, immutable UiState, actions and lifecycle-aware collection.
-- [ ] 2.2 Serialize per-note revisions in the owner and retain compact selection state while keeping durable text in storage.
+- [x] 2.1 Extract :feature-notes with a route, NotesViewModel, immutable UiState, actions and lifecycle-aware collection.
+- [x] 2.2 Serialize per-note revisions in the owner and retain compact selection state while keeping durable text in storage.
 
 ## 3. Acceptance
 

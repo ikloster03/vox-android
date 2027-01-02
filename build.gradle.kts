@@ -26,6 +26,7 @@ val kotlinQualityModuleNames = setOf(
     "core-debug",
     "core-llm",
     "feature-a11y",
+    "feature-notes",
     "feature-voice-assistant",
 )
 val ktlintToolVersion = libs.versions.ktlint.get()

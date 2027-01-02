@@ -180,6 +180,7 @@ dependencies {
     implementation(project(":core-audio-stt"))
     implementation(project(":feature-voice-assistant"))
     implementation(project(":feature-a11y"))
+    implementation(project(":feature-notes"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

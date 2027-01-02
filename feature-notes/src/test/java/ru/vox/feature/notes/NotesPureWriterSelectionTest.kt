@@ -1,4 +1,4 @@
-package ru.vox.assistant.ui.notes
+package ru.vox.feature.notes
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
