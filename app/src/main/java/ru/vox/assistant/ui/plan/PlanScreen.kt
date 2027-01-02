@@ -39,7 +39,6 @@ import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanLoadHealth
 import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
-import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.assistant.PlanTargetSpeech
 import ru.vox.assistant.ui.components.CompactNavLinkRow
 import ru.vox.assistant.ui.components.VoxAbovePillFab
@@ -59,8 +58,8 @@ fun PlanScreen(
     val app = context.applicationContext as VoxApp
     val plan = remember { app.planRepository }
     val tasks by plan.tasks.collectAsState()
-    val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
-    val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
+    val agentSession = app.agentSession
+    val transparency = app.actionTransparency
 
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
     var showQuickAdd by remember { mutableStateOf(false) }

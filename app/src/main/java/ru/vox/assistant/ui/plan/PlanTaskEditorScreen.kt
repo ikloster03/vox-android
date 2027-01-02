@@ -34,7 +34,6 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
-import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 import ru.vox.assistant.ui.navigation.VoxNavigation
@@ -46,8 +45,8 @@ fun PlanTaskEditorScreen(taskId: String?, onBack: () -> Unit) {
     val app = context.applicationContext as VoxApp
     val plan = remember { app.planRepository }
     val tasks by plan.tasks.collectAsState()
-    val agentSession = remember { AssistRuntime.agentSession ?: app.agentSession }
-    val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
+    val agentSession = app.agentSession
+    val transparency = app.actionTransparency
     val runSnapshot by transparency.tracker.snapshot.collectAsState()
     val liveRunningId = PlanRunActions.liveRunningTaskId(runSnapshot)
 

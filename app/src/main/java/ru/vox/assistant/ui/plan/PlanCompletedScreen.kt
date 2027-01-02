@@ -29,7 +29,6 @@ import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
-import ru.vox.assistant.ui.assistant.AssistRuntime
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 
@@ -40,7 +39,7 @@ fun PlanCompletedScreen(onBack: () -> Unit, onOpenTask: (taskId: String) -> Unit
     val app = context.applicationContext as VoxApp
     val plan = remember { app.planRepository }
     val tasks by plan.tasks.collectAsState()
-    val transparency = remember { AssistRuntime.actionTransparency ?: app.actionTransparency }
+    val transparency = app.actionTransparency
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var errorSeq by remember { mutableIntStateOf(0) }

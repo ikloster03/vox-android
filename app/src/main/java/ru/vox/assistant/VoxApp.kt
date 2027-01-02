@@ -43,6 +43,7 @@ import ru.vox.assistant.mcp.McpServerStore
 import ru.vox.assistant.ui.assistant.ActionTransparencyCoordinator
 import ru.vox.assistant.ui.assistant.AgentSessionController
 import ru.vox.assistant.ui.assistant.AssistRuntime
+import ru.vox.assistant.ui.assistant.AssistantOwner
 import ru.vox.assistant.ui.assistant.DefaultAssistRuntimeHost
 import ru.vox.assistant.ui.assistant.OverlayStopDispatcher
 import ru.vox.core.data.notes.NoteAutosave
@@ -53,7 +54,14 @@ import ru.vox.core.data.tasks.VoxTasksStore
 import ru.vox.core.debug.LastCrashStore
 
 @dagger.hilt.android.HiltAndroidApp
-class VoxApp : Application() {
+class VoxApp :
+    Application(),
+    ru.vox.feature.a11y.AssistantServiceLifecycle {
+    @javax.inject.Inject
+    lateinit var owner: AssistantOwner
+
+    val runtime get() = owner.session
+
     @javax.inject.Inject
     lateinit var storageDispatchers: StorageDispatchers
 
@@ -117,10 +125,8 @@ class VoxApp : Application() {
         private set
     lateinit var autoFactExtractor: AutoFactExtractor
         private set
-    lateinit var agentSession: AgentSessionController
-        private set
-    lateinit var actionTransparency: ActionTransparencyCoordinator
-        private set
+    val agentSession get() = checkNotNull(runtime.agentSession)
+    val actionTransparency get() = checkNotNull(runtime.actionTransparency)
 
     override fun onCreate() {
         super.onCreate()
@@ -188,17 +194,37 @@ class VoxApp : Application() {
             },
             scope = applicationScope,
         )
-        val host = DefaultAssistRuntimeHost(this)
-        AssistRuntime.host = host
-        AssistRuntime.actionRecipeRecorder = actionRecipeRecorder
+        owner.attach(::createAssistant)
+        scenarioBatchSession = ScenarioBatchFactory.create(this)
+        installStopHooks()
+        agentSession.ensureTts()
+        startLocalStoreLoads()
+    }
+
+    override fun bindAssistant(): () -> Unit {
+        val bound = owner.attach(::createAssistant)
+        return {
+            if (owner.session === bound) {
+                owner.close(bound)
+                // Chat remains available even with accessibility disabled.
+                owner.attach(::createAssistant)
+                installStopHooks()
+            }
+        }
+    }
+
+    private fun createAssistant(session: AssistRuntime) {
+        val host = DefaultAssistRuntimeHost(this, session)
+        session.host = host
+        session.actionRecipeRecorder = actionRecipeRecorder
         val recipeMatcher = ActionRecipeMatcher(actionMemoryStore)
         // Device gateway resolves transparency lazily so init order stays safe.
         val recipeReplayer = ActionRecipeReplayer(
             device = AndroidActionRecipeDeviceGateway(
                 context = this,
                 progress = RecipeProgressPort {
-                    if (!::actionTransparency.isInitialized) return@RecipeProgressPort null
-                    val tracker = actionTransparency.tracker
+                    val tracker = session.actionTransparency?.tracker
+                        ?: return@RecipeProgressPort null
                     object : RecipeProgress {
                         override fun isRunning() = tracker.isRunning()
 
@@ -214,7 +240,8 @@ class VoxApp : Application() {
             ),
             store = actionMemoryStore,
         )
-        agentSession = AgentSessionController(
+        val agentSession = AgentSessionController(
+            runtime = session,
             appScope = applicationScope,
             appContext = this,
             host = host,
@@ -231,7 +258,8 @@ class VoxApp : Application() {
                 )
             },
         )
-        actionTransparency = ActionTransparencyCoordinator(
+        val actionTransparency = ActionTransparencyCoordinator(
+            runtime = session,
             planRepository = planRepository,
             speakStep = { phrase -> agentSession.speakStepPhrase(phrase) },
             cancelAgent = { agentSession.cancelActive() },
@@ -240,7 +268,11 @@ class VoxApp : Application() {
         )
         actionTransparency.installHooks()
         agentSession.actionTransparency = actionTransparency
-        scenarioBatchSession = ScenarioBatchFactory.create(this)
+        session.agentSession = agentSession
+        session.actionTransparency = actionTransparency
+    }
+
+    private fun installStopHooks() {
         // Overlay Stop: full cancel for agent + explorer + scenarios + self-check.
         OverlayStopDispatcher.install(
             stopAgent = { agentSession.stopByUserOverlayButton() },
@@ -254,10 +286,6 @@ class VoxApp : Application() {
             scenarios = scenarioBatchSession,
             explorer = appExplorerSession,
         )
-        agentSession.ensureTts()
-        AssistRuntime.agentSession = agentSession
-        AssistRuntime.actionTransparency = actionTransparency
-        startLocalStoreLoads()
     }
 
     private fun startLocalStoreLoads() {
@@ -291,7 +319,7 @@ class VoxApp : Application() {
 
     fun hasLanguagePreferences(): Boolean = ::languagePreferences.isInitialized
 
-    fun hasAgentSession(): Boolean = ::agentSession.isInitialized
+    fun hasAgentSession(): Boolean = ::owner.isInitialized && owner.attached
 
     companion object {
         @Volatile

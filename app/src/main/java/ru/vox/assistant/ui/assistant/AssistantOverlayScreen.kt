@@ -95,8 +95,9 @@ fun AssistantOverlayScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val host = remember { AssistRuntime.host }
-    val agentSession = remember { AssistRuntime.agentSession }
+    val (runtime, restoring) = LocalOverlayHost.current
+    val host = remember { runtime.host }
+    val agentSession = remember { runtime.agentSession }
     val keyboardController = LocalSoftwareKeyboardController.current
     val textFieldFocus = remember { FocusRequester() }
 
@@ -116,6 +117,7 @@ fun AssistantOverlayScreen(
     // Seed from current seq so a remount after a prior call-handoff does not instantly re-dismiss.
     var lastHandledDismissOverlaySeq by remember { mutableStateOf(agentState.dismissOverlaySeq) }
 
+    val priorSpeech = remember { if (restoring) agentState.speakSeq else 0L }
     val stt = remember(host) { host?.createStt(context) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val voiceSession = remember(stt, scope, lifecycle) {
@@ -123,7 +125,8 @@ fun AssistantOverlayScreen(
             scope = scope,
             stt = stt,
             canListen = {
-                !textMode &&
+                !runtime.resources.closed &&
+                    !textMode &&
                     lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
@@ -329,7 +332,7 @@ fun AssistantOverlayScreen(
         textMode,
         agentState.busy,
     ) {
-        if (agentState.scenarioTurn) return@LaunchedEffect
+        if (agentState.scenarioTurn || agentState.speakSeq <= priorSpeech) return@LaunchedEffect
         voiceSession.maybeAutoListenAfterTts(
             state = { agentSession?.state?.value ?: agentState },
             textMode = textMode,
@@ -365,6 +368,7 @@ fun AssistantOverlayScreen(
     }
 
     LaunchedEffect(Unit) {
+        if (restoring || runtime.resources.closed) return@LaunchedEffect
         if (bargeInOnStart) {
             agentSession?.stopSpeaking()
             voiceSession.clearAutoListenAfterTts()
