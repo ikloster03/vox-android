@@ -24,7 +24,7 @@ import ru.vox.assistant.ui.theme.VoxTheme
 import ru.vox.core.audio.AudioFocusController
 import ru.vox.core.debug.VoxDebugLog
 
-internal data class OverlayHost(val runtime: AssistRuntime, val restoring: Boolean)
+internal data class OverlayHost(val runtime: AssistRuntime, val restoring: Boolean, val id: Long)
 
 internal val LocalOverlayHost = staticCompositionLocalOf<OverlayHost> {
     error("Assistant overlay requires an attached host")
@@ -68,7 +68,8 @@ class AssistantOverlayActivity : ComponentActivity() {
             finish()
         }
         ru.vox.feature.a11y.VoxAccessibilityService.instance?.captureSnapshotNow()
-        val invocationId = readInvocationId(intent)
+        val invocationId = savedInstanceState?.getLong("overlayInvocationId")
+            ?: readInvocationId(intent)
         lastInvocationId = invocationId
         sessionId.value = invocationId
         VoxDebugLog.i(
@@ -93,7 +94,7 @@ class AssistantOverlayActivity : ComponentActivity() {
             VoxTheme(dark = true) {
                 key(id) {
                     val restoring = savedInstanceState != null && id == invocationId
-                    val host = OverlayHost(boundRuntime, restoring)
+                    val host = OverlayHost(boundRuntime, restoring, id)
                     CompositionLocalProvider(LocalOverlayHost provides host) {
                         AssistantOverlayScreen(
                             onDismiss = { finishCleanly() },
@@ -104,6 +105,11 @@ class AssistantOverlayActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putLong("overlayInvocationId", lastInvocationId)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -157,7 +163,7 @@ class AssistantOverlayActivity : ComponentActivity() {
      */
     private fun finishCleanly() {
         stopActiveMedia(bargeIn = true)
-        boundRuntime.agentSession?.cancelActive()
+        boundRuntime.dismissAssistant()
         finish()
     }
 

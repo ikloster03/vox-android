@@ -1,7 +1,6 @@
 package ru.vox.assistant.ui.assistant
 
 import android.Manifest
-import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -44,12 +43,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -57,7 +52,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -67,11 +61,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import ru.vox.assistant.R
-import ru.vox.core.debug.VoxDebugLog
 
 private val ScrimColor = Color(0xCC000000)
 private val SheetColor = Color(0xFF0B1C17)
@@ -94,313 +88,43 @@ fun AssistantOverlayScreen(
     bargeInOnStart: Boolean = false,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val (runtime, restoring) = LocalOverlayHost.current
-    val host = remember { runtime.host }
-    val agentSession = remember { runtime.agentSession }
+    val host = LocalOverlayHost.current
+    val owner = LocalLifecycleOwner.current
+    val model: AssistantScreenViewModel = viewModel()
+    val state by model.state(host.runtime).collectAsStateWithLifecycle()
+    val (
+        phase, partial, userPhrase, responseText, confirmationSummary, statusLine,
+        busy, textMode, typedCommand,
+    ) = state
     val keyboardController = LocalSoftwareKeyboardController.current
     val textFieldFocus = remember { FocusRequester() }
-
-    val agentState by (
-        agentSession?.state
-            ?: kotlinx.coroutines.flow.MutableStateFlow(AgentSessionController.State())
-        ).collectAsState()
-
-    var phase by remember { mutableStateOf(AssistUiPhase.Listening) }
-    var partial by remember { mutableStateOf("") }
-    var userPhrase by remember { mutableStateOf("") }
-    var responseText by remember { mutableStateOf("") }
-    var confirmationSummary by remember { mutableStateOf<String?>(null) }
-    var statusLine by remember { mutableStateOf("") }
-    var textMode by remember { mutableStateOf(false) }
-    var typedCommand by remember { mutableStateOf("") }
-    // Seed from current seq so a remount after a prior call-handoff does not instantly re-dismiss.
-    var lastHandledDismissOverlaySeq by remember { mutableStateOf(agentState.dismissOverlaySeq) }
-
-    val priorSpeech = remember { if (restoring) agentState.speakSeq else 0L }
-    val stt = remember(host) { host?.createStt(context) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val voiceSession = remember(stt, scope, lifecycle) {
-        OverlayVoiceSession(
-            scope = scope,
-            stt = stt,
-            canListen = {
-                !runtime.resources.closed &&
-                    !textMode &&
-                    lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
-            },
-        )
-    }
-    // Mic-lifecycle flags live only in OverlayVoiceSession (single source of truth).
-    val voiceFlags by voiceSession.flags.collectAsState()
-    val stopMediaRef = remember { arrayOf<((Boolean) -> Unit)?>(null) }
     val bodyScroll = rememberScrollState()
-
-    fun stopListeningIfNeeded(reason: String = "stop") {
-        voiceSession.stopListeningIfNeeded(reason)
-    }
-
-    /** Entering text input must cancel STT and any pending voice-confirm re-listen. */
-    fun stopVoiceInputForTyping() {
-        voiceSession.onTypingStarted()
-        agentSession?.stopSpeaking()
-    }
-
-    /**
-     * Called from Activity onStop / onDestroy / finish / onNewIntent.
-     * [bargeIn]=false (open_app background): stop STT only, keep TTS.
-     * [bargeIn]=true (re-invoke / dismiss / listen-again prep): also stop TTS.
-     * Must NOT cancel the application-scoped agent job.
-     */
-    fun stopOverlayMedia(bargeIn: Boolean) {
-        stopListeningIfNeeded(reason = if (bargeIn) "dismiss-or-barge-in" else "overlay-onStop")
-        if (bargeIn) {
-            agentSession?.stopSpeaking()
-            VoxDebugLog.i("Overlay", "barge-in: TTS stopped")
-        }
-    }
-    stopMediaRef[0] = { bargeIn -> stopOverlayMedia(bargeIn) }
-
-    fun submitAccepted(trimmed: String) {
-        userPhrase = trimmed
-        phase = AssistUiPhase.Executing
-        statusLine = context.getString(R.string.assist_executing)
-        agentSession?.submit(trimmed)
-    }
-
-    fun submitToAgent(text: String) {
-        voiceSession.acceptAndStop(text)?.let(::submitAccepted)
-    }
-
-    fun submitTypedCommand() {
-        val text = typedCommand.trim()
-        if (text.isEmpty() || agentState.busy) return
-        typedCommand = ""
-        keyboardController?.hide()
-        submitToAgent(text)
-    }
-
-    // Mirror application-scoped agent state into overlay UI (mic starts after TTS — see below).
-    LaunchedEffect(
-        agentState.completedSeq,
-        agentState.busy,
-        agentState.awaitingConfirmation,
-        agentState.awaitingClarification,
-    ) {
-        if (agentState.busy) {
-            voiceSession.onAgentBusy()
-            phase = AssistUiPhase.Executing
-            userPhrase = agentState.userPhrase.ifBlank { userPhrase }
-            statusLine = agentState.statusLine.ifBlank {
-                context.getString(R.string.assist_executing)
-            }
-            return@LaunchedEffect
-        }
-        if (agentState.awaitingConfirmation) {
-            voiceSession.setAwaitingConfirmation(true)
-            confirmationSummary = agentState.confirmationSummary
-            phase = AssistUiPhase.Confirmation
-            statusLine = OverlaySessionController.confirmationStatusHeader(
-                context.getString(R.string.assist_confirm_title),
-            )
-            return@LaunchedEffect
-        }
-        if (agentState.awaitingClarification) {
-            voiceSession.onConfirmationResolved()
-            phase = AssistUiPhase.Response
-            responseText = agentState.responseText
-            statusLine = agentState.statusLine.ifBlank {
-                context.getString(R.string.status_need_clarification)
-            }
-            return@LaunchedEffect
-        }
-        if (agentState.completedSeq > 0L && agentState.responseText.isNotBlank()) {
-            voiceSession.onConfirmationResolved()
-            phase = AssistUiPhase.Response
-            responseText = agentState.responseText
-            statusLine = OverlaySessionController.responseStatusHeader(
-                context.getString(R.string.status_ok),
-            )
-        }
-    }
-
-    // Successful cellular call → dialer owns the UI; finish the sheet immediately.
-    LaunchedEffect(agentState.dismissOverlaySeq) {
-        val dismissSeq = agentState.dismissOverlaySeq
-        if (dismissSeq <= 0L || dismissSeq == lastHandledDismissOverlaySeq) return@LaunchedEffect
-        lastHandledDismissOverlaySeq = dismissSeq
-        VoxDebugLog.i("Overlay", "dismiss requested seq=$dismissSeq (voice-call handoff)")
-        onDismiss()
-    }
-
-    val overlaySttUi = object : OverlayVoiceSession.Ui {
-        override fun onPartial(text: String, forConfirmation: Boolean) {
-            partial = text
-            statusLine = text.ifBlank {
-                if (forConfirmation) {
-                    context.getString(R.string.assist_confirm_listen)
-                } else {
-                    context.getString(R.string.assist_listening)
-                }
-            }
-        }
-
-        override fun onListeningStarted(forConfirmation: Boolean, fromAutoAfterTts: Boolean) {
-            if (!forConfirmation) {
-                val listening = OverlaySessionController.resetToListening(
-                    context.getString(R.string.assist_listening),
-                )
-                phase = listening.phase
-                partial = listening.partial
-                userPhrase = listening.userPhrase
-                if (!fromAutoAfterTts) {
-                    responseText = listening.responseText
-                    confirmationSummary = listening.confirmationSummary
-                }
-                statusLine = listening.statusLine
-            } else {
-                phase = AssistUiPhase.Confirmation
-                statusLine = context.getString(R.string.assist_confirm_listen)
-                partial = ""
-            }
-        }
-
-        override fun onFinalAccepted(text: String) {
-            submitAccepted(text)
-        }
-
-        override fun onDismissFromAutoListen() {
-            onDismiss()
-        }
-
-        override fun onSttError(message: String, keepConfirmation: Boolean) {
-            if (keepConfirmation) {
-                statusLine = message
-                return
-            }
-            phase = AssistUiPhase.Response
-            responseText = message
-            statusLine = OverlaySessionController.responseStatusHeader(
-                context.getString(R.string.status_ok),
-            )
-        }
-
-        override fun onBenignNoMatch() {
-            // Session already cleared autoListenAfterTts.
-        }
-    }
-
-    fun startListening(
-        forConfirmation: Boolean = false,
-        fromAutoAfterTts: Boolean = false,
-        preDelayMs: Long = 0L,
-    ) {
-        val engine = stt
-        if (engine == null) {
-            phase = AssistUiPhase.Response
-            responseText = context.getString(R.string.assist_stt_unavailable)
-            statusLine = OverlaySessionController.responseStatusHeader(
-                context.getString(R.string.status_ok),
-            )
-            return
-        }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            phase = AssistUiPhase.NeedMicPermission
-            statusLine = context.getString(R.string.assist_mic_permission_title)
-            return
-        }
-        voiceSession.startListening(
-            forConfirmation = forConfirmation,
-            fromAutoAfterTts = fromAutoAfterTts,
-            ui = overlaySttUi,
-            preDelayMs = preDelayMs,
-        )
-    }
-
-    // Confirmation-only: start STT after confirmation TTS (+ short pause). Never after final reply.
-    LaunchedEffect(
-        agentState.speakDoneSeq,
-        agentState.speakSeq,
-        agentState.scenarioTurn,
-        agentState.interruptedSpeakSeq,
-        agentState.awaitingConfirmation,
-        agentState.awaitingClarification,
-        textMode,
-        agentState.busy,
-    ) {
-        if (agentState.scenarioTurn || agentState.speakSeq <= priorSpeech) return@LaunchedEffect
-        voiceSession.maybeAutoListenAfterTts(
-            state = { agentSession?.state?.value ?: agentState },
-            textMode = textMode,
-            ui = overlaySttUi,
-        )
-    }
-
-    DisposableEffect(Unit) {
-        onBindStopMedia?.invoke { bargeIn -> stopMediaRef[0]?.invoke(bargeIn) }
+    DisposableEffect(host, owner, model) {
+        val adapter = AssistantHostAdapter(context, owner, host, bargeInOnStart, onDismiss)
+        model.bind(adapter)
+        onBindStopMedia?.invoke(adapter::stop)
         onDispose {
-            stopListeningIfNeeded(reason = "overlay-dispose")
-            runCatching { stt?.destroy() }
-            VoxDebugLog.i("Overlay", "STT: destroy")
+            model.unbind(adapter)
             onBindStopMedia?.invoke { }
         }
     }
 
-    fun hasMicPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            phase = AssistUiPhase.Listening
-            statusLine = context.getString(R.string.assist_listening)
-            startListening()
-        } else {
-            phase = AssistUiPhase.NeedMicPermission
-            statusLine = context.getString(R.string.assist_mic_permission_title)
-        }
-    }
+    ) { granted -> model.dispatch(AssistantEvent.Permission(granted)) }
 
-    LaunchedEffect(Unit) {
-        if (restoring || runtime.resources.closed) return@LaunchedEffect
-        if (bargeInOnStart) {
-            agentSession?.stopSpeaking()
-            voiceSession.clearAutoListenAfterTts()
-        }
-        // Open assistant → one listen for the user task. Barge-in pause is owned by
-        // OverlayVoiceSession.listenJob so onStop cancels it (no mic after close).
-        if (hasMicPermission()) {
-            startListening(
-                forConfirmation = false,
-                fromAutoAfterTts = false,
-                preDelayMs = if (bargeInOnStart) {
-                    PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS
-                } else {
-                    0L
-                },
-            )
-        } else {
-            phase = AssistUiPhase.NeedMicPermission
-            statusLine = context.getString(R.string.assist_mic_permission_title)
-        }
+    fun submitTypedCommand() {
+        keyboardController?.hide()
+        model.dispatch(AssistantEvent.Submit)
     }
 
     LaunchedEffect(textMode) {
         if (textMode) {
-            stopVoiceInputForTyping()
-            // Wait a frame so the field is in the composition before requesting focus.
             delay(64)
-            runCatching { textFieldFocus.requestFocus() }
+            textFieldFocus.requestFocus()
         }
     }
 
-    val busy = agentState.busy
     val confirmToken = stringResource(R.string.assist_confirm_token)
     val cancelToken = stringResource(R.string.assist_cancel_token)
 
@@ -626,16 +350,8 @@ fun AssistantOverlayScreen(
                         ) {
                             TextButton(
                                 onClick = {
-                                    textMode = false
                                     keyboardController?.hide()
-                                    when (phase) {
-                                        AssistUiPhase.Confirmation -> {
-                                            startListening(forConfirmation = true)
-                                        }
-                                        AssistUiPhase.Listening, AssistUiPhase.Response ->
-                                            startListening()
-                                        else -> Unit
-                                    }
+                                    model.dispatch(AssistantEvent.Voice)
                                 },
                                 modifier = Modifier.semantics {
                                     contentDescription =
@@ -659,14 +375,7 @@ fun AssistantOverlayScreen(
 
                         OutlinedTextField(
                             value = typedCommand,
-                            onValueChange = {
-                                if (stt?.isListening == true ||
-                                    voiceFlags.awaitingVoiceConfirmation
-                                ) {
-                                    stopVoiceInputForTyping()
-                                }
-                                typedCommand = it
-                            },
+                            onValueChange = { model.dispatch(AssistantEvent.Edit(it)) },
                             label = { Text(stringResource(R.string.assist_type_hint)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -705,8 +414,7 @@ fun AssistantOverlayScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            voiceSession.setAwaitingConfirmation(false)
-                                            submitToAgent(confirmToken)
+                                            model.dispatch(AssistantEvent.Answer(confirmToken))
                                         },
                                         enabled = !busy,
                                         modifier = Modifier.semantics {
@@ -720,8 +428,7 @@ fun AssistantOverlayScreen(
                                     }
                                     OutlinedButton(
                                         onClick = {
-                                            voiceSession.setAwaitingConfirmation(false)
-                                            submitToAgent(cancelToken)
+                                            model.dispatch(AssistantEvent.Answer(cancelToken))
                                         },
                                         enabled = !busy,
                                         modifier = Modifier.semantics {
@@ -739,16 +446,7 @@ fun AssistantOverlayScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
-                                            stopOverlayMedia(bargeIn = true)
-                                            // Delay must live under OverlayVoiceSession.listenJob —
-                                            // rememberCoroutineScope survives onStop and could reopen
-                                            // the mic after close if the delay finished mid-stop.
-                                            startListening(
-                                                forConfirmation = false,
-                                                fromAutoAfterTts = false,
-                                                preDelayMs =
-                                                PostTtsAutoListenPolicy.POST_BARGE_IN_PAUSE_MS,
-                                            )
+                                            model.dispatch(AssistantEvent.ListenAgain)
                                         },
                                         modifier = Modifier.semantics {
                                             contentDescription =
@@ -773,8 +471,7 @@ fun AssistantOverlayScreen(
 
                         TextButton(
                             onClick = {
-                                stopVoiceInputForTyping()
-                                textMode = true
+                                model.dispatch(AssistantEvent.Type)
                             },
                             modifier = Modifier.semantics {
                                 contentDescription =
