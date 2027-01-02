@@ -8,18 +8,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Api
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
-import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.Api
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -190,24 +190,22 @@ fun SettingsHubScreen(
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.semantics { heading() },
             )
-            Text(
-                text = stringResource(R.string.settings_hub_hint),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
-        SettingsGroupCard {
-            items.forEachIndexed { index, item ->
-                SettingsNavRow(
-                    title = stringResource(item.titleRes),
-                    subtitle = item.subtitleOverride ?: stringResource(item.subtitleRes),
-                    icon = item.icon,
-                    badgeColor = item.badgeColor,
-                    badgeContentColor = item.badgeContentColor,
-                    onClick = { onOpenDestination(item.route) },
-                    showDividerBelow = index < items.lastIndex,
-                )
+        AppearancePicker()
+        items.chunked(4).forEach { group ->
+            SettingsGroupCard {
+                group.forEachIndexed { index, item ->
+                    SettingsNavRow(
+                        title = stringResource(item.titleRes),
+                        subtitle = item.subtitleOverride ?: stringResource(item.subtitleRes),
+                        icon = item.icon,
+                        badgeColor = item.badgeColor,
+                        badgeContentColor = item.badgeContentColor,
+                        onClick = { onOpenDestination(item.route) },
+                        showDividerBelow = index < group.lastIndex,
+                    )
+                }
             }
         }
 

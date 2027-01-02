@@ -1,0 +1,3 @@
+# Synthetic forbidden edge fixture for GradleForbiddenModuleEdges
+:feature-a11y -> :app
+:app -> :core-debug

@@ -1,6 +1,7 @@
 package ru.vox.core.data.tasks
 
 import kotlinx.coroutines.flow.StateFlow
+import ru.vox.core.data.storage.StorageLoadState
 
 /** Optional field patch: omit = unchanged, set null = clear (where nullable). */
 data class OptionalLong(val value: Long?)
@@ -19,24 +20,30 @@ data class TaskPatch(
 
 /**
  * Offline tasks repository. Implementations must be thread-safe.
+ * Disk / SQLite work runs via suspend APIs on an injected I/O dispatcher.
  */
 interface VoxTasksStore {
+    val loadState: StateFlow<StorageLoadState>
     val projects: StateFlow<List<TaskProject>>
     val tasks: StateFlow<List<VoxTask>>
 
-    fun listProjects(): List<TaskProject>
-    fun getProject(id: Long): TaskProject?
-    fun findProjectByName(name: String): TaskProject?
-    fun createProject(name: String): TaskProject
-    fun renameProject(id: Long, newName: String): TaskProject?
-    fun deleteProject(id: Long): Boolean
-    /** Creates the project if missing; returns existing on case-insensitive match. */
-    fun getOrCreateProject(name: String): TaskProject
+    /** Load or reload from durable storage. Never clears prior data on failure. */
+    suspend fun load()
 
-    fun listTasks(filter: TaskListFilter = TaskListFilter()): List<VoxTask>
-    fun getTask(id: Long): VoxTask?
-    fun findTaskByTitle(title: String, preferActive: Boolean = true): VoxTask?
-    fun createTask(
+    suspend fun listProjects(): List<TaskProject>
+    suspend fun getProject(id: Long): TaskProject?
+    suspend fun findProjectByName(name: String): TaskProject?
+    suspend fun createProject(name: String): TaskProject
+    suspend fun renameProject(id: Long, newName: String): TaskProject?
+    suspend fun deleteProject(id: Long): Boolean
+
+    /** Creates the project if missing; returns existing on case-insensitive match. */
+    suspend fun getOrCreateProject(name: String): TaskProject
+
+    suspend fun listTasks(filter: TaskListFilter = TaskListFilter()): List<VoxTask>
+    suspend fun getTask(id: Long): VoxTask?
+    suspend fun findTaskByTitle(title: String, preferActive: Boolean = true): VoxTask?
+    suspend fun createTask(
         title: String,
         description: String? = null,
         projectId: Long? = null,
@@ -45,12 +52,11 @@ interface VoxTasksStore {
         deadlineMs: Long? = null,
     ): VoxTask
 
-    fun updateTask(id: Long, patch: TaskPatch): VoxTask?
-    fun setCompleted(id: Long, completed: Boolean): VoxTask?
-    fun deleteTask(id: Long): Boolean
+    suspend fun updateTask(id: Long, patch: TaskPatch): VoxTask?
+    suspend fun setCompleted(id: Long, completed: Boolean): VoxTask?
+    suspend fun deleteTask(id: Long): Boolean
 
-    fun formatTaskShareText(task: VoxTask): String =
-        TaskShareFormatter.formatTask(task)
+    fun formatTaskShareText(task: VoxTask): String = TaskShareFormatter.formatTask(task)
 
     fun formatTasksShareText(tasks: List<VoxTask>, heading: String? = null): String =
         TaskShareFormatter.formatList(tasks, heading)

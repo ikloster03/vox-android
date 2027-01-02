@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,22 +49,21 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import ru.vox.assistant.R
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.ui.components.VoxCompactListStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VoxTaskDetailSheet(
-    taskId: Long,
-    onDismiss: () -> Unit,
-) {
+fun VoxTaskDetailSheet(taskId: Long, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as VoxApp
     val store = remember { app.voxTasksStore }
+    val scope = rememberCoroutineScope()
     val tasks by store.tasks.collectAsState()
     val projects by store.projects.collectAsState()
-    val task = tasks.firstOrNull { it.id == taskId } ?: store.getTask(taskId)
+    val task = tasks.firstOrNull { it.id == taskId }
 
     if (task == null) {
         LaunchedEffect(taskId) { onDismiss() }
@@ -78,9 +78,11 @@ fun VoxTaskDetailSheet(
 
     fun persist(next: VoxTaskDetailLogic.Draft) {
         draft = next
-        val latest = store.getTask(task.id) ?: return
-        val patch = VoxTaskDetailLogic.buildPatch(latest, next) ?: return
-        store.updateTask(task.id, patch)
+        scope.launch {
+            val latest = store.getTask(task.id) ?: return@launch
+            val patch = VoxTaskDetailLogic.buildPatch(latest, next) ?: return@launch
+            store.updateTask(task.id, patch)
+        }
     }
 
     ModalBottomSheet(
@@ -159,8 +161,10 @@ fun VoxTaskDetailSheet(
                         text = { Text(stringResource(R.string.tasks_share)) },
                         onClick = {
                             menuOpen = false
-                            val latest = store.getTask(task.id) ?: task
-                            shareText(context, store.formatTaskShareText(latest))
+                            scope.launch {
+                                val latest = store.getTask(task.id) ?: task
+                                shareText(context, store.formatTaskShareText(latest))
+                            }
                         },
                     )
                     DropdownMenuItem(
@@ -282,8 +286,10 @@ fun VoxTaskDetailSheet(
                 FilterChip(
                     selected = false,
                     onClick = {
-                        val latest = store.getTask(task.id) ?: task
-                        shareText(context, store.formatTaskShareText(latest))
+                        scope.launch {
+                            val latest = store.getTask(task.id) ?: task
+                            shareText(context, store.formatTaskShareText(latest))
+                        }
                     },
                     label = { Text(stringResource(R.string.tasks_share)) },
                     modifier = Modifier.semantics {
@@ -332,14 +338,16 @@ fun VoxTaskDetailSheet(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        store.deleteTask(task.id)
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.tasks_announced_deleted, draft.title),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        pendingDelete = false
-                        onDismiss()
+                        scope.launch {
+                            store.deleteTask(task.id)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.tasks_announced_deleted, draft.title),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            pendingDelete = false
+                            onDismiss()
+                        }
                     },
                 ) {
                     Text(stringResource(R.string.tasks_delete_confirm))

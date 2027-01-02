@@ -1,6 +1,7 @@
 package ru.vox.assistant.data.actionmemory
 
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -23,7 +24,7 @@ class ActionRecipeMatcherTest {
     private fun store() = ActionMemoryStore(File(tmp.root, "action_memory.json"))
 
     @Test
-    fun findMatch_extractsSlots_andPrefersDefaultApp() {
+    fun findMatch_extractsSlots_andPrefersDefaultApp() = runBlocking {
         val store = store()
         store.upsert(
             ActionRecipe(
@@ -84,7 +85,7 @@ class ActionRecipeMatcherTest {
     }
 
     @Test
-    fun findMatch_skipsDisabledAndIncompleteSlots() {
+    fun findMatch_skipsDisabledAndIncompleteSlots() = runBlocking {
         val store = store()
         store.upsert(
             ActionRecipe(

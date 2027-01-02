@@ -146,6 +146,7 @@ abstract class BaseClockStrategy(override val tier: ScenarioStrategyTier) : Cloc
             cancel != null && !V.hasTimerDurationUi(nodes) -> RunState.UNKNOWN
             V.hasTimerDurationUi(nodes) && pause == null && cancel == null -> RunState.IDLE
             start != null && cancel == null -> RunState.IDLE
+            V.isZeroReadout(nodes) && pause == null && cancel == null -> RunState.IDLE
             else -> RunState.UNKNOWN
         }
     }

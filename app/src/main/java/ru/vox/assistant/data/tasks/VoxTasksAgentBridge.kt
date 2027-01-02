@@ -24,7 +24,7 @@ class VoxTasksAgentBridge(
     private val store: VoxTasksStore,
     private val zoneId: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
-    fun create(
+    suspend fun create(
         title: String,
         description: String?,
         project: String?,
@@ -48,7 +48,7 @@ class VoxTasksAgentBridge(
         return ToolResult.Ok("Создана задача #${task.id}: «${task.title}»$projectPart")
     }
 
-    fun list(
+    suspend fun list(
         project: String?,
         includeCompleted: Boolean,
         query: String?,
@@ -87,7 +87,7 @@ class VoxTasksAgentBridge(
         return ToolResult.Ok(lines.joinToString("\n") + more)
     }
 
-    fun update(
+    suspend fun update(
         taskIdOrTitle: String,
         title: String?,
         description: String?,
@@ -102,7 +102,8 @@ class VoxTasksAgentBridge(
         val zone = zoneId()
         val projectPatch = when {
             project == null -> null
-            project.isBlank() || project.equals("none", true) ||
+            project.isBlank() ||
+                project.equals("none", true) ||
                 project.equals("null", true) -> OptionalProjectRef(null)
             else -> OptionalProjectRef(store.getOrCreateProject(project).id)
         }
@@ -122,7 +123,7 @@ class VoxTasksAgentBridge(
         return ToolResult.Ok("Обновлена задача #${updated.id}: «${updated.title}»$done")
     }
 
-    fun delete(taskIdOrTitle: String): ToolResult {
+    suspend fun delete(taskIdOrTitle: String): ToolResult {
         val task = resolveTask(taskIdOrTitle)
             ?: return ToolResult.Err("Задача не найдена: $taskIdOrTitle")
         return if (store.deleteTask(task.id)) {
@@ -132,14 +133,29 @@ class VoxTasksAgentBridge(
         }
     }
 
-    fun projects(action: String, name: String?, newName: String?): ToolResult {
+    suspend fun resolveProject(name: String) =
+        store.findProjectByName(name) ?: name.toLongOrNull()?.let { store.getProject(it) }
+
+    suspend fun deleteBoundProject(id: Long, name: String): ToolResult {
+        if (store.getProject(id)?.name != name) return ToolResult.Err("Проект изменён или удалён.")
+        return if (store.deleteProject(id)) {
+            ToolResult.Ok("Удалён проект «$name»")
+        } else {
+            ToolResult.Err("Не удалось удалить проект")
+        }
+    }
+
+    suspend fun projects(action: String, name: String?, newName: String?): ToolResult {
         return when (action.trim().lowercase()) {
             "list" -> {
                 val list = store.listProjects()
-                if (list.isEmpty()) ToolResult.Ok("Проектов нет.")
-                else ToolResult.Ok(
-                    list.joinToString("\n") { "#${it.id} ${it.name}" },
-                )
+                if (list.isEmpty()) {
+                    ToolResult.Ok("Проектов нет.")
+                } else {
+                    ToolResult.Ok(
+                        list.joinToString("\n") { "#${it.id} ${it.name}" },
+                    )
+                }
             }
             "create" -> {
                 val n = name?.trim().orEmpty()
@@ -175,7 +191,7 @@ class VoxTasksAgentBridge(
         }
     }
 
-    fun shareText(taskIdsOrProject: String): Pair<String, List<VoxTask>>? {
+    suspend fun shareText(taskIdsOrProject: String): Pair<String, List<VoxTask>>? {
         val raw = taskIdsOrProject.trim()
         if (raw.isEmpty()) return null
         val byIds = raw.split(',', ' ')
@@ -198,29 +214,27 @@ class VoxTasksAgentBridge(
         return null
     }
 
-    private fun resolveTask(idOrTitle: String): VoxTask? {
+    private suspend fun resolveTask(idOrTitle: String): VoxTask? {
         val raw = idOrTitle.trim()
         raw.toLongOrNull()?.let { id -> store.getTask(id)?.let { return it } }
         return store.findTaskByTitle(raw)
     }
 
-    private fun resolveProjectId(project: String?): Long? {
+    private suspend fun resolveProjectId(project: String?): Long? {
         val raw = project?.trim().orEmpty()
         if (raw.isEmpty()) return null
         raw.toLongOrNull()?.let { id -> store.getProject(id)?.let { return it.id } }
         return store.findProjectByName(raw)?.id
     }
 
-    private fun parseDue(raw: String?): TaskDueFilter {
-        return when (raw?.trim()?.lowercase()) {
-            null, "", "any" -> TaskDueFilter.ANY
-            "has_deadline", "deadline" -> TaskDueFilter.HAS_DEADLINE
-            "overdue", "просроченные" -> TaskDueFilter.OVERDUE
-            "due_today", "today", "сегодня" -> TaskDueFilter.DUE_TODAY
-            "due_this_week", "week", "неделя" -> TaskDueFilter.DUE_THIS_WEEK
-            "no_deadline" -> TaskDueFilter.NO_DEADLINE
-            else -> TaskDueFilter.ANY
-        }
+    private fun parseDue(raw: String?): TaskDueFilter = when (raw?.trim()?.lowercase()) {
+        null, "", "any" -> TaskDueFilter.ANY
+        "has_deadline", "deadline" -> TaskDueFilter.HAS_DEADLINE
+        "overdue", "просроченные" -> TaskDueFilter.OVERDUE
+        "due_today", "today", "сегодня" -> TaskDueFilter.DUE_TODAY
+        "due_this_week", "week", "неделя" -> TaskDueFilter.DUE_THIS_WEEK
+        "no_deadline" -> TaskDueFilter.NO_DEADLINE
+        else -> TaskDueFilter.ANY
     }
 
     private fun formatShort(ms: Long): String {
@@ -256,7 +270,9 @@ class VoxTasksAgentBridge(
             }
             when (ch) {
                 "mail", "email", "почта" -> {
-                    defaultApps.get(DefaultAppCategory.MAIL)?.packageName?.let { intent.setPackage(it) }
+                    defaultApps.get(DefaultAppCategory.MAIL)?.packageName?.let {
+                        intent.setPackage(it)
+                    }
                 }
                 "messenger", "telegram", "мессенджер" -> {
                     defaultApps.get(DefaultAppCategory.MESSENGER)?.packageName?.let {
@@ -270,8 +286,8 @@ class VoxTasksAgentBridge(
                 }
                 context.startActivity(chooser)
                 ToolResult.Ok(
-                    "Открыт лист отправки задач. Дождитесь подтверждения отправки пользователем — " +
-                        "не считайте сообщение доставленным.",
+                    "Открыт лист отправки задач. Дождитесь подтверждения " +
+                        "отправки пользователем — не считайте сообщение доставленным.",
                 )
             } catch (e: Exception) {
                 ToolResult.Err("Не удалось открыть отправку: ${e.message}")
