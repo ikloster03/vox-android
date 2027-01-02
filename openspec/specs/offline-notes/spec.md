@@ -118,3 +118,15 @@ The system SHALL provide a pure Kotlin helper that counts words in note body tex
 #### Scenario: Count words and cursor word
 - **WHEN** the body is «hello brave world» and the cursor is inside «brave»
 - **THEN** total words is 3 and the cursor word index is 2
+
+### Requirement: Notes editor continuity
+
+Vox SHALL keep the selected note and latest draft consistent through screen recreation, rapid switching and save failure.
+
+#### Scenario: The user types in note A then selects B before debounce expires
+- **WHEN** the user types in note A then selects B before debounce expires
+- **THEN** only A receives the pending text and B retains its own body
+
+#### Scenario: The screen rotates during a failed save
+- **WHEN** the screen rotates during a failed save
+- **THEN** the draft stays editable, a retry is offered and no duplicate note appears

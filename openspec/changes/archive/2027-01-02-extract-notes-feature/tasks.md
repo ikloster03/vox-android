@@ -14,3 +14,7 @@
 
 - [ ] 3.1 Test virtual-time debounce, switching, retry, notebook filters, confirmed deletion and TalkBack focus in the writer UI.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.
+
+## Archive verification
+
+All eight GitHub checks passed on the implementation PR. The integrated stage 6 tree matched main at 8e44cba. Both releaseE2eSmokeTest runs passed all 20 tests. Device checks remain open because no Android device was connected.
