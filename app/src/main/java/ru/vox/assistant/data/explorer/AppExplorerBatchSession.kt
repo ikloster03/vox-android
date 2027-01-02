@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.vox.assistant.VoxApp
+import ru.vox.assistant.data.DeviceDestinations
 import ru.vox.assistant.data.actionmemory.AppPackageVersions
 import ru.vox.assistant.data.defaultapps.DefaultAppCategory
 import ru.vox.assistant.data.defaultapps.DefaultAppSelection
@@ -86,15 +87,14 @@ class AppExplorerBatchSession(
         val completionBanner: String? = null,
     )
 
-    private class Run(
-        val queue: ExplorerBatchQueueBuilder.Result,
-        val startedAt: Long,
-    ) {
+    private class Run(val queue: ExplorerBatchQueueBuilder.Result, val startedAt: Long) {
         val results = mutableListOf<ExplorerBatchAppResult>()
         val stopSignal = CompletableDeferred<Unit>()
 
         @Volatile var stopStatus: ExplorerBatchStatus? = null
+
         @Volatile var stopReason: String? = null
+
         @Volatile var engine: AppExplorerEngine? = null
         var current: ExplorerBatchQueueBuilder.QueueItem? = null
         var currentStartedAt: Long = 0L
@@ -331,13 +331,17 @@ class AppExplorerBatchSession(
         if (stopReason == "overlay_stop") {
             // The overlay Stop path already speaks «Остановлено».
             if (cleanupWarn) {
-                guarded("speak_cleanup") { speak(MediaCleanupCopy.cleanupFailedWarning(localeIsRu())) }
+                guarded("speak_cleanup") {
+                    speak(MediaCleanupCopy.cleanupFailedWarning(localeIsRu()))
+                }
             }
             releaseSpeech(0L)
         } else {
             guarded("speak") { speak(banner) }
             if (cleanupWarn) {
-                guarded("speak_cleanup") { speak(MediaCleanupCopy.cleanupFailedWarning(localeIsRu())) }
+                guarded("speak_cleanup") {
+                    speak(MediaCleanupCopy.cleanupFailedWarning(localeIsRu()))
+                }
             }
             releaseSpeech(FINAL_SPEECH_MS)
         }
@@ -418,11 +422,17 @@ class AppExplorerBatchSession(
             }
         }
         if (checkStop(run)) {
-            return failed("stopped", runMediaCleanup(item.packageName, before, quick = true, appLabel = item.appLabel))
+            return failed(
+                "stopped",
+                runMediaCleanup(item.packageName, before, quick = true, appLabel = item.appLabel),
+            )
         }
         if (!launch.ok) {
             VoxDebugLog.w(TAG, "batch launch failed pkg=${item.packageName}: ${launch.message}")
-            return failed("launch_failed", runMediaCleanup(item.packageName, before, quick = true, closeApp = false))
+            return failed(
+                "launch_failed",
+                runMediaCleanup(item.packageName, before, quick = true, closeApp = false),
+            )
         }
         val versionCode = versionCodeOf(item.packageName)
         val versionName = versionNameOf(item.packageName)
@@ -472,19 +482,25 @@ class AppExplorerBatchSession(
             }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
-            VoxDebugLog.e(TAG, "batch explore error pkg=${item.packageName}: ${t.stackTraceToString()}")
+            VoxDebugLog.e(
+                TAG,
+                "batch explore error pkg=${item.packageName}: ${t.stackTraceToString()}",
+            )
             exploreError = "explore_error"
         } finally {
             run.engine = null
         }
         val quick = run.stopStatus != null
-        val cleanup = runMediaCleanup(item.packageName, before, quick = quick, appLabel = item.appLabel)
+        val cleanup =
+            runMediaCleanup(item.packageName, before, quick = quick, appLabel = item.appLabel)
         if (exploreError != null) return failed(exploreError, cleanup)
         val explored = draft ?: return failed("explore_error", cleanup)
         checkStop(run)
         val timedOut = explored.cancelReason == ExplorerStatusClassifier.REASON_TIME_BUDGET ||
-            (explored.status == ExplorationStatus.BUDGET_REACHED &&
-                clockMs() - engineStartedAt >= config.timeoutMs)
+            (
+                explored.status == ExplorationStatus.BUDGET_REACHED &&
+                    clockMs() - engineStartedAt >= config.timeoutMs
+                )
         val stalled = driver.stall != null ||
             explored.cancelReason == ExplorerBatchDriver.STALL_REASON
         val status = mapAppStatus(explored, run.stopStatus, timedOut, stalled)
@@ -521,7 +537,13 @@ class AppExplorerBatchSession(
     ): MediaCleanupReport? {
         val runner = mediaCleanup ?: return null
         return try {
-            runner.cleanup(packageName, before, quick = quick, closeApp = closeApp, appLabel = appLabel)
+            runner.cleanup(
+                packageName,
+                before,
+                quick = quick,
+                closeApp = closeApp,
+                appLabel = appLabel,
+            )
         } catch (t: Throwable) {
             VoxDebugLog.e(TAG, "media cleanup failed: ${t.stackTraceToString()}")
             MediaCleanupReport(
@@ -531,7 +553,9 @@ class AppExplorerBatchSession(
         }
     }
 
-    private fun ExplorerBatchAppResult.withCleanup(cleanup: MediaCleanupReport?): ExplorerBatchAppResult {
+    private fun ExplorerBatchAppResult.withCleanup(
+        cleanup: MediaCleanupReport?,
+    ): ExplorerBatchAppResult {
         if (cleanup == null) return this
         return copy(
             mediaPaused = cleanup.mediaPaused.wire,
@@ -560,7 +584,8 @@ class AppExplorerBatchSession(
         draft.status == ExplorationStatus.NOTHING_TO_EXPLORE ->
             ExplorerBatchAppStatus.NOTHING_TO_EXPLORE
         @Suppress("DEPRECATION")
-        draft.status == ExplorationStatus.PARTIAL -> ExplorerBatchAppStatus.BUDGET_REACHED
+        draft.status
+            == ExplorationStatus.PARTIAL -> ExplorerBatchAppStatus.BUDGET_REACHED
         else -> ExplorerBatchAppStatus.FAILED
     }
 
@@ -584,8 +609,30 @@ class AppExplorerBatchSession(
         private const val FINAL_SPEECH_MS = 6_000L
         private const val LAUNCH_GRACE_MS = 3_000L
 
+        private fun buildDeviceQueue(
+            appContext: Context,
+            defaultAppsStore: DefaultAppsStore,
+        ): ExplorerBatchQueueBuilder.Result {
+            val launchable = InstalledAppsCatalog.fromContext(appContext)
+                .installedPackageNames()
+            val selections = linkedMapOf<DefaultAppCategory, DefaultAppSelection?>()
+            for (category in DefaultAppCategory.entries) {
+                selections[category] = defaultAppsStore.get(category)
+            }
+            return ExplorerBatchQueueBuilder.build(
+                selections = selections,
+                isInstalled = { pkg ->
+                    pkg.lowercase(Locale.US) in launchable ||
+                        AppPackageVersions.installedVersionCodeOrNull(appContext, pkg) !=
+                        null
+                },
+                isLaunchable = { pkg -> pkg.lowercase(Locale.US) in launchable },
+            )
+        }
+
         fun create(
             appContext: Context,
+            destinations: DeviceDestinations,
             store: AppUiMapStore,
             defaultAppsStore: DefaultAppsStore,
             scope: CoroutineScope,
@@ -606,22 +653,7 @@ class AppExplorerBatchSession(
             return AppExplorerBatchSession(
                 store = store,
                 scope = scope,
-                buildQueue = {
-                    val launchable = InstalledAppsCatalog.fromContext(appContext)
-                        .installedPackageNames()
-                    val selections = linkedMapOf<DefaultAppCategory, DefaultAppSelection?>()
-                    for (category in DefaultAppCategory.entries) {
-                        selections[category] = defaultAppsStore.get(category)
-                    }
-                    ExplorerBatchQueueBuilder.build(
-                        selections = selections,
-                        isInstalled = { pkg ->
-                            pkg.lowercase(Locale.US) in launchable ||
-                                AppPackageVersions.installedVersionCodeOrNull(appContext, pkg) != null
-                        },
-                        isLaunchable = { pkg -> pkg.lowercase(Locale.US) in launchable },
-                    )
-                },
+                buildQueue = { buildDeviceQueue(appContext, defaultAppsStore) },
                 openApp = { pkg ->
                     val result = AppLauncher.open(appContext, pkg)
                     // Cold starts can emit text-change events well after the launch call.
@@ -641,7 +673,7 @@ class AppExplorerBatchSession(
                 },
                 speak = speaker::speak,
                 returnToExplorerList = { banner ->
-                    AppExplorerSession.launchExplorerList(appContext, banner)
+                    destinations.explorer(banner)
                 },
                 writeSummaryFile = { summary ->
                     ExplorerBatchReportExporter.write(

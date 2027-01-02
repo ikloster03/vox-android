@@ -70,12 +70,12 @@ class MediaCleanupRunner(
                 closedVia = close.via,
             )
         }
-        val ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
+        var ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
             before,
             device.sessionsFor(packageName),
             packageName,
         )
-        val a11yPause = device.windowNodes(packageName)
+        var a11yPause = device.windowNodes(packageName)
             .any { MediaNotificationControls.isPause(it) }
 
         var sawPackageShade = false
@@ -94,11 +94,42 @@ class MediaCleanupRunner(
             }
         }
 
-        val hadOwn = MediaCleanupPolicy.hadOwnPlayback(
+        var hadOwn = MediaCleanupPolicy.hadOwnPlayback(
             ownSessions = ownSessions,
             packageA11yPauseVisible = a11yPause,
             packageShadeNotificationPresent = sawPackageShade,
         )
+
+        // Late start: playback may appear after the scenario already timed out.
+        // Bounded re-check for package-bound pause / new session only — never foreign apps.
+        if (!hadOwn && !quick && !skipMediaPause) {
+            val lateRetries = if (retries <= 1) 1 else 2
+            for (attempt in 0 until lateRetries) {
+                device.settle(settleMs)
+                ownSessions = MediaCleanupPolicy.sessionsStartedForPackage(
+                    before,
+                    device.sessionsFor(packageName),
+                    packageName,
+                )
+                a11yPause = device.windowNodes(packageName)
+                    .any { MediaNotificationControls.isPause(it) }
+                if (!sawPackageShade && runNotificationControls) {
+                    sawPackageShade = controlsRunner.hasPackageMediaNotification(
+                        packageName,
+                        settleMs / 2,
+                    )
+                }
+                hadOwn = MediaCleanupPolicy.hadOwnPlayback(
+                    ownSessions = ownSessions,
+                    packageA11yPauseVisible = a11yPause,
+                    packageShadeNotificationPresent = sawPackageShade,
+                )
+                if (hadOwn) {
+                    codes += "late_own_playback_$attempt"
+                    break
+                }
+            }
+        }
 
         var paused: Boolean? = null
         if (hadOwn) {
@@ -128,7 +159,7 @@ class MediaCleanupRunner(
 
         var notification = verifyNotification(packageName, before, settleMs, codes)
         if (notification == MediaNotificationOutcome.PLAYING && hadOwn) {
-            pauseOwnPlayback(
+            paused = pauseOwnPlayback(
                 packageName,
                 before,
                 MediaCleanupPolicy.sessionsStartedForPackage(
@@ -148,7 +179,7 @@ class MediaCleanupRunner(
         } || notification == MediaNotificationOutcome.PLAYING
 
         if (hadOwn) {
-            paused = !stillPlaying
+            paused = paused == true && !stillPlaying
         }
 
         val report = MediaCleanupPolicy.buildReport(
@@ -196,15 +227,13 @@ class MediaCleanupRunner(
                 device.sessionsFor(packageName),
                 packageName,
             ).filter { it.playing }
-            if (playing.isEmpty()) return true
+            // Without session access the UI may be the only evidence of playback.
+            val pauseVisible = device.windowNodes(packageName).any { MediaNotificationControls.isPause(it) }
+            if (playing.isEmpty() && !pauseVisible) return true
             codes += "pause_retry_$attempt"
         }
-        if (playing.isNotEmpty()) {
-            codes += MediaCleanupPolicy.NO_TARGETED_CONTROL
-        } else if (!usedTargeted) {
-            codes += MediaCleanupPolicy.NO_TARGETED_CONTROL
-        }
-        return playing.isEmpty()
+        codes += if (usedTargeted) "pause_unverified" else MediaCleanupPolicy.NO_TARGETED_CONTROL
+        return false
     }
 
     /** Closes [packageName] once its group of scenarios and artifact cleanup are done. */

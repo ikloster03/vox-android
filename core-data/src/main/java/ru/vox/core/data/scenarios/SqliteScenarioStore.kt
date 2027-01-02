@@ -11,42 +11,64 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import ru.vox.core.data.db.VoxLocalDbHelper
+import ru.vox.core.data.storage.StorageDispatchers
+import ru.vox.core.data.storage.StorageLoadState
 
 /**
  * Offline store for builtin enable overrides and custom Explorer scenarios.
  */
 class SqliteScenarioStore(
     private val helper: VoxLocalDbHelper,
+    private val storageDispatchers: StorageDispatchers = StorageDispatchers(),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val newId: () -> String = { UUID.randomUUID().toString() },
-): ScenarioStore {
-    constructor(context: Context) : this(VoxLocalDbHelper(context))
+) : ScenarioStore {
+    constructor(
+        context: Context,
+        storageDispatchers: StorageDispatchers = StorageDispatchers(),
+    ) : this(VoxLocalDbHelper(context), storageDispatchers)
 
     private val lock = ReentrantLock()
+    private val _loadState = MutableStateFlow<StorageLoadState>(StorageLoadState.Loading)
     private val _prefs = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _customs = MutableStateFlow<List<CustomScenarioRow>>(emptyList())
+    val loadState: StateFlow<StorageLoadState> = _loadState.asStateFlow()
     val prefs: StateFlow<Map<String, Boolean>> = _prefs.asStateFlow()
     val customs: StateFlow<List<CustomScenarioRow>> = _customs.asStateFlow()
 
-    init {
-        refresh()
+    suspend fun load() {
+        _loadState.value = StorageLoadState.Loading
+        try {
+            storageDispatchers.onIo {
+                lock.withLock { refreshLocked() }
+            }
+            _loadState.value = StorageLoadState.Ready
+        } catch (t: Throwable) {
+            _loadState.value = StorageLoadState.Failed(
+                kind = t.javaClass.simpleName,
+                recoverable = true,
+            )
+        }
     }
 
-    fun refresh() = lock.withLock {
-        val db = helper.readableDatabase
-        _prefs.value = queryPrefs(db)
-        _customs.value = queryCustoms(db)
+    /** Suspend disk re-read after a failed/cold state. */
+    suspend fun refresh() = onDiskAsync {
+        refreshLocked()
+        if (_loadState.value !is StorageLoadState.Failed) {
+            _loadState.value = StorageLoadState.Ready
+        }
     }
 
-    fun isEnabled(scenarioId: String, defaultEnabled: Boolean = true): Boolean = lock.withLock {
-        _prefs.value[scenarioId] ?: defaultEnabled
-    }
+    fun isEnabled(scenarioId: String, defaultEnabled: Boolean = true): Boolean =
+        enablePrefs()[scenarioId] ?: defaultEnabled
 
-    override fun enablePrefs(): Map<String, Boolean> = lock.withLock {
-        queryPrefs(helper.readableDatabase)
-    }
+    /**
+     * In-memory snapshot after [load] / suspend mutations. Callers must wait for
+     * [load] (VoxApp.startLocalStoreLoads) — no blocking cold bootstrap.
+     */
+    override fun enablePrefs(): Map<String, Boolean> = _prefs.value
 
-    override fun setEnabled(scenarioId: String, enabled: Boolean) = lock.withLock {
+    override suspend fun setEnabled(scenarioId: String, enabled: Boolean) = onDiskAsync {
         val trimmed = scenarioId.trim()
         require(trimmed.isNotEmpty()) { "scenarioId must be non-empty" }
         val db = helper.writableDatabase
@@ -63,22 +85,19 @@ class SqliteScenarioStore(
         publish(db)
     }
 
-    override fun listCustom(): List<CustomScenarioRow> = lock.withLock {
-        queryCustoms(helper.readableDatabase)
-    }
+    override fun listCustom(): List<CustomScenarioRow> = _customs.value
 
-    override fun getCustom(id: String): CustomScenarioRow? = lock.withLock {
-        queryCustoms(helper.readableDatabase).firstOrNull { it.id == id }
-    }
+    override fun getCustom(id: String): CustomScenarioRow? =
+        _customs.value.firstOrNull { it.id == id }
 
-    override fun createCustom(
+    override suspend fun createCustom(
         categoryId: String,
         title: String,
         prompt: String,
         mutating: Boolean,
         enabled: Boolean,
         id: String?,
-    ): CustomScenarioRow = lock.withLock {
+    ): CustomScenarioRow = onDiskAsync {
         val cat = categoryId.trim()
         val t = title.trim()
         val p = prompt.trim()
@@ -102,16 +121,16 @@ class SqliteScenarioStore(
         row
     }
 
-    override fun updateCustom(
+    override suspend fun updateCustom(
         id: String,
         title: String?,
         prompt: String?,
         categoryId: String?,
         mutating: Boolean?,
         enabled: Boolean?,
-    ): CustomScenarioRow? = lock.withLock {
+    ): CustomScenarioRow? = onDiskAsync {
         val db = helper.writableDatabase
-        val existing = queryCustoms(db).firstOrNull { it.id == id } ?: return null
+        val existing = queryCustoms(db).firstOrNull { it.id == id } ?: return@onDiskAsync null
         val updated = existing.copy(
             title = title?.trim()?.takeIf { it.isNotEmpty() } ?: existing.title,
             prompt = prompt?.trim()?.takeIf { it.isNotEmpty() } ?: existing.prompt,
@@ -126,12 +145,12 @@ class SqliteScenarioStore(
             "id=?",
             arrayOf(id),
         )
-        if (count == 0) return null
+        if (count == 0) return@onDiskAsync null
         publish(db)
         updated
     }
 
-    override fun deleteCustom(id: String): Boolean = lock.withLock {
+    override suspend fun deleteCustom(id: String): Boolean = onDiskAsync {
         val db = helper.writableDatabase
         val deleted = db.delete(
             VoxLocalDbHelper.TABLE_CUSTOM_SCENARIOS,
@@ -149,9 +168,17 @@ class SqliteScenarioStore(
         deleted > 0
     }
 
+    private suspend fun <T> onDiskAsync(block: () -> T): T = storageDispatchers.onIo {
+        lock.withLock { block() }
+    }
+
+    private fun refreshLocked() = publish(helper.readableDatabase)
+
     private fun publish(db: SQLiteDatabase) {
-        _prefs.value = queryPrefs(db)
-        _customs.value = queryCustoms(db)
+        val prefs = queryPrefs(db)
+        val customs = queryCustoms(db)
+        _prefs.value = prefs
+        _customs.value = customs
     }
 
     private fun queryPrefs(db: SQLiteDatabase): Map<String, Boolean> {

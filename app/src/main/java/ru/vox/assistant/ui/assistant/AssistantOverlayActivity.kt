@@ -11,9 +11,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.i18n.AppLocaleController
@@ -21,6 +23,12 @@ import ru.vox.assistant.i18n.LanguagePreferences
 import ru.vox.assistant.ui.theme.VoxTheme
 import ru.vox.core.audio.AudioFocusController
 import ru.vox.core.debug.VoxDebugLog
+
+internal data class OverlayHost(val runtime: AssistRuntime, val restoring: Boolean)
+
+internal val LocalOverlayHost = staticCompositionLocalOf<OverlayHost> {
+    error("Assistant overlay requires an attached host")
+}
 
 /**
  * Dedicated translucent assistant overlay launched from Digital Assistant /
@@ -49,8 +57,16 @@ class AssistantOverlayActivity : ComponentActivity() {
         super.attachBaseContext(wrapped)
     }
 
+    private lateinit var boundRuntime: AssistRuntime
+    private var detach: (() -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        boundRuntime = (application as VoxApp).runtime
+        detach = boundRuntime.resources.attach {
+            stopActiveMedia(bargeIn = false)
+            finish()
+        }
         ru.vox.feature.a11y.VoxAccessibilityService.instance?.captureSnapshotNow()
         val invocationId = readInvocationId(intent)
         lastInvocationId = invocationId
@@ -73,13 +89,18 @@ class AssistantOverlayActivity : ComponentActivity() {
         performHapticClick()
         setContent {
             val id by sessionId.collectAsState()
-            VoxTheme {
+            // Match the fixed dark sheet and scrim in AssistantOverlayScreen.
+            VoxTheme(dark = true) {
                 key(id) {
-                    AssistantOverlayScreen(
-                        onDismiss = { finishCleanly() },
-                        onBindStopMedia = { stopper -> stopMedia = stopper },
-                        bargeInOnStart = true,
-                    )
+                    val restoring = savedInstanceState != null && id == invocationId
+                    val host = OverlayHost(boundRuntime, restoring)
+                    CompositionLocalProvider(LocalOverlayHost provides host) {
+                        AssistantOverlayScreen(
+                            onDismiss = { finishCleanly() },
+                            onBindStopMedia = { stopper -> stopMedia = stopper },
+                            bargeInOnStart = !restoring,
+                        )
+                    }
                 }
             }
         }
@@ -124,6 +145,8 @@ class AssistantOverlayActivity : ComponentActivity() {
         stopMedia = null
         audioFocusController?.abandon()
         audioFocusController = null
+        detach?.invoke()
+        detach = null
         super.onDestroy()
     }
 
@@ -134,7 +157,7 @@ class AssistantOverlayActivity : ComponentActivity() {
      */
     private fun finishCleanly() {
         stopActiveMedia(bargeIn = true)
-        AssistRuntime.agentSession?.cancelActive()
+        boundRuntime.agentSession?.cancelActive()
         finish()
     }
 
