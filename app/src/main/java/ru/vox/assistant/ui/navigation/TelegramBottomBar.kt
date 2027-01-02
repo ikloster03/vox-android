@@ -1,5 +1,6 @@
 package ru.vox.assistant.ui.navigation
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,10 +28,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -39,6 +48,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.vox.assistant.R
@@ -49,11 +59,7 @@ val VoxBottomBarContentGap = VoxBottomBarStyle.CONTENT_GAP_DP.dp
 private val PillShape = RoundedCornerShape(percent = 50)
 private val TabShape = RoundedCornerShape(percent = 50)
 
-data class BottomTab(
-    val route: String,
-    val labelRes: Int,
-    val icon: ImageVector,
-)
+data class BottomTab(val route: String, val labelRes: Int, val icon: ImageVector)
 
 /** Root pill tabs — Assistant · Tasks · Notes · Settings. */
 val VoxBottomTabs: List<BottomTab> = listOf(
@@ -70,7 +76,10 @@ fun TelegramBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val pillColor = scheme.surfaceContainerHigh
+    val pillColor = scheme.surfaceContainerHigh.copy(alpha = 0.9f)
+    val index = VoxBottomTabs.indexOfFirst { it.route == currentRoute }
+    val position by animateFloatAsState(index.coerceAtLeast(0).toFloat(), label = "Tab position")
+    val glass = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent))
     val borderColor = scheme.outlineVariant.copy(alpha = VoxBottomBarStyle.BORDER_ALPHA)
     val bottomBarA11y = stringResource(R.string.nav_bottom_bar_a11y)
 
@@ -98,7 +107,11 @@ fun TelegramBottomBar(
                 // Height includes inner padding so the capsule stays ~58–62.dp tall.
                 modifier = Modifier
                     .height(VoxBottomBarStyle.HEIGHT_DP.dp)
-                    .padding(VoxBottomBarStyle.INNER_PADDING_DP.dp),
+                    .background(glass)
+                    .padding(VoxBottomBarStyle.INNER_PADDING_DP.dp)
+                    .drawBehind {
+                        if (index >= 0) drawTabIndicator(position, scheme.primary)
+                    },
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -120,6 +133,23 @@ fun TelegramBottomBar(
     }
 }
 
+private fun DrawScope.drawTabIndicator(position: Float, color: Color) {
+    val width = size.width / VoxBottomTabs.size
+    val slot = if (layoutDirection == LayoutDirection.Rtl) {
+        VoxBottomTabs.lastIndex - position
+    } else {
+        position
+    }
+    drawRoundRect(
+        color = color.copy(
+            alpha = VoxBottomBarStyle.SELECTED_SCRIM_ALPHA,
+        ),
+        topLeft = Offset(slot * width, 0f),
+        size = Size(width, size.height),
+        cornerRadius = CornerRadius(size.height / 2),
+    )
+}
+
 @Composable
 private fun BottomTabItem(
     tab: BottomTab,
@@ -130,11 +160,6 @@ private fun BottomTabItem(
     val scheme = MaterialTheme.colorScheme
     val label = stringResource(tab.labelRes)
     val contentColor = if (selected) scheme.primary else scheme.onSurfaceVariant
-    val selectedFill = if (selected) {
-        scheme.primary.copy(alpha = VoxBottomBarStyle.SELECTED_SCRIM_ALPHA)
-    } else {
-        scheme.primary.copy(alpha = 0f)
-    }
     val interaction = remember { MutableInteractionSource() }
 
     Column(
@@ -145,9 +170,9 @@ private fun BottomTabItem(
                 this.selected = selected
                 contentDescription = label
             }
-            // Clip BEFORE clickable so ripple + selected fill stay pill-shaped.
+            // Keep the ripple inside the tab.
             .clip(TabShape)
-            .background(selectedFill)
+            .fillMaxWidth()
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = true, color = scheme.primary),
@@ -155,7 +180,7 @@ private fun BottomTabItem(
                 onClick = onClick,
             )
             .padding(
-                horizontal = 12.dp,
+                horizontal = 2.dp,
                 vertical = VoxBottomBarStyle.INNER_PADDING_DP.dp,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -172,7 +197,7 @@ private fun BottomTabItem(
             text = label,
             color = contentColor,
             maxLines = 1,
-            overflow = TextOverflow.Clip,
+            overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = VoxBottomBarStyle.LABEL_SP.sp,
             ),

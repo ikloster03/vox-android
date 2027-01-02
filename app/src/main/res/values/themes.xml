@@ -2,8 +2,8 @@
 <resources>
     <style name="Theme.Vox" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">#FF0B1C17</item>
-        <item name="android:windowBackground">#FF0B1C17</item>
+        <item name="android:navigationBarColor">@color/vox_window</item>
+        <item name="android:windowBackground">@color/vox_window</item>
         <item name="android:colorPrimary">#FF3DDC97</item>
     </style>
 

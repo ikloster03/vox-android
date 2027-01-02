@@ -35,6 +35,18 @@
     <string name="plan_delete_confirm">Delete</string>
     <string name="plan_cancel">Cancel</string>
     <string name="plan_save">Save</string>
+    <string name="plan_persist_failed">Could not save the plan. Your previous tasks are unchanged.</string>
+    <string name="plan_delete_persist_failed">Could not delete the task. It is still in the plan.</string>
+    <string name="plan_delete_stale">That task changed or is gone. Choose again.</string>
+    <string name="plan_load_unrecoverable">Could not read the plan file. Damaged files were kept on disk. Saving a new task will move them aside and start a fresh plan.</string>
+    <string name="plan_load_io_error">Could not read the plan right now. Try again in a moment. Existing files were left unchanged.</string>
+    <string name="plan_load_loading">Loading plan…</string>
+    <string name="plan_retry">Retry</string>
+    <string name="storage_loading">Loading…</string>
+    <string name="storage_load_error">Could not load data. Existing data was left unchanged.</string>
+    <string name="notes_save_error">Could not save this note. Retry to save your changes.</string>
+    <string name="storage_retry">Retry</string>
+    <string name="plan_restored_from_backup">Restored the plan from a backup after a damaged file.</string>
     <string name="plan_field_title">Title</string>
     <string name="plan_field_details">Description / instructions</string>
     <string name="plan_field_note">Time note (optional)</string>
@@ -50,6 +62,7 @@
     <string name="status_paused">Paused</string>
     <string name="status_no_data">No data</string>
     <string name="status_need_confirmation">Confirmation needed</string>
+    <string name="status_need_clarification">Need more information</string>
     <string name="assist_confirm_prompt_prefix">Confirm action: </string>
     <string name="assist_confirm_prompt_fallback">a sensitive operation</string>
     <string name="settings_permissions">Permissions</string>
@@ -476,7 +489,9 @@
     <string name="chat_status_listening">Listening…</string>
     <string name="chat_status_thinking">Thinking…</string>
     <string name="chat_status_awaiting_confirmation">Awaiting confirmation</string>
+    <string name="chat_status_awaiting_clarification">Waiting for more information</string>
     <string name="chat_status_need_confirmation">Confirmation needed — say “confirm” or “cancel”</string>
+    <string name="chat_status_need_clarification">Need more information — type or say the answer</string>
     <string name="chat_a11y_history">Chat history</string>
     <string name="chat_a11y_clear">Clear chat</string>
     <string name="chat_a11y_confirm_clear">Confirm clear chat</string>

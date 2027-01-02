@@ -7,11 +7,15 @@ ReAct agent loop, tool registry, confirmation, and anti-hallucination guards.
 ## Requirements
 
 ### Requirement: Safe Tools Execute Immediately
-Safe tools (`call_contact`, `create_note`, `get_weather`, `get_current_time`, `open_app`, `ui_action`, `read_screen`, …) SHALL execute without a confirmation gate.
+Safe tools (`call_contact`, `create_note`, `get_weather`, `get_current_time`, `open_app`, `ui_action`, `read_screen`, `open_url`, `wait_for`, …) SHALL execute without a confirmation gate. `get_current_time` MUST remain a local, non-UI, non-hanging SAFE tool.
 
 #### Scenario: call_contact without confirmation
 - **WHEN** the LLM calls `call_contact`
 - **THEN** the tool runs in the same turn and `awaitingConfirmation` is false
+
+#### Scenario: get_current_time is local
+- **WHEN** `get_current_time` executes
+- **THEN** it returns the current local date/time/timezone string without opening apps or calling Accessibility
 
 ### Requirement: Strip And Retry On Fake tools_used
 The system SHALL strip `[tools_used: …]` / `[past_action_completed …]` from user-visible and LLM history text, and SHALL corrective-retry when the model narrates a device action with empty tools.
@@ -50,11 +54,15 @@ The default system prompt SHALL instruct the model to use the new tools for «д
 - **THEN** they fail if a literal unescaped `}` or `]` would break Android ICU
 
 ### Requirement: Default apps in agent system context
-The agent system prompt SHALL include current Vox default apps with labels and `packageName` when any are set, including the nine extended categories (local/streaming music and video, SMS, audiobooks, health, blood glucose, weather).
+The agent system prompt SHALL include current Vox default apps with labels and `packageName` when any are set, including browser and the extended categories (local/streaming music and video, SMS, audiobooks, health, blood glucose, weather).
 
 #### Scenario: Prompt lists defaults
 - **WHEN** messenger default is Telegram (`org.telegram.messenger`)
 - **THEN** the system prompt contains a block naming that messenger default with package
+
+#### Scenario: Prompt lists browser default
+- **WHEN** browser default is set to Chrome
+- **THEN** the system prompt block includes the browser category label and package
 
 #### Scenario: Prompt lists blood glucose default
 - **WHEN** blood glucose default is set to an Ottai package
@@ -66,6 +74,10 @@ When a category default is set and the user does not name another app or channel
 #### Scenario: Messenger default without naming channel
 - **WHEN** messenger default is Telegram and the user says «отправь сообщение жене Доброе утро»
 - **THEN** the agent uses Telegram without asking «Через что отправить…»
+
+#### Scenario: Browser default for open site or search
+- **WHEN** browser default is set and the user asks to open a site, search the web, or open the browser without naming an app
+- **THEN** the agent uses `open_url` and/or that browser `packageName` without asking which browser to use
 
 #### Scenario: SMS default for send SMS
 - **WHEN** SMS default is set and the user says «отправь СМС маме…» without naming another app
@@ -105,6 +117,10 @@ When the user explicitly names an app or channel, that request SHALL always over
 #### Scenario: Explicit WhatsApp overrides Telegram default
 - **WHEN** messenger default is Telegram and the user says «отправь через WhatsApp…»
 - **THEN** the agent follows WhatsApp and does not force the Telegram default
+
+#### Scenario: Explicit Firefox overrides Chrome browser default
+- **WHEN** browser default is Chrome and the user says «открой в Firefox…»
+- **THEN** the agent follows Firefox and does not force the Chrome default
 
 ### Requirement: Unset default keeps clarification
 When no default is set for the relevant category, existing clarify-on-ambiguity behavior SHALL remain.
@@ -280,18 +296,40 @@ When a working native System API tool, AppFunctions tool, or an enabled MCP tool
 - **THEN** `ConfirmationGuard` still requires explicit confirmation before execution
 
 ### Requirement: ui_action Scroll Without Node Picks Scrollable Container
-When `ui_action` is invoked with action `scroll` / `scroll_down` / `scroll_up` (or an equivalent scroll `direction`) and `node` is omitted, the tool MUST NOT return `error: node required`. It MUST select a suitable `scrollable=true` node from the current distilled tree (preferring the largest visible area) and perform the scroll on that node. If no scrollable node exists, it MAY return a clear scroll failure — still not `node required`.
+When `ui_action` scroll / scroll_down / scroll_up (or equivalent direction) omits
+`node`, the tool MUST NOT return `error: node required`. It MUST pick a vertical
+scroll target via scroll-target policy (innermost list; no horizontal pagers/tabs)
+and scroll directionally. Missing vertical targets MAY fail clearly. Tab/page
+changes after scroll MUST revert, exclude that node, and bounded-retry.
 
 #### Scenario: scroll without node on a list screen
-- **WHEN** the agent calls `ui_action` with `action=scroll` and no `node`
-- **THEN** Vox scrolls the largest visible `scrollable=true` container and returns a human-readable success (or a scroll failure if none/unavailable)
+- **WHEN** the agent calls `ui_action` with `action=scroll` and no `node` on a
+  screen that has a vertical list inside a tab pager
+- **THEN** Vox scrolls the vertical list (not the pager) and returns a
+  human-readable success (or a scroll failure if none/unavailable)
+
+#### Scenario: scroll without node does not switch Clock tabs
+- **WHEN** Xiaomi / HyperOS Clock (`com.android.deskclock`) shows the Alarm tab
+  with a ViewPager and an alarm RecyclerView, and the agent scrolls down without
+  `node`
+- **THEN** the Alarm tab remains selected and the alarm list scrolls
 
 ### Requirement: Prompt Requires Row Match For List Toggles
-The agent system prompt (RU and EN) SHALL instruct the model that before tapping a list switch/button it MUST match `"row"` and vertical bounds `top..bottom`, and after the tap MUST `read_screen` again to verify the intended row changed state (e.g. alarm `16:30` became Off/Выключено).
+The agent system prompt (RU and EN) SHALL instruct the model that before tapping
+a list switch/button it MUST match `"row"` and vertical bounds `top..bottom`,
+prefer `set_toggle` / `ensure_checked` with desired `checked` for Switch /
+SlidingButton / CompoundButton, and after the action MUST verify the intended
+row state (e.g. alarm `16:30` Off/Выключено). Blind click toggles on checkable
+nodes are discouraged.
 
 #### Scenario: Prompt mentions row verification
 - **WHEN** the agent system prompt is built for RU or EN
-- **THEN** it mentions the `row` field (and bounds) for list controls and post-tap `read_screen` verification
+- **THEN** it mentions the `row` field (and bounds) for list controls and post-tap
+  verification (including `set_toggle` / `verified`)
+
+#### Scenario: Prompt prefers idempotent set_toggle
+- **WHEN** the agent system prompt is built for RU or EN
+- **THEN** it prefers `set_toggle` / `ensure_checked` over blind Switch clicks
 
 ### Requirement: Tool Fallback And Chat Never Expose Raw Step Glue
 When the ReAct loop falls back to tool outputs (empty model content) or when assistant text is stored in chat memory, the system MUST NOT present a raw concatenation of tool step phrases and technical errors (e.g. `error: node required`, «Прокручиваю экран», «Нажимаю …»). It MUST emit a short localized human summary instead.
@@ -504,3 +542,425 @@ Structured `ScreenFailureContext` blocks SHALL be available to the LLM / logs fo
 #### Scenario: Exhausted recovery is sanitized for TTS
 - **WHEN** a tool error contains `Контекст экрана: pkg=…; узлы=[…]`
 - **THEN** the spoken text for the user does not include `pkg=`, `узлы=[`, or `recovery=[`
+
+### Requirement: open_url tool uses Vox browser default
+The agent SHALL expose a SAFE `open_url` tool that opens an `http`/`https` URL via `Intent.ACTION_VIEW` (with `CATEGORY_BROWSABLE` when appropriate). When a Vox browser default package is set and still installed, the launcher SHALL set `intent.setPackage(defaultBrowserPkg)`; if that package cannot resolve the URL or is unset/uninstalled, the tool SHALL fall back to the system default handler without failing solely because the preferred package is missing.
+
+#### Scenario: open_url targets configured Chrome
+- **WHEN** browser default is `com.android.chrome` and the user asks to open `https://example.com`
+- **THEN** the launched intent uses package `com.android.chrome` for that URL
+
+#### Scenario: open_url falls back when preferred uninstalled
+- **WHEN** browser default package is stored but not installed
+- **THEN** `open_url` opens the URL with the system resolver (no forced package) instead of failing only for that reason
+
+#### Scenario: open_url rejects blank url
+- **WHEN** `open_url` is called without a usable URL
+- **THEN** the tool returns an error and does not start an activity
+
+### Requirement: Native offline Vox task tools
+When Tasks default is Vox (or the user targets built-in tasks), the agent SHALL use `vox_tasks_create|list|update|delete|projects|share` against local SQLite without UI automation or MCP.
+
+#### Scenario: Create task offline by voice
+- **WHEN** the user says to add a task and Tasks default is Vox
+- **THEN** the agent calls `vox_tasks_create` and the task appears in the local store
+
+#### Scenario: Delete requires spoken confirmation
+- **WHEN** the model calls `vox_tasks_delete`
+- **THEN** ConfirmationGuard awaits user confirmation before executing the delete
+
+#### Scenario: Project delete requires confirmation
+- **WHEN** the model calls `vox_tasks_projects` with `action=delete`
+- **THEN** ConfirmationGuard awaits confirmation before deleting the project
+
+#### Scenario: Prompts prefer vox_tasks when default is Vox
+- **WHEN** system prompts are built and Tasks default is Vox
+- **THEN** RU and EN prompts instruct the model to use `vox_tasks_*` offline instead of opening an external task app for ordinary task CRUD
+
+#### Scenario: Share opens send sheet without fake delivery
+- **WHEN** `vox_tasks_share` formats and shares task text
+- **THEN** the tool opens messenger/mail/`ACTION_SEND` and MUST NOT claim the message was delivered
+
+### Requirement: Native offline Vox notes tools with voice cursor
+When Notes default is Vox (or the user targets built-in notes), the agent SHALL use `vox_notes_create|list|open|read|navigate|search|edit|delete|notebooks|share` against local SQLite without UI automation or MCP. A per-session voice cursor SHALL track the active note and current paragraph/fragment index for read/navigate/edit flows.
+
+#### Scenario: Create note offline by voice
+- **WHEN** the user says to create a note and Notes default is Vox
+- **THEN** the agent calls `vox_notes_create` and the note appears in the local store as the active voice note
+
+#### Scenario: Read and navigate fragments
+- **WHEN** the user asks to read the next paragraph
+- **THEN** the agent calls `vox_notes_read` or `vox_notes_navigate` and the voice cursor advances
+
+#### Scenario: Surgical edit at paragraph
+- **WHEN** the user asks to replace paragraph 2
+- **THEN** the agent calls `vox_notes_edit` with `replace_paragraph` and only that paragraph changes
+
+#### Scenario: Delete requires spoken confirmation
+- **WHEN** the model calls `vox_notes_delete`
+- **THEN** ConfirmationGuard awaits user confirmation before executing the delete
+
+#### Scenario: Notebook delete requires confirmation
+- **WHEN** the model calls `vox_notes_notebooks` with `action=delete`
+- **THEN** ConfirmationGuard awaits confirmation before deleting the notebook
+
+#### Scenario: Prompts prefer vox_notes when default is Vox
+- **WHEN** system prompts are built and Notes default is Vox
+- **THEN** RU and EN prompts instruct the model to use `vox_notes_*` offline instead of opening an external notes app or using MCP for ordinary note CRUD
+
+#### Scenario: Preserve original punctuation on request
+- **WHEN** `preserve_original_text` is true or the user asks to keep exact wording/punctuation
+- **THEN** RU/EN prompts instruct the model to store dictated text verbatim without rewriting spelling or punctuation
+
+#### Scenario: Ask permission before spelling fixes
+- **WHEN** the user asks to check or fix spelling/punctuation/grammar
+- **THEN** RU/EN prompts instruct the model to propose the corrected text and ask for permission before applying the edit
+
+#### Scenario: Share opens send sheet without fake delivery
+- **WHEN** `vox_notes_share` exports a `.txt` file or plain text
+- **THEN** the tool opens messenger/mail/`ACTION_SEND` and MUST NOT claim the message was delivered
+
+### Requirement: Post-Action Settled Screen And Delivery Verdict
+SAFE tools `ui_action`, `open_app`, and `open_url` SHALL return `outcome` (`sent` | `not_sent` | `unknown`), `window_changed`, `app_changed`, and — when `settle` ≠ `none` and not paused — a compact distilled `screen` (same format as `read_screen`, skipping Vox overlay). Optional `settle`: `normal` (default), `fast`, `none`.
+
+#### Scenario: Click returns settled screen without extra read_screen
+- **WHEN** `ui_action` click finds the node and dispatches the gesture
+- **THEN** the result includes `outcome=sent`, change flags, and settled `screen`
+
+#### Scenario: Missing target is not_sent
+- **WHEN** `ui_action` targets a missing node/selector and no coordinate fallback applies
+- **THEN** `outcome` is `not_sent` and no false success is claimed
+
+#### Scenario: Ambiguous fallback is unknown
+- **WHEN** the action path is ambiguous (e.g. unclear dispatch result)
+- **THEN** `outcome` is `unknown`
+
+#### Scenario: open_app reports app_changed
+- **WHEN** `open_app` launches another package and settle completes
+- **THEN** the result includes `app_changed` and settled `screen` when settle ≠ `none`
+
+#### Scenario: open_url includes verdict fields
+- **WHEN** `open_url` completes with settle ≠ `none`
+- **THEN** the result includes `outcome`, change flags, and settled `screen`
+
+### Requirement: ui_action Accepts Structured Selector
+`ui_action` SHALL accept either existing `node` / `node_id` OR a semantic `selector` (nested object or flat fields) with full backward compatibility. The JSON schema MUST document selector fields.
+
+#### Scenario: Selector click without node id
+- **WHEN** the LLM calls `ui_action` with `action=click` and `selector.text_contains="Отправить"` (no `node`)
+- **THEN** the tool resolves a matching distilled node and attempts the click
+
+#### Scenario: Flat selector fields
+- **WHEN** the LLM passes flat `text_contains` / `resource_id` without a nested `selector` object
+- **THEN** the tool builds an equivalent selector and resolves the node
+
+#### Scenario: Legacy node id still works
+- **WHEN** the LLM calls `ui_action` with `action=click` and `node=27`
+- **THEN** behavior matches the existing rematch / bounds-strict click path
+
+### Requirement: ui_action scroll_until_text
+`ui_action` SHALL support `action=scroll_until_text` (alias `scroll_until`) with target via `text` / `text_contains` / `selector`, `direction` (`down` default | `up`), and `max_scrolls` (default 5, clamped 1..10). Results include `outcome`, `matched`, `scrolls_performed`, optional `matched_node_id`, change flags, and settled `screen`.
+
+#### Scenario: Match after scrolls
+- **WHEN** the target appears after two settled scrolls
+- **THEN** the result has `matched=true`, `scrolls_performed=2`, and includes the settled screen
+
+#### Scenario: Already on screen
+- **WHEN** the target is visible before any scroll
+- **THEN** `scrolls_performed=0` and `matched=true`
+
+### Requirement: wait_for Tool
+The registry SHALL include SAFE `wait_for` with optional `package_name`, selector fields (`text` / `text_contains` / `content_desc` / `resource_id`), and `timeout_ms` (default 5000, clamped 500..10000). It polls ≈200–250ms and exits immediately on match, timeout, pause, or cancel. Return: `{ matched, elapsed_ms, package_name, matched_node_id?, screen }`.
+
+#### Scenario: Delayed match
+- **WHEN** the target text appears after ~600ms within timeout
+- **THEN** `wait_for` returns `matched=true` with elapsed_ms near appearance and a compact `screen`
+
+#### Scenario: Package match
+- **WHEN** `package_name` is set and that package becomes foreground
+- **THEN** `matched=true` even without a node selector
+
+#### Scenario: Timeout
+- **WHEN** the target never appears before timeout
+- **THEN** `matched=false` and the latest `screen` is still returned
+
+#### Scenario: Pause aborts wait_for
+- **WHEN** the user pauses during `wait_for`
+- **THEN** the tool exits immediately without waiting for the remaining timeout
+
+### Requirement: Compact Embedded Screens From Navigation Tools
+`ScreenHistoryCompactor` / `AgentOrchestrator` SHALL compact older embedded `screen` payloads inside prior `ui_action`, `wait_for`, `open_app`, and `open_url` results like stale `read_screen` snapshots, keeping only the latest full screen among these sources.
+
+#### Scenario: Prior ui_action screen becomes stale
+- **WHEN** history contains an earlier `ui_action` result with a full `screen` and a newer navigation-tool or `read_screen` screen
+- **THEN** the earlier embedded screen is replaced by a one-line stale placeholder
+
+#### Scenario: wait_for screen is compacted
+- **WHEN** an older `wait_for` result embeds a full `screen` and a newer one arrives
+- **THEN** the older embedded screen is compacted
+
+### Requirement: Prompt Prefers Settled Screen Wait And Selectors
+RU and EN system prompts SHALL tell the model that navigation tools already return settled `screen` + verdict flags (avoid redundant immediate `read_screen`), prefer `wait_for` for loads/dialogs/launches, use `selector` when ids may shift, and use `scroll_until_text` for lists. `StallDetector`, `ConfirmationGuard`, and `AppNavigationRecovery` MUST stay compatible (`wait_for` is stall-exempt for identical-call streaks).
+
+#### Scenario: Prompt mentions wait_for and selectors
+- **WHEN** the agent system prompt is built for RU or EN
+- **THEN** it mentions settled post-action screens, `wait_for`, semantic selectors, and `scroll_until_text`
+
+#### Scenario: wait_for does not trip identical-call stall alone
+- **WHEN** the model calls `wait_for` repeatedly while observing
+- **THEN** `StallDetector` does not treat it as an identical-call stall (observation-exempt)
+
+### Requirement: Deterministic local time answers
+Pure time/date questions (e.g. «который час», «сколько сейчас времени», «what time is it») SHALL be answered via the local `get_current_time` tool (or an equivalent local clock formatter) without waiting on a cloud or on-device LLM completion. Alarm/timer setup requests MUST continue to use `set_alarm` / `set_timer` and MUST NOT take this fast path. The system prompt MAY still inject a fresh «Сейчас: …» clock line on other turns.
+
+#### Scenario: Time question answers in under one second locally
+- **WHEN** the user asks «Сколько сейчас времени» (or an equivalent pure time/date question)
+- **THEN** the orchestrator returns a natural-language local time answer from `get_current_time` / `CurrentTimeFormatter` without requiring a successful `llm.complete` call
+
+#### Scenario: Alarm request is not short-circuited
+- **WHEN** the user asks to set an alarm or timer
+- **THEN** the time fast-path is not used and the normal tool path (`set_alarm` / `set_timer`) remains available
+
+### Requirement: Never surface raw tool-result JSON as the final reply
+The agent MUST NOT save or speak raw tool-result JSON (including post-action payloads with `"message"` / `"screen"`, bare `[]`, or concatenations like `{"message":"Открыл…","screen":[]} []`) as the final assistant message. When the LLM returns empty or JSON-only content after tools, the orchestrator MUST emit a concise human-readable explanation (preferring the payload `message` field) or a safe done/failure phrase — never the raw JSON.
+
+#### Scenario: Empty LLM after open_url + empty read_screen
+- **WHEN** tools produced `{"message":"Открыл …","screen":[]}` and `[]` and the next LLM content is blank or echoes that JSON
+- **THEN** `assistantText` is a human sentence (e.g. the open message or a clear A11y/unavailable explanation) and MUST NOT contain raw `"screen"` JSON dumps or a bare `[]`
+
+#### Scenario: Chat history stays clean
+- **WHEN** such a turn is persisted to chat memory
+- **THEN** the stored assistant text does not contain the raw tool-result JSON object
+
+### Requirement: Successful local time fast-path is a clean turn
+A pure time/date question answered via the local `get_current_time` / clock fast-path with a non-empty natural-language answer and `error == null` SHALL be treated as a successful agent turn. The turn MUST NOT be classified as incomplete solely because ActionMemory recipe persistence is skipped (no UI steps).
+
+#### Scenario: Time answer is not agent_error
+- **WHEN** the user asks «Скажи сколько сейчас времени» (or an equivalent pure time/date question) and the fast-path returns a local answer
+- **THEN** session completion policy marks the turn successful (no `ActionStep` `FAILED` / `agent_error` solely from that path)
+
+### Requirement: Timestamp-Aware Goal Verification Across Tools
+Post-action goal verification for messengers, email, tasks, and notes SHALL correlate the latest matching item with `taskStartedAt` / `sendStartedAt` via shared `GoalTimestampVerifier`. Stale matches MUST NOT confirm success.
+
+#### Scenario: Structured task/note freshness
+- **WHEN** a Vox Task or Note is created/updated with `createdAtMs`/`updatedAtMs` inside `[taskStartedAtMs - 60s .. nowMs + 60s]`
+- **THEN** `structuredItemWithinTaskWindow` returns true, and an item two minutes before `taskStartedAt` returns false
+
+#### Scenario: Minute-boundary UI clock
+- **WHEN** `taskStartedAt` is 18:29:58 and the latest matching UI item shows `18:30`
+- **THEN** the cue matches the task window (minute-display slack)
+
+#### Scenario: UI relative and date cues
+- **WHEN** the latest matching item shows «только что» / `just now` or a date header plus `HH:mm`
+- **THEN** the verifier parses the cue and accepts only times inside the task window
+
+### Requirement: Scroll Tool Copy Mentions Vertical List Target
+Tool descriptions and system prompts (RU and EN) SHALL describe scroll-without-node
+as selecting a **vertical list/scroll container** (not merely the largest
+scrollable area), and SHALL NOT instruct the model that the largest scrollable
+node is always used.
+
+#### Scenario: Prompt and tool schema
+- **WHEN** the agent reads `ui_action` description / system prompt scroll guidance
+- **THEN** the text refers to a vertical list/scroll target, not “largest
+  scrollable” alone
+
+### Requirement: Alarm List Goal Verification Before Success
+For alarm goals (set/enable/disable/cancel HH:MM), before claiming COMPLETED the
+system MUST verify the Clock Alarm list shows the target row with the expected
+`checked` state, opening and scrolling the list when needed. On failure it MUST
+either fix once via `set_toggle` or report an honest partial. Spoken success MUST
+come from verified state.
+
+#### Scenario: Exists and ON passes
+- **WHEN** the goal is enable/set `13:30` and the list shows that row `checked=true`
+- **THEN** verification passes and success speech may claim the alarm is on
+
+#### Scenario: Exists but OFF fails honestly
+- **WHEN** the goal is enable/set `13:30` and the list shows that row `checked=false`
+- **THEN** verification fails, COMPLETED MUST NOT be claimed as full success, and
+  speech states the alarm exists but is off (or a single `set_toggle` retry is
+  attempted first)
+
+#### Scenario: Missing row fails
+- **WHEN** no row containing `13:30` is found after bounded scroll
+- **THEN** verification fails with an honest missing-alarm message
+
+### Requirement: Cancel Alarm Means Switch Off
+«Отмени будильник» / «отмени этот будильник» SHALL mean turn the alarm switch
+OFF. It MUST NOT delete the alarm. Deleting anything continues to require the
+sensitive confirmation gate. «Этот будильник» SHOULD resolve to the alarm set by
+the previous task when no explicit time is given.
+
+#### Scenario: Cancel previous 14:32
+- **WHEN** the prior task set `14:32` and the user says «отмени этот будильник»
+- **THEN** the agent targets the `14:32` row with desired `checked=false` and
+  does not open a delete confirmation unless the user asked to delete
+
+### Requirement: Reuse Existing One-Off Alarm
+When `set_alarm` runs while the Clock alarm list shows an identical one-off
+alarm, the tool SHALL enable that alarm with the idempotent toggle instead of
+creating a duplicate.
+
+#### Scenario: Duplicate 13:30 avoided
+- **WHEN** `set_alarm` is called for 13:30 and a one-off 13:30 row is visible
+- **THEN** that row is switched on and no new alarm intent is launched
+
+### Requirement: Clock Alarm Tool Guidance
+Agent tool hints and system prompts (RU and EN) SHALL instruct: enable an
+existing matching one-off via `set_toggle`; create via FAB / `set_alarm` only
+when absent; never blindly click Switch; never claim success without list
+verification.
+
+#### Scenario: Existing 13:30 one-off
+- **WHEN** the list already has a one-off `13:30` alarm that is OFF
+- **THEN** guidance prefers `set_toggle checked=true` on that row over creating a
+  duplicate via FAB / `set_alarm`
+
+### Requirement: Unambiguous voice consent
+
+Vox SHALL accept only explicit assent to a pending action and keep mixed or unclear replies from authorizing it.
+
+#### Scenario: Deletion is pending and the user says «нет, не делай», «не подтверждаю» or “do not confirm”
+- **WHEN** deletion is pending and the user says «нет, не делай», «не подтверждаю» or “do not confirm”
+- **THEN** no tool runs and a clear refusal drops the pending request
+
+#### Scenario: The user says «да, конечно» twice for one pending deletion
+- **WHEN** the user says «да, конечно» twice for one pending deletion
+- **THEN** only the first reply authorizes that deletion and a later reply cannot repeat it
+
+#### Scenario: Mixed or qualified reply
+- **WHEN** voice or typed input says «да, не надо», «да, только не удаляй» or “yes, do not confirm”
+- **THEN** Vox runs no tool and repeats the pending summary for clarification
+
+#### Scenario: Polite refusal
+- **WHEN** the user says “no”, “no thanks” or «пожалуйста, отмена»
+- **THEN** Vox drops the request and a later affirmative cannot revive it
+
+#### Scenario: Racing replies
+- **WHEN** two replies target the same pending action concurrently
+- **THEN** at most one reply can authorize execution and neither can approve a replacement request
+
+#### Scenario: Explicit session end
+- **WHEN** the user dismisses the assistant or presses Stop while a request is pending
+- **THEN** the request and its UI prompt are cleared and delayed speech cannot approve it in a subsequent session
+
+#### Scenario: Ordinary turn
+- **WHEN** no action is pending and the user says «Выполни поиск в Telegram»
+- **THEN** the command follows ordinary task tracking and history handling
+
+### Requirement: Explicit turn outcomes
+
+Vox SHALL use a single explicit outcome to drive Plan completion, overlay feedback and successful recipe recording.
+
+#### Scenario: A confirmed tool returns an error or its goal cannot be verified
+- **WHEN** a confirmed tool returns an error or its goal cannot be verified
+- **THEN** the run remains recoverable, no completion is announced and no successful recipe is saved
+
+#### Scenario: The user rejects a pending action
+- **WHEN** the user rejects a pending action
+- **THEN** the turn reports cancellation and neither executes the tool nor marks its Plan entry completed
+
+#### Scenario: A failed action is not cleared by a later passive or unrelated tool
+- **WHEN** an action fails or its goal is unverified and a later `read_screen`, `update_progress`, wait, or unrelated successful tool runs in the same turn
+- **THEN** the turn is not Completed, Plan is not marked completed and no successful recipe is saved
+
+#### Scenario: Failures are keyed by action identity
+- **WHEN** `send_telegram_message` to one recipient fails and the same tool later succeeds for a different recipient, or a failed tap target is followed by an unrelated successful tap
+- **THEN** the first failure stays unresolved and the turn is not Completed
+
+#### Scenario: Same-action retry or verified recovery may complete
+- **WHEN** the same action identity later succeeds (including a rephrased retry to the same recipient or the same UI target reached by another node), or a verified goal clears a screen handoff
+- **THEN** the turn MAY be Completed only if no other unresolved failure remains
+
+#### Scenario: Passive tools clear only their own failure
+- **WHEN** a transient `read_screen` or `wait_for` error is followed by a successful call of the same tool, or a wait times out but the primary goal is later verified
+- **THEN** that observation failure does not keep the turn from Completing; a requested answer such as weather that never succeeds still fails
+
+#### Scenario: Screen handoff needs goal evidence
+- **WHEN** a tool returns a deliberate screen handoff such as «продолжи через ui_action» and later UI steps run
+- **THEN** the turn Completes only when structured `GoalAchieved` evidence arrives for the same identity (for Telegram: recipient verified by the gate, Send through the guarded path, send confirmed) without a second `send_telegram_message` adapter call; an arbitrary `ui_action` success alone is not enough
+
+#### Scenario: UI node ids resolve to stable element identity
+- **WHEN** a `ui_action` miss uses a distilled `node` id and a later successful tap targets the same element under a new id
+- **THEN** both calls share the same action identity derived from the screen snapshot (label / resource id / role), and an intermediate miss may settle when the turn's goal is verified without an unrelated tap clearing it
+
+#### Scenario: State-changing tools keep per-target identity
+- **WHEN** a state-changing tool such as `send_sms` fails for one recipient and later succeeds for another, or a new state-changing tool is registered
+- **THEN** failures stay keyed by normalized schema parameters (or an args fingerprint), never the bare tool name, and a regression test fails if a new state-changing tool has no identity rule
+
+#### Scenario: Resume after unconfirmed send does not blind-resend
+- **WHEN** an unconfirmed Telegram send (adapter or guarded UI Send without confirm) leaves the Plan entry PAUSED and the user resumes (Plan UI or «продолжи») with a scripted second `send_telegram_message` or guarded Send click for the same chat and text
+- **THEN** the send is blocked until the target chat is open per recipient verification with the text absent (unlock), the outgoing message is tied to this send via count growth or timestamp correlation (treated as done), the user is asked when ambiguous or the text is visible but untied (only while resuming that send), or the user explicitly asks to send again; pending sends are keyed by Plan entry id so completing or deleting one does not clear another, and each row's snapshot (including before-count and send start time) survives process restart
+
+#### Scenario: Unconfirmed send evidence rejects stale or unrelated matches
+- **WHEN** the target chat shows an old identical label, an incoming identical label, or a longer label that merely contains the pending text, without count growth or timestamp correlation to this send
+- **THEN** the guard does not treat it as AlreadySent; on resume it asks the user, and otherwise leaves the send blocked without unlocking a resend
+
+#### Scenario: AskUser does not interrupt unrelated Telegram navigation
+- **WHEN** a pending unconfirmed send exists and `read_screen` runs on Telegram while the turn is not resuming that send (chat list, another chat, or a new task)
+- **THEN** the normal screen result is returned; AskUser / NeedsClarification is reserved for the resume of that send
+
+#### Scenario: Ordinary success does not erase failed taps
+- **WHEN** a `ui_action` miss is followed by a successful `read_screen`, `open_app`, `set_volume`, or `get_current_time`, or a second goal succeeds while the first still has a miss
+- **THEN** the turn stays Failed; only evidence for the goal that owned the miss may settle it
+
+#### Scenario: Step-budget continuation keeps unresolved failures
+- **WHEN** a turn exhausts its step budget with an unresolved tool failure and the user continues
+- **THEN** the continued run still cannot be Completed until that failure is cleared by the same action or a verified recovery
+
+#### Scenario: Continuation re-arms the same Plan entry
+- **WHEN** a turn is Exhausted and the user affirms continuation, then the continued turn Completes
+- **THEN** the same Plan entry becomes IN_PROGRESS during the continuation and COMPLETED at the end, with no duplicate Plan row
+
+#### Scenario: Declining continuation leaves Plan paused
+- **WHEN** the user declines a step-budget continuation
+- **THEN** the Plan entry stays PAUSED
+
+#### Scenario: Clarifying question waits for input
+- **WHEN** the assistant asks for missing information such as «Кому написать?», or Telegram reports an ambiguous or missing recipient
+- **THEN** the turn is NeedsInput, Plan is neither completed nor failed, and the yes/no confirmation prompt is not shown
+
+#### Scenario: Confirmation after pause re-arms the same Plan entry
+- **WHEN** a turn is waiting for confirmation, the run is paused or dismissed, and the user then confirms
+- **THEN** the same Plan entry becomes IN_PROGRESS and the final outcome can complete it, with no duplicate Plan row
+
+#### Scenario: Ordinary chat question still finishes
+- **WHEN** a chat reply ends with a polite question such as «Чем помочь?»
+- **THEN** the turn Completes normally
+
+#### Scenario: Voice resume after process restart
+- **WHEN** a paused task with an unconfirmed Telegram send is resumed by voice after restart
+- **THEN** the adapter and UI Send MUST restore the same protection as a Plan resume and a plain completion reply MUST leave the task paused until verification
+
+#### Scenario: Independent retry authorizations
+- **WHEN** two Plan rows have pending sends and the user answers a retry clarification or the screen is checked for one row
+- **THEN** only that row MAY be unlocked and unrelated or negated requests MUST NOT authorize a resend
+
+#### Scenario: Queued send after a verified screen read
+- **WHEN** a Telegram screen read confirms delivery and the same turn requests the same message for that Plan row and recipient
+- **THEN** Vox MUST reuse the verified result without invoking the adapter again
+
+### Requirement: Shared action authorization
+
+Vox SHALL apply the same consent rules across voice, text and resumed actions and bind approval to one immutable action target.
+
+#### Scenario: A project deletion follows explicit app selection
+- **WHEN** a project deletion follows explicit app selection
+- **THEN** Vox still asks for deletion confirmation and rejects consent for a changed target
+
+#### Scenario: A normal message names a channel or has a configured default
+- **WHEN** a normal message names a channel or has a configured default
+- **THEN** Vox uses that channel without redundant confirmation while a missing default triggers clarification
+
+### Requirement: Stable tool dispatch contracts
+
+Vox SHALL preserve public tool schemas, authorization, execution budgets and result semantics across independently registered tool groups.
+
+#### Scenario: The same mocked provider requests a sensitive tool before and after extraction
+- **WHEN** the same mocked provider requests a sensitive tool before and after extraction
+- **THEN** both paths expose the same arguments, prompt once and produce identical verified outcomes
+
+#### Scenario: Two groups register the same tool name
+- **WHEN** two groups register the same tool name
+- **THEN** assembly fails with the duplicate name before either handler runs

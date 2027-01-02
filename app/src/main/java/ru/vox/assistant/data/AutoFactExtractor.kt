@@ -91,7 +91,7 @@ class AutoFactExtractor(
         }
     }
 
-    fun applyOps(ops: List<FactOp>): Int {
+    suspend fun applyOps(ops: List<FactOp>): Int {
         var applied = 0
         val ts = nowMs()
         for (op in ops) {
@@ -275,11 +275,8 @@ class AutoFactExtractor(
 
 sealed class FactOp {
     data class Add(val text: String, val category: MemoryFactCategory) : FactOp()
-    data class Update(
-        val id: String,
-        val text: String,
-        val category: MemoryFactCategory,
-    ) : FactOp()
+    data class Update(val id: String, val text: String, val category: MemoryFactCategory) :
+        FactOp()
     data class Delete(val id: String) : FactOp()
 }
 
@@ -289,9 +286,7 @@ sealed class ExtractOutcome {
 }
 
 @Serializable
-private data class FactOpsEnvelope(
-    val ops: List<FactOpDto>? = null,
-)
+private data class FactOpsEnvelope(val ops: List<FactOpDto>? = null)
 
 @Serializable
 private data class FactOpDto(

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<baseline version="1.0">
+    <file name="src/main/java/ru/vox/core/debug/DiagnosticReport.kt">
+        <error line="37" column="9" source="standard:function-signature" />
+        <error line="38" column="9" source="standard:function-signature" />
+        <error line="38" column="33" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/debug/LastCrashStore.kt">
+        <error line="79" column="9" source="standard:class-signature" />
+        <error line="79" column="64" source="standard:class-signature" />
+        <error line="80" column="9" source="standard:class-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/debug/SecretRedactor.kt">
+        <error line="23" column="28" source="standard:string-template" />
+    </file>
+    <file name="src/main/java/ru/vox/core/debug/SelfCheckRedactor.kt">
+        <error line="34" column="15" source="standard:argument-list-wrapping" />
+        <error line="34" column="101" source="standard:max-line-length" />
+        <error line="34" column="114" source="standard:argument-list-wrapping" />
+        <error line="51" column="15" source="standard:argument-list-wrapping" />
+        <error line="51" column="101" source="standard:max-line-length" />
+        <error line="51" column="103" source="standard:argument-list-wrapping" />
+        <error line="112" column="23" source="standard:argument-list-wrapping" />
+        <error line="112" column="29" source="standard:argument-list-wrapping" />
+        <error line="112" column="101" source="standard:max-line-length" />
+        <error line="112" column="103" source="standard:argument-list-wrapping" />
+        <error line="112" column="104" source="standard:argument-list-wrapping" />
+    </file>
+    <file name="src/main/java/ru/vox/core/debug/SelfCheckReportFormatter.kt">
+        <error line="52" column="53" source="standard:function-signature" />
+    </file>
+    <file name="src/main/java/ru/vox/core/debug/VoxDebugLog.kt">
+        <error line="65" column="32" source="standard:function-signature" />
+        <error line="76" column="57" source="standard:function-signature" />
+    </file>
+    <file name="src/test/java/ru/vox/core/debug/SelfCheckRedactorTest.kt">
+        <error line="23" column="20" source="standard:argument-list-wrapping" />
+        <error line="23" column="33" source="standard:argument-list-wrapping" />
+        <error line="23" column="44" source="standard:argument-list-wrapping" />
+        <error line="23" column="62" source="standard:argument-list-wrapping" />
+        <error line="23" column="67" source="standard:argument-list-wrapping" />
+        <error line="23" column="85" source="standard:argument-list-wrapping" />
+        <error line="23" column="100" source="standard:argument-list-wrapping" />
+        <error line="23" column="101" source="standard:argument-list-wrapping" />
+        <error line="23" column="101" source="standard:max-line-length" />
+        <error line="75" column="24" source="standard:argument-list-wrapping" />
+        <error line="75" column="101" source="standard:max-line-length" />
+        <error line="75" column="105" source="standard:argument-list-wrapping" />
+    </file>
+    <file name="src/test/java/ru/vox/core/debug/SelfCheckReportFormatterTest.kt">
+        <error line="23" column="27" source="standard:argument-list-wrapping" />
+        <error line="23" column="36" source="standard:argument-list-wrapping" />
+        <error line="23" column="51" source="standard:argument-list-wrapping" />
+        <error line="23" column="73" source="standard:argument-list-wrapping" />
+        <error line="23" column="77" source="standard:argument-list-wrapping" />
+        <error line="23" column="101" source="standard:max-line-length" />
+        <error line="23" column="102" source="standard:argument-list-wrapping" />
+        <error line="38" column="101" source="standard:max-line-length" />
+    </file>
+    <file name="src/test/java/ru/vox/core/debug/VoxDebugLogTest.kt">
+        <error line="98" column="101" source="standard:max-line-length" />
+    </file>
+</baseline>
