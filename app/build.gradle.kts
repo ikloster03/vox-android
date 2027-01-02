@@ -167,7 +167,17 @@ afterEvaluate {
     }
 }
 
+// Emulator fixtures use fake device actions and never load the ARM speech libraries.
+if (providers.gradleProperty("voxDeviceTest").orNull == "true") {
+    androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.excludes.add("**/*.so")
+    }
+}
+
 dependencies {
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
     testImplementation(libs.hilt.testing)
