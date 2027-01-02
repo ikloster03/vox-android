@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,9 +23,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import ru.vox.assistant.R
-import ru.vox.assistant.VoxApp
 import ru.vox.assistant.data.PlanMutationResult
 import ru.vox.assistant.data.PlanTask
 import ru.vox.assistant.ui.components.VoxCompactListStyle
@@ -36,16 +35,14 @@ import ru.vox.assistant.ui.navigation.SettingsSubScreenScaffold
 @Composable
 fun PlanCompletedScreen(onBack: () -> Unit, onOpenTask: (taskId: String) -> Unit) {
     val context = LocalContext.current
-    val app = context.applicationContext as VoxApp
-    val plan = remember { app.planRepository }
-    val tasks by plan.tasks.collectAsState()
-    val transparency = app.actionTransparency
+    val plan = planViewModel()
+    val state by plan.state.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<PlanTask?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var errorSeq by remember { mutableIntStateOf(0) }
     var mutationInFlight by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val done = remember(tasks) { PlanListFormatting.completedTasks(tasks) }
+    val done = state.completed
 
     SettingsSubScreenScaffold(
         title = stringResource(R.string.plan_section_done),
@@ -106,7 +103,7 @@ fun PlanCompletedScreen(onBack: () -> Unit, onOpenTask: (taskId: String) -> Unit
                 if (mutationInFlight) return@PlanDeleteConfirmDialog
                 mutationInFlight = true
                 scope.launch {
-                    val deleted = transparency.deletePlanTaskFromUiAsync(consent.id, consent)
+                    val deleted = plan.commands.delete(consent)
                     mutationInFlight = false
                     pendingDelete = null
                     when (deleted) {

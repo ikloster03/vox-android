@@ -528,6 +528,11 @@ class ActionTransparencyCoordinator(
     }
 
     @Synchronized
+    internal fun pausePlanTask(id: String) {
+        if (isLiveRun(id)) pauseCurrentTask(cancel = true)
+    }
+
+    @Synchronized
     fun pauseCurrentTask(cancel: Boolean = true): ToolResult {
         if (!tracker.isRunning() && !tracker.isPaused()) {
             return ToolResult.Err("Сейчас нет выполняемой задачи для паузы.")
