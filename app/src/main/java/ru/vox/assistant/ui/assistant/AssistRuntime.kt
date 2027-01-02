@@ -85,6 +85,11 @@ import ru.vox.feature.a11y.vision.SecureScreenshotCapturer
  */
 class AssistRuntime(generation: Long = 0) {
     val resources = SessionResources(generation)
+    internal val presentation = AssistantPresentation()
+
+    internal fun dismissAssistant() {
+        agentSession?.cancelActive()
+    }
 
     internal fun close() {
         resources.close()
