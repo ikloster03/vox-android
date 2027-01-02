@@ -12,5 +12,5 @@
 
 ## 3. Acceptance
 
-- [ ] 3.1 Compile debug and release graphs and verify singleton identity, fake injection and a cold service launch.
+- [x] 3.1 Compile debug and release graphs and verify singleton identity, fake injection and a cold service launch.
 - [ ] 3.2 Run lintDebug, testDebugUnitTest and assembleDebug. Run releaseE2eSmokeTest twice and record device checks for affected surfaces.

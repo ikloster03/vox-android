@@ -63,6 +63,9 @@ class VoxApp :
     val runtime get() = owner.session
 
     @javax.inject.Inject
+    lateinit var storageDispatchers: StorageDispatchers
+
+    @javax.inject.Inject
     lateinit var bindings: ApplicationBindings
 
     internal val deviceDestinations: DeviceDestinations = deviceNavigation(this)
@@ -124,8 +127,6 @@ class VoxApp :
         private set
     val agentSession get() = checkNotNull(runtime.agentSession)
     val actionTransparency get() = checkNotNull(runtime.actionTransparency)
-    lateinit var storageDispatchers: StorageDispatchers
-        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -133,7 +134,6 @@ class VoxApp :
         // Persist crash stacks before anything else can throw during boot.
         LastCrashStore.installHandler(filesDir)
         enableDebugStrictMode()
-        storageDispatchers = bindings.dispatchers
         // Application owner: process-level jobs (agent, stores, explorer, scenarios).
         applicationScope = storageDispatchers.newApplicationScope()
         languagePreferences = LanguagePreferences(this)
