@@ -157,7 +157,6 @@ fun TasksScreen() {
                 onClick = {
                     val project = (view as? TasksViewFilter.Project)?.project
                     change(
-
                         VoxQuickAddLogic.TaskQuickAddDraft(
                             projectId = project?.id,
                             projectLabel = project?.name.orEmpty(),
@@ -224,23 +223,7 @@ fun TasksScreen() {
         }
     }
 
-    selection.removal?.let { project ->
-        AlertDialog(
-            onDismissRequest = { dispatch(TasksAction.RequestRemoval(null)) },
-            title = { Text(stringResource(R.string.tasks_remove_project)) },
-            text = { Text(stringResource(R.string.tasks_remove_body, project.name)) },
-            confirmButton = {
-                TextButton(onClick = { dispatch(TasksAction.RemoveProject(project)) }) {
-                    Text(stringResource(R.string.tasks_delete_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { dispatch(TasksAction.RequestRemoval(null)) }) {
-                    Text(stringResource(R.string.tasks_cancel))
-                }
-            },
-        )
-    }
+    ProjectRemovalDialog(selection.removal, dispatch)
 
     // Prefer in-tab detail sheet over navigating away.
     selection.detailId?.let { id ->
@@ -401,6 +384,27 @@ fun TasksScreen() {
                         dispatch(TasksAction.ProjectName(null))
                     },
                 ) {
+                    Text(stringResource(R.string.tasks_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ProjectRemovalDialog(pending: TaskProject?, dispatch: (TasksAction) -> Unit) {
+    pending?.let { project ->
+        AlertDialog(
+            onDismissRequest = { dispatch(TasksAction.RequestRemoval(null)) },
+            title = { Text(stringResource(R.string.tasks_remove_project)) },
+            text = { Text(stringResource(R.string.tasks_remove_body, project.name)) },
+            confirmButton = {
+                TextButton(onClick = { dispatch(TasksAction.RemoveProject(project)) }) {
+                    Text(stringResource(R.string.tasks_delete_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dispatch(TasksAction.RequestRemoval(null)) }) {
                     Text(stringResource(R.string.tasks_cancel))
                 }
             },
