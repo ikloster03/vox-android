@@ -1,0 +1,12 @@
+{
+  "profile": {
+    "api": 35,
+    "abi": "x86_64",
+    "device": "pixel_6",
+    "target": "google_apis",
+    "runner": "ubuntu-24.04"
+  },
+  "mode": "calibration",
+  "fingerprint": null,
+  "medianBudgetMs": null
+}
