@@ -204,6 +204,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -217,6 +219,12 @@ jobs:
           test -s "$reports/html/index.html"
           python3 scripts/regression_evidence.py coverage "$reports/domain.xml" "$reports/scopes.json" | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - name: Check negative fixtures and reviewed policy floors
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -B scripts/test_quality_gate.py
+          python3 -B scripts/quality_gate.py --report core-domain/build/reports/kover/domain.xml ${BASE:+--base "$BASE"}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -260,3 +268,6 @@ jobs:
             app/build/outputs/androidTest-results/connected/
             app/build/reports/androidTests/connected/
           if-no-files-found: error
+
+  performance:
+    uses: ./.github/workflows/startup.yml
