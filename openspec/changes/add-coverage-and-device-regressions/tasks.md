@@ -12,5 +12,7 @@
 
 ## 3. Acceptance
 
-- [ ] 3.1 Inspect Kover XML and HTML against a known uncovered fixture and run clean-install, reopen and recreation Android tests on a supported API.
+- [x] 3.1 Inspect Kover XML and HTML against a known uncovered fixture and run clean-install, reopen and recreation Android tests on a supported API.
 - [x] 3.2 Check the review workflow on a clean checkout and a failing fixture. Record commands and expected diagnostics.
+
+API 35 CI run [53324909403](https://github.com/ikloster03/vox-android/actions/runs/53324909403) passed all four instrumented cases. The pre-change test fixture reproduced partial HTML lines and XML misses at ActionSafety.kt lines 15, 16 and 40.
