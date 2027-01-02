@@ -11,9 +11,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import ru.vox.assistant.VoxApp
 import ru.vox.assistant.i18n.AppLocaleController
@@ -21,6 +23,12 @@ import ru.vox.assistant.i18n.LanguagePreferences
 import ru.vox.assistant.ui.theme.VoxTheme
 import ru.vox.core.audio.AudioFocusController
 import ru.vox.core.debug.VoxDebugLog
+
+internal data class OverlayHost(val runtime: AssistRuntime, val restoring: Boolean)
+
+internal val LocalOverlayHost = staticCompositionLocalOf<OverlayHost> {
+    error("Assistant overlay requires an attached host")
+}
 
 /**
  * Dedicated translucent assistant overlay launched from Digital Assistant /
@@ -84,13 +92,15 @@ class AssistantOverlayActivity : ComponentActivity() {
             // Match the fixed dark sheet and scrim in AssistantOverlayScreen.
             VoxTheme(dark = true) {
                 key(id) {
-                    AssistantOverlayScreen(
-                        onDismiss = { finishCleanly() },
-                        onBindStopMedia = { stopper -> stopMedia = stopper },
-                        bargeInOnStart = true,
-                        runtime = boundRuntime,
-                        restoring = savedInstanceState != null && id == invocationId,
-                    )
+                    val restoring = savedInstanceState != null && id == invocationId
+                    val host = OverlayHost(boundRuntime, restoring)
+                    CompositionLocalProvider(LocalOverlayHost provides host) {
+                        AssistantOverlayScreen(
+                            onDismiss = { finishCleanly() },
+                            onBindStopMedia = { stopper -> stopMedia = stopper },
+                            bargeInOnStart = !restoring,
+                        )
+                    }
                 }
             }
         }

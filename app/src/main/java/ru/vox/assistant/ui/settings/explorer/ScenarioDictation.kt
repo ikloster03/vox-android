@@ -124,7 +124,9 @@ fun rememberScenarioDictation(): ScenarioDictation {
                         if (!gate.shouldAccept(token)) return@launch
                         release("scenario-error")
                         VoxDebugLog.w(TAG, "dictation error: $message")
-                        dictation.status = context.getString(R.string.settings_scenarios_voice_error)
+                        dictation.status = context.getString(
+                            R.string.settings_scenarios_voice_error,
+                        )
                     }
                 }
             })
@@ -163,7 +165,11 @@ fun ScenarioDictationButton(
     CompactActionIconButton(
         icon = if (active) Icons.Rounded.Stop else Icons.Rounded.Mic,
         contentDescription = stringResource(
-            if (active) R.string.settings_scenarios_voice_stop else R.string.settings_scenarios_voice_start,
+            if (active) {
+                R.string.settings_scenarios_voice_stop
+            } else {
+                R.string.settings_scenarios_voice_start
+            },
             fieldLabel,
         ),
         onClick = { dictation.toggle(field, onText) },

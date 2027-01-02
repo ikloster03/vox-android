@@ -88,8 +88,6 @@ enum class AssistUiPhase {
 
 @Composable
 fun AssistantOverlayScreen(
-    runtime: AssistRuntime,
-    restoring: Boolean,
     onDismiss: () -> Unit,
     onBindStopMedia: (((bargeIn: Boolean) -> Unit) -> Unit)? = null,
     /** When true (new assist session), stop TTS then start a single clean STT. */
@@ -97,6 +95,7 @@ fun AssistantOverlayScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val (runtime, restoring) = LocalOverlayHost.current
     val host = remember { runtime.host }
     val agentSession = remember { runtime.agentSession }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -118,6 +117,7 @@ fun AssistantOverlayScreen(
     // Seed from current seq so a remount after a prior call-handoff does not instantly re-dismiss.
     var lastHandledDismissOverlaySeq by remember { mutableStateOf(agentState.dismissOverlaySeq) }
 
+    val priorSpeech = remember { if (restoring) agentState.speakSeq else 0L }
     val stt = remember(host) { host?.createStt(context) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val voiceSession = remember(stt, scope, lifecycle) {
@@ -332,7 +332,7 @@ fun AssistantOverlayScreen(
         textMode,
         agentState.busy,
     ) {
-        if (agentState.scenarioTurn) return@LaunchedEffect
+        if (agentState.scenarioTurn || agentState.speakSeq <= priorSpeech) return@LaunchedEffect
         voiceSession.maybeAutoListenAfterTts(
             state = { agentSession?.state?.value ?: agentState },
             textMode = textMode,

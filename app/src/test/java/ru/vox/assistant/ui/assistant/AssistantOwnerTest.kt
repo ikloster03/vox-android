@@ -45,6 +45,8 @@ class AssistantOwnerTest {
             override fun onError(message: String) = Unit
         })
         microphone.callback.onFinalResult("first")
+        val ttsDone = first.resources.guard<String> { received.add(it) }
+        ttsDone("finished")
         var overlayClosures = 0
         first.resources.attach { overlayClosures++ }
         owner.close(first)
@@ -52,7 +54,8 @@ class AssistantOwnerTest {
         owner.close(first)
         speech.destroy()
         microphone.callback.onFinalResult("stale")
-        assertEquals(listOf("first"), received)
+        ttsDone("stale speech")
+        assertEquals(listOf("first", "finished"), received)
         assertEquals(1, microphone.releases)
         assertEquals(1, overlayClosures)
         assertTrue(second.resources.generation > first.resources.generation)
@@ -69,7 +72,8 @@ class AssistantOwnerTest {
             it.resources.own(microphone)
             executions++
         }
-        val detach = first.resources.attach { error("Detached host") }
+        var detachedCalls = 0
+        val detach = first.resources.attach { detachedCalls++ }
         detach()
         val replacement = owner.attach { executions++ }
         assertSame(first, replacement)
@@ -78,6 +82,7 @@ class AssistantOwnerTest {
         assertEquals(0, microphone.releases)
         owner.close(replacement)
         assertEquals(1, microphone.releases)
+        assertEquals(0, detachedCalls)
         assertNotSame(first, AssistantOwner().attach {})
     }
 }

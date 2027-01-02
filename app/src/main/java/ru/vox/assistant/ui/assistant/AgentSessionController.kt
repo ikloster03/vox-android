@@ -177,6 +177,7 @@ class AgentSessionController(
     }
 
     private fun attachUtteranceListener() {
+        val finish = runtime.resources.guard(::markSpeakDone)
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 VoxDebugLog.d(TAG, "TTS onStart id=$utteranceId")
@@ -184,25 +185,25 @@ class AgentSessionController(
 
             override fun onDone(utteranceId: String?) {
                 VoxDebugLog.d(TAG, "TTS onDone id=$utteranceId")
-                markSpeakDone(utteranceId)
+                finish(utteranceId)
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
                 VoxDebugLog.w(TAG, "TTS onError id=$utteranceId")
-                markSpeakDone(utteranceId)
+                finish(utteranceId)
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
                 VoxDebugLog.w(TAG, "TTS onError id=$utteranceId code=$errorCode")
-                markSpeakDone(utteranceId)
+                finish(utteranceId)
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
                 VoxDebugLog.d(TAG, "TTS onStop id=$utteranceId interrupted=$interrupted")
                 // Interrupted stop (user typed / listen-again) must not trigger auto-listen.
                 if (!interrupted) {
-                    markSpeakDone(utteranceId)
+                    finish(utteranceId)
                 }
             }
         })

@@ -62,13 +62,15 @@ class SessionResources(val generation: Long) {
         }
     }
 
+    fun <T> guard(callback: (T) -> Unit): (T) -> Unit = { value ->
+        if (!closed) callback(value)
+    }
+
     fun own(engine: SttEngine): SttEngine = SessionSpeech(engine, this)
 }
 
-private class SessionSpeech(
-    private val engine: SttEngine,
-    private val owner: SessionResources,
-) : SttEngine by engine {
+private class SessionSpeech(private val engine: SttEngine, private val owner: SessionResources) :
+    SttEngine by engine {
     private val destroyed = AtomicBoolean()
     private var detach: (() -> Unit)? = null
 

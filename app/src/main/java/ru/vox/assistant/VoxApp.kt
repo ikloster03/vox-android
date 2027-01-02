@@ -54,7 +54,9 @@ import ru.vox.core.data.tasks.VoxTasksStore
 import ru.vox.core.debug.LastCrashStore
 
 @dagger.hilt.android.HiltAndroidApp
-class VoxApp : Application(), ru.vox.feature.a11y.AssistantServiceLifecycle {
+class VoxApp :
+    Application(),
+    ru.vox.feature.a11y.AssistantServiceLifecycle {
     @javax.inject.Inject
     lateinit var owner: AssistantOwner
 

@@ -29,7 +29,6 @@ import ru.vox.feature.a11y.vision.VisionSecurityGuard
  */
 class VoxAccessibilityService : AccessibilityService() {
 
-    private var releaseAssistant: (() -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val distiller = ScreenDistiller()
     /** Larger budget for deterministic scenarios so lower controls are not cut off. */
@@ -53,11 +52,7 @@ class VoxAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        if (instance !== this) {
-            instance?.disconnect()
-            instance = this
-            releaseAssistant = (application as? AssistantServiceLifecycle)?.bindAssistant()
-        }
+        connectAssistant()
         VoxDebugLog.i(TAG, "onServiceConnected")
         ensureOverlay()
         TalkBackBridge.announce(this, "Сервис доступности Vox подключён")
@@ -101,11 +96,7 @@ class VoxAccessibilityService : AccessibilityService() {
         instance = null
         debounceRunnable?.let { mainHandler.removeCallbacks(it) }
         tearDownOverlay()
-        runCatching { ActionAutomationHooks.onAccessibilityDisconnected() }
-            .onFailure { VoxDebugLog.e(TAG, "disconnect hook failed: ${it.stackTraceToString()}") }
-        val release = releaseAssistant
-        releaseAssistant = null
-        release?.invoke()
+        releaseBinding()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
@@ -1870,6 +1861,23 @@ class VoxAccessibilityService : AccessibilityService() {
             child.recycle()
         }
         return null
+    }
+
+    private var releaseAssistant: (() -> Unit)? = null
+
+    private fun connectAssistant() {
+        if (instance === this) return
+        instance?.disconnect()
+        instance = this
+        releaseAssistant = (application as? AssistantServiceLifecycle)?.bindAssistant()
+    }
+
+    private fun releaseBinding() {
+        runCatching { ActionAutomationHooks.onAccessibilityDisconnected() }
+            .onFailure { VoxDebugLog.e(TAG, "disconnect hook failed: ${it.stackTraceToString()}") }
+        val release = releaseAssistant
+        releaseAssistant = null
+        release?.invoke()
     }
 
     companion object {
